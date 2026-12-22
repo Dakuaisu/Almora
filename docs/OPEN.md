@@ -168,7 +168,19 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OWNER-BLOCKED
+- Status: OWNER-BLOCKED on the five items below; every other listed departure is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
+
+Not owner-blocked, to be fixed: New Bill lacks the HTML's "Local - Neighbor (Cash)" walk-in choice (HTML L3480–3492). The core has the rule (`review_walk_in_cash`), but the app offers no way to use it and `post_sale` in SQL requires a listed customer. Found after the audit.
+
+Each of these needs a written owner decision:
+
+- **Deleting a product that is on a posted bill:** the app refuses; the HTML deletes it.
+- **Restoring a backup:** the app replaces the shop settings and reloads posted data from the authority; the HTML replaces all live data with the file.
+- **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder:** shown but inactive, along with their `clear` and hosted `sync` log entries. Decide the scope of each, or remove it.
+- **Pack Size text, Unit and MRP on Products:** not stored by the authority, so a bill image can't show them for products created in the app. Pcs/Packet is stored.
+- **Bill image renderer:** the app draws the invoice layout itself; the HTML converts its invoice page to a PNG. Accept this, or ask for the HTML's route.
+
+The dated entries below are history and may describe departures that are now closed.
 
 Recorded at `66dfcfe` from the batch 1 and partial batch 2 screen ports in `phase2-local/crates/alm-app`. The dated entries below preserve that history; see the [current source status](../phase2-local/rehearsal/PRETEST.md#current-work-and-its-next-gate) for implementations that landed later. Any remaining material departure still needs a written owner decision to keep, or a fix to match the HTML. Earlier unported sub-actions are listed per screen in the commits and in [RESULTS.md](RESULTS.md#review-fixes-batch-1-book-screens-batch-1-integrated-check-and-partial-batch-2).
 

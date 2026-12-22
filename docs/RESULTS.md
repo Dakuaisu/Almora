@@ -4092,3 +4092,13 @@ Audited every item listed across the dated `OPEN-013` blocks in `docs/OPEN.md` (
 - `cargo test --locked --offline -p alm-app --lib --features dev-shop-day shop_day`: 4 passed, 0 failed.
 - Desktop `--features dev-shop-day` GUI rerun: NOT RUN here (changes verified via unit/UI gates above).
 
+
+## macOS shop day on the OPEN-013 build
+
+**Shop day: PASS.** A `dev-shop-day` release build of `e10654e` ran the sealed day through the app's own window, using macOS Accessibility only. Every figure matched `OPENING.md` and was unchanged after reopening with the same token: bill #1 at 1,924 paise, the 700 receipt leaving 1,224, bill #2 at 1,349 then cancelled, GST 23,600 / 20,000 / 1,800 / 1,800, cash close 700, lot B at 5 pieces worth 2,000, supplier 2,400 on one order, and the backup at 800 per packet.
+
+**`733408b` changes, in a separate rehearsal: PASS.** Customer suggestions and the balance note show the mobile or the amount due. The crate component and Order Planner supplier pickers work through Browse. An unknown crate item is refused with "Unknown item." and the form keeps what was typed. The GST line amount follows the totals. Copying to the clipboard was not tried.
+
+**Gap found:** New Bill has no walk-in customer choice; see [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html).
+
+**CI:** `alm-app builds` failed on `cc9a1bf` because Maven Central answered 429 while Gradle was downloading Kotlin. The Android job passed when run again on `e10654e`.
