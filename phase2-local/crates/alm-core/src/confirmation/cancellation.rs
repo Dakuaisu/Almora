@@ -15,8 +15,14 @@ pub(super) fn require_received_regular(
         .due
         .ok_or(ConfirmationError::InvalidDraft)?
         .minor_units();
-    if !matches!(review.draft.customer(), DraftCustomer::Selected { .. })
-        || !matches!(review.payment, ProposedPayment::Named(_))
+    let named = matches!(review.draft.customer(), DraftCustomer::Selected { .. })
+        && matches!(review.payment, ProposedPayment::Named(_));
+    let walk_in = super::is_walk_in(review.draft.customer())
+        && matches!(review.payment, ProposedPayment::WalkInCash(_))
+        && review.checkout.is_none()
+        && review.draft.crate_rows().is_empty()
+        && due == 0;
+    if !(named || walk_in)
         || ((review.checkout.is_some() || !review.draft.crate_rows().is_empty())
             && !review.is_named_crate_sale())
         || received <= 0
@@ -58,8 +64,9 @@ impl ConfirmationFixture {
             .get(&id)
             .ok_or(ConfirmationError::DraftNotFound)?;
         require_received_regular(review, receipt)?;
-        let DraftCustomer::Selected { id: customer, .. } = review.draft.customer() else {
-            return Err(ConfirmationError::InvalidDraft);
+        let customer = match review.draft.customer() {
+            DraftCustomer::Selected { id, .. } => Some(id.value().to_owned()),
+            _ => None,
         };
         let received = receipt
             .received
@@ -86,14 +93,16 @@ impl ConfirmationFixture {
         };
         let ledger = adjust(self.ledger, receipt.total.minor_units())?;
         let received_ledger = adjust(self.received_ledger, received)?;
-        let balance = adjust(
-            *self
-                .customer_balances
-                .get(customer.value())
-                .ok_or(ConfirmationError::InvalidDraft)?,
-            due,
-        )?;
-        let customer = customer.value().to_owned();
+        let balance = match &customer {
+            Some(customer) => Some(adjust(
+                *self
+                    .customer_balances
+                    .get(customer)
+                    .ok_or(ConfirmationError::InvalidDraft)?,
+                due,
+            )?),
+            None => None,
+        };
         let revision = revision.checked_add(1).ok_or(ConfirmationError::Overflow)?;
         let movement = self
             .movement_epoch
@@ -109,7 +118,9 @@ impl ConfirmationFixture {
         self.catalog = catalog;
         self.ledger = ledger;
         self.received_ledger = received_ledger;
-        self.customer_balances.insert(customer, balance);
+        if let (Some(customer), Some(balance)) = (customer, balance) {
+            self.customer_balances.insert(customer, balance);
+        }
         self.current_sales.insert(id, sale);
         self.movement_epoch = movement;
         self.lifecycle.insert(id, (cancel, movement));

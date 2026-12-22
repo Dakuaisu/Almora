@@ -20,6 +20,10 @@ fn posting_error(error: OwnerBillingError) -> String {
         OwnerBillingError::NoSavedDraft => "Save or reopen the Manager draft first.".into(),
         OwnerBillingError::NoReview => "Review the sale before confirming.".into(),
         OwnerBillingError::ReviewLimit => "Review limit reached.".into(),
+        OwnerBillingError::WalkInNotPaidInFull => {
+            alm_core::confirmation::WALK_IN_PAID_IN_FULL.into()
+        }
+        OwnerBillingError::WalkInWithCrates => alm_core::confirmation::WALK_IN_ITEMS_ONLY.into(),
         OwnerBillingError::Confirmation(error) => refusal(error),
         OwnerBillingError::Date(error) => refusal(error),
     }
@@ -68,6 +72,15 @@ impl crate::Trial {
             prices,
         });
         Ok(())
+    }
+
+    /// The saved walk-in bill's total at today's Owner prices, which it must be paid in full.
+    pub(crate) fn walk_in_total(&self) -> Option<Money> {
+        let (draft, saved) = self.current.as_ref()?;
+        (*saved && alm_core::confirmation::is_walk_in(draft.customer()))
+            .then(|| owner_billing::priced_draft(&self.posted, self.role(), draft).ok())
+            .flatten()
+            .map(|priced| priced.total)
     }
 
     /// Sends the reviewed sale through the outbox; `serial` must be the review on screen.

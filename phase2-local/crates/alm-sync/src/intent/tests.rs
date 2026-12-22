@@ -255,3 +255,39 @@ fn count_codec_preserves_old_lines_and_round_trips_exact_reviews() {
     );
     assert_eq!(Intent::parse(&intent.canonical()), Some(intent));
 }
+
+/// A walk-in sale's request text and wire terms are the typed-customer forms the codec always
+/// had: queued walk-in requests replay byte for byte, and no customer ID is sent.
+#[test]
+fn a_walk_in_sale_keeps_the_typed_customer_text_and_sends_no_customer_id() {
+    let draft = ProvisionalDraft::new(
+        DraftId::new(9),
+        vec![DraftLine::new(
+            ProductId::new(1),
+            NonZeroU32::new(2).unwrap(),
+        )],
+    )
+    .with_customer(DraftCustomer::Typed(alm_core::confirmation::WALK_IN.into()))
+    .with_bill_date(Some(BillDate::new(2025, 4, 30).unwrap()));
+    let sale = Intent::PostSale(SaleIntent {
+        draft,
+        date: BillDate::new(2025, 4, 30).unwrap(),
+        paid: Money::from_minor_units(24_100),
+        prices: vec![Money::from_minor_units(12_050)],
+    });
+    let text = sale.canonical();
+    assert_eq!(
+        text,
+        "sale draft=9 customer=t:Local%20-%20Neighbor billdate=2025-04-30 date=2025-04-30 paid=24100 lines=1x2@12050"
+    );
+    assert_eq!(Intent::parse(&text), Some(sale.clone()));
+    let (function, terms) = crate::wire::command(&sale);
+    assert_eq!(function, "post_sale");
+    assert_eq!(
+        terms,
+        serde_json::json!({"draft_id": "9", "lines": [{"product_id": 1, "quantity": 2,
+            "unit_price_minor": 12050}], "customer": "Local - Neighbor",
+            "date": "2025-04-30", "paid_minor": 24100})
+    );
+    assert!(terms.get("customer_id").is_none());
+}

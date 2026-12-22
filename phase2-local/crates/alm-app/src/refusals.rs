@@ -71,6 +71,8 @@ fn wording(token: &str) -> Option<&'static str> {
             "Save the bill as a draft first."
         }
         "NoReview" => "Review the sale before confirming.",
+        "WalkInNotPaidInFull" => alm_core::confirmation::WALK_IN_PAID_IN_FULL,
+        "WalkInWithCrates" => alm_core::confirmation::WALK_IN_ITEMS_ONLY,
         "ReviewLimit" => "Too many reviews are open — confirm or clear one first.",
         "Unavailable" => "Sync failed — check URL & internet",
         "SignedOut" => "Signed out — sign in again.",
@@ -131,6 +133,10 @@ fn reason(text: &str) -> Option<&'static str> {
         alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK
     } else if text.contains("pcs/packet must be a whole number") {
         alm_core::confirmation::PACKET_QUANTITY_INVALID
+    } else if text.contains("walk-in cash bill") {
+        alm_core::confirmation::WALK_IN_PAID_IN_FULL
+    } else if text.contains("holds items only") {
+        alm_core::confirmation::WALK_IN_ITEMS_ONLY
     } else if text.contains("stock") {
         "Not enough stock for this bill."
     } else if text.contains("customer") {

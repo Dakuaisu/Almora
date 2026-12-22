@@ -57,7 +57,9 @@ impl ConfirmationFixture {
             .lifecycle
             .get(&id)
             .ok_or(ConfirmationError::DraftNotFound)?;
-        let DraftCustomer::Selected { name, .. } = review.draft.customer() else {
+        let (DraftCustomer::Selected { name, .. } | DraftCustomer::Typed(name)) =
+            review.draft.customer()
+        else {
             return Err(ConfirmationError::InvalidDraft);
         };
         let date = review

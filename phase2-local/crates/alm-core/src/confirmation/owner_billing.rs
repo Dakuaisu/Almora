@@ -117,6 +117,8 @@ pub enum OwnerBillingError {
     NoSavedDraft,
     NoReview,
     ReviewLimit,
+    WalkInNotPaidInFull,
+    WalkInWithCrates,
 }
 
 impl From<ConfirmationError> for OwnerBillingError {
@@ -184,7 +186,12 @@ impl OwnerPosting {
             .last_serial
             .checked_add(1)
             .ok_or(OwnerBillingError::ReviewLimit)?;
-        directory.check_customer(authority, draft.customer())?;
+        let walk_in = super::is_walk_in(draft.customer());
+        if !walk_in {
+            directory.check_customer(authority, draft.customer())?;
+        } else if !draft.crate_rows().is_empty() {
+            return Err(OwnerBillingError::WalkInWithCrates);
+        }
         let date = terms.date.parse().map_err(OwnerBillingError::Date)?;
         let paid = parse_rupees(terms.paid)?;
         let selected = draft.clone().with_bill_date(Some(date));
@@ -200,9 +207,14 @@ impl OwnerPosting {
                 .checked_add(1)
                 .ok_or(ConfirmationError::Overflow)?,
         };
-        let review = authority
-            .review_draft(&selected, revision)?
-            .with_named_payment(paid)?;
+        let review = authority.review_draft(&selected, revision)?;
+        let review = if walk_in {
+            review
+                .with_walk_in_payment(paid)?
+                .ok_or(OwnerBillingError::WalkInNotPaidInFull)?
+        } else {
+            review.with_named_payment(paid)?
+        };
         if existing.is_none() {
             authority.register_draft(selected)?;
         }
@@ -346,6 +358,9 @@ fn parse_rupees(text: &str) -> Result<Money, ConfirmationError> {
 #[cfg(test)]
 #[path = "owner_billing_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "owner_billing_walk_in_tests.rs"]
+mod walk_in_tests;
 
 /// A crate sold from a saved template: the draft identity, the template and its count, the
 /// directory customer, the bill date and the amount paid.

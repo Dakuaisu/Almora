@@ -31,6 +31,32 @@ impl Review {
         stage(&self, total, &BTreeMap::new())?;
         Ok(self)
     }
+
+    pub(super) fn with_walk_in_payment(
+        mut self,
+        received: Money,
+    ) -> Result<Option<Self>, ConfirmationError> {
+        let total = self.amounts()?.total;
+        if received != total {
+            return Ok(None);
+        }
+        self.payment = ProposedPayment::WalkInCash(received);
+        walk_in_stage(&self.draft, received, total)?;
+        Ok(Some(self))
+    }
+}
+
+/// The HTML's walk-in label: typed, no customer record, ledger or balance.
+pub const WALK_IN: &str = "Local - Neighbor";
+
+pub const WALK_IN_PAID_IN_FULL: &str =
+    "Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.";
+
+pub const WALK_IN_ITEMS_ONLY: &str =
+    "A Local - Neighbor bill holds items only: bill crates to a listed customer.";
+
+pub fn is_walk_in(customer: &DraftCustomer) -> bool {
+    matches!(customer, DraftCustomer::Typed(name) if name == WALK_IN)
 }
 
 /// Legacy approvals carry no proposed payment.
@@ -110,11 +136,10 @@ impl ConfirmationFixture {
 }
 
 fn walk_in_identity(draft: &ProvisionalDraft) -> Result<(), ConfirmationError> {
-    match draft.customer() {
-        DraftCustomer::Typed(name) if name == "Local - Neighbor" => Ok(()),
-        DraftCustomer::Typed(_) | DraftCustomer::Selected { .. } | DraftCustomer::Unassigned => {
-            Err(ConfirmationError::InvalidDraft)
-        }
+    if is_walk_in(draft.customer()) {
+        Ok(())
+    } else {
+        Err(ConfirmationError::InvalidDraft)
     }
 }
 
