@@ -4,6 +4,8 @@ use alm_core::{DraftCustomerId, Money, Role};
 
 use crate::{Trial, views};
 
+pub(crate) use crate::views::WALK_IN_CHOICE;
+
 impl Trial {
     /// Current customer balance for the New Bill picker (`Owner` ledger or `Manager` book).
     pub(crate) fn customer_balance_for_picker(&self, id: &str) -> Money {
@@ -44,6 +46,23 @@ impl Trial {
                 })
                 .collect(),
         };
+        let query = q.trim().to_lowercase();
+        let walk_in = alm_core::confirmation::WALK_IN;
+        let mut found = found;
+        if walk_in.to_lowercase().contains(&query) {
+            found.insert(0, (WALK_IN_CHOICE.into(), walk_in.into(), "walk-in".into()));
+            found.truncate(40);
+        }
+        let labels: Vec<String> = found
+            .iter()
+            .map(|(id, name, _)| {
+                if id == WALK_IN_CHOICE {
+                    format!("🚶 {name} (Cash)")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
         let options: Vec<_> = found
             .iter()
             .map(|(id, name, _)| [("customer", id.as_str()), ("customer_q", name.as_str())])
@@ -52,9 +71,10 @@ impl Trial {
             &found
                 .iter()
                 .zip(&options)
-                .map(|((_, name, sub), fill)| views::SearchOption {
+                .zip(&labels)
+                .map(|(((_, _, sub), fill), label)| views::SearchOption {
                     fill,
-                    label: name,
+                    label,
                     sub,
                     submit: Some("select"),
                 })

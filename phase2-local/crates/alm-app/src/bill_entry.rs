@@ -190,13 +190,19 @@ impl Trial {
         if self.revoked {
             return Err(crate::trial::REVOKED.into());
         }
-        let customer = match self.manager_customers() {
+        let listed = match self.manager_customers() {
             Some(names) => BillingDirectory::select_listed_customer(&names, &header.customer),
             None => self
                 .directory
                 .select_customer(self.drafting(), &header.customer),
-        }
-        .map_err(|_| "Select a connected customer.".to_owned())?;
+        };
+        let customer = match listed {
+            Ok(customer) => customer,
+            Err(_) if header.customer == search::WALK_IN_CHOICE => {
+                alm_core::DraftCustomer::Typed(alm_core::confirmation::WALK_IN.into())
+            }
+            Err(_) => return Err("Select a connected customer.".to_owned()),
+        };
         let date = header
             .date
             .parse()

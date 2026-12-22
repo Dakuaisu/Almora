@@ -72,6 +72,8 @@ mod suppliers;
 mod total_invariant_tests;
 mod trial;
 mod views;
+#[cfg(test)]
+mod walk_in_tests;
 
 #[cfg(test)]
 use std::num::NonZeroU32;

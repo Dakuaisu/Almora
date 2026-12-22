@@ -36,6 +36,9 @@ pub struct BillView<'a> {
     pub customer_note: Option<BillCustomerNote>,
 }
 
+/// The walk-in suggestion's hidden `customer` value; a listed customer with this ID still wins.
+pub const WALK_IN_CHOICE: &str = "walk-in";
+
 pub fn bill_screen(view: &BillView<'_>) -> String {
     let mut html = String::from(
         r#"<div class="bill-form" style="max-width:1050px;margin:0 auto"><div class="grid" style="grid-template-columns:1fr">"#,
@@ -48,6 +51,7 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     }
     html += "</div>";
     // DEC-034: a Manager posts its saved bill itself; the authority re-checks it.
+    let walk_in = alm_core::confirmation::is_walk_in(view.draft.customer());
     if let (Role::Manager, true, false, Some(total)) = (
         view.role,
         view.saved,
@@ -56,8 +60,18 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     ) {
         let _ = write!(
             html,
-            r#"<form class="row" style="justify-content:flex-end;gap:8px;margin-top:10px" data-action="bill_post" data-payload="terms"><span class="help">Posts at today's rates: <b>₹{}</b></span><label>Paid ₹ <input class="inp num" name="paid" inputmode="decimal" value="0" aria-label="Amount paid" style="width:110px"></label><button class="btn primary" type="submit">Post bill</button></form>"#,
-            inr(total)
+            r#"<form class="row" style="justify-content:flex-end;gap:8px;margin-top:10px" data-action="bill_post" data-payload="terms"><span class="help">Posts at today's rates: <b>₹{}</b></span><label>Paid ₹ <input class="inp num" name="paid" inputmode="decimal" value="{paid}" aria-label="Amount paid" style="width:110px"></label>{note}<button class="btn primary" type="submit">Post bill</button></form>"#,
+            inr(total),
+            paid = if walk_in {
+                total.to_rupee_text()
+            } else {
+                "0".to_owned()
+            },
+            note = if walk_in {
+                super::drafts::WALK_IN_NOTE
+            } else {
+                ""
+            },
         );
     }
     html + "</div></div>"
@@ -247,6 +261,9 @@ fn header(html: &mut String, view: &BillView<'_>) {
         .map_or_else(String::new, |date| date.to_string());
     let (selected, name) = match view.draft.customer() {
         DraftCustomer::Selected { id, name } => (id.value(), name.as_str()),
+        DraftCustomer::Typed(name) if alm_core::confirmation::is_walk_in(view.draft.customer()) => {
+            (WALK_IN_CHOICE, name.as_str())
+        }
         DraftCustomer::Typed(_) | DraftCustomer::Unassigned => ("", ""),
     };
     let _ = write!(
@@ -255,7 +272,7 @@ fn header(html: &mut String, view: &BillView<'_>) {
         esc(name),
         esc(selected),
         search_popup("bill-customer-list", "Customer"),
-        customer_balance_note(view.customer_note.as_ref()),
+        customer_balance_note(view.customer_note.as_ref(), view.draft.customer()),
     );
     let _ = write!(
         html,
@@ -275,9 +292,14 @@ fn header(html: &mut String, view: &BillView<'_>) {
     html.push_str("</div>");
 }
 
-fn customer_balance_note(note: Option<&BillCustomerNote>) -> String {
+fn customer_balance_note(note: Option<&BillCustomerNote>, customer: &DraftCustomer) -> String {
     let Some(note) = note else {
-        return String::new();
+        return match customer {
+            DraftCustomer::Selected { .. } => String::new(),
+            DraftCustomer::Typed(_) | DraftCustomer::Unassigned => {
+                r#"<div class="help">New / cash customer (not in list)</div>"#.to_owned()
+            }
+        };
     };
     let phone = if note.mobile.is_empty() {
         String::new()

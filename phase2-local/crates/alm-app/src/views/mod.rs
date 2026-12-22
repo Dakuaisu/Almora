@@ -32,7 +32,7 @@ mod suppliers;
 mod widgets;
 
 pub use backup::{RestoredSummary, backup_section};
-pub use bill::{BillCustomerNote, BillView, bill_body, bill_screen};
+pub use bill::{BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen};
 pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
 pub use counter::counter_screen;
 pub use crates::{CrateForm, crates_screen};

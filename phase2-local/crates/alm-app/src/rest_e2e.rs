@@ -1179,3 +1179,82 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
     );
     trial.rest_logout().unwrap();
 }
+
+/// Walk-in cash sales through REST: the Owner's review refuses a part payment and posts the
+/// full amount; a Manager's part-paid post is refused by the authority in the same words and
+/// its full post commits; neither moves a customer balance, and the Manager pulls no costs.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn walk_in_cash_sales_post_paid_in_full_through_rest() {
+    use alm_core::confirmation::{WALK_IN, WALK_IN_PAID_IN_FULL};
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-walk-in");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let balances = |trial: &mut Trial| {
+        trial
+            .projected()
+            .unwrap()
+            .snapshot
+            .customers
+            .iter()
+            .map(|c| (c.id.clone(), c.balance))
+            .collect::<Vec<_>>()
+    };
+    let before = balances(&mut trial);
+    let terms = |paid: &str| crate::billing::Terms {
+        date: "2025-04-30".into(),
+        paid: paid.into(),
+    };
+
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.walk_in_total().unwrap();
+    assert_eq!(
+        trial.sale_prepare(&terms("0")),
+        Err(WALK_IN_PAID_IN_FULL.to_owned())
+    );
+    trial.sale_prepare(&terms(&total.to_rupee_text())).unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    let owner_invoice = trial.sale_confirm(serial).unwrap();
+
+    trial.set_owner(false).unwrap();
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.walk_in_total().unwrap();
+    assert_eq!(
+        trial.bill_post("0"),
+        Err(WALK_IN_PAID_IN_FULL.to_owned()),
+        "the authority refuses a part-paid walk-in in the app's words"
+    );
+    let manager_invoice = trial.bill_post(&total.to_rupee_text()).unwrap();
+    let stored = trial.projected().unwrap();
+    assert!(
+        stored.snapshot.owner.is_none(),
+        "a Manager pulls no Owner book"
+    );
+
+    trial.set_owner(true).unwrap();
+    assert_eq!(balances(&mut trial), before, "no customer balance moved");
+    let stored = trial.projected().unwrap();
+    for invoice in [owner_invoice, manager_invoice] {
+        let sale = stored
+            .snapshot
+            .sales
+            .iter()
+            .find(|s| s.invoice == invoice)
+            .unwrap();
+        assert_eq!(sale.customer, WALK_IN);
+        assert_eq!(sale.balance, Money::from_minor_units(0));
+        assert_eq!(sale.paid, sale.total);
+    }
+}

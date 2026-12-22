@@ -111,6 +111,9 @@ impl Trial {
             .map_err(refusal)?
             .clone();
         let DraftCustomer::Selected { id, name } = draft.customer() else {
+            if alm_core::confirmation::is_walk_in(draft.customer()) {
+                return Err(alm_core::confirmation::WALK_IN_ITEMS_ONLY.into());
+            }
             return Err("Select a connected customer.".into());
         };
         let date = draft.bill_date().ok_or("Enter a valid bill date.")?;

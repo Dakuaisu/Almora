@@ -118,11 +118,15 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
     html + "</div>"
 }
 
+/// The Paid field's note for the walk-in customer, who pays the whole bill in cash.
+pub(crate) const WALK_IN_NOTE: &str = r#"<span class="help">Local - Neighbor is a walk-in cash bill: paid in full, no udhaar.</span>"#;
+
 pub fn posting_review(
     today: alm_core::BillDate,
     authority: &str,
     posting: Option<&alm_core::confirmation::owner_billing::PostingReview>,
     saved: Option<&ProvisionalDraft>,
+    walk_in_total: Option<alm_core::Money>,
 ) -> String {
     let mut html = format!(
         r#"<div class="card"><h3>Owner posting</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to be posted {authority}; posted sales are shown from this device's projection.</p>"#,
@@ -133,11 +137,22 @@ pub fn posting_review(
     let date = saved.bill_date().unwrap_or(today);
     let _ = write!(
         html,
-        r#"<form class="row" data-action="sale_prepare" data-payload="terms"><label>Bill date <input class="inp" type="date" name="date" value="{date}" required></label><label>Paid in cash (₹) <input class="inp" name="paid" inputmode="decimal" value="20.00" required></label><button class="btn" type="submit">Review sale terms</button></form>"#
+        r#"<form class="row" data-action="sale_prepare" data-payload="terms"><label>Bill date <input class="inp" type="date" name="date" value="{date}" required></label><label>Paid in cash (₹) <input class="inp" name="paid" inputmode="decimal" value="{paid}" required></label>{note}<button class="btn" type="submit">Review sale terms</button></form>"#,
+        paid = walk_in_total.map_or_else(|| "20.00".to_owned(), alm_core::Money::to_rupee_text),
+        note = if walk_in_total.is_some() {
+            WALK_IN_NOTE
+        } else {
+            ""
+        },
     );
     if let Some(posting) = posting {
         let review = posting.review();
-        if let (Ok(amounts), Some(date), alm_core::confirmation::ProposedPayment::Named(paid)) = (
+        if let (
+            Ok(amounts),
+            Some(date),
+            alm_core::confirmation::ProposedPayment::Named(paid)
+            | alm_core::confirmation::ProposedPayment::WalkInCash(paid),
+        ) = (
             review.amounts(),
             review.draft().bill_date(),
             review.payment(),

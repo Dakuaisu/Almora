@@ -223,8 +223,13 @@ fn owner_posting_names_the_authority_the_sale_goes_to() {
         ("by the REST authority (development)", "simulat"),
         ("in the local simulation", "REST"),
     ] {
-        let html =
-            views::posting_review(day(), authority, posting.pending(Role::Owner), Some(&saved));
+        let html = views::posting_review(
+            day(),
+            authority,
+            posting.pending(Role::Owner),
+            Some(&saved),
+            None,
+        );
         assert!(
             html.contains(&format!("to be posted {authority};")),
             "{html}"
