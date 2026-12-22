@@ -4102,3 +4102,45 @@ Audited every item listed across the dated `OPEN-013` blocks in `docs/OPEN.md` (
 **Gap found:** New Bill has no walk-in customer choice; see [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html).
 
 **CI:** `alm-app builds` failed on `cc9a1bf` because Maven Central answered 429 while Gradle was downloading Kotlin. The Android job passed when run again on `e10654e`.
+
+## Walk-in cash sales
+
+New Bill now offers the HTML's walk-in customer, "🚶 Local - Neighbor (Cash)" with the sub-text "walk-in" (L3480–3492), first in the customer suggestions for the Owner and the Manager. The query is trimmed and lowercased, as in the HTML, and the list stays at 40 options. Picking it stores a typed customer, "Local - Neighbor", which survives save, reopen and restart. When no listed customer is picked, the header shows the HTML's "New / cash customer (not in list)" (L3514, also on a blank bill, L3610).
+
+**Rule:** The core's existing walk-in rule applies unchanged: the exact name, no customer ID, paid in full, nothing due and no customer ledger or balance. The Owner review and the Manager's Post prefill the paid field with the bill total and note "Local - Neighbor is a walk-in cash bill: paid in full, no udhaar." Any other amount is refused with "Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid." Any other typed name is still refused. A listed customer named "Local - Neighbor" has an ID, so it stays a named credit bill on its own ledger.
+
+**Before this change:** Core posting checked every customer against the directory and took a named payment. SQL (`post_piece_sale_body`, the live body behind `post_sale`) refused any bill without a listed customer. The owner book always reported a named payment, and cancelling required a named, part-paid bill.
+
+**Changes on each path:**
+- **Core** (`OwnerPosting::prepare`): a walk-in skips the directory check and takes `ProposedPayment::WalkInCash`. Crate rows on a walk-in are refused ("A Local - Neighbor bill holds items only: bill crates to a listed customer."). Cancel and restore move the ledger, the cash and the stock but no balance. The sales CSV names the walk-in. Editing a walk-in stays refused.
+- **LocalAuthority:** follows the core.
+- **SQL:** migration `20261223000000_walk_in_cash_sales` patches four live function bodies, each at one seam that must be found exactly once:
+  - posting accepts the walk-in paid in full, items only;
+  - the owner book reports `walk_in` with no customer balance;
+  - cancel and restore accept a fully paid walk-in;
+  - `edit_sale` refuses a sale with no customer. Its mixed-bill path had let a walk-in be edited above its amount paid.
+- **Wire and codec:** unchanged. A walk-in sale keeps the request text `customer=t:Local%20-%20Neighbor` and sends no `customer_id`, so queued requests replay byte for byte.
+
+Sales, the Counter (tag Cash), the Dashboard, Reports, the Cash Book (the sale counts as cash), Customers, the bill image, the estimate and backup/restore all read the walk-in bill. A Manager's pull holds no Owner book or costs.
+
+**Tests:**
+- core 7;
+- conformance `walk_in_sale_lifecycle` on LocalAuthority, Postgres and REST;
+- differential `walk_in_cash_sales`;
+- codec 1;
+- pgTAP `walk_in_cash_sales` 22/22: both roles, part paid, unpaid, overpaid, wrong case, another name, crate rows, replay, conflict, cancel, restore, edit refused, the namesake, the Manager pull;
+- app 5;
+- REST end to end 1, now listed in `server_checks.sh`.
+
+No existing test changed.
+
+**Gates:** Formatting and workspace Clippy (`-D warnings`) passed. Workspace tests: 1,009 passed, 0 failed, 137 ignored. That run used `ALM_SKIP_PERF=1` because the one-minute load was 20.67. UI glue: 42 passed. `scripts/server_checks.sh` passed on disposable containers, with every Docker call time-limited: 22 pgTAP files 740/740 and 147 server Rust tests; the script disabled its own timing bounds at load 20.43. CI on `3f30d94`: server checks, app builds and the Windows build all succeeded.
+
+**Hosted: NOT RUN.** The hosted test project's API and database hostnames no longer resolve, and the IPv4 pooler answers "tenant/user … not found". Other hosts resolve. `scripts/hosted_check.sh` returned 000 for Auth, REST and the migration RPC. Migration `20261223000000` is therefore not applied on hosted, and the hosted ledger is unchanged at 45.
+
+**Owner questions** (the HTML does these; the core rule forbids them, so they are not implemented):
+1. Part payment on a walk-in. The HTML takes any amount and shows the bill's own balance (L6112).
+2. A bill to any other typed name, not in the list (HTML "New / cash customer").
+3. Crate rows on a walk-in bill.
+4. Editing a walk-in bill. In the HTML the amount paid stays as entered, so an edit leaves a due or an overpayment.
+5. A walk-in paid online. The HTML label says "(Cash)", but its payment mode can be changed.
