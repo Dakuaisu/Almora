@@ -168,9 +168,7 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OWNER-BLOCKED on the five items below; every other listed departure is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
-
-Not owner-blocked, to be fixed: New Bill lacks the HTML's "Local - Neighbor (Cash)" walk-in choice (HTML L3480–3492). The core has the rule (`review_walk_in_cash`), but the app offers no way to use it and `post_sale` in SQL requires a listed customer. Found after the audit.
+- Status: OWNER-BLOCKED on the items below; every other listed departure is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
 
 Each of these needs a written owner decision:
 
@@ -179,6 +177,9 @@ Each of these needs a written owner decision:
 - **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder:** shown but inactive, along with their `clear` and hosted `sync` log entries. Decide the scope of each, or remove it.
 - **Pack Size text, Unit and MRP on Products:** not stored by the authority, so a bill image can't show them for products created in the app. Pcs/Packet is stored.
 - **Bill image renderer:** the app draws the invoice layout itself; the HTML converts its invoice page to a PNG. Accept this, or ask for the HTML's route.
+- **Walk-in bills:** New Bill offers "Local - Neighbor (Cash)" for items only, paid in full, with no editing ([record](RESULTS.md#walk-in-cash-sales)). The HTML also allows part payment, online payment, crates, editing, and any other typed name that is not in the customer list. Decide which of these to allow; a part payment or an unlisted name would leave a due with no customer account behind it.
+
+Not a decision, but needs the owner: the hosted test project stopped resolving (found 2026-12-23), so migration `20261223000000` is not applied there. Restore the project or supply a new one.
 
 The dated entries below are history and may describe departures that are now closed.
 
