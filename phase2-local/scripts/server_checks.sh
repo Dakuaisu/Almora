@@ -148,6 +148,9 @@ ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
 seed
 ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::a_pack_of_six_created_in_products_sells_loose_pieces_through_rest
+seed
+ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
+  suite -p alm-app --lib rest_e2e::walk_in_cash_sales_post_paid_in_full_through_rest
 for fixture in a b; do
   seed
   ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \

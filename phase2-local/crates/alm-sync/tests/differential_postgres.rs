@@ -1644,3 +1644,158 @@ fn manager_posts_edits_and_cancels() {
     );
     p.finish();
 }
+
+/// Walk-in cash sales ("Local - Neighbor", no customer ID): paid in full by the Owner and a
+/// Manager, with loading; part paid, unpaid, another typed name and crate rows refused; cancel
+/// and restore of the bill moved last; an edit refused; a listed namesake billed on credit.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn walk_in_cash_sales() {
+    let Some(mut p) = Pair::new("walk_in") else {
+        return;
+    };
+    let core = p.core();
+    let sell = |id: u64| {
+        core.products
+            .iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .sell
+            .minor_units()
+    };
+    let walk_in = alm_core::confirmation::WALK_IN;
+    let full = sell(LIME) * 2 + sell(SODA) + 3 * 150;
+    let bill = Bill {
+        draft: 1,
+        to: For::Typed(walk_in),
+        lines: &[(LIME, 2), (SODA, 1)],
+        date: "2025-06-03",
+        paid: full,
+        loading: 150,
+    };
+    p.owner(
+        "part paid refused",
+        &sale(
+            &core,
+            &Bill {
+                paid: full - 1,
+                to: For::Typed(walk_in),
+                ..bill
+            },
+        ),
+    );
+    p.owner(
+        "unpaid refused",
+        &sale(
+            &core,
+            &Bill {
+                paid: 0,
+                to: For::Typed(walk_in),
+                ..bill
+            },
+        ),
+    );
+    p.owner(
+        "other typed name refused",
+        &sale(
+            &core,
+            &Bill {
+                to: For::Typed("Local - neighbor"),
+                ..bill
+            },
+        ),
+    );
+    p.owner(
+        "crate rows refused",
+        &mixed_sale(
+            &core,
+            &Bill {
+                paid: full + 9_000,
+                to: For::Typed(walk_in),
+                ..bill
+            },
+            &[(Some("Soda Case"), 9_000, 1, &[(SODA, 1, false)])],
+        ),
+    );
+    let sold = p.run(
+        Role::Manager,
+        "manager walk-in",
+        &sale(
+            &core,
+            &Bill {
+                to: For::Typed(walk_in),
+                ..bill
+            },
+        ),
+    );
+    assert!(
+        matches!(sold, Some(Outcome::Sale(r)) if r.total.minor_units() == full),
+        "{sold:?}"
+    );
+    let second = Bill {
+        draft: 2,
+        lines: &[(SODA, 2)],
+        paid: sell(SODA) * 2,
+        loading: 0,
+        to: For::Typed(walk_in),
+        ..bill
+    };
+    p.owner("owner walk-in", &sale(&core, &second));
+    p.run(
+        Role::Manager,
+        "cancel",
+        &Intent::CancelSale {
+            draft: alm_core::DraftId::new(2),
+        },
+    );
+    p.owner(
+        "restore",
+        &Intent::RestoreSale {
+            draft: alm_core::DraftId::new(2),
+        },
+    );
+    p.owner(
+        "edit refused",
+        &Intent::EditSale {
+            draft: alm_core::DraftId::new(2),
+            lines: vec![(3, sell(SODA))],
+        },
+    );
+    p.owner(
+        "close",
+        &cash_day(None, "2025-06-03", full + sell(SODA) * 2, 0, 0),
+    );
+    p.owner(
+        "namesake",
+        &Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {
+            id: None,
+            name: walk_in.into(),
+            mobile: String::new(),
+            addr1: String::new(),
+            addr2: String::new(),
+        }),
+    );
+    let core = p.core();
+    let namesake = core
+        .customers
+        .iter()
+        .find(|c| c.name == walk_in)
+        .expect("the listed namesake")
+        .id
+        .clone();
+    p.owner(
+        "namesake on credit",
+        &sale(
+            &core,
+            &Bill {
+                draft: 3,
+                to: For::Customer((&namesake, walk_in)),
+                lines: &[(SODA, 1)],
+                paid: 0,
+                loading: 0,
+                ..bill
+            },
+        ),
+    );
+    p.finish();
+}

@@ -245,6 +245,190 @@ pub fn post_sale<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+fn typed_sale(w: &World, draft: u64, quantity: u32, name: &str, paid: Money) -> Intent {
+    Intent::PostSale(SaleIntent {
+        draft: ProvisionalDraft::new(
+            DraftId::new(draft),
+            vec![DraftLine::new(
+                ProductId::new(w.product),
+                std::num::NonZeroU32::new(quantity).unwrap(),
+            )],
+        )
+        .with_customer(DraftCustomer::Typed(name.into()))
+        .with_bill_date(Some(day())),
+        date: day(),
+        paid,
+        prices: vec![w.sell],
+    })
+}
+
+fn walk_in_sale(w: &World, draft: u64, quantity: u32) -> Intent {
+    let total = money(w.sell.minor_units() * i64::from(quantity));
+    typed_sale(w, draft, quantity, alm_core::confirmation::WALK_IN, total)
+}
+
+fn balances(s: &ProjectionSnapshot) -> Vec<(String, Money)> {
+    s.customers
+        .iter()
+        .map(|c| (c.id.clone(), c.balance))
+        .collect()
+}
+
+/// The "Local - Neighbor" walk-in: paid in full only, no balance moves; a listed namesake owes.
+pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let customers = balances(&state(a).1);
+    let rejected = |result: Result<Outcome, AuthorityError>| {
+        assert!(
+            matches!(&result, Err(AuthorityError::Rejected(_))),
+            "a definite rejection, got {result:?}"
+        );
+    };
+    let before = state(a);
+    let part_paid = typed_sale(
+        &w,
+        141,
+        2,
+        alm_core::confirmation::WALK_IN,
+        money(w.sell.minor_units()),
+    );
+    for role in [Role::Owner, Role::Manager] {
+        rejected(a.submit(role, &req("walkin", "partial"), &part_paid));
+        rejected(a.submit(
+            role,
+            &req("walkin", "zero"),
+            &typed_sale(&w, 141, 2, alm_core::confirmation::WALK_IN, money(0)),
+        ));
+        for name in ["local - neighbor", "Synthetic Passer-by"] {
+            rejected(a.submit(
+                role,
+                &req("walkin", "name"),
+                &typed_sale(&w, 141, 2, name, money(w.sell.minor_units() * 2)),
+            ));
+        }
+    }
+    assert_eq!(state(a), before, "refused walk-ins left no effect");
+    assert_eq!(a.status(Role::Owner, &req("walkin", "partial")), Ok(None));
+
+    let outcome = exercise(
+        a,
+        "walkin",
+        &walk_in_sale(&w, 141, 2),
+        &walk_in_sale(&w, 141, 3),
+        Some(&Intent::PostSale(SaleIntent {
+            prices: vec![money(w.sell.minor_units() + 1)],
+            ..match walk_in_sale(&w, 142, 1) {
+                Intent::PostSale(sale) => sale,
+                _ => unreachable!(),
+            }
+        })),
+        None,
+        |s| sale_of(s, 141).is_some(),
+    );
+    let Outcome::Sale(receipt) = outcome else {
+        panic!("a sale receipt")
+    };
+    assert_eq!(receipt.total, money(w.sell.minor_units() * 2));
+    let after = state(a).1;
+    let row = sale_of(&after, 141).unwrap();
+    assert_eq!(row.customer, alm_core::confirmation::WALK_IN);
+    assert_eq!((row.paid, row.balance), (receipt.total, money(0)));
+    assert!(!row.is_credit());
+    assert_eq!(balances(&after), customers, "no customer balance moved");
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    assert!(manager.owner.is_none(), "a Manager pulls no Owner costs");
+
+    exercise(
+        a,
+        "walkin-cancel",
+        &Intent::CancelSale {
+            draft: DraftId::new(141),
+        },
+        &Intent::RestoreSale {
+            draft: DraftId::new(141),
+        },
+        None,
+        None,
+        |s| sale_of(s, 141).is_some_and(|x| x.cancelled),
+    );
+    assert_eq!(balances(&state(a).1), customers);
+    exercise(
+        a,
+        "walkin-restore",
+        &Intent::RestoreSale {
+            draft: DraftId::new(141),
+        },
+        &Intent::CancelSale {
+            draft: DraftId::new(141),
+        },
+        None,
+        None,
+        |s| sale_of(s, 141).is_some_and(|x| !x.cancelled),
+    );
+    assert_eq!(balances(&state(a).1), customers);
+    let edited = state(a);
+    rejected(a.submit(
+        Role::Owner,
+        &req("walkin", "edit"),
+        &Intent::EditSale {
+            draft: DraftId::new(141),
+            lines: vec![(3, w.sell.minor_units())],
+        },
+    ));
+    assert_eq!(state(a), edited, "a refused walk-in edit left no effect");
+    setup(a, "walkin", "owner", &walk_in_sale(&w, 143, 1));
+    assert_eq!(balances(&state(a).1), customers);
+
+    let created = a
+        .submit(
+            Role::Owner,
+            &req("walkin", "namesake"),
+            &Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {
+                id: None,
+                name: alm_core::confirmation::WALK_IN.into(),
+                mobile: String::new(),
+                addr1: String::new(),
+                addr2: String::new(),
+            }),
+        )
+        .unwrap();
+    assert!(matches!(created, Outcome::Created(_)));
+    let namesake = state(a)
+        .1
+        .customers
+        .iter()
+        .find(|c| c.name == alm_core::confirmation::WALK_IN)
+        .expect("the listed namesake")
+        .id
+        .clone();
+    let credit = Intent::PostSale(SaleIntent {
+        draft: ProvisionalDraft::new(
+            DraftId::new(144),
+            vec![DraftLine::new(
+                ProductId::new(w.product),
+                std::num::NonZeroU32::MIN,
+            )],
+        )
+        .with_customer(DraftCustomer::Selected {
+            id: DraftCustomerId::new(namesake.clone()),
+            name: alm_core::confirmation::WALK_IN.into(),
+        })
+        .with_bill_date(Some(day())),
+        date: day(),
+        paid: money(0),
+        prices: vec![w.sell],
+    });
+    setup(a, "walkin", "namesake-bill", &credit);
+    let owed = state(a)
+        .1
+        .customers
+        .iter()
+        .find(|c| c.id == namesake)
+        .unwrap()
+        .balance;
+    assert_eq!(owed, w.sell, "the listed namesake owes its credit bill");
+}
+
 pub fn cancel_sale<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     setup(a, "cancel", "setup", &sale(&w, 111, 2, w.sell));
@@ -1918,7 +2102,7 @@ macro_rules! conformance_tests {
             post_sale, cancel_sale, restore_sale, edit_sale, record_receipt, save_cash_day,
             delete_cash_day, add_product, edit_product, delete_product, add_supplier,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft
         );
