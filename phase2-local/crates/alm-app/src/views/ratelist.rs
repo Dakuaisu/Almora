@@ -44,18 +44,24 @@ pub fn ratelist_screen(
     }
     let _ = write!(
         html,
-        r#"</div></div><form class="row" style="margin-bottom:12px" data-action="rate_search" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}"></div><button class="btn" type="submit">Search</button></form><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th></th><th>Brand</th><th>Item</th><th class="num">Our Rate</th></tr></thead><tbody>"#,
+        r#"</div></div><form class="row" style="margin-bottom:12px" data-action="rate_search" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}"></div><button class="btn" type="submit">Search</button></form><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th></th><th>Brand</th><th>Item</th><th>Pack</th><th class="num">Our Rate</th></tr></thead><tbody>"#,
         esc(&selection.query)
     );
     for row in &rows {
         let tick = if row.selected { "☑" } else { "☐" };
         let _ = write!(
             html,
-            r#"<tr><td><button class="btn sm" data-action="rate_toggle" data-id="{}" aria-label="Tick {}">{tick}</button></td><td class="muted">{}</td><td><b>{}</b></td><td class="num">{}</td></tr>"#,
+            r#"<tr><td><button class="btn sm" data-action="rate_toggle" data-id="{}" aria-label="Tick {}">{tick}</button></td><td class="muted">{}</td><td><b>{}</b></td><td class="muted">{}</td><td class="num">{}</td></tr>"#,
             row.product,
             esc(&row.item),
             esc(&row.brand),
             esc(&row.item),
+            // `((p.packSize || "") + " " + (p.uom || "")).trim() || "—"`.
+            esc(if row.pack.is_empty() {
+                "—"
+            } else {
+                &row.pack
+            }),
             money_r(row.rate)
         );
     }

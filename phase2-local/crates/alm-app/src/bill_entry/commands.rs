@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 
 use crate::ipc::State;
 
-use super::{Header, Line, quantity};
+use super::{Header, Line, LineTerms};
 use crate::{
     AppState,
     ipc::{IpcDraft, IpcId},
@@ -11,9 +11,9 @@ use crate::{
 };
 
 #[tauri::command(async)]
-pub fn bill_live(state: State<'_, AppState>, line: String, qty: String) -> Result<String, String> {
+pub fn bill_live(state: State<'_, AppState>, terms: LineTerms) -> Result<String, String> {
     let mut trial = state.lock()?;
-    trial.bill_live(&line, &qty)
+    trial.bill_live(&terms)
 }
 
 #[tauri::command(async)]
@@ -49,21 +49,8 @@ pub fn bill_add(state: State<'_, AppState>, line: Line) -> Result<String, String
 }
 
 #[tauri::command(async)]
-pub fn bill_quantity(
-    state: State<'_, AppState>,
-    line: usize,
-    qty: String,
-) -> Result<String, String> {
-    let line = NonZeroUsize::new(line).ok_or("Unknown line.")?;
-    let qty = quantity(&qty)?;
-    with(&state, "bill", |trial| {
-        trial.edit_bill(|draft| {
-            let previous = draft
-                .replace_line_quantity(line, qty)
-                .ok_or("Unknown line.")?;
-            Ok(previous != qty)
-        })
-    })
+pub fn bill_quantity(state: State<'_, AppState>, terms: LineTerms) -> Result<String, String> {
+    with(&state, "bill", |trial| trial.bill_line(&terms))
 }
 
 #[tauri::command(async)]

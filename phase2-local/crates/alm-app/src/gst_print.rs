@@ -7,7 +7,7 @@ mod parts;
 
 pub(crate) use crate::quantity_display::indian_digits;
 use format::rupees_words;
-pub use format::{esc, inr};
+pub use format::{esc, fmt_rupees, inr};
 use parts::{header, hsn_row, row, tax_rows};
 
 /// The seller block (`DB.meta`); synthetic until the business profile is ported.

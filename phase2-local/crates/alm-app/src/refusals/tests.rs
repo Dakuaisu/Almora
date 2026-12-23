@@ -61,6 +61,8 @@ const VARIANTS: &[&str] = &[
     "UnsupportedRecord",
     "InvalidPrice",
     "MissingPieceMrp",
+    "PieceRateRequired",
+    "InvalidMrp",
     "OrderNotFound",
     "OrderNotPending",
     "StaleOrderNote",
@@ -180,6 +182,41 @@ fn pcs_per_packet_refusals_read_the_same_from_the_core_the_simulation_and_sql() 
             assert_eq!(crate::device::refused(&refusal), expected, "{refusal:?}");
         }
         assert_clean(expected, "Pcs/Packet");
+    }
+}
+
+#[test]
+fn piece_rate_and_mrp_refusals_read_the_same_from_the_core_the_simulation_and_sql() {
+    use alm_core::confirmation::{MRP_INVALID, PIECE_RATE_REQUIRED, ProductEntryError};
+
+    for (debug, expected) in [
+        (format!("{:?}", ProductEntryError::InvalidMrp), MRP_INVALID),
+        (
+            format!(
+                "{:?}",
+                OwnerBillingError::Confirmation(ConfirmationError::PieceRateRequired)
+            ),
+            PIECE_RATE_REQUIRED,
+        ),
+        (
+            format!(
+                "{:?}",
+                NewBillPricingError::PieceRateRequired(ProductId::new(2))
+            ),
+            PIECE_RATE_REQUIRED,
+        ),
+    ] {
+        assert_eq!(user_message(&debug), expected, "{debug}");
+        let simulation = AuthorityError::Rejected(expected.into());
+        let sql = AuthorityError::Rejected(format!("ALM05 invalid_terms: {expected}"));
+        for refusal in [simulation, sql] {
+            assert_eq!(crate::device::refused(&refusal), expected, "{refusal:?}");
+        }
+        assert_clean(expected, "DEC-039");
+        // DEC-034: neither names a cost.
+        for word in ["cost", "buy", "margin", "profit"] {
+            assert!(!expected.to_lowercase().contains(word), "{expected}");
+        }
     }
 }
 

@@ -29,6 +29,9 @@ fn product_form(item: &str, buy: &str, sell: &str) -> crate::products::Form {
         reorder: "6".into(),
         pack: String::new(),
         changed: String::new(),
+        pack_size: String::new(),
+        uom: String::new(),
+        mrp: String::new(),
     }
 }
 

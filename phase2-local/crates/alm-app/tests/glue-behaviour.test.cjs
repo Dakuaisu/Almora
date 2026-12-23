@@ -173,6 +173,31 @@ test("data-live forms send their fields and the changed box, then replace only t
   assert.equal(target.outerHTML, '<div id="cash-system">new</div>');
 });
 
+test("a New Bill row sends its unit change and its typed rate to bill_live by name", async () => {
+  const target = { outerHTML: "old" };
+  const h = harness({ bill_live: '<div id="bill-body">new</div>' });
+  h.document.getElementById = ((get) => (id) => (id === "bill-body" ? target : get(id)))(
+    h.document.getElementById,
+  );
+  const form = {
+    values: { line: "1", unit: "Piece", rate: "12.50", qty: "4" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms" },
+  };
+  const box = (name) => ({ name, dataset: {}, closest: (s) => (s === "form[data-live]" ? form : null) });
+  // A <select> reports its change as an input event too.
+  h.ids.view.listeners.input({ target: box("unit") });
+  await tick(320);
+  form.values = { line: "1", unit: "Piece", rate: "10", qty: "4" };
+  h.ids.view.listeners.input({ target: box("rate") });
+  await tick(320);
+  const live = h.calls.filter((c) => c.command === "bill_live").map((c) => c.args.terms);
+  assert.deepEqual(live, [
+    { line: "1", unit: "Piece", rate: "12.50", qty: "4", _changed: "unit" },
+    { line: "1", unit: "Piece", rate: "10", qty: "4", _changed: "rate" },
+  ]);
+  assert.equal(target.outerHTML, '<div id="bill-body">new</div>');
+});
+
 test("a live response is dropped when the form was typed in while it was in flight", async () => {
   const target = { outerHTML: "old" };
   const pending = [];

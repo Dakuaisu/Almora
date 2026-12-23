@@ -555,6 +555,9 @@ fn products_render_core_prices_margins_and_hide_them_from_the_manager() {
         reorder: "60".into(),
         pack: String::new(),
         changed: String::new(),
+        pack_size: String::new(),
+        uom: String::new(),
+        mrp: String::new(),
     };
     trial.product_save(&form).unwrap();
     let row = trial
@@ -858,7 +861,8 @@ fn rate_list_renders_core_rows_ticks_and_text_and_denies_the_manager() {
     let html = trial.render("ratelist").unwrap();
     assert!(
         html.contains(
-            r#"<td class="muted">Other</td><td><b>Synthetic Lime</b></td><td class="num">₹121</td>"#
+            // DEC-039: the picker shows each product's Pack (L11451).
+            r#"<td class="muted">Other</td><td><b>Synthetic Lime</b></td><td class="muted">600 ml Crate</td><td class="num">₹121</td>"#
         ),
         "{html}"
     );
@@ -944,6 +948,9 @@ fn products_margin_preview_comes_from_core() {
         reorder: String::new(),
         pack: String::new(),
         changed: changed.into(),
+        pack_size: String::new(),
+        uom: String::new(),
+        mrp: String::new(),
     };
     let html = trial
         .product_preview(&form("38", "24.50", "62.50", "buy"))
@@ -1044,9 +1051,10 @@ fn bill_image_png_decodes_at_the_core_size_and_is_the_same_for_a_manager() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let decoded = tiny_skia::Pixmap::decode_png(&png).unwrap();
     // The shared image is the full invoice (`invoiceHTML(s, true)` through `htmlToPNG`, 760 CSS
-    // px wide at ×2): one item row, the customer's address and the "You saved" box. The trial
-    // shop has no mobile, so no "Mob:" line is printed (DEC-038).
-    assert_eq!((decoded.width(), decoded.height()), (1520, 1154));
+    // px wide at ×2): one item row and the customer's address. The trial shop has no mobile, so
+    // no "Mob:" line is printed (DEC-038). DEC-039: the line's MRP savings use its stored
+    // Pcs/Packet (1 for this product), so 2 × ₹6 is below the bill and no "You saved" box shows.
+    assert_eq!((decoded.width(), decoded.height()), (1520, 1044));
     let corner = decoded.pixel(0, 0).unwrap();
     assert_eq!(
         (corner.red(), corner.green(), corner.blue()),
@@ -1272,6 +1280,7 @@ fn newly_received_products_are_billable_by_either_role() {
             reorder: None,
             reviewed: None,
             pack: None,
+            label: None,
         }))
         .unwrap();
     let Outcome::Created(po) = trial
@@ -1686,6 +1695,9 @@ fn product_live_preview_keeps_the_typed_name_brand_and_reorder_level() {
             reorder: "6".into(),
             pack: String::new(),
             changed: "item".into(),
+            pack_size: String::new(),
+            uom: String::new(),
+            mrp: String::new(),
         })
         .unwrap();
     for kept in [
@@ -2169,7 +2181,9 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
     // Manager retains Crates component autocomplete without buy rates.
     trial.set_owner(false).unwrap();
     let mgr_opts = trial.crate_item_options("lime", "product_q_0").unwrap();
-    assert!(mgr_opts.contains("Synthetic Lime") && !mgr_opts.contains('₹'));
+    // DEC-039: the suggestion's sub-text is the MRP (`"MRP ₹" + fmtN(p.mrp)`), not a cost.
+    assert!(mgr_opts.contains("Synthetic Lime") && mgr_opts.contains("MRP ₹6"));
+    assert!(!mgr_opts.contains("₹70"), "no buy rate");
     assert!(trial.order_supplier_options("").is_err());
 
     // Order Planner New PO supplier autocomplete filters suppliers case-insensitively for Owner.

@@ -82,7 +82,8 @@ fn manager_draft_reopens_with_nondefault_identity_and_exact_provisional_amounts(
         r#"name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="Synthetic Market"><input type="hidden" name="customer" value="batch1-market">"#,
         r#"value="2025-05-01""#,
         r#"data-product="2" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="2"><b>Synthetic Soda"#,
-        r#"<span class="num">₹59.00</span>"#,
+        // DEC-039: the rate is an editable box (`lineRow`), at the provisional rate.
+        r#"id="bill-rate-2" name="rate" inputmode="decimal" value="59.00""#,
         r#"<b>₹118.00</b>"#,
         "Bill Amount</span><b>₹236.00</b>",
     ] {
@@ -201,13 +202,13 @@ fn live_quantity_returns_core_totals_fragment_and_marks_the_draft_unsaved() {
     let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
     trial.render("bill").unwrap();
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
-    let html = trial.bill_live("1", "3").unwrap();
+    let html = trial.bill_live(&LineTerms::quantity("1", "3")).unwrap();
     assert!(html.starts_with(r#"<div id="bill-body">"#));
     assert!(html.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="3""#));
     assert!(html.contains("Bill Amount</span><b>₹354.00</b>"), "{html}");
     assert!(!trial.current.as_ref().unwrap().1);
-    assert!(trial.bill_live("1", "0").is_err());
-    assert!(trial.bill_live("9", "1").is_err());
+    assert!(trial.bill_live(&LineTerms::quantity("1", "0")).is_err());
+    assert!(trial.bill_live(&LineTerms::quantity("9", "1")).is_err());
     assert_eq!(trial.authority.posted_count(), 0);
 }
 
@@ -227,6 +228,9 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
             reorder: String::new(),
             pack: String::new(),
             changed: String::new(),
+            pack_size: String::new(),
+            uom: String::new(),
+            mrp: String::new(),
         })
         .unwrap();
     trial.render("bill").unwrap();

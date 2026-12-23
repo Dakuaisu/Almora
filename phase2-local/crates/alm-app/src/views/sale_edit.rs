@@ -18,7 +18,7 @@ pub fn sale_edit_form(
 ) -> Result<String, ConfirmationError> {
     let bill = fixture.bill_preview(role, id, BalanceMode::AsOnBillDate)?;
     let mut html = format!(
-        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance.</div><form data-action="sale_edit_save" data-payload="terms"><input type="hidden" name="id" value="{}"><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount</th></tr></thead><tbody>"#,
+        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance.</div><form data-action="sale_edit_save" data-payload="terms"><input type="hidden" name="id" value="{}"><div class="tbl-wrap"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount</th></tr></thead><tbody>"#,
         bill.invoice,
         bill.date.display(),
         id
@@ -32,8 +32,16 @@ pub fn sale_edit_form(
         });
         let _ = write!(
             html,
-            r#"<tr><td>{}</td><td class="num"><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Edit quantity {}" value="{}"></td><td class="num"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Edit rate {}" value="{}"></td><td class="num">{}</td></tr>"#,
+            r#"<tr><td>{}</td><td class="muted">{}</td><td class="num"><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Edit quantity {}" value="{}"></td><td class="num"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Edit rate {}" value="{}"></td><td class="num">{}</td></tr>"#,
             esc(&name),
+            // Each line keeps its unit (DEC-039): a Piece line is edited in pieces.
+            if line.piece {
+                "Piece"
+            } else if line.product.value() == 0 {
+                "Crate"
+            } else {
+                "Packet"
+            },
             esc(&name),
             line.quantity,
             esc(&name),

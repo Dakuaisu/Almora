@@ -59,7 +59,109 @@ impl Line {
     }
 }
 
+/// An item row's form (`lineRow`): its quantity, Packet/Piece and rate, and the box edited last
+/// (`_changed`, sent by the live form; empty on Set).
+#[derive(Default, serde::Deserialize)]
+pub struct LineTerms {
+    #[serde(default)]
+    pub(crate) line: String,
+    #[serde(default)]
+    pub(crate) qty: String,
+    #[serde(default)]
+    pub(crate) unit: Option<String>,
+    #[serde(default)]
+    pub(crate) rate: Option<String>,
+    #[serde(default, rename = "_changed")]
+    pub(crate) changed: String,
+}
+
+#[cfg(test)]
+impl LineTerms {
+    /// A quantity edit alone.
+    pub(crate) fn quantity(line: &str, qty: &str) -> Self {
+        Self {
+            line: line.into(),
+            qty: qty.into(),
+            changed: "qty".into(),
+            ..Self::default()
+        }
+    }
+}
+
+fn rate_text(text: &str) -> Result<Option<alm_core::Money>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    alm_core::Money::parse_rupees(text)
+        .map(Some)
+        .map_err(|_| "Enter the rate in rupees (0 or more).".to_owned())
+}
+
 impl Trial {
+    /// The rate an item row shows now: typed, else its unit's default (`None` when a Piece has
+    /// no MRP or the bill cannot be priced).
+    fn shown_rate(&self, index: usize) -> Option<alm_core::Money> {
+        let (draft, _) = self.current.as_ref()?;
+        let line = draft.lines().get(index)?;
+        if line.rate().is_some() {
+            return line.rate();
+        }
+        let catalog = self.manager_catalog();
+        self.directory
+            .new_bill_pricing(self.drafting(), catalog.as_deref(), draft)
+            .ok()
+            .and_then(|pricing| pricing.items.get(index).map(|i| i.inclusive_unit_price))
+    }
+
+    /// Applies an item row (`lineRow`): its quantity; a changed unit resets the rate to that
+    /// unit's default (`li.rate = unit === "Piece" ? p.mrp : p.sellRate`); a rate typed in the box
+    /// is kept as typed (DEC-039), blank going back to the default.
+    pub(crate) fn bill_line(&mut self, terms: &LineTerms) -> Result<(), String> {
+        let number = terms
+            .line
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or("Unknown line.")?;
+        let qty = quantity(&terms.qty)?;
+        let shown = self.shown_rate(number.get() - 1);
+        let typed = match terms.rate.as_deref() {
+            Some(text) => Some(rate_text(text)?),
+            None => None,
+        };
+        self.edit_bill(|draft| {
+            let current = *draft.lines().get(number.get() - 1).ok_or("Unknown line.")?;
+            let unit = match terms.unit.as_deref().map(str::trim) {
+                None => current.unit(),
+                Some("Packet") => alm_core::SaleUnit::Case,
+                Some("Piece") => alm_core::SaleUnit::Piece,
+                Some(_) => return Err("Choose Packet or Piece.".to_owned()),
+            };
+            let rate = if unit != current.unit() {
+                // A changed unit starts at that unit's default rate.
+                None
+            } else {
+                match (terms.changed.as_str(), typed) {
+                    // Typed in the rate box: as typed, even if it equals the default; a cleared
+                    // box goes back to the default.
+                    ("rate", Some(rate)) => rate,
+                    // Set: a rate that differs from what the row showed was typed.
+                    ("", Some(Some(rate))) if Some(rate) != shown || current.rate().is_some() => {
+                        Some(rate)
+                    }
+                    ("", Some(None)) => None,
+                    _ => current.rate(),
+                }
+            };
+            let line = alm_core::DraftLine::new(current.product_id(), qty)
+                .with_unit(unit)
+                .with_rate(rate);
+            Ok(draft.replace_line(number, line) != Some(line))
+        })
+    }
+
     pub(super) fn render_bill(&mut self) -> Result<String, String> {
         let saved_ids = self.saved_ids()?;
         if self.current.is_none() {
@@ -113,20 +215,9 @@ impl Trial {
         }))
     }
 
-    /// Live quantity edit: applies the quantity like `bill_quantity` and returns `#bill-body`.
-    pub(crate) fn bill_live(&mut self, line: &str, qty: &str) -> Result<String, String> {
-        let line = line
-            .parse::<usize>()
-            .ok()
-            .and_then(NonZeroUsize::new)
-            .ok_or("Unknown line.")?;
-        let qty = quantity(qty)?;
-        self.edit_bill(|draft| {
-            let previous = draft
-                .replace_line_quantity(line, qty)
-                .ok_or("Unknown line.")?;
-            Ok(previous != qty)
-        })?;
+    /// Live row edit: applies the row like `bill_quantity` and returns `#bill-body`.
+    pub(crate) fn bill_live(&mut self, terms: &LineTerms) -> Result<String, String> {
+        self.bill_line(terms)?;
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;

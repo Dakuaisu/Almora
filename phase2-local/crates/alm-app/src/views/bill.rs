@@ -93,35 +93,49 @@ pub fn bill_body(view: &BillView<'_>) -> String {
         .directory
         .new_bill_pricing(view.authority, view.catalog, view.draft);
     html += r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px">"#;
-    html += r#"<div class="bill-line bill-labels"><div>Item</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
+    html += r#"<div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     match &pricing {
         Ok(pricing) => {
             for (index, line) in pricing.items.iter().enumerate() {
-                item_row(&mut html, index + 1, line, true);
+                item_row(
+                    &mut html,
+                    view,
+                    index + 1,
+                    line,
+                    (Some(line.inclusive_unit_price), true),
+                );
             }
         }
         Err(_) => {
-            // Without a total, rows show no amount; their names and rates still come from core.
-            let ordinary = ProvisionalDraft::new(view.draft.id(), view.draft.lines().to_vec());
-            let names = match view.catalog {
-                Some(catalog) => view.directory.catalog_preview(catalog, &ordinary),
-                None => view.directory.preview(view.authority, &ordinary),
-            };
-            if let Ok(names) = names {
-                for (index, line) in names.lines.iter().enumerate() {
-                    item_row(
-                        &mut html,
-                        index + 1,
-                        &NewBillItem {
-                            product_id: line.product_id,
-                            name: line.name.clone(),
-                            quantity: line.quantity,
-                            inclusive_unit_price: line.inclusive_unit_price,
-                            amount: line.amounts.inclusive,
-                        },
-                        false,
-                    );
-                }
+            // Without a total, rows show no amount; names come from core and each rate is the
+            // typed one, else blank (a Piece without an MRP has no default rate).
+            for (index, line) in view.draft.lines().iter().enumerate() {
+                let id = line.product_id();
+                let catalog_row = view
+                    .catalog
+                    .and_then(|c| c.iter().find(|row| row.id == id.value()));
+                let name = match catalog_row {
+                    Some(row) => row.name.clone(),
+                    None => view
+                        .directory
+                        .products(view.authority)
+                        .find(|(product, _)| *product == id)
+                        .map_or_else(|| id.to_string(), |(_, name)| name.to_owned()),
+                };
+                let item = NewBillItem {
+                    product_id: id,
+                    name,
+                    quantity: line.quantity(),
+                    inclusive_unit_price: Money::from_minor_units(0),
+                    amount: Money::from_minor_units(0),
+                    unit: line.unit(),
+                    typed: line.rate().is_some(),
+                    pack: catalog_row
+                        .and_then(|row| std::num::NonZeroU32::new(row.pack))
+                        .or_else(|| view.authority.product_pack(id))
+                        .unwrap_or(std::num::NonZeroU32::MIN),
+                };
+                item_row(&mut html, view, index + 1, &item, (line.rate(), false));
             }
         }
     }
@@ -159,7 +173,7 @@ fn add_crate(html: &mut String, crates: &[(u64, String)]) {
     }
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
+        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
     );
 }
 
@@ -179,7 +193,7 @@ fn crate_line(
     let line = priced.map_or_else(|| "—".to_owned(), |p| format!("<b>₹{}</b>", inr(p.amount)));
     let _ = write!(
         html,
-        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}"><div style="padding-left:6px"><b>📦 {}</b><div class="muted" style="font-size:11px">{}</div></div><span class="muted">Crate</span><span class="num">₹{rate}</span><input class="inp num" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}"><div style="padding-left:6px"><b>📦 {}</b><div class="muted" style="font-size:11px">{}</div></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num">₹{rate}</span><input class="inp num" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
         esc(name),
         esc(&view.authority.crate_row_contents(row)),
         row.quantity(),
@@ -192,7 +206,7 @@ fn crate_line(
 /// post form.
 fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     let mut html = String::from(
-        r#"<div id="bill-body"><div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
+        r#"<div id="bill-body"><div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
     );
     let amounts = view.authority.crate_line_amounts(view.role, row);
     let priced = amounts.as_ref().ok().map(|a| NewBillCrate {
@@ -247,7 +261,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
 
 fn item_picker() -> String {
     format!(
-        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
+        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
         search_popup("bill-item-list", "Item")
     )
 }
@@ -324,19 +338,51 @@ fn customer_balance_note(note: Option<&BillCustomerNote>, customer: &DraftCustom
     format!(r#"<div class="help">{phone}{balance}{twins}</div>"#)
 }
 
-fn item_row(html: &mut String, index: usize, line: &NewBillItem, priced: bool) {
+/// One ordinary row (`lineRow`): item, MRP, Pcs/Pkt, Packet/Piece, the rate (typed, or the
+/// unit's default: the sell rate for a Packet, the MRP for a Piece), quantity and amount.
+/// `(rate, priced)`: the rate shown and whether the bill could be priced (else no amount).
+fn item_row(
+    html: &mut String,
+    view: &BillView<'_>,
+    index: usize,
+    line: &NewBillItem,
+    (rate, priced): (Option<Money>, bool),
+) {
     let amount = if priced {
         format!("<b>₹{}</b>", inr(line.amount))
     } else {
         "—".to_owned()
     };
+    let label = match view.catalog {
+        Some(catalog) => catalog
+            .iter()
+            .find(|row| row.id == line.product_id.value())
+            .map(|row| row.label.clone()),
+        None => view.authority.product_label(line.product_id).cloned(),
+    }
+    .unwrap_or_default();
+    let mrp = label
+        .piece_rate()
+        .map_or_else(String::new, crate::gst_print::fmt_rupees);
+    let piece = line.unit == alm_core::SaleUnit::Piece;
+    let option = |value: &str, on: bool| {
+        format!(
+            r#"<option value="{value}"{}>{value}</option>"#,
+            if on { " selected" } else { "" }
+        )
+    };
+    let shown = rate.map_or_else(String::new, Money::to_rupee_text);
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_quantity" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><span class="muted">Packet</span><span class="num">₹{}</span><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
+        r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{}><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
         line.product_id,
         esc(&line.name),
-        inr(line.inclusive_unit_price),
+        line.pack,
+        option("Packet", !piece),
+        option("Piece", piece),
+        if line.typed { r#" data-typed="1""# } else { "" },
         line.quantity,
+        if piece { "pcs" } else { "crates" },
     );
 }
 

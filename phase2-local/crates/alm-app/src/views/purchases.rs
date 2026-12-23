@@ -133,7 +133,7 @@ fn receive_form(
         ""
     };
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:14px"><h3>📥 Receive goods — {}</h3><form data-action="po_receive_save" data-payload="terms"><input type="hidden" name="po" value="{}"><div class="field"><label>Received on <input class="inp" type="date" name="date" value="{}" required></label></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Remaining</th><th class="num">Receive now</th>{rate_head}</tr></thead><tbody>"#,
+        r#"<div class="card" style="margin-bottom:14px"><h3>📥 Receive goods — {}</h3><form data-action="po_receive_save" data-payload="terms"><input type="hidden" name="po" value="{}"><div class="field"><label>Received on <input class="inp" type="date" name="date" value="{}" required></label></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th>Pack</th><th class="num">MRP</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Remaining</th><th class="num">Receive now</th>{rate_head}</tr></thead><tbody>"#,
         esc(&form.supplier_name),
         id.index(),
         form.received_on
@@ -154,10 +154,23 @@ fn receive_form(
         } else {
             String::new()
         };
+        // The PO view's Pack and MRP (`poView`, L6860): the product of the same item name.
+        let label = fixture
+            .find_product_by_exact_name(Role::Owner, &row.item)
+            .ok()
+            .flatten()
+            .and_then(|id| fixture.product_label(id));
+        let pack = label.map(alm_core::confirmation::ProductLabel::pack);
+        let mrp = label.and_then(alm_core::confirmation::ProductLabel::piece_rate);
         let _ = write!(
             html,
-            r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Receive now {}" value="{}"{lock}></td>{rate}</tr>"#,
+            r#"<tr><td>{}</td><td class="muted">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Receive now {}" value="{}"{lock}></td>{rate}</tr>"#,
             esc(&row.item),
+            esc(pack.as_deref().filter(|p| !p.is_empty()).unwrap_or("—")),
+            mrp.map_or_else(
+                || "—".to_owned(),
+                |mrp| format!("₹{}", crate::gst_print::fmt_rupees(mrp))
+            ),
             row.ordered,
             row.received,
             row.remaining,

@@ -46,8 +46,8 @@
 .bill-items:focus-within { overflow: visible; }
 .bill-line {
   display: grid;
-  grid-template-columns: minmax(140px, 2fr) .85fr .9fr .7fr 1fr 72px;
-  min-width: 470px;
+  grid-template-columns: minmax(140px, 2fr) .7fr .5fr .85fr .9fr .7fr 1fr 72px;
+  min-width: 620px;
   gap: 8px;
   align-items: center;
   margin-bottom: 7px;

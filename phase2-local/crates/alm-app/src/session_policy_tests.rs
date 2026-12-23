@@ -17,8 +17,7 @@ fn direct_bill_commands_deny_signed_out_and_revoked_sessions() {
         let call = || match command {
             "bill_live" => commands::bill_live(
                 State::for_test(&state, command).unwrap(),
-                "1".into(),
-                "1".into(),
+                crate::bill_entry::LineTerms::quantity("1", "1"),
             ),
             "bill_customer_search" => commands::bill_customer_search(
                 State::for_test(&state, command).unwrap(),

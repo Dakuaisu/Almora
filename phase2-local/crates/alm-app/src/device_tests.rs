@@ -549,7 +549,9 @@ fn a_manager_drafts_from_the_catalog_its_device_pulled() {
             std::num::NonZeroU32::new(2).unwrap(),
         )
         .unwrap();
-    let body = trial.bill_live("1", "2").unwrap();
+    let body = trial
+        .bill_live(&crate::bill_entry::LineTerms::quantity("1", "2"))
+        .unwrap();
     assert!(
         body.contains("Projected Lime") && body.contains("₹472.00"),
         "{body}"

@@ -22,6 +22,20 @@ pub fn inr(money: Money) -> String {
     )
 }
 
+/// `fmtN` of a rupee amount: en-IN grouping, at most two decimals, no trailing zeros
+/// (`12.5`, `1,250`).
+pub fn fmt_rupees(money: Money) -> String {
+    let minor = money.minor_units();
+    let sign = if minor < 0 { "-" } else { "" };
+    let magnitude = minor.unsigned_abs();
+    let whole = indian_digits(magnitude / 100);
+    match magnitude % 100 {
+        0 => format!("{sign}{whole}"),
+        paise if paise.is_multiple_of(10) => format!("{sign}{whole}.{}", paise / 10),
+        paise => format!("{sign}{whole}.{paise:02}"),
+    }
+}
+
 /// `fmtN` for whole numbers.
 pub(super) fn fmt_n(value: u64) -> String {
     indian_digits(value)

@@ -83,6 +83,7 @@ fn a_manager_posts_its_saved_bill_at_the_shop_loading_and_the_authority_rechecks
             reorder: None,
             reviewed: Some((pricing.buy(), pricing.sell())),
             pack: None,
+            label: None,
         }))
         .unwrap();
     trial.set_owner(false).unwrap();

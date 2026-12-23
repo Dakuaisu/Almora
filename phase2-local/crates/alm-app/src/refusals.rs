@@ -31,6 +31,8 @@ fn wording(token: &str) -> Option<&'static str> {
         "InvalidLoosePieces" => INVALID_LOOSE,
         "InvalidPacketQuantity" => alm_core::confirmation::PACKET_QUANTITY_INVALID,
         "PackChangeWithStock" => alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK,
+        "InvalidMrp" => alm_core::confirmation::MRP_INVALID,
+        "PieceRateRequired" => alm_core::confirmation::PIECE_RATE_REQUIRED,
         "InvalidCases" | "QuantityOutOfRange" => "Enter quantity (cases)",
         "InvalidReceipt" => "Enter at least one quantity to receive",
         "InvalidAmount" | "Invalid" | "InvalidPrice" => ENTER_AMOUNT,
@@ -133,6 +135,10 @@ fn reason(text: &str) -> Option<&'static str> {
         alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK
     } else if text.contains("pcs/packet must be a whole number") {
         alm_core::confirmation::PACKET_QUANTITY_INVALID
+    } else if text.contains("enter a rate for the piece line") {
+        alm_core::confirmation::PIECE_RATE_REQUIRED
+    } else if text.contains("mrp must be an amount") {
+        alm_core::confirmation::MRP_INVALID
     } else if text.contains("walk-in cash bill") {
         alm_core::confirmation::WALK_IN_PAID_IN_FULL
     } else if text.contains("holds items only") {

@@ -66,6 +66,12 @@ impl Trial {
         let mut details = self
             .directory
             .bill_image_details(&bill.customer, bill.lines.iter().map(|line| line.product));
+        // DEC-039: each line's Pack, MRP and pack as it was sold; a bill posted before these
+        // were recorded shows none.
+        details.lines = self
+            .posted
+            .posted_bill_image_lines(role, id)
+            .map_err(refusal)?;
         self.posted
             .bill_image_extras(role, id, &mut details)
             .map_err(refusal)?;

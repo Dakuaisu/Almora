@@ -82,12 +82,23 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
                     .iter()
                     .find(|p| p.id == id)
                     .map_or_else(|| format!("Product {}", line.product_id), |p| esc(&p.name));
+                // DEC-039: a Piece line counts pieces; a typed rate is marked as typed.
                 let _ = write!(
                     html,
-                    "<tr><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td></tr>",
+                    "<tr><td>{}</td><td class=\"num\">{}{}</td><td class=\"num\">{}{}</td><td class=\"num\">{}</td></tr>",
                     name,
                     line.quantity,
+                    if line.unit == alm_core::SaleUnit::Piece {
+                        " pc"
+                    } else {
+                        ""
+                    },
                     rupees(line.unit_price),
+                    if line.typed {
+                        " <span class=\"muted\">(typed)</span>"
+                    } else {
+                        ""
+                    },
                     rupees(line.amount)
                 );
             }

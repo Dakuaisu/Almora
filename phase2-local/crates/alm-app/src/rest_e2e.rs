@@ -767,6 +767,94 @@ fn a_pack_of_six_created_in_products_sells_loose_pieces_through_rest() {
     );
 }
 
+/// DEC-039 through REST (opt-in, on a freshly seeded database): Products saves Pack Size, Unit
+/// and MRP; the Owner posts 4 loose pieces of a pack of six from the review at the MRP; a
+/// Manager posts a typed Piece rate; stock, cost and loading are exact; a Manager's pull holds
+/// the piece lines and MRP but no cost; the bill image shows the line's Pack and MRP.
+#[test]
+#[ignore = "requires the disposable local PostgREST stack"]
+fn loose_pieces_and_typed_rates_post_through_rest() {
+    use crate::dec039_tests::{apply, bill, pieces, row, six_pack};
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-loose");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let id = six_pack(&mut trial);
+    assert_eq!(pieces(&mut trial, id), 30);
+    let label = trial.posted.product_label(id).cloned().unwrap();
+    assert_eq!(
+        (label.pack_size.as_str(), label.uom.as_str(), label.mrp),
+        ("500 ml", "Bottle", Some(Money::from_minor_units(1_250)))
+    );
+
+    let draft = bill(
+        &mut trial,
+        id,
+        "batch1-customer",
+        &row("1", "4", "Piece", "", "unit"),
+    );
+    trial
+        .sale_prepare(&crate::billing::Terms {
+            date: "2025-04-30".into(),
+            paid: "10".into(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    assert_eq!(pieces(&mut trial, id), 26);
+    let book = trial.projected().unwrap().snapshot.owner.unwrap();
+    let sale = book.book.sales.iter().find(|s| s.draft == draft).unwrap();
+    assert_eq!(sale.total, Money::from_minor_units(5_099));
+    assert!(sale.lines[0].piece);
+    assert_eq!(sale.cost, Some(Money::from_minor_units(2_000)));
+    let (_, image) = trial.bill_image(draft).unwrap();
+    assert!(image.ops.iter().any(|op| matches!(op,
+        alm_core::confirmation::bill_image::DrawOp::Text { text, .. } if text == "500 ml Bottle")));
+
+    trial.set_owner(false).unwrap();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial.bill_add(id, std::num::NonZeroU32::MIN).unwrap();
+    apply(&mut trial, &row("1", "2", "Piece", "10", "rate"));
+    trial
+        .bill_header(crate::bill_entry::Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            Some("1.49"),
+            crate::bill_entry::HeaderIntent::Save,
+        ))
+        .unwrap();
+    let typed = trial.current.as_ref().unwrap().0.id();
+    trial.bill_post("5").unwrap();
+    assert_eq!(pieces(&mut trial, id), 24);
+    let manager = trial.projected().unwrap().snapshot;
+    assert!(manager.owner.is_none(), "a Manager pulls no Owner costs");
+    let book = manager.manager.unwrap().book;
+    let posted = book.sales.iter().find(|s| s.draft == typed).unwrap();
+    // 2 × ₹10 typed; loading 2/6 × ₹1.49 = ₹0.50.
+    assert_eq!(posted.total, Money::from_minor_units(2_050));
+    assert!(posted.lines[0].piece && posted.cost.is_none() && posted.allocations.is_empty());
+    assert_eq!(
+        manager
+            .catalog
+            .iter()
+            .find(|p| p.id == id.value())
+            .map(|p| (p.label.mrp, p.pack)),
+        Some((Some(Money::from_minor_units(1_250)), 6))
+    );
+}
+
 /// Real accounts on the device (opt-in): `ALM_REST_URL`, `ALM_GOTRUE_URL` and two GoTrue users
 /// on a freshly seeded database, `ALM_OWNER_EMAIL` and `ALM_MANAGER_EMAIL` (role in
 /// `app_metadata`), with the password in `ALM_TEST_PASSWORD`. The sign-in screen replaces the

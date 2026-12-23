@@ -5,15 +5,19 @@ use alm_core::synthetic_read_model::{ArchivedPurchaseOrder, PurchaseCapture};
 use crate::{Trial, refusal};
 
 impl Trial {
-    fn purchase_displays(&self) -> Vec<PurchaseProductDisplay<'_>> {
+    pub(crate) fn purchase_displays(&self) -> Vec<PurchaseProductDisplay<'_>> {
+        // DEC-039: each product's stored Pack Size, Unit and MRP.
         self.directory
             .products(&self.posted)
-            .map(|(id, item)| PurchaseProductDisplay {
-                id,
-                item,
-                pack_size: "",
-                uom: "",
-                mrp: None,
+            .map(|(id, item)| {
+                let label = self.posted.product_label(id);
+                PurchaseProductDisplay {
+                    id,
+                    item,
+                    pack_size: label.map_or("", |l| l.pack_size.as_str()),
+                    uom: label.map_or("", |l| l.uom.as_str()),
+                    mrp: label.and_then(|l| l.mrp),
+                }
             })
             .collect()
     }

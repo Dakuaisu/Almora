@@ -28,6 +28,9 @@ pub(crate) fn form(pack: &str) -> crate::products::Form {
         reorder: String::new(),
         pack: pack.into(),
         changed: String::new(),
+        pack_size: String::new(),
+        uom: String::new(),
+        mrp: String::new(),
     }
 }
 
@@ -125,7 +128,8 @@ fn pcs_per_packet_renders_with_one_and_saves_through_the_authority() {
     let list = trial.render("products").unwrap();
     assert!(list.contains(r#"<th>Pack</th>"#), "{list}");
     assert!(
-        list.contains(&format!(r#"<b>{ITEM}</b><div class="muted" style="font-size:11px"></div></td><td class="muted">× 6</td>"#)),
+        // DEC-039: `packSize + " " + uom + " × " + packetQty`, blank Pack Size and Unit here.
+        list.contains(&format!(r#"<b>{ITEM}</b><div class="muted" style="font-size:11px"></div></td><td class="muted">  × 6</td>"#)),
         "{list}"
     );
 }

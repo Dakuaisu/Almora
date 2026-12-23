@@ -117,13 +117,26 @@ impl Trial {
             .zip(&ids)
             .map(|((_, item, _), id)| [(id_field.as_str(), id.as_str()), (field, item.as_str())])
             .collect();
+        // `sub: "MRP ₹" + fmtN(p.mrp)` (DEC-039: the product's stored MRP, `₹0` when unset).
+        let subs: Vec<String> = rows
+            .iter()
+            .map(|(id, ..)| {
+                let mrp = self
+                    .posted
+                    .product_label(alm_core::ProductId::new(*id))
+                    .and_then(|label| label.mrp)
+                    .unwrap_or(alm_core::Money::from_minor_units(0));
+                format!("MRP ₹{}", crate::gst_print::fmt_rupees(mrp))
+            })
+            .collect();
         let options: Vec<_> = rows
             .iter()
             .zip(&fills)
-            .map(|((_, item, brand), fill)| SearchOption {
+            .zip(&subs)
+            .map(|(((_, item, _), fill), sub)| SearchOption {
                 fill,
                 label: item,
-                sub: brand,
+                sub,
                 submit: None,
             })
             .collect();

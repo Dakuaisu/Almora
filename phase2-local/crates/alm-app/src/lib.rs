@@ -21,6 +21,8 @@ mod credentials;
 #[cfg(test)]
 mod credentials_tests;
 mod customers;
+#[cfg(test)]
+mod dec039_tests;
 mod dev_authority;
 mod device;
 mod device_log;
