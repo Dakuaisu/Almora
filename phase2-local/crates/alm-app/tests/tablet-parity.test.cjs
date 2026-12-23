@@ -118,7 +118,7 @@ const billFixture = `
   <template id="screen-nav" data-title="New Bill" data-subtitle="Tablet test"></template>
   <div class="bill-form" style="max-width:1050px;margin:0 auto"><div class="grid" style="grid-template-columns:1fr"><div id="bill-body">
     <div class="card"><div class="bill-items" style="margin-top:12px">
-      <div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>
+      <div id="bill-labels" class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>
       <form id="piece-line" class="bill-line"><input type="hidden" name="line" value="1"><b>Synthetic Six Pack</b><input class="inp num" value="12.5" readonly tabindex="-1" aria-label="MRP for item 1" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">6</span><select class="inp" name="unit" aria-label="Unit for item 1" style="padding:9px 4px"><option value="Packet">Packet</option><option value="Piece" selected>Piece</option></select><input class="inp num" name="rate" inputmode="decimal" value="12345.00" aria-label="Rate for item 1"><input class="inp num" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" required><span class="num"><b>₹12,345.00</b></span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" aria-label="Remove item 1">×</button></span></form>
       <form id="bill-item" class="bill-line"><div class="autobox"><input class="inp" placeholder="Type item…" aria-label="Item"><button class="btn sm" type="button">Browse</button></div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" value="1" aria-label="New item quantity"><span class="num muted">—</span><span></span></form>
     </div></div>
@@ -133,7 +133,8 @@ const measureBill = `
       return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height};
     };
     const line = document.getElementById("piece-line");
-    const cells = [...line.children].filter((cell) => getComputedStyle(cell).display !== "none");
+    const shown = (row) => [...row.children].filter((cell) => getComputedStyle(cell).display !== "none")
+      .map((cell) => ({tag: cell.tagName, box: box(cell), client: cell.clientWidth, content: cell.scrollWidth}));
     const select = line.querySelector("select");
     const probe = document.createElement("span");
     probe.style.font = getComputedStyle(select).font;
@@ -144,7 +145,7 @@ const measureBill = `
       viewport: [innerWidth, innerHeight],
       view: {client: view.clientWidth, content: view.scrollWidth, box: box(view)},
       card: box(line.closest(".card")),
-      cells: cells.map((cell) => ({tag: cell.tagName, box: box(cell), client: cell.clientWidth, content: cell.scrollWidth})),
+      rows: [shown(document.getElementById("bill-labels")), shown(line)],
       controls: [...line.querySelectorAll("input:not([type=hidden]), select, button")].map(box),
       select: {client: select.clientWidth, text: probe.getBoundingClientRect().width},
       save: box(document.getElementById("save-bill")),
@@ -159,15 +160,15 @@ for (const [orientation, width, height] of [["portrait", 800, 1280], ["landscape
     assert.equal(result.viewport[0], width);
     assert.ok(result.view.content <= result.view.client, `the bill widens the view: ${result.view.content} > ${result.view.client}`);
     assert.ok(result.save.right <= result.view.box.right, "Save Bill as Draft is cut off");
-    result.cells.forEach((cell, index) => {
-      assert.ok(cell.box.left >= result.card.left && cell.box.right <= result.card.right, `cell ${index} leaves its card`);
-      assert.ok(cell.content <= cell.client, `cell ${index} (${cell.tag}) clips its text`);
-      result.cells.slice(index + 1).forEach((other, offset) => {
+    result.rows.forEach((cells, row) => cells.forEach((cell, index) => {
+      assert.ok(cell.box.left >= result.card.left && cell.box.right <= result.card.right, `row ${row} cell ${index} leaves its card`);
+      assert.ok(cell.content <= cell.client, `row ${row} cell ${index} (${cell.tag}) clips its text`);
+      cells.slice(index + 1).forEach((other, offset) => {
         const apart = cell.box.right <= other.box.left || other.box.right <= cell.box.left
           || cell.box.bottom <= other.box.top || other.box.bottom <= cell.box.top;
-        assert.ok(apart, `cells ${index} and ${index + offset + 1} overlap`);
+        assert.ok(apart, `row ${row}: cells ${index} and ${index + offset + 1} overlap`);
       });
-    });
+    }));
     for (const control of result.controls) {
       assert.ok(control.width >= 48 && control.height >= 48, `${control.width}x${control.height}`);
     }
