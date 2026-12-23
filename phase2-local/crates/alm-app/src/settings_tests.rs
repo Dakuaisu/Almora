@@ -21,23 +21,35 @@ fn settings_port_every_html_card_and_profile_field() {
         r#"<textarea class="inp" name="address""#,
         r#"name="loading""#,
         r#"name="reorder""#,
-        "☁ Cloud Sync — Supabase (primary)",
-        "Enable cloud sync on this device",
-        "⬇ Rebuild from cloud",
-        "☁️ Google Sheets Sync",
         "🛟 Data Safety",
+        "Full backups in this app's data folder",
         "💾 Backup &amp; Restore",
         "🕒 Activity Log",
-        "⚠️ Danger Zone",
     ] {
         assert!(html.contains(card), "{card}");
     }
-    let order: Vec<_> = ["🏢", "☁ Cloud", "☁️ Google", "🛟", "💾", "🕒", "⚠️ Danger"]
+    let order: Vec<_> = ["🏢", "🛟", "💾", "🕒"]
         .iter()
         .map(|mark| html.find(mark).unwrap())
         .collect();
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
-    assert!(html.contains(r#"disabled title="Needs the hosted service"#));
+    // DEC-038: the inactive hosted-service and Clear All controls are gone.
+    for removed in [
+        "Cloud Sync",
+        "Supabase (primary)",
+        "Enable cloud sync on this device",
+        "Rebuild from cloud",
+        "Google Sheet",
+        "Apps Script",
+        "Connect Backup Folder",
+        "Auto-save to a folder",
+        "Danger Zone",
+        "Clear All",
+        "Needs the hosted service",
+        "disabled",
+    ] {
+        assert!(!html.contains(removed), "{removed}");
+    }
 
     let form = Profile {
         name: "ALM Settings Shop".into(),

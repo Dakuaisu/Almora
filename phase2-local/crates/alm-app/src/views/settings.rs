@@ -1,7 +1,8 @@
-//! Settings: ALM_Business_Manager.html L8981–9400 (Appearance, Business Profile, Cloud Sync,
-//! Google Sheets, Data Safety, Backup, Activity Log, Danger Zone). Device-local preferences come
-//! from `alm_core::preferences`; the shared profile and default reorder level live in the shop
-//! archive (`synthetic_read_model`), as `SettingScope` marks them. Hosted-service cards are inert.
+//! Settings: ALM_Business_Manager.html L8981–9400 (Appearance, Business Profile, Data Safety,
+//! Backup, Activity Log). Device-local preferences come from `alm_core::preferences`; the shared
+//! profile and default reorder level live in the shop archive (`synthetic_read_model`), as
+//! `SettingScope` marks them. DEC-038 removed Cloud Sync, Google Sheets, the backup folder and
+//! Clear All.
 use alm_core::Role;
 use alm_core::confirmation::BalanceMode;
 use alm_core::preferences::Theme;
@@ -152,11 +153,8 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
         return html;
     }
     html += &profile_card(view);
-    html += &hosted::cloud_sync_card();
-    html += &hosted::sheets_card();
     html += &hosted::data_safety_card();
     html += view.backup;
     html += &hosted::activity_card(view.role, view.activity, view.utc_offset_minutes);
-    html += &hosted::danger_card();
     html
 }

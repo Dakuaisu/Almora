@@ -47,12 +47,17 @@ fn url_email_password_and_code_fields_are_typed_verbatim() {
             ("apikey", "text", None),
             ("gstin", "text", None),
             ("fssai", "text", Some("numeric")),
-            ("https://xxxx.supabase.co", "url", Some("url")),
-            ("anon public key", "text", None),
-            ("secret token", "password", None),
-            ("https://script.google.com", "url", Some("url")),
         ],
     );
+    // DEC-038: the inactive Cloud Sync and Google Sheets fields are removed.
+    for removed in [
+        "https://xxxx.supabase.co",
+        "anon public key",
+        "secret token",
+        "https://script.google.com",
+    ] {
+        assert!(!settings.contains(removed), "{removed}");
+    }
     let login = crate::dev_authority::login_screen(
         &crate::dev_authority::RestConfig {
             url: "http://127.0.0.1:3000".into(),
