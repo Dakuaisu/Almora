@@ -4161,3 +4161,21 @@ No existing test changed.
 Gates: fmt and Clippy passed; workspace tests 1,011 passed, 0 failed, 137 ignored, with `ALM_SKIP_PERF=1` at load 22.88; UI glue 42.
 
 **Hosted, 2026-12-23:** The project was resumed with its data intact at 45 migrations. `20261223000000` was applied in one transaction with its ledger row, and `hosted_check` matched 46/46. pgTAP passed 740/740 across 22 files, each run in a rolled-back transaction, and row counts were identical before and after. The first run gave 729, with `incremental_pull`, `piece_projection` and `projection_history` failing: the test reset did not clear the sync history in `alm_private.projection_log`, `projection_lists` and `projection_rows` left by the earlier real-account pulls. Clearing those tables inside the rolled-back transaction gave 740/740. No product code changed for this.
+
+**Android (`46a61b9`):** A release APK was signed with a disposable key outside the repository. It ran on a headless `alm-trial` emulator (Android 15, API 35) with fresh disposable userdata, driven by adb and uiautomator only. The run used the offline trial in the built-in simulation; it opens as "trial · Owner" and can switch to Manager.
+
+| Check | Observed | Result |
+| --- | --- | --- |
+| Walk-in first, tappable | "🚶 Local - Neighbor (Cash), walk-in" above "Synthetic Customer, 90000 00001" and "Synthetic Market". Tapping it filled "Local - Neighbor" | PASS |
+| Note | "New / cash customer (not in list)" on a blank bill and after picking. It survived saving draft 1, "＋ Fresh Bill" and "Open #1" | PASS |
+| Prefilled amount (Manager) | "Posts at today's rates: ₹120.50", "Paid ₹" 120.50, "Local - Neighbor is a walk-in cash bill: paid in full, no udhaar." | PASS |
+| Part payment | 50.00 refused with "Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid."; Sales still 0 bills | PASS |
+| Full amount | "Bill #1 posted ✓". Sales: #1 Local - Neighbor, Cash, ₹121. Cash Book system total "Cash ₹121 · Online ₹0 — from 1 bills/receipts" | PASS |
+| Sales actions | "🖨 Estimate 🖼 Image Cancel", with no Edit for the Manager or the Owner | PASS |
+| Cancel (Manager), Undo (Owner) | Cancel: "#1 CANCELLED", Synthetic Lime 49 → 50, cash ₹0 "no records", receivable ₹0, 2 customers. Undo: active again, stock 49, cash ₹121 | PASS |
+| Force-stop and reopen | "trial · Owner", checkpoint 3: #1 Local - Neighbor active, ₹121 collected, stock 49, cash ₹121 | PASS |
+| Owner posting a walk-in through review | not done on Android; the macOS check covers it | NOT RUN |
+
+The landscape tablet layout clips the side menu below Settings, so the emulator was rotated to portrait to reach Stock. The New Bill preview shows ₹118.00 against "Posts at today's rates: ₹120.50": the existing difference between the provisional rate and today's rate, not new. No new defect.
+
+Cleanup: the app was uninstalled, and only this emulator was stopped. The APK copies, the key, the userdata and this run's Gradle and Kotlin daemons were removed. The original AVD files are unchanged.
