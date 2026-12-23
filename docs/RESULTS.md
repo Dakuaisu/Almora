@@ -4270,10 +4270,49 @@ No test was deleted, ignored or weakened.
 - `scripts/ui_checks.sh`: 43 passed (`tablet-parity.test.cjs` skipped without Chrome).
 - `scripts/server_checks.sh`: passed on disposable loopback containers, with every Docker call time-limited. 23 pgTAP files passed 775/775, and 152 server Rust tests passed, including 19 differential scenarios and the new REST test.
 
-**Not run:** the hosted project (the migration is not applied there), the macOS and Android GUIs, and the Chrome tablet-parity check.
+**Not run:** the hosted project (the migration is not applied there), the macOS and Android GUIs, and the Chrome tablet-parity check. *Superseded on 2026-12-24 for the hosted project, Android (partly) and tablet-parity: see the follow-up below. The macOS GUI is still not run.*
 
 **Owner questions:**
 1. A Manager may type a rate (the reviewer's recommendation under DEC-039). Confirm, or restrict typed rates to the Owner.
 2. A typed 0 posts a free line, as the HTML does. Confirm, or refuse a 0 rate.
 3. Existing `checkout_terms.piece_minor` values on hosted stay at sell ÷ pack until the product is next saved. Nothing prices from them now. A migration could reset them to the MRP if wanted.
-4. The PO supplier print and the Rate List header still print "Mob:" with an empty mobile, as the HTML does. DEC-038 named the bill image and the estimate.
+4. The PO supplier print and the Rate List header still print "Mob:" with an empty mobile, as the HTML does. DEC-038 named the bill image and the estimate. *Done in `d73d893`, below.*
+
+### Follow-up, 2026-12-24
+
+**Empty shop details (DEC-038, `d73d893`):** The Rate List header and the supplier PO print no longer show "Mob:" when no shop mobile is set. An empty tagline (Rate List) or address (PO print) also leaves nothing behind. With every detail set, both print as before, and the frozen PO golden still matches. One case differs: with a mobile but no tagline, the Rate List line is now "Mob: …" instead of " · Mob: …". Tests: `dec038_supplier_print_leaves_out_empty_shop_details` (new), and the Rate List test now covers a mobile, no mobile, and neither detail.
+
+**Android, partly run:** Release APKs were signed with a disposable key outside the repository. They ran on a headless `alm-trial` emulator (Android 15, API 35) with disposable userdata, driven by adb and uiautomator only. The run used the offline trial as Owner, in landscape unless stated. It was stopped early because the emulator used too much of the Mac's memory. The checks still to run, with steps and expected figures, are in [ANDROID_PENDING](ANDROID_PENDING.md).
+
+| Check | APK | Observed | Result |
+| --- | --- | --- | --- |
+| Settings | `d73d893` | No Clear All, Cloud Sync, Google Sheets or Backup Folder. "💾 BACKUP & RESTORE", "⬇ Full Backup (.json)", "📂 Choose a backup file…", "📊 Export Excel (.xls)" and "⬇ Sales CSV" remain | PASS |
+| Products | `d73d893` | "Dec Juice saved ✓". The list shows DecCo, "200 ml × 6", MRP ₹15, Buy ₹60, Sell ₹72, Margin 20.0%. Edit is prefilled: 200, ml, 6, 60.00, 12.00, 72.00, 15.00 | PASS |
+| Negative MRP | `d73d893` | −5 refused: "MRP must be an amount in rupees (0 or more), or blank." | PASS |
+| Typing a price | `d73d893` | In Products, clearing Sell Rate and typing 72 gave 720.00 | FAIL, fixed in `805edb7`; not rechecked on Android |
+| PO and receipt | `d73d893` | PO-001 for 5 Dec Juice and 3 Plain Snack, ₹360. "Goods received ✓ — stock and lots updated", Completed, 8 / 8. Stock Value ₹5,380 | PASS |
+| PO print preview, no shop mobile | `d73d893` | Shop name, address, PO number and lines, with no "Mob:" | PASS |
+| New Bill, landscape | `d73d893`, `da3e9b3` | The row shows MRP 15, Pcs/Pkt 6, Packet, Rate 72.00, Qty 1 and ₹72.00. Nothing is cut off or overlapping, and every control is at least 48 px | PASS |
+| Sell 4 pieces | `d73d893` | Choosing Piece makes the rate 15.00; 4 pieces are ₹60.00. Review: "4 pc", ₹15.00, "Owner total ₹60.00". "Bill #1 confirmed in the local simulation." Sales: ₹60, 0.67 pkt, Est. Profit ₹20. Stock: "4 + 2pc", ₹5,340 | PASS |
+| Cancel | `d73d893` | "#1 CANCELLED", Sales ₹0. Stock is back to 5 and ₹5,380 | PASS |
+| Piece with no MRP | `d73d893` | Totals: "Totals unavailable: Enter a rate for the Piece line: this item has no MRP to sell a piece at." Save is refused with the same sentence. With 9 typed, 2 pieces are ₹18.00 | PASS in the draft; posting NOT RUN |
+| Typed rate as Owner | `d73d893` | 14 on a Piece line, 4 pieces: ₹56.00 in the saved draft | Posting NOT RUN |
+| Draft kept | `d73d893` | Draft #2 after a force-stop and an emulator restart: Piece 14.00 × 4 = ₹56.00, Piece 9.00 × 2 = ₹18.00 | PASS |
+| New Bill, portrait | `d73d893` | The page was wider than the screen: amounts, Set, ×, ＋ Add Item, the totals and Save were cut off | FAIL, fixed in `da3e9b3` |
+| New Bill, portrait | `da3e9b3` | Everything fits, but the "PCS/PKT" header ran into "UNIT" | FAIL, fixed in `a0318fe`; not rechecked on Android |
+| Manager: typed rate, no costs shown | none | | NOT RUN |
+| Share the bill image | none | | NOT RUN |
+
+**Defects fixed:**
+- **Price boxes (`805edb7`):** After a 250 ms pause, the screen put the formatted value back into the box being typed in. On New Bill, clearing 60.00, pausing and typing 14 charged ₹1,460.00. On Products, 72 became 720.00; those boxes had the fault before DEC-039. A box now keeps its text until it is left, as in the HTML (L3716–3720). Android showed the Products case. Both cases were then reproduced, and checked after the fix, with real keystrokes in headless Chrome against the real handlers. Two of the three new glue tests fail without the fix; the third checks that the other boxes still update.
+- **New Bill in portrait (`da3e9b3`, `a0318fe`):** The item rows forced the page wider than an 800 px screen. Below 1000 px the item name now takes its own line. Landscape is unchanged. The new test is in `tablet-parity.test.cjs`, which needs Chrome and is not part of `ui_checks.sh` or CI.
+
+**Gates at `805edb7` (offline cargo, from `phase2-local`):**
+- Formatting and workspace Clippy: passed.
+- Workspace tests: 1,035 passed, 0 failed, 141 ignored, with `ALM_SKIP_PERF=1` at load 29.64.
+- `scripts/ui_checks.sh`: 46 passed. `tablet-parity.test.cjs`, run separately with Chrome: 4 passed.
+- `scripts/server_checks.sh`: not run, because no SQL or sync code changed.
+
+**Hosted (2026-12-24):** 20261224000000 applied in one transaction with its ledger row; hosted_check matched 47/47; pgTAP 775/775 across 23 files, each rolled back; row counts identical before and after.
+
+**Cleanup:** The emulator was stopped, and the scratch AVD with the app and its data, the APK copies and the key were deleted. The original AVD's configuration is unchanged, but **its saved user data was deleted**: the first two launches passed `-wipe-data` to it instead of to a copy. There was no backup to restore it from.
