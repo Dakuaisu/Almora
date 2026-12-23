@@ -198,6 +198,58 @@ test("a New Bill row sends its unit change and its typed rate to bill_live by na
   assert.equal(target.outerHTML, '<div id="bill-body">new</div>');
 });
 
+for (const { name, typed, left, reply } of [
+  { name: "a cleared rate stays empty while its box is typed in", typed: "", left: "60.00", reply: "60.00" },
+  { name: "a rate is not reformatted while its box is typed in", typed: "14", left: "14.00", reply: "14.00" },
+]) {
+  test(`${name}, and shows the bill's rate once the box is left`, async () => {
+    const h = harness({ bill_live: '<div id="bill-body">new</div>' });
+    const form = {
+      values: { line: "1", unit: "Packet", rate: typed, qty: "1" },
+      dataset: { live: "bill_live", target: "bill-body", payload: "terms" },
+    };
+    const box = (value) => element({
+      id: "bill-rate-1", name: "rate", value, selectionStart: value.length,
+      focus() { h.document.activeElement = this; },
+      setSelectionRange(start) { this.selectionStart = start; },
+      closest: (s) => (s === "form[data-live]" ? form : null),
+    });
+    const before = box(typed);
+    const after = box(reply);
+    const target = { set outerHTML(_) { h.document.activeElement = null; } };
+    h.document.getElementById = ((get) => (id) =>
+      id === "bill-body" ? target : id === "bill-rate-1" ? after : get(id))(h.document.getElementById);
+    h.document.activeElement = before;
+    h.ids.view.listeners.input({ target: before });
+    await tick(320);
+    assert.equal(h.document.activeElement, after, "focus stays in the box");
+    assert.equal(after.value, typed);
+    assert.equal(after.selectionStart, typed.length, "the caret stays where it was");
+    after.listeners.blur();
+    assert.equal(after.value, left);
+  });
+}
+
+test("a live reply still updates a box that was not the one typed in", async () => {
+  const h = harness({ product_preview: '<div id="product-form">new</div>' });
+  const form = {
+    values: { buy: "60", margin: "12", sell: "0.00" },
+    dataset: { live: "product_preview", target: "product-form", payload: "terms" },
+  };
+  const box = (id, value) => element({
+    id, name: id.slice(8), value, focus() { h.document.activeElement = this; },
+    closest: (s) => (s === "form[data-live]" ? form : null),
+  });
+  const after = box("product-sell", "72.00");
+  h.document.getElementById = ((get) => (id) =>
+    id === "product-form" ? { outerHTML: "old" } : id === "product-sell" ? after : get(id))(h.document.getElementById);
+  h.ids.view.listeners.input({ target: box("product-margin", "12") });
+  h.document.activeElement = box("product-sell", "0.00");
+  await tick(320);
+  assert.equal(h.document.activeElement, after);
+  assert.equal(after.value, "72.00", "the new Sell Rate must not be hidden behind the old one");
+});
+
 test("a live response is dropped when the form was typed in while it was in flight", async () => {
   const target = { outerHTML: "old" };
   const pending = [];

@@ -193,9 +193,19 @@ async function live(form, input) {
     const focused = document.activeElement;
     const focusId = focused && focused.id;
     const caret = focused && focused.selectionStart;
+    const typed = focused && focused.value;
     target.outerHTML = html;
     const again = focusId && document.getElementById(focusId);
     if (again) {
+      // The box being typed in keeps its text until it is left: "60.00" put back into a cleared
+      // rate would turn a typed 14 into 1460.00.
+      const shown = again.value;
+      if (focused === input && shown !== typed) {
+        again.value = typed;
+        again.addEventListener("blur", () => {
+          if (again.value === typed) again.value = shown;
+        });
+      }
       again.focus();
       if (caret != null && again.setSelectionRange) again.setSelectionRange(caret, caret);
     }
