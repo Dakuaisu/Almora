@@ -4136,7 +4136,7 @@ No existing test changed.
 
 **Gates:** Formatting and workspace Clippy (`-D warnings`) passed. Workspace tests: 1,009 passed, 0 failed, 137 ignored. That run used `ALM_SKIP_PERF=1` because the one-minute load was 20.67. UI glue: 42 passed. `scripts/server_checks.sh` passed on disposable containers, with every Docker call time-limited: 22 pgTAP files 740/740 and 147 server Rust tests; the script disabled its own timing bounds at load 20.43. CI on `3f30d94`: server checks, app builds and the Windows build all succeeded.
 
-**Hosted: NOT RUN.** The hosted test project's API and database hostnames no longer resolve, and the IPv4 pooler answers "tenant/user … not found". Other hosts resolve. `scripts/hosted_check.sh` returned 000 for Auth, REST and the migration RPC. Migration `20261223000000` is therefore not applied on hosted, and the hosted ledger is unchanged at 45.
+**Hosted, 2026-12-22: NOT RUN.** The hosted test project's API and database hostnames no longer resolve, and the IPv4 pooler answers "tenant/user … not found". Other hosts resolve. `scripts/hosted_check.sh` returned 000 for Auth, REST and the migration RPC. Migration `20261223000000` is therefore not applied on hosted, and the hosted ledger is unchanged at 45.
 
 **Owner questions** (the HTML does these; the core rule forbids them, so they are not implemented):
 1. Part payment on a walk-in. The HTML takes any amount and shows the bill's own balance (L6112).
@@ -4144,3 +4144,20 @@ No existing test changed.
 3. Crate rows on a walk-in bill.
 4. Editing a walk-in bill. In the HTML the amount paid stays as entered, so an edit leaves a due or an overpayment.
 5. A walk-in paid online. The HTML label says "(Cash)", but its payment mode can be changed.
+
+**macOS GUI (`ebaf335`): PASS.** A `dev-shop-day` release ran in its own window, driven through the Accessibility API only. Stock came from the received PO.
+1. **New Bill:** a blank bill shows "New / cash customer (not in list)". The first suggestion is "🚶 Local - Neighbor (Cash)" with the sub-text "walk-in". The choice survived saving draft 1 and reopening it.
+2. **Manager:** Amount paid was prefilled at 13.49 with "Local - Neighbor is a walk-in cash bill: paid in full, no udhaar." Paying 5.00 was refused with "Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.", and nothing posted. Paying 13.49 gave "Bill #1 posted ✓".
+3. **Sales and cash:** Sales shows #1 as Local - Neighbor, Cash, ₹13. The Cash Book system total is "Cash ₹13 · Online ₹0". Customers is unchanged: 1 customer, ₹0 receivable. Cancelling moved stock 3 → 4 and cash to ₹0; restoring moved them back to 3 and ₹13.
+4. **Reopen:** after reopening with the token, every figure was unchanged.
+5. **Owner:** reviewing a second walk-in prefilled 24.00 and refused 10.00 with the same text. Confirming gave "Bill #2 confirmed in the local simulation.", and system cash reached ₹37 from 2 bills.
+
+**Defect found and fixed (`9a26f0d`):** Sales offered Edit on a walk-in bill. Its Save refused with the unrelated "This bill can't be priced as entered — check its items and crates." Now:
+- Sales shows no Edit when the core's `is_walk_in` holds. Estimate, Image, Cancel and Undo stay, and a listed customer named "Local - Neighbor" keeps Edit.
+- Opening or saving an edit on a walk-in is refused on the device, before anything is sent, with "A Local - Neighbor bill can't be edited: cancel it and bill again." The wording is the same in the simulation and over REST.
+- Tests: two app tests (both roles, and the namesake), plus the REST end-to-end walk-in test, which checks the Sales row and the refusal.
+- No SQL change.
+
+Gates: fmt and Clippy passed; workspace tests 1,011 passed, 0 failed, 137 ignored, with `ALM_SKIP_PERF=1` at load 22.88; UI glue 42.
+
+**Hosted, 2026-12-23:** The project was resumed with its data intact at 45 migrations. `20261223000000` was applied in one transaction with its ledger row, and `hosted_check` matched 46/46. pgTAP passed 740/740 across 22 files, each run in a rolled-back transaction, and row counts were identical before and after. The first run gave 729, with `incremental_pull`, `piece_projection` and `projection_history` failing: the test reset did not clear the sync history in `alm_private.projection_log`, `projection_lists` and `projection_rows` left by the earlier real-account pulls. Clearing those tables inside the rolled-back transaction gave 740/740. No product code changed for this.
