@@ -6,6 +6,19 @@ pub struct EstimateRow<'a> {
     pub quantity: u32,
     pub price: Money,
     pub amount: Money,
+    /// A Piece line (DEC-039): the quantity counts pieces (`fmtN(li.qty) + "pc"`).
+    pub piece: bool,
+}
+
+impl EstimateRow<'_> {
+    /// The quantity as the bill shows it: pieces carry `pc`.
+    pub fn quantity_text(&self) -> String {
+        if self.piece {
+            format!("{}pc", self.quantity)
+        } else {
+            self.quantity.to_string()
+        }
+    }
 }
 
 pub struct EstimateDocument<'a> {

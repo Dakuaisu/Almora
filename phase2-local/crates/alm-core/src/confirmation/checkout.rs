@@ -76,7 +76,10 @@ impl Review {
                     } => (1, product.case_price),
                 },
                 None => (
-                    1,
+                    match line.unit() {
+                        SaleUnit::Case => 1,
+                        SaleUnit::Piece => self.line_pack(index)?.get(),
+                    },
                     *self
                         .prices
                         .get(index)
@@ -97,6 +100,20 @@ impl Review {
                 .ok_or(ConfirmationError::Overflow)?;
         }
         self.calculate_amounts(packets, subtotal)
+    }
+
+    /// The pack an ordinary line was reviewed with (DEC-039 Piece lines).
+    pub(super) fn line_pack(&self, index: usize) -> Result<NonZeroU32, ConfirmationError> {
+        self.line_packs
+            .as_ref()
+            .and_then(|packs| packs.get(index))
+            .copied()
+            .ok_or(ConfirmationError::InvalidDraft)
+    }
+
+    /// The packs frozen for each ordinary line when any is sold by Piece.
+    pub fn line_packs(&self) -> Option<&[NonZeroU32]> {
+        self.line_packs.as_deref()
     }
 
     fn calculate_amounts(
@@ -249,7 +266,10 @@ impl ConfirmationFixture {
             return self.approve_checkout(review);
         }
         let mut review = self.review(role, id)?;
-        if units.len() != review.draft.lines().len() {
+        // Lines carrying their own unit or rate (DEC-039) post through the ordinary review.
+        if units.len() != review.draft.lines().len()
+            || review.draft.lines().iter().any(|line| line.has_terms())
+        {
             return Err(ConfirmationError::InvalidDraft);
         }
         let lines = review
@@ -310,6 +330,7 @@ impl ConfirmationFixture {
         }
         if self.sale_terms(&review.draft).as_ref()
             != Ok(&(review.prices.clone(), review.crate_packs.clone()))
+            || self.line_packs(&review.draft).as_ref() != Ok(&review.line_packs)
         {
             return false;
         }

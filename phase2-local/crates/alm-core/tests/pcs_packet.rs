@@ -128,7 +128,8 @@ fn count_to_zero(shop: &mut ConfirmationFixture, id: ProductId) {
     .unwrap();
 }
 
-/// `(pack, piece price, case price)` of the product's checkout terms.
+/// `(pack, piece price, case price)` of the product's checkout terms. DEC-039: the piece price is
+/// the MRP (zero while none is set), no longer the sell rate divided by the pack.
 fn terms(shop: &ConfirmationFixture, id: ProductId) -> Option<(u32, i64, i64)> {
     shop.owner_book(OWNER, &ManualCashBook::default())
         .unwrap()
@@ -157,7 +158,7 @@ fn a_pack_of_six_from_products_receives_and_sells_in_pieces() {
     receive(&mut shop, SIX, 5);
     sell_pieces(&mut shop, 1, SIX, 4);
 
-    assert_eq!(terms(&shop, SIX), Some((6, 1_000, 6_000)));
+    assert_eq!(terms(&shop, SIX), Some((6, 0, 6_000)));
     assert_eq!(shop.product_stock_pieces(SIX), Some(26));
     let count = shop.open_physical_count(OWNER, SIX).unwrap();
     assert_eq!((count.on_hand, count.pack), (4, 6));
@@ -209,7 +210,7 @@ fn a_declared_pack_changes_at_zero_stock_and_old_lots_keep_theirs() {
     edit(&mut shop, SIX, "12").unwrap();
     receive(&mut shop, SIX, 2);
 
-    assert_eq!(terms(&shop, SIX), Some((12, 500, 6_000)));
+    assert_eq!(terms(&shop, SIX), Some((12, 0, 6_000)));
     assert_eq!(shop.product_stock_pieces(SIX), Some(24));
     assert_eq!(lot_packs(&shop, SIX), [(24, 12)]);
     let book = shop.owner_book(OWNER, &ManualCashBook::default()).unwrap();
@@ -227,7 +228,7 @@ fn the_first_declaration_converts_the_packets_on_hand() {
 
     assert_eq!(shop.product_stock_pieces(SEED), Some(30));
     assert_eq!(shop.open_physical_count(OWNER, SEED).unwrap().on_hand, 5);
-    assert_eq!(terms(&shop, SEED), Some((6, 33, 200)));
+    assert_eq!(terms(&shop, SEED), Some((6, 0, 200)));
     assert_eq!(lot_packs(&shop, SEED), [(30, 6)]);
 }
 
@@ -244,7 +245,7 @@ fn an_unchanged_or_absent_pack_writes_no_checkout_terms() {
     older.brand = "Synthetic Co".into();
     shop.save_product_entry(OWNER, &older).unwrap();
 
-    assert_eq!(terms(&shop, SIX), Some((6, 1_000, 6_000)));
+    assert_eq!(terms(&shop, SIX), Some((6, 0, 6_000)));
     assert_eq!(shop.product_stock_pieces(SIX), Some(30));
 }
 

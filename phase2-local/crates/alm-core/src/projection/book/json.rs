@@ -112,12 +112,26 @@ fn rows<T>(value: &Value, f: impl Fn(&Value) -> R<T>) -> R<Vec<T>> {
     list(value).iter().map(f).collect()
 }
 
+/// Pack Size, Unit and MRP as `pack_size`, `uom`, `mrp` (absent in books from before DEC-039).
+fn label(d: &Value) -> R<crate::confirmation::ProductLabel> {
+    let mrp = opt_money(&d["mrp"]);
+    if mrp.is_some_and(|mrp| mrp.minor_units() < 0) || !(d["mrp"].is_null() || mrp.is_some()) {
+        return Err(BookFormatError);
+    }
+    Ok(crate::confirmation::ProductLabel {
+        pack_size: text(&d["pack_size"]),
+        uom: text(&d["uom"]),
+        mrp,
+    })
+}
+
 fn encode_product(p: &BookProduct) -> Value {
     json!({
         "id": p.id,
         "details": p.details.as_ref().map(|d| json!({"item": d.item, "brand": d.brand,
             "reorder_level": d.reorder_level, "gst_rate": d.gst_rate, "cess": d.cess,
-            "hsn": d.hsn})),
+            "hsn": d.hsn, "pack_size": d.label.pack_size, "uom": d.label.uom,
+            "mrp": om(d.label.mrp)})),
         "buy": m(p.buy), "margin": m(p.margin), "sell": m(p.sell), "stock": p.stock,
         "piece_qty": p.piece_qty, "pack_size": p.pack_size,
         "seeded_opening": p.seeded_opening, "fridge": p.fridge,
@@ -141,6 +155,7 @@ fn decode_product(r: &Value) -> R<BookProduct> {
                 gst_rate: opt_small(&d["gst_rate"])?,
                 cess: opt_small(&d["cess"])?,
                 hsn: opt_text(&d["hsn"]),
+                label: label(d)?,
             })
         } else {
             None
@@ -205,7 +220,12 @@ fn encode_sale(s: &BookSale) -> Value {
     json!({
         "draft": s.draft.to_json(), "invoice": s.invoice, "customer": customer, "date": od(s.date),
         "loading": m(s.loading_rate),
-        "lines": s.lines.iter().map(|l| json!([l.product, l.quantity])).collect::<Vec<_>>(),
+        "lines": s.lines.iter().map(|l| if l.piece {
+            json!([l.product, l.quantity, true])
+        } else {
+            json!([l.product, l.quantity])
+        }).collect::<Vec<_>>(),
+        "line_packs": s.line_packs,
         "prices": s.prices.iter().map(|p| m(*p)).collect::<Vec<_>>(),
         "crate_rows": s.crate_rows.iter().map(|c| json!({"quantity": c.quantity,
             "components": c.components.iter().map(|(p, q, piece)| json!([p, q, piece]))
@@ -220,7 +240,10 @@ fn encode_sale(s: &BookSale) -> Value {
         "received": om(s.received), "due": om(s.due),
         "customer_balance": om(s.customer_balance), "edits": s.edits,
         "cancelled": s.cancelled, "epoch": s.epoch, "creation_key": s.creation_key,
-        "items": s.items.iter().map(|(p, i)| json!([p, i])).collect::<Vec<_>>(),
+        "items": s.items.iter().enumerate().map(|(n, (p, i))| match s.item_labels.get(n) {
+            Some(Some(l)) => json!([p, i, l.pack_size, l.uom, om(l.mrp)]),
+            _ => json!([p, i]),
+        }).collect::<Vec<_>>(),
         "cost": om(s.cost),
         "line_units": s.line_units.iter().map(|(l, u)| json!([l, om(*u)])).collect::<Vec<_>>(),
         "allocations": s.allocations.iter().map(|a| json!([a.line, a.product, a.lot,
@@ -270,8 +293,14 @@ fn decode_sale(r: &Value) -> R<BookSale> {
             Ok(BookSaleLine {
                 product: number(&l[0]),
                 quantity: small(&l[1])?,
+                piece: flag(&l[2]),
             })
         })?,
+        line_packs: if r["line_packs"].is_array() {
+            Some(rows(&r["line_packs"], small)?)
+        } else {
+            None
+        },
         prices: list(&r["prices"]).iter().map(money).collect(),
         // Books written before mixed bills hold one optional `crate_row`.
         crate_rows: if r["crate_rows"].is_array() {
@@ -309,6 +338,12 @@ fn decode_sale(r: &Value) -> R<BookSale> {
         epoch: number(&r["epoch"]),
         creation_key: r["creation_key"].as_u64(),
         items: rows(&r["items"], |i| Ok((number(&i[0]), opt_text(&i[1]))))?,
+        item_labels: rows(&r["items"], |i| {
+            if list(i).len() <= 2 {
+                return Ok(None);
+            }
+            label(&json!({"pack_size": i[2], "uom": i[3], "mrp": i[4]})).map(Some)
+        })?,
         cost: opt_money(&r["cost"]),
         line_units: rows(&r["line_units"], |u| Ok((number(&u[0]), opt_money(&u[1]))))?,
         allocations: rows(&r["allocations"], |a| {

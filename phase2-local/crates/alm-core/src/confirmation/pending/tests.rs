@@ -58,6 +58,7 @@ fn snapshot_round_trips_customer_variants_and_ordered_lines() {
             payment: ProposedPayment::Legacy,
             payment_mode: crate::confirmation::ReceiptMode::Cash,
             checkout: None,
+            line_packs: None,
             crate_packs: None,
         };
         assert_eq!(decode(&encode(&review)).unwrap(), review);
@@ -143,5 +144,35 @@ fn loaded_payments_validate_against_the_final_total() {
         let restored = decode(payload).unwrap();
         assert_eq!(restored.amounts().unwrap().total.minor_units(), 175);
         assert_eq!(decode(&encode(&restored)).unwrap(), restored);
+    }
+}
+
+#[test]
+fn dec039_piece_and_typed_lines_round_trip_and_earlier_snapshots_stay_unchanged() {
+    let named = "3|43|2|3|1250,500|2,61,62|7,4;8,2|100";
+    let snapshot = format!("12|p:6:-;c:1:500|9|149|{named}");
+    let review = decode(&snapshot).unwrap();
+    assert_eq!(review.draft.lines()[0].unit(), crate::SaleUnit::Piece);
+    assert_eq!(review.draft.lines()[0].rate(), None);
+    assert_eq!(
+        review.draft.lines()[1].rate(),
+        Some(Money::from_minor_units(500))
+    );
+    assert_eq!(review.line_packs.as_ref().unwrap()[0].get(), 6);
+    // 4 pieces of a six and 2 packets: 2⅔ packets of loading at ₹1.49.
+    let amounts = review.amounts().unwrap();
+    assert_eq!(amounts.subtotal.minor_units(), 6_000);
+    assert_eq!(amounts.loading.minor_units(), 397);
+    assert_eq!(encode(&review), snapshot);
+    // Without line terms the writer is the one from before DEC-039.
+    assert_eq!(encode(&decode(named).unwrap()), named);
+    for bad in [
+        format!("12|p:-:-;c:-:-|{named}"),
+        format!("12|p:6:-|{named}"),
+        format!("12|x:6:-;c:1:-|{named}"),
+        format!("12|p:6:-;c:1:-1|{named}"),
+        format!("12|p:6:-;c:1:-|12|p:6:-;c:1:-|{named}"),
+    ] {
+        assert!(decode(&bad).is_err(), "{bad}");
     }
 }

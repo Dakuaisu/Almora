@@ -165,7 +165,8 @@ fn seeded_dangling_id_does_not_attach_to_live_product_with_same_name() {
         f.posted_sale_items(OWNER, SALE).unwrap(),
         [PostedLineItem {
             product_id: RETIRED,
-            item: Some(LABEL.into())
+            item: Some(LABEL.into()),
+            label: Some(crate::confirmation::ProductLabel::default())
         }]
     );
     let (review, historical) = f.current_sale(OWNER, SALE).unwrap();

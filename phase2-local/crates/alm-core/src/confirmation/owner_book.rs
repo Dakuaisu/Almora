@@ -147,8 +147,13 @@ impl ConfirmationFixture {
                     .map(|line| BookSaleLine {
                         product: line.product_id().value(),
                         quantity: line.quantity().get(),
+                        piece: line.unit() == SaleUnit::Piece,
                     })
                     .collect(),
+                line_packs: review
+                    .line_packs
+                    .as_ref()
+                    .map(|packs| packs.iter().map(|p| p.get()).collect()),
                 prices: review.prices.clone(),
                 crate_rows: review
                     .draft
@@ -209,6 +214,11 @@ impl ConfirmationFixture {
                             .map(|i| (i.product_id.value(), i.item.clone()))
                             .collect()
                     })
+                    .unwrap_or_default(),
+                item_labels: self
+                    .posted_sale_items
+                    .get(id)
+                    .map(|items| items.iter().map(|i| i.label.clone()).collect())
                     .unwrap_or_default(),
                 cost,
                 line_units,
@@ -328,7 +338,8 @@ impl ConfirmationFixture {
                     Ok(DraftLine::new(
                         ProductId::new(l.product),
                         NonZeroU32::new(l.quantity).ok_or(ConfirmationError::InvalidDraft)?,
-                    ))
+                    )
+                    .with_unit(unit(l.piece)))
                 })
                 .collect::<Result<_, ConfirmationError>>()?;
             let mut draft = ProvisionalDraft::new(id, lines)
@@ -355,7 +366,17 @@ impl ConfirmationFixture {
                     .as_ref()
                     .map(|packs| packs.iter().map(|p| nonzero(*p)).collect())
                     .transpose()?,
+                line_packs: sale
+                    .line_packs
+                    .as_ref()
+                    .map(|packs| packs.iter().map(|p| nonzero(*p)).collect())
+                    .transpose()?,
             };
+            if review.draft.has_piece_lines()
+                && review.line_packs.as_ref().map(Vec::len) != Some(review.draft.lines().len())
+            {
+                return Err(ConfirmationError::InvalidDraft);
+            }
             let receipt = Receipt {
                 draft_id: id,
                 invoice: sale.invoice,
@@ -376,9 +397,11 @@ impl ConfirmationFixture {
                 id,
                 sale.items
                     .iter()
-                    .map(|(product, item)| PostedLineItem {
+                    .enumerate()
+                    .map(|(n, (product, item))| PostedLineItem {
                         product_id: ProductId::new(*product),
                         item: item.clone(),
+                        label: sale.item_labels.get(n).cloned().flatten(),
                     })
                     .collect(),
             );

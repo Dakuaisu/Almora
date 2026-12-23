@@ -179,6 +179,7 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
             loading_rate: amount(loading)?,
         }),
         crate_packs: Some(packs),
+        line_packs: None,
     };
     review.amounts().map_err(|_| invalid())?;
     Ok(review)

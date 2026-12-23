@@ -33,6 +33,8 @@ fn named_line(product_id: ProductId, item: &str) -> PostedLineItem {
     PostedLineItem {
         product_id,
         item: Some(item.into()),
+        // DEC-039: the line keeps the product's (blank) pack, unit and MRP as it was sold.
+        label: Some(crate::confirmation::ProductLabel::default()),
     }
 }
 
@@ -260,7 +262,8 @@ fn new_sale_uses_the_renamed_item_and_keeps_anonymous_lines_unnamed() {
         [
             PostedLineItem {
                 product_id: anonymous,
-                item: None
+                item: None,
+                label: None
             },
             named_line(PRODUCT, NEW)
         ]

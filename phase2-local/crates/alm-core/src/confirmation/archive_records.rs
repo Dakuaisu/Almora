@@ -62,7 +62,7 @@ impl ConfirmationFixture {
         let products = rows
             .into_iter()
             .map(|row| {
-                let detail = directory.products.iter().find(|p| p.id == row.product);
+                let label = self.catalog.label(row.product).cloned().unwrap_or_default();
                 Product {
                     reorder: levels
                         .get(&row.product.value())
@@ -70,10 +70,12 @@ impl ConfirmationFixture {
                         .unwrap_or(self.product_reorder_default),
                     item: row.item,
                     company: row.brand,
-                    pack: detail.map_or_else(String::new, |d| d.pack_size.to_owned()),
-                    uom: detail.map_or_else(String::new, |d| d.uom.to_owned()),
-                    packet_quantity: detail.map_or(1, |d| d.packet_quantity.max(1)),
-                    mrp_minor: detail.and_then(|d| d.mrp).map_or(0, Money::minor_units),
+                    pack: label.pack_size,
+                    uom: label.uom,
+                    packet_quantity: self
+                        .component_pack(row.product, crate::SaleUnit::Piece)
+                        .map_or(1, std::num::NonZeroU32::get),
+                    mrp_minor: label.mrp.map_or(0, Money::minor_units),
                     buy_minor: row.buy.minor_units(),
                     sell_minor: row.sell.minor_units(),
                     purchased: 0,
@@ -122,23 +124,26 @@ impl ConfirmationFixture {
             let mut lines = Vec::new();
             for (index, line) in review.draft.lines().iter().enumerate() {
                 let (quantity, price) = review.line_values(index)?;
-                let detail = directory
-                    .products
-                    .iter()
-                    .find(|p| p.id == line.product_id());
+                // DEC-039: the pack, unit and MRP the line was sold with; none recorded, none.
+                let label = self
+                    .posted_line_label(*id, index)
+                    .cloned()
+                    .unwrap_or_default();
                 let amount = price
                     .minor_units()
                     .checked_mul(i64::from(quantity))
                     .ok_or(ConfirmationError::Overflow)?;
                 lines.push(Line {
                     item: self.frozen_item_name(*id, index).to_owned(),
-                    pack: detail.map_or_else(String::new, |d| d.pack_size.to_owned()),
-                    uom: detail.map_or_else(String::new, |d| d.uom.to_owned()),
-                    packet_quantity: detail.map_or(1, |d| d.packet_quantity.max(1)),
+                    pack: label.pack_size,
+                    uom: label.uom,
+                    packet_quantity: self.posted_line_pack(*id, index).get(),
                     kind: LineKind::Item,
                     rate_minor: price.minor_units(),
                     quantity,
                     amount_minor: amount,
+                    piece: line.unit() == crate::SaleUnit::Piece,
+                    mrp_minor: label.mrp.map(Money::minor_units),
                 });
             }
             let mut component_index = review.draft.lines().len();
@@ -171,6 +176,8 @@ impl ConfirmationFixture {
                         .minor_units()
                         .checked_mul(i64::from(quantity))
                         .ok_or(ConfirmationError::Overflow)?,
+                    piece: false,
+                    mrp_minor: None,
                 });
             }
             sales.push(Sale {
@@ -198,6 +205,7 @@ impl ConfirmationFixture {
                     receipt.invoice,
                 ),
                 loading_rate_minor: Some(review.loading_rate().minor_units()),
+                line_labels: true,
             });
         }
         sales.sort_by_key(|sale| sale.number);

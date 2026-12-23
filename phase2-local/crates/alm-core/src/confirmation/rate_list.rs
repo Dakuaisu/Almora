@@ -15,7 +15,20 @@ pub struct RateListRow {
     pub item: String,
     pub rate: Money,
     pub selected: bool,
+    /// `((p.packSize || "") + " " + (p.uom || "")).trim()` (DEC-039).
+    pub pack: String,
 }
+
+/// One printed row: item, `packSize uom ×packetQty`, MRP and our rate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RateItem {
+    item: String,
+    pack: String,
+    mrp: Option<Money>,
+    rate: Money,
+}
+
+type RateRow = (ProductId, String, String, Money, super::ProductLabel, u32);
 
 /// Per-device picker state (`rateSel` / `rateKnown`); never stored with shop data.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -32,7 +45,7 @@ fn brand(name: &str) -> &str {
 
 impl RateListSelection {
     /// `rateSync`: ticks products seen for the first time.
-    fn sync(&mut self, rows: &[(ProductId, String, String, Money)]) {
+    fn sync(&mut self, rows: &[RateRow]) {
         for (id, ..) in rows {
             if self.known.insert(id.value()) {
                 self.selected.insert(id.value());
@@ -54,11 +67,8 @@ impl RateListSelection {
 }
 
 impl ConfirmationFixture {
-    fn rate_rows(
-        &self,
-        role: Role,
-    ) -> Result<Vec<(ProductId, String, String, Money)>, ProductEntryError> {
-        // DEC-034: the Rate List (selling rates) is a Manager's too.
+    fn rate_rows(&self, role: Role) -> Result<Vec<RateRow>, ProductEntryError> {
+        // DEC-034: the Rate List (selling rates, pack and MRP) is a Manager's too.
         crate::permissions::require(role, crate::permissions::Capability::RateList)
             .map_err(|_| ProductEntryError::AccessDenied)?;
         Ok(self
@@ -71,6 +81,8 @@ impl ConfirmationFixture {
                     brand(&row.brand).to_owned(),
                     row.item,
                     row.sell,
+                    row.label,
+                    row.stock.pack.get(),
                 )
             })
             .collect())
@@ -87,17 +99,18 @@ impl ConfirmationFixture {
         let query = selection.query.to_lowercase();
         let mut shown: Vec<_> = rows
             .into_iter()
-            .filter(|(_, brand, item, _)| {
+            .filter(|(_, brand, item, ..)| {
                 (selection.brands.is_empty() || selection.brands.contains(brand))
                     && (item.to_lowercase().contains(&query)
                         || brand.to_lowercase().contains(&query))
             })
-            .map(|(product, brand, item, rate)| RateListRow {
+            .map(|(product, brand, item, rate, label, _)| RateListRow {
                 selected: selection.selected.contains(&product.value()),
                 product,
                 brand,
                 item,
                 rate,
+                pack: label.pack(),
             })
             .collect();
         shown.sort_by(|a, b| (&a.brand, &a.item).cmp(&(&b.brand, &b.item)));
@@ -135,14 +148,19 @@ impl ConfirmationFixture {
         &self,
         role: Role,
         selection: &mut RateListSelection,
-    ) -> Result<(BTreeMap<String, Vec<(String, Money)>>, String), ProductEntryError> {
+    ) -> Result<(BTreeMap<String, Vec<RateItem>>, String), ProductEntryError> {
         let rows = self.rate_rows(role)?;
         selection.sync(&rows);
         let all: BTreeSet<_> = rows.iter().map(|(_, b, ..)| b.clone()).collect();
-        let mut groups: BTreeMap<String, Vec<(String, Money)>> = BTreeMap::new();
-        for (id, brand, item, rate) in rows {
+        let mut groups: BTreeMap<String, Vec<RateItem>> = BTreeMap::new();
+        for (id, brand, item, rate, label, pack) in rows {
             if selection.selected.contains(&id.value()) {
-                groups.entry(brand).or_default().push((item, rate));
+                groups.entry(brand).or_default().push(RateItem {
+                    item,
+                    pack: format!("{} {} ×{pack}", label.pack_size, label.uom),
+                    mrp: label.piece_rate(),
+                    rate,
+                });
             }
         }
         let sub = if !groups.is_empty() && groups.len() <= 3 && groups.len() < all.len() {
@@ -154,7 +172,6 @@ impl ConfirmationFixture {
     }
 
     /// `rateListHTML`: the printable rate list for the ticked products, or `None` if none.
-    /// The catalog has no pack size or MRP, so those cells are blank.
     pub fn rate_list_html(
         &self,
         role: Role,
@@ -186,7 +203,7 @@ impl ConfirmationFixture {
         let mut text = format!("*{business} — Rate List{sub}*\n{}\n\n", display_date(today));
         for (group, items) in groups {
             text.push_str(&format!("*{group}*\n"));
-            for (item, rate) in items {
+            for RateItem { item, rate, .. } in items {
                 text.push_str(&format!("{item} — ₹{}\n", format_amount(rate)));
             }
             text.push('\n');
@@ -204,22 +221,28 @@ pub fn rate_list_html_from_records(
     header: (&str, &str, &str),
     today: BillDate,
 ) -> Option<String> {
-    let mut groups: BTreeMap<String, Vec<(String, Money)>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<RateItem>> = BTreeMap::new();
     for product in &records.products {
         groups
             .entry(brand(&product.company).to_owned())
             .or_default()
-            .push((
-                product.item.clone(),
-                Money::from_minor_units(product.sell_minor),
-            ));
+            .push(RateItem {
+                item: product.item.clone(),
+                pack: format!(
+                    "{} {} ×{}",
+                    product.pack, product.uom, product.packet_quantity
+                ),
+                mrp: Some(Money::from_minor_units(product.mrp_minor))
+                    .filter(|mrp| mrp.minor_units() > 0),
+                rate: Money::from_minor_units(product.sell_minor),
+            });
     }
     // Every brand is ticked, so the subtitle (fewer than all brands) never applies.
     render_rate_list(groups, "", header, today)
 }
 
 fn render_rate_list(
-    groups: BTreeMap<String, Vec<(String, Money)>>,
+    groups: BTreeMap<String, Vec<RateItem>>,
     sub: &str,
     header: (&str, &str, &str),
     today: BillDate,
@@ -243,8 +266,9 @@ fn render_rate_list(
     );
     for (group, items) in groups {
         html.push_str(&format!("<div style=\"font-weight:700;color:#1d4ed8;margin:10px 0 4px;font-size:14px\">{}</div>\n    <table style=\"width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:8px\">\n    <thead><tr style=\"background:#eef2fb\"><th style=\"text-align:left;padding:5px 8px;border:1px solid #dbe3f4\">Item</th><th style=\"padding:5px 8px;border:1px solid #dbe3f4\">Pack</th><th style=\"padding:5px 8px;border:1px solid #dbe3f4\">MRP</th><th style=\"padding:5px 8px;border:1px solid #dbe3f4\">Our Rate</th></tr></thead><tbody>", esc(&group)));
-        for (item, rate) in items {
-            html.push_str(&format!("<tr><td style=\"padding:4px 8px;border:1px solid #eee\">{}</td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:center\"></td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:right\"></td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:right;font-weight:700\">₹{}</td></tr>", esc(&item), format_amount(rate)));
+        for row in items {
+            // `esc(packSize + " " + uom) ×packetQty`, `p.mrp ? "₹" + fmtN(p.mrp) : ""`.
+            html.push_str(&format!("<tr><td style=\"padding:4px 8px;border:1px solid #eee\">{}</td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:center\">{}</td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:right\">{}</td><td style=\"padding:4px 8px;border:1px solid #eee;text-align:right;font-weight:700\">₹{}</td></tr>", esc(&row.item), esc(&row.pack), row.mrp.map_or_else(String::new, |mrp| format!("₹{}", format_amount(mrp))), format_amount(row.rate)));
         }
         html.push_str("</tbody></table>");
     }

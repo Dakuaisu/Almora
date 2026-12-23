@@ -145,6 +145,7 @@ pub(super) fn estimate_document<'a>(
             quantity: line.quantity.get(),
             price: line.price,
             amount: line.amount,
+            piece: line.piece,
         })
         .collect();
     EstimateDocument {
@@ -205,7 +206,7 @@ pub(crate) fn render_estimate(
         html.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             escape_text(&line.label),
-            line.quantity,
+            line.quantity_text(),
             format_money(line.price),
             format_money(line.amount)
         ));

@@ -190,6 +190,7 @@ impl ConfirmationFixture {
                 loading_rate: self.loading_rate,
             }),
             crate_packs: Some(packs),
+            line_packs: None,
         })
     }
 
@@ -221,11 +222,12 @@ impl ConfirmationFixture {
                 loading_rate: self.loading_rate,
             }),
             crate_packs: Some(packs),
+            line_packs: None,
         };
         review.amounts()
     }
 
-    fn component_pack(
+    pub(in crate::confirmation) fn component_pack(
         &self,
         product: ProductId,
         _unit: SaleUnit,

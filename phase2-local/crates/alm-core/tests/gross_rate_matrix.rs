@@ -40,6 +40,8 @@ fn gross_rate_matrix_prices_owner_and_manager_without_an_exact_gst_split() {
             id: product.value(),
             name: form.item,
             rate,
+            label: alm_core::confirmation::ProductLabel::default(),
+            pack: 1,
         }];
         let draft = ProvisionalDraft::new(
             DraftId::new(1),

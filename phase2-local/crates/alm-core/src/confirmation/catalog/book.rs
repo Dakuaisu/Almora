@@ -43,6 +43,7 @@ impl Catalog {
                     gst_rate: d.tax.gst_rate,
                     cess: d.tax.cess,
                     hsn: d.tax.hsn.clone(),
+                    label: d.label.clone(),
                 }),
                 buy: p.pricing.buy(),
                 margin: p.pricing.margin(),
@@ -144,6 +145,7 @@ impl Catalog {
                         cess: d.cess,
                         hsn: d.hsn.clone(),
                     },
+                    label: d.label.clone(),
                 }),
                 lots: p
                     .lots

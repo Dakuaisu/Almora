@@ -89,6 +89,10 @@ pub struct ProjectedProduct {
     pub id: u64,
     pub name: String,
     pub rate: Money,
+    /// Pack Size, Unit and MRP (DEC-039; blank in projections from before them).
+    pub label: crate::confirmation::ProductLabel,
+    /// Pieces per packet (1 in projections from before DEC-039).
+    pub pack: u32,
 }
 
 /// A saved Cash Book day (the manual day-close figures).
@@ -107,6 +111,8 @@ pub struct ProjectedProductTerms {
     pub brand: String,
     pub sell: Money,
     pub reorder_level: u32,
+    /// Pack Size, Unit and MRP (DEC-039; blank in projections from before them).
+    pub label: crate::confirmation::ProductLabel,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

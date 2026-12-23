@@ -57,13 +57,13 @@ pub use crate::SaleUnit;
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
 use catalog::Catalog;
 pub use catalog::{
-    DailyMovementError, DailyMovementRow, DailyPieceMovementRow, MovementRange,
+    DailyMovementError, DailyMovementRow, DailyPieceMovementRow, MRP_INVALID, MovementRange,
     PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, PhysicalCount, PhysicalCountError,
     PhysicalCountInput, PieceMovementError, PriceField, ProductEntry, ProductEntryError,
-    ProductList, ProductListRow, ProductPriceInput, ProductPricing, ProductTaxOverrides,
-    ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax, StockCountMovement,
-    StockCountReason, StockList, StockListRow, StockLotRow, StockLots, StockLotsError,
-    StockQuantity, StockStatus,
+    ProductLabel, ProductList, ProductListRow, ProductPriceInput, ProductPricing,
+    ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax,
+    StockCountMovement, StockCountReason, StockList, StockListRow, StockLotRow, StockLots,
+    StockLotsError, StockQuantity, StockStatus,
 };
 pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, ProductTerms};
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};
@@ -168,7 +168,13 @@ pub enum ConfirmationError {
     DraftAlreadyPosted,
     InsufficientStock,
     Overflow,
+    /// DEC-039: a Piece line at its default rate whose product has no MRP (or a zero one).
+    PieceRateRequired,
 }
+
+/// What a Piece line without a typed rate and without an MRP is refused with.
+pub const PIECE_RATE_REQUIRED: &str =
+    "Enter a rate for the Piece line: this item has no MRP to sell a piece at.";
 
 /// A review can only be produced by the fixture and cannot be altered by its caller.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,6 +188,10 @@ pub struct Review {
     payment_mode: ReceiptMode,
     checkout: Option<CheckoutTerms>,
     crate_packs: Option<Vec<NonZeroU32>>,
+    /// Each ordinary line's pack, frozen at review, when any line is sold by Piece (DEC-039);
+    /// `None` keeps the earlier rule (each line's current pack).
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    line_packs: Option<Vec<NonZeroU32>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -203,6 +213,9 @@ pub struct PostedLineItem {
     pub product_id: ProductId,
     /// Anonymous catalog products have no item text.
     pub item: Option<String>,
+    /// Pack Size, Unit and MRP as the line was sold (DEC-039); `None` for lines posted before.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub label: Option<ProductLabel>,
 }
 
 /// An authority-issued receipt bound to the request and the exact approved review.
@@ -399,7 +412,34 @@ impl ConfirmationFixture {
             payment_mode: ReceiptMode::Cash,
             checkout: None,
             crate_packs,
+            line_packs: self.line_packs(draft)?,
         })
+    }
+
+    /// A product's Pack Size, Unit and MRP (DEC-039; none is a cost, so a Manager may read it).
+    pub fn product_label(&self, id: ProductId) -> Option<&ProductLabel> {
+        self.catalog.label(id)
+    }
+
+    /// A product's current pieces per packet (its declared checkout pack, else 1).
+    pub fn product_pack(&self, id: ProductId) -> Option<NonZeroU32> {
+        self.component_pack(id, crate::SaleUnit::Piece).ok()
+    }
+
+    /// Each ordinary line's current pack when any line is sold by Piece (DEC-039), else `None`.
+    pub(crate) fn line_packs(
+        &self,
+        draft: &ProvisionalDraft,
+    ) -> Result<Option<Vec<NonZeroU32>>, ConfirmationError> {
+        if !draft.has_piece_lines() {
+            return Ok(None);
+        }
+        draft
+            .lines()
+            .iter()
+            .map(|line| self.component_pack(line.product_id(), crate::SaleUnit::Piece))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
     }
 
     /// A bill's prices (each ordinary line's sell rate, then each crate row's rate) and its

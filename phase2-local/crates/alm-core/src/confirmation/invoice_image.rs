@@ -413,7 +413,7 @@ pub fn invoice_image_layout(
             }
         }
         row.push(Cell::text(format_amount(line.price), 14, Regular, num));
-        row.push(Cell::text(line.quantity.to_string(), 14, Regular, num));
+        row.push(Cell::text(line.quantity_text(), 14, Regular, num));
         row.push(Cell::text(rupees(line.amount), 14, Regular, num));
         body.push(row);
     }
@@ -814,12 +814,14 @@ mod tests {
                     quantity: 2,
                     price: rs(12_050),
                     amount: rs(24_100),
+                    piece: false,
                 },
                 EstimateRow {
                     label: Cow::Borrowed("Crate: Party"),
                     quantity: 1,
                     price: rs(40_000),
                     amount: rs(40_000),
+                    piece: false,
                 },
             ],
             items_quantity: 3,

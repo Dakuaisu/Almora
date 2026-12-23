@@ -334,7 +334,18 @@ impl ConfirmationFixture {
                     .get(&id.value())
                     .map_or(1, |terms| terms.pack.get())
             }),
-            sell_price: product.map(|id| self.catalog.sell_price(id)),
+            // `p.sellRate || p.mrp || 0` (DEC-039: the stored MRP when there is no sell rate).
+            sell_price: product.map(|id| {
+                let sell = self.catalog.sell_price(id);
+                if sell.minor_units() == 0 {
+                    self.catalog
+                        .label(id)
+                        .and_then(|label| label.mrp)
+                        .unwrap_or(sell)
+                } else {
+                    sell
+                }
+            }),
             hsn,
             gst_basis_points,
         })

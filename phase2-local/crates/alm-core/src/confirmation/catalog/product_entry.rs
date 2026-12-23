@@ -12,6 +12,38 @@ use supplier_prices::SupplierPriceDraft;
 pub const PACKET_QUANTITY_INVALID: &str = "Pcs/Packet must be a whole number.";
 /// DEC-035: stock on hand keeps the pack it came in, so a declared pack changes only at zero.
 pub const PACKET_QUANTITY_WITH_STOCK: &str = "Pcs/Packet can only change when this product has no stock on hand (stock keeps the pack size it came in).";
+pub const MRP_INVALID: &str = "MRP must be an amount in rupees (0 or more), or blank.";
+
+/// Pack Size (text), Unit and MRP (DEC-039: the HTML's `packSize`, `uom`, `mrp`), shown on
+/// Products, bills, POs and the Rate List. None is a cost; Pcs/Packet alone drives pieces.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+pub struct ProductLabel {
+    pub pack_size: String,
+    pub uom: String,
+    /// Per piece, in exact paise; `None` when not set.
+    pub mrp: Option<Money>,
+}
+
+impl ProductLabel {
+    /// The HTML's Pack text: `(packSize + " " + uom).trim()`.
+    pub fn pack(&self) -> String {
+        format!("{} {}", self.pack_size, self.uom).trim().to_owned()
+    }
+
+    /// The MRP a Piece line defaults to: a set, non-zero MRP (`p.mrp` is falsy at 0).
+    pub fn piece_rate(&self) -> Option<Money> {
+        self.mrp.filter(|mrp| mrp.minor_units() > 0)
+    }
+
+    fn trimmed(&self) -> Self {
+        Self {
+            pack_size: self.pack_size.trim().to_owned(),
+            uom: self.uom.trim().to_owned(),
+            mrp: self.mrp,
+        }
+    }
+}
 
 /// Overrides in basis points; `None` means automatic, not zero.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -48,6 +80,7 @@ pub enum ProductEntryError {
     },
     InvalidPacketQuantity,
     PackChangeWithStock,
+    InvalidMrp,
     Catalog(ConfirmationError),
 }
 
@@ -64,6 +97,7 @@ impl ProductEntryError {
             | Self::ItemNameRequired
             | Self::InvalidPacketQuantity
             | Self::PackChangeWithStock
+            | Self::InvalidMrp
             | Self::Catalog(_) => None,
         }
     }
@@ -72,6 +106,7 @@ impl ProductEntryError {
         match self {
             Self::InvalidPacketQuantity => Some(PACKET_QUANTITY_INVALID.to_owned()),
             Self::PackChangeWithStock => Some(PACKET_QUANTITY_WITH_STOCK.to_owned()),
+            Self::InvalidMrp => Some(MRP_INVALID.to_owned()),
             other => other.duplicate_warning_text(),
         }
     }
@@ -96,6 +131,8 @@ pub struct ProductEntry {
     supplier_prices: SupplierPriceDraft,
     /// Pcs/Packet to save; `None` (a request from before the field) leaves the pack alone.
     pub packet_quantity: Option<NonZeroU32>,
+    /// Pack Size, Unit and MRP to save; `None` (a request from before DEC-039) leaves them.
+    pub label: Option<ProductLabel>,
 }
 
 impl ProductEntry {
@@ -119,6 +156,22 @@ impl ProductEntry {
             return Err(ProductEntryError::InvalidPacketQuantity);
         };
         self.packet_quantity = NonZeroU32::new(pieces);
+        Ok(())
+    }
+
+    /// Reads the MRP field (`+mrp.value`): blank is "not set"; otherwise exact rupees, never
+    /// negative.
+    ///
+    /// # Errors
+    /// [`ProductEntryError::InvalidMrp`], leaving the entry unchanged.
+    pub fn apply_mrp(&mut self, text: &str) -> Result<(), ProductEntryError> {
+        let text = text.trim();
+        let mrp = if text.is_empty() {
+            None
+        } else {
+            Some(Money::parse_rupees(text).map_err(|_| ProductEntryError::InvalidMrp)?)
+        };
+        self.label.get_or_insert_with(ProductLabel::default).mrp = mrp;
         Ok(())
     }
 
@@ -158,6 +211,8 @@ pub(super) struct ProductDetails {
     pub(super) brand: String,
     pub(super) reorder_level: u32,
     pub(super) tax: ProductTaxOverrides,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub(super) label: ProductLabel,
 }
 
 impl super::Catalog {
@@ -248,6 +303,7 @@ impl ConfirmationFixture {
                 tax: details.tax.clone(),
                 supplier_prices,
                 packet_quantity: None,
+                label: Some(details.label.clone()),
             },
             None => ProductEntry::blank(target, product.pricing, supplier_prices),
         };
@@ -278,18 +334,28 @@ impl ConfirmationFixture {
             return Err(ProductEntryError::PackChangeWithStock);
         }
         let sell = form.pricing.sell();
-        let size = i64::from(pack.get());
-        let piece = sell
-            .minor_units()
-            .checked_add(size / 2)
-            .filter(|_| sell.minor_units() >= 0)
-            .ok_or(ProductEntryError::Catalog(ConfirmationError::InvalidAmount))?
-            / size;
+        if sell.minor_units() < 0 {
+            return Err(ProductEntryError::Catalog(ConfirmationError::InvalidAmount));
+        }
         Ok(Some(ProductTerms {
             pack,
-            piece_price: Money::from_minor_units(piece),
+            piece_price: self.form_piece_price(form, id),
             case_price: sell,
         }))
+    }
+
+    /// DEC-039: a piece sells at the MRP; with none set the piece price is zero ("not set").
+    fn form_piece_price(&self, form: &ProductEntry, id: ProductId) -> Money {
+        let label = form.label.as_ref().or_else(|| {
+            self.catalog
+                .products
+                .get(&id.value())
+                .and_then(|product| product.details.as_ref())
+                .map(|details| &details.label)
+        });
+        label
+            .and_then(ProductLabel::piece_rate)
+            .unwrap_or(Money::from_minor_units(0))
     }
 
     pub fn save_product_entry(
@@ -316,6 +382,24 @@ impl ConfirmationFixture {
                 });
             }
         }
+        if form
+            .label
+            .as_ref()
+            .and_then(|label| label.mrp)
+            .is_some_and(|mrp| mrp.minor_units() < 0)
+        {
+            return Err(ProductEntryError::InvalidMrp);
+        }
+        let label = match &form.label {
+            Some(label) => label.trimmed(),
+            None => self
+                .catalog
+                .products
+                .get(&id.value())
+                .and_then(|product| product.details.as_ref())
+                .map(|details| details.label.clone())
+                .unwrap_or_default(),
+        };
         let details = ProductDetails {
             item: item.to_owned(),
             brand: form.brand.trim().to_owned(),
@@ -325,6 +409,7 @@ impl ConfirmationFixture {
                 cess: form.tax.cess,
                 hsn: form.tax.hsn().map(str::to_owned),
             },
+            label,
         };
         let terms = self.packet_terms(form)?;
         match form.target {
@@ -359,6 +444,12 @@ impl ConfirmationFixture {
                 if let Some(terms) = terms {
                     self.set_checkout_product(id, terms)
                         .map_err(ProductEntryError::Catalog)?;
+                } else if form.label.is_some() {
+                    // DEC-039: declared checkout terms follow the MRP as the piece price.
+                    let piece = self.form_piece_price(form, id);
+                    if let Some(current) = self.checkout_products.get_mut(&id.value()) {
+                        current.piece_price = piece;
+                    }
                 }
                 let revision = self
                     .terms_revision

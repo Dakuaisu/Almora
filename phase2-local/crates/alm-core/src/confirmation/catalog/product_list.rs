@@ -19,6 +19,8 @@ pub struct ProductListRow {
     pub on_hand: u32,
     pub stock: super::StockQuantity,
     pub status: StockStatus,
+    /// Pack Size, Unit and MRP (DEC-039).
+    pub label: super::ProductLabel,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -192,6 +194,7 @@ impl ConfirmationFixture {
                     pieces: product.stock,
                     pack: product.pack,
                 },
+                label: details.label.clone(),
                 status: if product.stock == 0 {
                     StockStatus::Out
                 } else if (u64::from(product.stock))

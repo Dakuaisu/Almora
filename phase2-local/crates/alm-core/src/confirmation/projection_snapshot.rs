@@ -26,6 +26,10 @@ impl ConfirmationFixture {
                     id: id.value(),
                     name: name.to_owned(),
                     rate,
+                    label: self.catalog.label(id).cloned().unwrap_or_default(),
+                    pack: self
+                        .component_pack(id, crate::SaleUnit::Piece)
+                        .map_or(1, std::num::NonZeroU32::get),
                 })
             })
             .collect();
@@ -255,6 +259,7 @@ impl ConfirmationFixture {
                     .get(&id)
                     .copied()
                     .unwrap_or(self.product_reorder_default),
+                label: self.catalog.label(row.product).cloned().unwrap_or_default(),
             });
         }
         for supplier in self

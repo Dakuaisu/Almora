@@ -66,6 +66,8 @@ pub struct BookProductDetails {
     pub gst_rate: Option<u32>,
     pub cess: Option<u32>,
     pub hsn: Option<String>,
+    /// Pack Size, Unit and MRP (DEC-039); blank and `None` in books from before them.
+    pub label: crate::confirmation::ProductLabel,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -106,7 +108,10 @@ pub enum BookPayment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BookSaleLine {
     pub product: u64,
+    /// In the line's unit: pieces for a Piece line.
     pub quantity: u32,
+    /// Sold by Piece (DEC-039); books from before hold Packet lines only.
+    pub piece: bool,
 }
 
 /// Packets one sale line took from one lot, and their cost when known.
@@ -168,6 +173,10 @@ pub struct BookSale {
     pub creation_key: Option<u64>,
     /// `(product, item text)` per billed line, as captured when the line was posted.
     pub items: Vec<(u64, Option<String>)>,
+    /// Pack Size, Unit and MRP per billed line as posted (DEC-039); `None` before them.
+    pub item_labels: Vec<Option<crate::confirmation::ProductLabel>>,
+    /// Each ordinary line's pack frozen at review, when any line is sold by Piece.
+    pub line_packs: Option<Vec<u32>>,
     /// The frozen FIFO cost; `None` when unknown.
     pub cost: Option<Money>,
     /// `(line, unit cost)` frozen by the first in-place edit.

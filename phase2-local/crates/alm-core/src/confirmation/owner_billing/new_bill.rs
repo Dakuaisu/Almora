@@ -19,9 +19,30 @@ pub struct NewBillCrate {
 pub struct NewBillItem {
     pub product_id: ProductId,
     pub name: String,
+    /// In the line's unit: pieces for a Piece line.
     pub quantity: NonZeroU32,
+    /// The rate per unit the line is billed at: the typed rate, else the unit's default.
     pub inclusive_unit_price: Money,
     pub amount: Money,
+    /// Packet or Piece (DEC-039).
+    pub unit: crate::SaleUnit,
+    /// The rate was typed on the line rather than following the current price.
+    pub typed: bool,
+    /// Pieces per packet, for loading and the Pcs/Pkt column.
+    pub pack: NonZeroU32,
+}
+
+/// The rate a New Bill line starts at for its unit (`fillItem`: `p.sellRate` for a Packet,
+/// `p.mrp` for a Piece); `None` for a Piece of a product with no MRP.
+pub(crate) fn default_rate(
+    unit: crate::SaleUnit,
+    sell: Money,
+    label: Option<&crate::confirmation::ProductLabel>,
+) -> Option<Money> {
+    match unit {
+        crate::SaleUnit::Case => Some(sell),
+        crate::SaleUnit::Piece => label.and_then(crate::confirmation::ProductLabel::piece_rate),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,6 +66,8 @@ pub struct NewBillPricing {
 pub enum NewBillPricingError {
     Items(ProvisionalPreviewError),
     Crates(ConfirmationError),
+    /// A Piece line with no typed rate whose product has no MRP (DEC-039).
+    PieceRateRequired(ProductId),
 }
 
 impl From<ProvisionalPreviewError> for NewBillPricingError {
@@ -73,23 +96,49 @@ impl BillingDirectory {
         draft: &ProvisionalDraft,
     ) -> Result<NewBillPricing, NewBillPricingError> {
         let ordinary = ProvisionalDraft::new(draft.id(), draft.lines().to_vec());
-        let gst = match catalog {
-            Some(catalog) => self.catalog_preview(catalog, &ordinary).ok(),
-            None => self.preview(authority, &ordinary).ok(),
+        // The GST split prices every line of a product alike, so it is left out once a line
+        // carries its own unit or rate.
+        let gst = if draft.lines().iter().any(|line| line.has_terms()) {
+            None
+        } else {
+            match catalog {
+                Some(catalog) => self.catalog_preview(catalog, &ordinary).ok(),
+                None => self.preview(authority, &ordinary).ok(),
+            }
         };
         let mut items = Vec::with_capacity(draft.lines().len());
         for line in draft.lines() {
             let id = line.product_id();
-            let (name, rate) = match catalog {
-                Some(catalog) => catalog
-                    .iter()
-                    .find(|row| row.id == id.value())
-                    .map(|row| (row.name.clone(), row.rate)),
+            let (name, default, pack) = match catalog {
+                Some(catalog) => catalog.iter().find(|row| row.id == id.value()).map(|row| {
+                    (
+                        row.name.clone(),
+                        default_rate(line.unit(), row.rate, Some(&row.label)),
+                        NonZeroU32::new(row.pack).unwrap_or(NonZeroU32::MIN),
+                    )
+                }),
                 None => self
                     .provisional_terms(authority, id)
-                    .map(|(name, rate, _)| (name.to_owned(), rate)),
+                    .map(|(name, rate, _)| {
+                        (
+                            name.to_owned(),
+                            default_rate(line.unit(), rate, authority.catalog.label(id)),
+                            authority
+                                .component_pack(id, crate::SaleUnit::Piece)
+                                .unwrap_or(NonZeroU32::MIN),
+                        )
+                    }),
             }
             .ok_or(ProvisionalPreviewError::UnknownProduct(id))?;
+            let rate = line
+                .rate()
+                .or(default)
+                .ok_or(NewBillPricingError::PieceRateRequired(id))?;
+            if rate.minor_units() < 0 {
+                return Err(NewBillPricingError::Crates(
+                    ConfirmationError::InvalidAmount,
+                ));
+            }
             let quantity = line.quantity();
             let amount = rate
                 .minor_units()
@@ -101,6 +150,9 @@ impl BillingDirectory {
                 quantity,
                 inclusive_unit_price: rate,
                 amount: Money::from_minor_units(amount),
+                unit: line.unit(),
+                typed: line.rate().is_some(),
+                pack,
             });
         }
         let mut crates_only = ProvisionalDraft::new(draft.id(), Vec::new());
@@ -119,6 +171,9 @@ impl BillingDirectory {
             payment_mode: ReceiptMode::Cash,
             checkout: None,
             crate_packs: (!rates.is_empty()).then_some(packs),
+            line_packs: draft
+                .has_piece_lines()
+                .then(|| items.iter().map(|item| item.pack).collect()),
         };
         let amounts = review.amounts()?;
         let mut crates = Vec::with_capacity(rates.len());
@@ -210,6 +265,8 @@ mod tests {
             id: id.value(),
             name: "Synthetic product".into(),
             rate: Money::from_minor_units(100_000),
+            label: crate::confirmation::ProductLabel::default(),
+            pack: 1,
         }];
         let manager = directory
             .new_bill_pricing(&authority, Some(&catalog), &draft)

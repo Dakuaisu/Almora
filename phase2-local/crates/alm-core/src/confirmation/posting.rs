@@ -42,6 +42,7 @@ impl PostedLineItem {
         Self {
             product_id,
             item: catalog.item_name(product_id).map(str::to_owned),
+            label: catalog.label(product_id).cloned(),
         }
     }
 }

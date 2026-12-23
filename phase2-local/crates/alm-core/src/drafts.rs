@@ -274,21 +274,76 @@ impl std::fmt::Display for ProductId {
     }
 }
 
-/// A requested quantity, not a stock reservation.
+/// A requested quantity, not a stock reservation. A line is sold by Packet (the default) or by
+/// Piece (DEC-039, `li.unit`); its quantity counts that unit. `rate` is a rate typed on New
+/// Bill for that unit; `None` follows the authority's current price for the unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct DraftLine {
     product_id: ProductId,
     quantity: NonZeroU32,
+    /// Lines saved before DEC-039 are Packet lines at the current price.
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default = "packet", skip_serializing_if = "is_packet")
+    )]
+    unit: SaleUnit,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    rate: Option<Money>,
+}
+
+#[cfg(feature = "demo-fixture")]
+const fn packet() -> SaleUnit {
+    SaleUnit::Case
+}
+
+#[cfg(feature = "demo-fixture")]
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_packet(unit: &SaleUnit) -> bool {
+    *unit == SaleUnit::Case
 }
 
 impl DraftLine {
-    /// Builds a line with a positive whole-unit quantity.
+    /// Builds a Packet line with a positive whole-unit quantity at the current price.
     pub const fn new(product_id: ProductId, quantity: NonZeroU32) -> Self {
         Self {
             product_id,
             quantity,
+            unit: SaleUnit::Case,
+            rate: None,
         }
+    }
+
+    /// The same line sold by `unit`.
+    #[must_use]
+    pub const fn with_unit(mut self, unit: SaleUnit) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// The same line at a typed rate per unit (`None`: the current price).
+    #[must_use]
+    pub const fn with_rate(mut self, rate: Option<Money>) -> Self {
+        self.rate = rate;
+        self
+    }
+
+    /// Packet or Piece.
+    pub const fn unit(self) -> SaleUnit {
+        self.unit
+    }
+
+    /// The rate typed on New Bill, if any.
+    pub const fn rate(self) -> Option<Money> {
+        self.rate
+    }
+
+    /// Whether the line is anything other than a Packet line at the current price.
+    pub const fn has_terms(self) -> bool {
+        matches!(self.unit, SaleUnit::Piece) || self.rate.is_some()
     }
 
     /// Returns the requested product.
@@ -303,7 +358,7 @@ impl DraftLine {
 }
 
 /// Case corresponds to the legacy Packet unit, not a multiple of the pack size.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub enum SaleUnit {
     Piece,
@@ -538,5 +593,20 @@ impl ProvisionalDraft {
     ) -> Option<NonZeroU32> {
         let line = self.lines.get_mut(line_number.get() - 1)?;
         Some(std::mem::replace(&mut line.quantity, quantity))
+    }
+
+    /// Replaces an ordinary line (by one-based position) with `line`, returning the previous.
+    pub fn replace_line(
+        &mut self,
+        line_number: NonZeroUsize,
+        line: DraftLine,
+    ) -> Option<DraftLine> {
+        let existing = self.lines.get_mut(line_number.get() - 1)?;
+        Some(std::mem::replace(existing, line))
+    }
+
+    /// Whether any ordinary line is sold by Piece.
+    pub fn has_piece_lines(&self) -> bool {
+        self.lines.iter().any(|line| line.unit == SaleUnit::Piece)
     }
 }

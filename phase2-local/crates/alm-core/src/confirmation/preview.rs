@@ -19,6 +19,8 @@ pub struct PreviewLine {
     pub amount: Money,
     /// The HTML's own label for a line that is not a product: `Crate: <name>`.
     pub label: Option<String>,
+    /// Sold by Piece (DEC-039): `quantity` counts pieces and `price` is per piece.
+    pub piece: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,6 +126,7 @@ impl ConfirmationFixture {
                         "" => None,
                         label => Some(label.to_owned()),
                     },
+                    piece: line.unit() == crate::SaleUnit::Piece,
                 })
             })
             .collect::<Result<Vec<_>, ConfirmationError>>()?;
@@ -145,6 +148,7 @@ impl ConfirmationFixture {
                 price,
                 amount,
                 label: Some(format!("Crate: {}", row.name().unwrap_or_default())),
+                piece: false,
             });
             items_quantity = items_quantity
                 .checked_add(row.quantity().get())

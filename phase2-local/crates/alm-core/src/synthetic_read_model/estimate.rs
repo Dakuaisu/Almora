@@ -53,6 +53,7 @@ impl ReadModel {
                 quantity: line.quantity,
                 price: Money::from_minor_units(line.rate_minor),
                 amount: Money::from_minor_units(line.amount_minor),
+                piece: line.piece,
             });
         }
         if total != sale.total_minor {
@@ -158,6 +159,7 @@ impl ReadModel {
                 quantity: line.quantity,
                 price: Money::from_minor_units(line.rate_minor),
                 amount: Money::from_minor_units(line.amount_minor),
+                piece: line.piece,
             });
         }
         let loading = sale

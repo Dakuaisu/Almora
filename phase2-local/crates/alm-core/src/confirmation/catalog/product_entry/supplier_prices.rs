@@ -30,6 +30,7 @@ impl ProductEntry {
             tax: ProductTaxOverrides::default(),
             supplier_prices,
             packet_quantity: Some(std::num::NonZeroU32::MIN),
+            label: Some(super::ProductLabel::default()),
         }
     }
 

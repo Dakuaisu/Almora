@@ -36,8 +36,8 @@ pub use piece_accounting::StockQuantity;
 pub use pricing::{ProductPriceInput, ProductPricing};
 use product_entry::ProductDetails;
 pub use product_entry::{
-    PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, ProductEntry, ProductEntryError,
-    ProductTaxOverrides, ResolvedProductTax,
+    MRP_INVALID, PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, ProductEntry,
+    ProductEntryError, ProductLabel, ProductTaxOverrides, ResolvedProductTax,
 };
 pub use product_list::{PriceField, ProductList, ProductListRow, ProductText};
 pub use reorder::{ReorderError, ReorderRow, ReorderStatus};
@@ -230,6 +230,14 @@ impl Catalog {
         self.products.get(&id.value()).and_then(Product::item_name)
     }
 
+    /// The product's Pack Size, Unit and MRP (DEC-039); `None` for an unknown or anonymous one.
+    pub(super) fn label(&self, id: ProductId) -> Option<&ProductLabel> {
+        self.products
+            .get(&id.value())
+            .and_then(|product| product.details.as_ref())
+            .map(|details| &details.label)
+    }
+
     pub(super) fn has_product(&self, id: ProductId) -> bool {
         self.products.contains_key(&id.value())
     }
@@ -254,11 +262,28 @@ impl Catalog {
         draft
             .lines()
             .iter()
-            .map(|line| {
-                self.sell_rate(line.product_id())
-                    .ok_or(ConfirmationError::InvalidDraft)
-            })
+            .map(|&line| self.line_rate(line))
             .collect()
+    }
+
+    /// DEC-039: a line's rate per unit. A typed rate posts as typed; otherwise a Packet line
+    /// sells at the current sell rate and a Piece line at the product's MRP, which must be set.
+    pub(super) fn line_rate(&self, line: crate::DraftLine) -> Result<Money, ConfirmationError> {
+        let id = line.product_id();
+        if !self.has_product(id) {
+            return Err(ConfirmationError::InvalidDraft);
+        }
+        match (line.rate(), line.unit()) {
+            (Some(rate), _) if rate.minor_units() < 0 => Err(ConfirmationError::InvalidAmount),
+            (Some(rate), _) => Ok(rate),
+            (None, crate::SaleUnit::Case) => {
+                self.sell_rate(id).ok_or(ConfirmationError::InvalidDraft)
+            }
+            (None, crate::SaleUnit::Piece) => self
+                .label(id)
+                .and_then(ProductLabel::piece_rate)
+                .ok_or(ConfirmationError::PieceRateRequired),
+        }
     }
 
     /// A bill's stock and lot moves, checked against a copy of the products only; the
@@ -284,12 +309,17 @@ impl Catalog {
                         .product
                         .pack
                 }
-                None => {
-                    products
-                        .get(&line.product_id().value())
-                        .ok_or(ConfirmationError::InvalidDraft)?
-                        .pack
-                }
+                None => match &review.line_packs {
+                    Some(line_packs) => *line_packs
+                        .get(index)
+                        .ok_or(ConfirmationError::InvalidDraft)?,
+                    None => {
+                        products
+                            .get(&line.product_id().value())
+                            .ok_or(ConfirmationError::InvalidDraft)?
+                            .pack
+                    }
+                },
             };
             packs.push(pack);
         }

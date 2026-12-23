@@ -73,6 +73,7 @@ impl ConfirmationFixture {
         if *revision != 0
             || original.draft.lines().len() != 1
             || original.checkout.is_some()
+            || original.line_packs.is_some()
             || !original.draft.crate_rows().is_empty()
             || !matches!(original.payment, ProposedPayment::Named(_))
             || receipt.received.is_none_or(|amount| {
@@ -306,7 +307,12 @@ impl ConfirmationFixture {
             .lines()
             .iter()
             .zip(edits)
-            .map(|(line, edit)| DraftLine::new(line.product_id(), edit.quantity))
+            // Each line keeps its unit (DEC-039): a Piece line's quantity stays in pieces.
+            .map(|(line, edit)| {
+                DraftLine::new(line.product_id(), edit.quantity)
+                    .with_unit(line.unit())
+                    .with_rate(line.rate())
+            })
             .collect();
         let mut draft = ProvisionalDraft::new(id, lines.clone())
             .with_customer(original.draft.customer().clone())

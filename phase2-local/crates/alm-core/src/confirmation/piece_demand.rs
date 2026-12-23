@@ -91,7 +91,7 @@ impl Review {
                     }
                     terms.lines[index].unit
                 }
-                None => SaleUnit::Case,
+                None => line.unit(),
             };
             demands.push(PieceDemand::new(
                 line.product_id(),

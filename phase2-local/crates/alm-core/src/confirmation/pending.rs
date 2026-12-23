@@ -141,10 +141,89 @@ fn decode_customer(customer: &str) -> Result<DraftCustomer, InvalidStoredText> {
 
 pub fn encode(review: &Review) -> String {
     let encoded = encode_unloaded(review);
-    match review.draft.loading_rate().minor_units() {
+    let encoded = match review.draft.loading_rate().minor_units() {
         0 => encoded,
         rate => format!("9|{rate}|{encoded}"),
+    };
+    match line_terms(review) {
+        None => encoded,
+        Some(terms) => format!("12|{terms}|{encoded}"),
     }
+}
+
+/// DEC-039: each ordinary line's unit, frozen pack and typed rate (`c|p:pack|-:rate|-`, `;`
+/// between lines); `None` when every line is a Packet line at the current price, so earlier
+/// snapshots are unchanged.
+fn line_terms(review: &Review) -> Option<String> {
+    let lines = review.draft.lines();
+    if review.line_packs.is_none() && !lines.iter().any(|line| line.has_terms()) {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                format!(
+                    "{}:{}:{}",
+                    match line.unit() {
+                        crate::SaleUnit::Case => "c",
+                        crate::SaleUnit::Piece => "p",
+                    },
+                    review
+                        .line_packs
+                        .as_ref()
+                        .and_then(|packs| packs.get(index))
+                        .map_or_else(|| "-".to_owned(), ToString::to_string),
+                    line.rate()
+                        .map_or_else(|| "-".to_owned(), |rate| rate.minor_units().to_string())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";"),
+    )
+}
+
+fn apply_line_terms(mut review: Review, terms: &str) -> Result<Review, InvalidStoredText> {
+    let parts: Vec<_> = terms.split(';').collect();
+    if parts.len() != review.draft.lines().len() {
+        return Err(InvalidStoredText);
+    }
+    let mut packs = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let [unit, pack, rate] = part.split(':').collect::<Vec<_>>()[..] else {
+            return Err(InvalidStoredText);
+        };
+        let unit = match unit {
+            "c" => crate::SaleUnit::Case,
+            "p" => crate::SaleUnit::Piece,
+            _ => return Err(InvalidStoredText),
+        };
+        if pack != "-" {
+            packs.push(pack.parse::<NonZeroU32>().map_err(|_| InvalidStoredText)?);
+        }
+        let rate = match rate {
+            "-" => None,
+            text => Some(Money::from_minor_units(
+                text.parse::<i64>()
+                    .ok()
+                    .filter(|r| *r >= 0)
+                    .ok_or(InvalidStoredText)?,
+            )),
+        };
+        let number = std::num::NonZeroUsize::new(index + 1).ok_or(InvalidStoredText)?;
+        let line = review.draft.lines()[index].with_unit(unit).with_rate(rate);
+        review.draft.replace_line(number, line);
+    }
+    review.line_packs = match packs.len() {
+        0 => None,
+        n if n == parts.len() => Some(packs),
+        _ => return Err(InvalidStoredText),
+    };
+    if review.draft.has_piece_lines() && review.line_packs.is_none() {
+        return Err(InvalidStoredText);
+    }
+    Ok(review)
 }
 
 fn encode_unloaded(review: &Review) -> String {
@@ -218,6 +297,13 @@ pub fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
 }
 
 fn parse_review(snapshot: &str) -> Result<Review, InvalidStoredText> {
+    if let Some(termed) = snapshot.strip_prefix("12|") {
+        let (terms, rest) = termed.split_once('|').ok_or(InvalidStoredText)?;
+        if rest.starts_with("12|") {
+            return Err(InvalidStoredText);
+        }
+        return apply_line_terms(parse_review(rest)?, terms);
+    }
     if let Some(loaded) = snapshot.strip_prefix("9|") {
         let (rate, rest) = loaded.split_once('|').ok_or(InvalidStoredText)?;
         let rate: i64 = rate.parse().map_err(|_| InvalidStoredText)?;
@@ -329,6 +415,7 @@ fn decode_payload(snapshot: &str, crate_only: bool) -> Result<Review, InvalidSto
         payment_mode: super::ReceiptMode::Cash,
         checkout: None,
         crate_packs: None,
+        line_packs: None,
     })
 }
 

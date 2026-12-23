@@ -148,6 +148,12 @@ pub fn fixture() -> Result<ConfirmationFixture, FixtureError> {
             .open_product_entry(Role::Owner, seed.product.id)
             .map_err(Product)?;
         product.item = seed.product.name.into();
+        // DEC-039: the seeded Pack Size, Unit and MRP are stored with the product.
+        product.label = Some(super::ProductLabel {
+            pack_size: seed.product.pack_size.into(),
+            uom: seed.product.uom.into(),
+            mrp: seed.product.mrp,
+        });
         fixture
             .save_product_entry(Role::Owner, &product)
             .map_err(Product)?;

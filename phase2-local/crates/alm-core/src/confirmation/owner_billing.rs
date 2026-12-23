@@ -13,11 +13,15 @@ pub use directory::{
 };
 pub use new_bill::{NewBillCrate, NewBillItem, NewBillPricing, NewBillPricingError};
 
-/// One Owner-priced line of a saved draft: the catalog sell rate times the draft quantity.
+/// One Owner-priced line of a saved draft: the line's rate (typed, else the catalog sell rate
+/// for a Packet or the MRP for a Piece) times the draft quantity in that unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PricedLine {
     pub product_id: crate::ProductId,
     pub quantity: std::num::NonZeroU32,
+    pub unit: crate::SaleUnit,
+    /// The rate was typed on New Bill (DEC-039), not the current price.
+    pub typed: bool,
     pub unit_price: Money,
     pub amount: Money,
 }
@@ -60,6 +64,8 @@ pub fn priced_draft(
         lines.push(PricedLine {
             product_id: line.product_id(),
             quantity: line.quantity(),
+            unit: line.unit(),
+            typed: line.rate().is_some(),
             unit_price,
             amount: Money::from_minor_units(amount),
         });
@@ -90,6 +96,7 @@ pub fn priced_draft(
         payment_mode: ReceiptMode::Cash,
         checkout: None,
         crate_packs,
+        line_packs: authority.line_packs(draft)?,
     };
     let amounts = review.amounts()?;
     Ok(PricedDraft {

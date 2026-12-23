@@ -135,6 +135,15 @@ impl Product {
 }
 
 impl Catalog {
+    /// The pack a posted bill's line `line` (ordinary lines first) was taken in.
+    pub(in crate::confirmation) fn sale_line_pack(
+        &self,
+        sale: DraftId,
+        line: usize,
+    ) -> Option<NonZeroU32> {
+        self.allocations.packs.get(&(sale, line)).copied()
+    }
+
     pub(in crate::confirmation) fn sale_packs(
         &self,
         sale: DraftId,

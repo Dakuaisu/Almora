@@ -126,9 +126,13 @@ pub fn mrp_savings(bill: &EstimateDocument<'_>, details: &[BillImageLine]) -> Mo
         let Some(mrp) = detail.mrp.filter(|mrp| mrp.minor_units() > 0) else {
             continue;
         };
-        let value = i128::from(row.quantity)
-            * i128::from(detail.packet_quantity.max(1))
-            * i128::from(mrp.minor_units());
+        // `(x.unit === "Piece" ? q : q * pq) * mrp`.
+        let per_unit = if row.piece {
+            1
+        } else {
+            detail.packet_quantity.max(1)
+        };
+        let value = i128::from(row.quantity) * i128::from(per_unit) * i128::from(mrp.minor_units());
         total += (value - i128::from(row.amount.minor_units())).max(0);
     }
     let paise = i64::try_from(total).unwrap_or(i64::MAX);
@@ -432,7 +436,12 @@ pub fn bill_image_layout(
                 (c_qty, ty),
                 (13, Regular, Right),
                 0x000000,
-                line.quantity.to_string(),
+                // `fmtN(li.qty) + (li.unit === "Piece" ? " pc" : "")`.
+                if line.piece {
+                    format!("{} pc", line.quantity)
+                } else {
+                    line.quantity.to_string()
+                },
             );
             text(
                 &mut ops,

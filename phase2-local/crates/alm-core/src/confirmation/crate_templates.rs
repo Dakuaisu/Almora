@@ -99,11 +99,19 @@ impl ConfirmationFixture {
                 let Some(sell) = self.catalog.sell_rate(component.product) else {
                     return Ok(sum);
                 };
+                // `comp.unit === "Packet" ? p.sellRate : p.mrp` (DEC-039: the product's MRP,
+                // else the earlier crate-only piece MRP).
                 let rate = match component.unit {
-                    SaleUnit::Piece => *self
-                        .crate_templates
-                        .piece_mrps
-                        .get(&component.product.value())
+                    SaleUnit::Piece => self
+                        .catalog
+                        .label(component.product)
+                        .and_then(super::ProductLabel::piece_rate)
+                        .or_else(|| {
+                            self.crate_templates
+                                .piece_mrps
+                                .get(&component.product.value())
+                                .copied()
+                        })
                         .ok_or(CrateTemplateError::MissingPieceMrp(component.product))?,
                     SaleUnit::Case => sell,
                 };

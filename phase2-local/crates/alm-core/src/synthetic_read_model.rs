@@ -228,6 +228,10 @@ pub struct Sale {
     /// The bill's loading charge per packet (`s.loadingRate`), copied; absent in older archives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loading_rate_minor: Option<i64>,
+    /// DEC-039: the lines carry the pack, unit and MRP they were sold with (blank when the bill
+    /// recorded none). Older archives take a line's MRP from its product, as they did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line_labels: bool,
 }
 
 /// A bill's balance before itself (`custBalanceBefore`, rounded to whole rupees) and the date
@@ -253,8 +257,15 @@ pub struct Line {
     pub packet_quantity: u32,
     pub kind: LineKind,
     pub rate_minor: i64,
+    /// In the line's unit: pieces for a Piece line.
     pub quantity: u32,
     pub amount_minor: i64,
+    /// Sold by Piece (DEC-039); absent (by the packet) in older archives.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub piece: bool,
+    /// The MRP per piece the line was sold with (DEC-039).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mrp_minor: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
