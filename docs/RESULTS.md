@@ -4176,6 +4176,15 @@ Gates: fmt and Clippy passed; workspace tests 1,011 passed, 0 failed, 137 ignore
 | Force-stop and reopen | "trial · Owner", checkpoint 3: #1 Local - Neighbor active, ₹121 collected, stock 49, cash ₹121 | PASS |
 | Owner posting a walk-in through review | not done on Android; the macOS check covers it | NOT RUN |
 
-The landscape tablet layout clips the side menu below Settings, so the emulator was rotated to portrait to reach Stock. The New Bill preview shows ₹118.00 against "Posts at today's rates: ₹120.50": the existing difference between the provisional rate and today's rate, not new. No new defect.
+For that run the emulator was rotated to portrait to reach Stock, because a swipe in the side menu did not seem to scroll it. A later measurement on the same APK showed that the landscape menu does scroll (see below). The New Bill preview shows ₹118.00 against "Posts at today's rates: ₹120.50": the existing difference between the provisional rate and today's rate, not new. No new defect.
 
 Cleanup: the app was uninstalled, and only this emulator was stopped. The APK copies, the key, the userdata and this run's Gradle and Kotlin daemons were removed. The original AVD files are unchanged.
+
+**Side menu on the tablet, measured (2026-12-23, the same `46a61b9` APK; `94ef395` changes docs only).** A fresh headless `alm-trial` ran with disposable userdata and key, driven by adb and uiautomator. The screen is 2560×1600 at density 320.
+- **Landscape:** the WebView is 2560×1488 px (CSS 1280×744), between the status bar (0–48) and the navigation bar (1536–1600). The menu's own `overflow-y:auto` scrolls: a slow swipe inside it moved the items while the brand stayed put. At first only Counter through Suppliers are fully visible, with Stock a 2 px sliver at the edge. Scrolled to the end, Settings sits at 1334–1430, above the footer (1478–1510) and above the system bar.
+- **Every item:** Counter, New Bill, Owner review, Sales, Receive Payment, Purchase Orders, GST Sales, Cash Book, Customers, Products, Crates, Suppliers, Stock, Godown, Reorder, Order Planner, Rate List, Dashboard, Reports and Settings were each scrolled into view, tapped, and opened their screen (Reorder's title is "Reorder Planner"). The tapped item stayed in view at the same place afterwards: the menu keeps its scroll position and does not jump.
+- **Font scale 1.3, landscape:** the menu starts at 214 and the footer text at 1468. All 20 items were reached, tapped, opened their screen and stayed in view. Owner review was confirmed separately, because the first read caught the screen mid-render.
+- **Portrait:** the WebView is 1600×2448 px (CSS 800×1224). All 20 items fit without scrolling, with Settings at 2302–2400 above the footer (2438) and the navigation bar (2496). All 20 opened their screen.
+- **Manager, landscape:** the same 20 items. All were reached, tapped and stayed in view; Owner-only items open their screen with "Only the owner can do this."
+
+The earlier "clips the side menu" note was wrong: nothing is out of reach, so no code changed. The emulator, the APK copies, the key and the userdata were removed.
