@@ -172,3 +172,40 @@ fn pack_mrp_savings_and_customer_contact_follow_bill_image_canvas() {
         .unwrap();
     assert_eq!(quiet.height, 427 + 16);
 }
+
+#[test]
+fn a_shop_mobile_that_is_not_set_prints_no_mob_label() {
+    let f = posted();
+    let texts = |image: &super::BillImage| -> Vec<String> {
+        image
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                DrawOp::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let blank = BillImageParty {
+        mobile: "",
+        ..PARTY
+    };
+    let req = request(Role::Owner, BalanceMode::AsOnBillDate);
+    let canvas = f.bill_image(req, &blank, &measure).unwrap();
+    let invoice = f.invoice_image(req, &blank, None, true, &measure).unwrap();
+    for image in [&canvas, &invoice] {
+        assert!(
+            texts(image).iter().all(|text| !text.starts_with("Mob")),
+            "{:?}",
+            texts(image)
+        );
+    }
+    // With the mobile set, both images print it.
+    let canvas = f.bill_image(req, &PARTY, &measure).unwrap();
+    assert!(texts(&canvas).contains(&"Mob: 90000 00000".to_owned()));
+    let invoice = f.invoice_image(req, &PARTY, None, true, &measure).unwrap();
+    assert!(texts(&invoice).iter().any(|text| text == "Mob: 90000 00000"));
+    // The full invoice closes the gap the label left; the canvas keeps its fixed layout.
+    let blank_invoice = f.invoice_image(req, &blank, None, true, &measure).unwrap();
+    assert!(blank_invoice.height < invoice.height);
+}

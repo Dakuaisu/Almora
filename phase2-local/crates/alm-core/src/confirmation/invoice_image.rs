@@ -253,12 +253,15 @@ pub fn invoice_image_layout(
         p.runs(left, ly + baseline(12), &[run(line, 12, Regular, INK)]);
         ly += line_height(12);
     }
-    p.runs(
-        left,
-        ly + baseline(12),
-        &[run(format!("Mob: {}", party.mobile), 12, Bold, INK)],
-    );
-    ly += line_height(12);
+    // DEC-038: a shop detail that is not set leaves no empty label.
+    if !party.mobile.is_empty() {
+        p.runs(
+            left,
+            ly + baseline(12),
+            &[run(format!("Mob: {}", party.mobile), 12, Bold, INK)],
+        );
+        ly += line_height(12);
+    }
 
     let mut ry = top;
     // `letter-spacing: 1px` after every letter.

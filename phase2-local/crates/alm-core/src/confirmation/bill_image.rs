@@ -308,13 +308,16 @@ pub fn bill_image_layout(
             text(&mut ops, (PAD, hy), (11, Regular, Left), 0x000000, line);
             hy += 14;
         }
-        text(
-            &mut ops,
-            (PAD, hy),
-            (11, Bold, Left),
-            0x000000,
-            format!("Mob: {}", party.mobile),
-        );
+        // DEC-038: a shop detail that is not set leaves no empty label.
+        if !party.mobile.is_empty() {
+            text(
+                &mut ops,
+                (PAD, hy),
+                (11, Bold, Left),
+                0x000000,
+                format!("Mob: {}", party.mobile),
+            );
+        }
         text(
             &mut ops,
             (w - PAD, 40),

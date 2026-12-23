@@ -108,8 +108,9 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
         .unwrap();
     assert_eq!(png_name, "Bill-1.png");
     let decoded = tiny_skia::Pixmap::decode_png(&png).unwrap();
-    // The full invoice at ×2, with the profile's FSSAI and GSTIN lines in the shop header.
-    assert_eq!((decoded.width(), decoded.height()), (1520, 1274));
+    // The full invoice at ×2, with the profile's FSSAI and GSTIN lines in the shop header; the
+    // profile has no mobile, so no "Mob:" line (DEC-038).
+    assert_eq!((decoded.width(), decoded.height()), (1520, 1242));
     assert!(
         estimate.contains("FSSAI: 12345678901234") && estimate.contains("GSTIN: 09ABCDE1234F1Z5")
     );

@@ -1044,8 +1044,9 @@ fn bill_image_png_decodes_at_the_core_size_and_is_the_same_for_a_manager() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let decoded = tiny_skia::Pixmap::decode_png(&png).unwrap();
     // The shared image is the full invoice (`invoiceHTML(s, true)` through `htmlToPNG`, 760 CSS
-    // px wide at ×2): one item row, the customer's address and the "You saved" box.
-    assert_eq!((decoded.width(), decoded.height()), (1520, 1166));
+    // px wide at ×2): one item row, the customer's address and the "You saved" box. The trial
+    // shop has no mobile, so no "Mob:" line is printed (DEC-038).
+    assert_eq!((decoded.width(), decoded.height()), (1520, 1154));
     let corner = decoded.pixel(0, 0).unwrap();
     assert_eq!(
         (corner.red(), corner.green(), corner.blue()),
