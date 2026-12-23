@@ -91,6 +91,22 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
                 Some(pack) => Some(pack.parse().ok()?),
                 None => None,
             },
+            label: match f.get("label") {
+                Some(label) => {
+                    let [pack, uom, mrp] = label.split(':').collect::<Vec<_>>()[..] else {
+                        return None;
+                    };
+                    Some(alm_core::confirmation::ProductLabel {
+                        pack_size: unescape(pack)?,
+                        uom: unescape(uom)?,
+                        mrp: match mrp {
+                            NONE => None,
+                            mrp => Some(parse_money(mrp).filter(|m| m.minor_units() >= 0)?),
+                        },
+                    })
+                }
+                None => None,
+            },
         }),
         "productdel" => Intent::DeleteProduct { id: f.num("id")? },
         "supplier" => Intent::AddSupplier {

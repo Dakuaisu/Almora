@@ -56,3 +56,15 @@ CREATE TABLE IF NOT EXISTS provisional_draft_loading (
     rate INTEGER NOT NULL CHECK (rate > 0)
 ) STRICT;
 ";
+
+/// DEC-039: a draft line sold by Piece or at a typed rate (in paise); also added to files
+/// created before it existed. A line without a row is a Packet line at the current price.
+pub(super) const LINE_TERMS_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS provisional_draft_line_terms (
+    draft_id TEXT NOT NULL REFERENCES provisional_drafts(id),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    piece INTEGER NOT NULL CHECK (piece IN (0, 1)),
+    rate INTEGER CHECK (rate >= 0),
+    PRIMARY KEY (draft_id, position)
+) STRICT;
+";

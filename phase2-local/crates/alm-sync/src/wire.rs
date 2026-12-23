@@ -31,8 +31,16 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 .iter()
                 .zip(&sale.prices)
                 .map(|(line, price)| {
-                    json!({"product_id": line.product_id().value(), "quantity": line.quantity(),
-                        "unit_price_minor": price.minor_units()})
+                    let mut terms = json!({"product_id": line.product_id().value(),
+                        "quantity": line.quantity(), "unit_price_minor": price.minor_units()});
+                    // DEC-039, named only when set so earlier requests send the same terms.
+                    if line.unit() == alm_core::SaleUnit::Piece {
+                        terms["piece"] = json!(true);
+                    }
+                    if line.rate().is_some() {
+                        terms["typed"] = json!(true);
+                    }
+                    terms
                 })
                 .collect();
             let mut terms = json!({"draft_id": sale.draft.id().to_string(), "lines": lines});
@@ -117,6 +125,11 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                     json!({"buy_minor": b.minor_units(), "sell_minor": s.minor_units()}))});
             if let Some(pack) = p.pack {
                 terms["pack"] = json!(pack.get());
+            }
+            // DEC-039: only a save that carries them names Pack Size, Unit and MRP.
+            if let Some(label) = &p.label {
+                terms["label"] = json!({"pack_size": label.pack_size, "uom": label.uom,
+                    "mrp_minor": label.mrp.map(Money::minor_units)});
             }
             ("save_product", terms)
         }

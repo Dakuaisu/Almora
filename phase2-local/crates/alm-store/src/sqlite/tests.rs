@@ -186,3 +186,55 @@ fn scoped_cli_database_opens_for_its_bound_account_only() {
         assert_eq!(store.reopen_draft(expected.id()).unwrap(), Some(expected));
     }
 }
+
+#[test]
+fn dec039_piece_and_typed_lines_survive_reopen_and_older_files_read_as_packet_lines() {
+    // An older file (no line terms table) with its drafts: they read back unchanged.
+    let scratch = Scratch::new();
+    let path = scratch.0.join("older.sqlite3");
+    cli_database(&path, "");
+    let mut store = SqliteDraftStore::open(&path).unwrap();
+    let [crated, typed] = expected_drafts();
+    assert_eq!(
+        store.reopen_rows(DraftId::new(43)).unwrap(),
+        Some(crated.clone())
+    );
+    assert_eq!(store.reopen_rows(DraftId::new(44)).unwrap(), Some(typed));
+
+    // A draft with a Piece line, a typed Packet rate and a typed free piece.
+    let lines = vec![
+        line(1, 4).with_unit(alm_core::SaleUnit::Piece),
+        line(12, 1).with_rate(Some(Money::from_minor_units(5_500))),
+        line(1, 2)
+            .with_unit(alm_core::SaleUnit::Piece)
+            .with_rate(Some(Money::from_minor_units(0))),
+        line(12, 3),
+    ];
+    let mut draft = ProvisionalDraft::new(DraftId::new(45), lines)
+        .with_bill_date(Some(BillDate::new(2025, 4, 30).unwrap()))
+        .with_loading_rate(Money::from_minor_units(149));
+    draft.add_crate_row(decode_crate_row("2;2,9,0;1,2,1").unwrap());
+    store.save_rows(&draft).unwrap();
+    drop(store);
+    let store = SqliteDraftStore::open(&path).unwrap();
+    assert_eq!(
+        store.reopen_rows(DraftId::new(45)).unwrap(),
+        Some(draft.clone())
+    );
+
+    // Saving the draft again as plain Packet lines leaves no stale terms behind.
+    let mut store = store;
+    let plain = ProvisionalDraft::new(DraftId::new(45), vec![line(1, 4)]);
+    store.save_rows(&plain).unwrap();
+    assert_eq!(store.reopen_rows(DraftId::new(45)).unwrap(), Some(plain));
+    let rows: i64 = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM provisional_draft_line_terms",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert_eq!(store.reopen_rows(DraftId::new(43)).unwrap(), Some(crated));
+}

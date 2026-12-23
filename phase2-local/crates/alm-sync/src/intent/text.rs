@@ -38,11 +38,19 @@ impl Intent {
                     .iter()
                     .zip(&sale.prices)
                     .map(|(line, price)| {
+                        // DEC-039 suffixes, written only when set: `:pc` (by Piece) and
+                        // `:typed` (the reviewed price is the typed rate).
                         format!(
-                            "{}x{}@{}",
+                            "{}x{}@{}{}{}",
                             line.product_id().value(),
                             line.quantity(),
-                            price.minor_units()
+                            price.minor_units(),
+                            if line.unit() == alm_core::SaleUnit::Piece {
+                                ":pc"
+                            } else {
+                                ""
+                            },
+                            if line.rate().is_some() { ":typed" } else { "" }
                         )
                     })
                     .collect::<Vec<_>>()
@@ -131,12 +139,22 @@ impl Intent {
                 let mut prices = Vec::new();
                 for part in get("lines")?.split(',').filter(|p| !p.is_empty()) {
                     let (product, rest) = part.split_once('x')?;
-                    let (qty, price) = rest.split_once('@')?;
-                    lines.push(DraftLine::new(
+                    let (qty, rest) = rest.split_once('@')?;
+                    let mut marks = rest.split(':');
+                    let price = Money::from_minor_units(marks.next()?.parse().ok()?);
+                    let mut line = DraftLine::new(
                         ProductId::new(product.parse().ok()?),
                         qty.parse::<NonZeroU32>().ok()?,
-                    ));
-                    prices.push(Money::from_minor_units(price.parse().ok()?));
+                    );
+                    for mark in marks {
+                        line = match mark {
+                            "pc" => line.with_unit(alm_core::SaleUnit::Piece),
+                            "typed" => line.with_rate(Some(price)),
+                            _ => return None,
+                        };
+                    }
+                    lines.push(line);
+                    prices.push(price);
                 }
                 let bill_date = match get("billdate")? {
                     "-" => None,
@@ -232,10 +250,20 @@ impl Intent {
             .zip(&sale.prices)
             .map(|(line, price)| {
                 format!(
-                    r#"{{"product_id": {}, "quantity": {}, "unit_price_minor": {}}}"#,
+                    r#"{{"product_id": {}, "quantity": {}, "unit_price_minor": {}{}{}}}"#,
                     line.product_id().value(),
                     line.quantity(),
-                    price.minor_units()
+                    price.minor_units(),
+                    if line.unit() == alm_core::SaleUnit::Piece {
+                        r#", "piece": true"#
+                    } else {
+                        ""
+                    },
+                    if line.rate().is_some() {
+                        r#", "typed": true"#
+                    } else {
+                        ""
+                    }
                 )
             })
             .collect::<Vec<_>>()

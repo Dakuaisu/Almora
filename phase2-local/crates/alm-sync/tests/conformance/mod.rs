@@ -275,6 +275,137 @@ fn balances(s: &ProjectionSnapshot) -> Vec<(String, Money)> {
 }
 
 /// The "Local - Neighbor" walk-in: paid in full only, no balance moves; a listed namesake owes.
+/// DEC-039: Pack Size, Unit and MRP saved with the product; a line sold by Piece at the MRP or
+/// at a typed rate, by the Manager and the Owner; an untouched rate stays stale-checked; a
+/// Manager's pull holds the piece line and the MRP but no cost.
+pub fn loose_pieces_and_typed_rates<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let label = |mrp: Option<i64>| alm_core::confirmation::ProductLabel {
+        pack_size: "600 ml".into(),
+        uom: "Bottle".into(),
+        mrp: mrp.map(money),
+    };
+    let save = |mrp: Option<i64>| {
+        Intent::SaveProduct(ProductTerms {
+            id: w.product,
+            new: false,
+            item: w.item.clone(),
+            brand: w.brand.clone(),
+            buy: w.buy,
+            sell: w.sell,
+            reorder: None,
+            reviewed: Some((w.buy, w.sell)),
+            pack: None,
+            label: Some(label(mrp)),
+        })
+    };
+    exercise(
+        a,
+        "label",
+        &save(Some(700)),
+        &save(Some(800)),
+        None,
+        Some(&Intent::SaveProduct(ProductTerms {
+            label: Some(alm_core::confirmation::ProductLabel {
+                mrp: Some(money(-1)),
+                ..label(None)
+            }),
+            ..match save(None) {
+                Intent::SaveProduct(terms) => terms,
+                _ => unreachable!(),
+            }
+        })),
+        |s| {
+            s.products
+                .iter()
+                .any(|p| p.id == w.product && p.label == label(Some(700)))
+                && s.catalog
+                    .iter()
+                    .any(|p| p.id == w.product && p.label == label(Some(700)))
+        },
+    );
+    let piece_sale = |draft: u64, quantity: u32, price: i64, typed: bool| {
+        let Intent::PostSale(mut sale) = sale(&w, draft, quantity, money(price)) else {
+            unreachable!()
+        };
+        let line = sale.draft.lines()[0].with_unit(alm_core::SaleUnit::Piece);
+        let line = if typed {
+            line.with_rate(Some(money(price)))
+        } else {
+            line
+        };
+        sale.draft
+            .replace_line(std::num::NonZeroUsize::MIN, line)
+            .unwrap();
+        Intent::PostSale(sale)
+    };
+    let stock = |a: &A| stock_of(&state(a).1, w.product).unwrap();
+    let on_hand = stock(a);
+    let outcome = exercise(
+        a,
+        "piece",
+        &piece_sale(151, 3, 700, false),
+        &piece_sale(151, 4, 700, false),
+        Some(&piece_sale(152, 3, 701, false)),
+        Some(&piece_sale(153, 3, -1, true)),
+        |s| sale_of(s, 151).is_some(),
+    );
+    let Outcome::Sale(receipt) = outcome else {
+        panic!("a sale receipt")
+    };
+    assert_eq!(receipt.total, money(2_100), "3 pieces at the ₹7 MRP");
+    let after = stock(a);
+    assert!(after < on_hand, "stock moved by the pieces");
+
+    // A typed rate posts as typed for each role; a typed zero is a free line.
+    for (role, draft, price) in [(Role::Manager, 154, 650), (Role::Owner, 155, 0)] {
+        let Intent::PostSale(mut typed) = piece_sale(draft, 2, price, true) else {
+            unreachable!()
+        };
+        typed.paid = money(0);
+        let Outcome::Sale(receipt) = a
+            .submit(
+                role,
+                &req("piece-typed", &draft.to_string()),
+                &Intent::PostSale(typed),
+            )
+            .unwrap()
+        else {
+            panic!("a sale receipt")
+        };
+        assert_eq!(receipt.total, money(price * 2), "{role:?} typed {price}");
+    }
+
+    // With no MRP an untouched Piece line is refused and nothing changes.
+    setup(a, "label", "blank", &save(None));
+    let before = state(a);
+    let refused = a.submit(
+        Role::Manager,
+        &req("piece-nomrp", "1"),
+        &piece_sale(156, 1, 700, false),
+    );
+    assert!(
+        matches!(&refused, Err(AuthorityError::Rejected(_))),
+        "a definite rejection, got {refused:?}"
+    );
+    assert_eq!(state(a), before, "the refusal left no effect");
+
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    assert!(manager.owner.is_none(), "a Manager pulls no Owner costs");
+    let book = &manager.manager.as_ref().expect("a Manager book").book;
+    let posted = book
+        .sales
+        .iter()
+        .find(|s| s.draft == DraftId::new(151))
+        .expect("the piece sale");
+    assert!(posted.lines[0].piece && posted.cost.is_none() && posted.allocations.is_empty());
+    assert_eq!(
+        posted.item_labels.first().cloned().flatten(),
+        Some(label(Some(700))),
+        "the line keeps the MRP it was sold with"
+    );
+}
+
 pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     let customers = balances(&state(a).1);
@@ -590,6 +721,7 @@ fn product(id: u64, new: bool, item: &str, sell: i64) -> ProductTerms {
         reorder: Some(6),
         reviewed: None,
         pack: None,
+        label: None,
     }
 }
 
@@ -622,6 +754,7 @@ pub fn edit_product<A: SalesAuthority>(a: &mut A) {
             reorder: None,
             reviewed: Some(reviewed),
             pack: None,
+            label: None,
         })
     };
     let current = (w.buy, w.sell);
@@ -2102,7 +2235,7 @@ macro_rules! conformance_tests {
             post_sale, cancel_sale, restore_sale, edit_sale, record_receipt, save_cash_day,
             delete_cash_day, add_product, edit_product, delete_product, add_supplier,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft
         );

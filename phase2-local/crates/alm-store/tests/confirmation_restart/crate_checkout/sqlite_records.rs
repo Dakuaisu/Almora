@@ -25,6 +25,8 @@ pub(super) fn assert_cost_free_records(database: &Path) {
             "provisional_draft_crates:draft_id,definition\n",
             "provisional_draft_customers:draft_id,kind,customer_id,name\n",
             "provisional_draft_dates:draft_id,bill_date\n",
+            // DEC-039: a line's Packet/Piece and typed rate (no cost).
+            "provisional_draft_line_terms:draft_id,position,piece,rate\n",
             "provisional_draft_lines:draft_id,position,product_id,quantity\n",
             "provisional_draft_loading:draft_id,rate\n",
             "provisional_drafts:id\n",

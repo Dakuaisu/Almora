@@ -99,12 +99,23 @@ pub(super) fn read_snapshot(
     )?;
     let catalog = rows(
         conn,
-        "SELECT id, name, rate FROM projected_catalog ORDER BY position",
+        "SELECT c.id, c.name, c.rate, coalesce(l.pack_size, ''), coalesce(l.uom, ''), l.mrp,
+             coalesce(l.pack, 1)
+         FROM projected_catalog c LEFT JOIN projected_catalog_labels l USING (position)
+         ORDER BY c.position",
         |r| {
             Ok(ProjectedProduct {
                 id: id(r, 0)?,
                 name: r.get(1)?,
                 rate: money(r, 2)?,
+                label: alm_core::confirmation::ProductLabel {
+                    pack_size: r.get(3)?,
+                    uom: r.get(4)?,
+                    mrp: r
+                        .get::<_, Option<i64>>(5)?
+                        .map(alm_core::Money::from_minor_units),
+                },
+                pack: r.get(6)?,
             })
         },
     )?;

@@ -72,6 +72,18 @@ CREATE TABLE IF NOT EXISTS projected_manager_loading (
 ) STRICT;
 ";
 
+/// DEC-039: Pack Size, Unit and MRP beside the Products rows and the catalog (by position).
+pub(super) const LABEL_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS projected_product_labels (
+    position INTEGER PRIMARY KEY, pack_size TEXT NOT NULL, uom TEXT NOT NULL,
+    mrp INTEGER CHECK (mrp >= 0)
+) STRICT;
+CREATE TABLE IF NOT EXISTS projected_catalog_labels (
+    position INTEGER PRIMARY KEY, pack_size TEXT NOT NULL, uom TEXT NOT NULL,
+    mrp INTEGER CHECK (mrp >= 0), pack INTEGER NOT NULL CHECK (pack > 0)
+) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -110,7 +122,9 @@ CREATE TABLE owner_sale_costs (
 CREATE TABLE owner_stock_value (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER) STRICT;
 ";
 
-const PROJECTED: [&str; 18] = [
+const PROJECTED: [&str; 20] = [
+    "projected_product_labels",
+    "projected_catalog_labels",
     "projection_raw_skeleton",
     "projection_raw_rows",
     "projected_notes",

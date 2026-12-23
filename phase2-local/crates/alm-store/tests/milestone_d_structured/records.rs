@@ -24,6 +24,8 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
             rate_minor: price.minor_units(),
             quantity: line.quantity().get(),
             amount_minor: price.minor_units() * i64::from(line.quantity().get()),
+            piece: false,
+            mrp_minor: None,
         })
         .collect();
     let cancelled = Sale {
@@ -38,6 +40,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
         cancelled: true,
         as_on_bill_date: None,
         loading_rate_minor: None,
+        line_labels: false,
     };
     let active = Sale {
         id: "sale-active-id".into(),
@@ -55,6 +58,8 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
                 rate_minor: 100,
                 quantity: 6,
                 amount_minor: 600,
+                piece: false,
+                mrp_minor: None,
             },
             Line {
                 item: "Control bundle".into(),
@@ -71,6 +76,8 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
                 rate_minor: 250,
                 quantity: 2,
                 amount_minor: 500,
+                piece: false,
+                mrp_minor: None,
             },
         ],
         total_minor: 1100,
@@ -78,6 +85,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
         cancelled: false,
         as_on_bill_date: None,
         loading_rate_minor: None,
+        line_labels: false,
     };
     let ledger = fixture
         .customer_ledger(Role::Owner, &DraftCustomerId::new(BUYER_ID.into()))

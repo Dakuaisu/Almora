@@ -165,6 +165,7 @@ pub fn product(
         reorder: None,
         reviewed: was.map(|(b, s)| (rs(b), rs(s))),
         pack: None,
+        label: None,
     })
 }
 

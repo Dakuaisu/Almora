@@ -96,6 +96,7 @@ impl SqliteDraftStore {
             check_scope(&tx, key)?;
         }
         tx.execute_batch(schema::LOADING_TABLE)?;
+        tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         Ok(tx.commit()?)
     }
 }

@@ -25,6 +25,7 @@ pub(super) fn render(
                     quantity: line.quantity.get(),
                     price: line.price,
                     amount: line.amount,
+                    piece: false,
                 }
             })
             .collect(),

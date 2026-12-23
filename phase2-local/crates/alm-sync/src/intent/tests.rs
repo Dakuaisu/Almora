@@ -78,6 +78,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
                 Money::from_minor_units(4_500),
             )),
             pack: None,
+            label: None,
         }),
         Intent::SetSupplierPrices {
             product: 3,
@@ -201,6 +202,7 @@ fn product_codec_keeps_older_saves_without_a_pack_and_round_trips_pcs_per_packet
         reorder: None,
         reviewed: None,
         pack: None,
+        label: None,
     });
     let text = older.canonical();
     assert!(!text.contains("pack="), "{text}");
@@ -290,4 +292,112 @@ fn a_walk_in_sale_keeps_the_typed_customer_text_and_sends_no_customer_id() {
             "date": "2025-04-30", "paid_minor": 24100})
     );
     assert!(terms.get("customer_id").is_none());
+}
+
+#[test]
+fn product_codec_keeps_older_saves_without_a_label_and_round_trips_pack_size_unit_and_mrp() {
+    let older = "product id=3 new=0 item=Six brand=Co buy=3000 sell=6000 reorder=~ was=~ pack=6";
+    let parsed = Intent::parse(older).unwrap();
+    let Intent::SaveProduct(terms) = &parsed else {
+        panic!("{parsed:?}");
+    };
+    assert_eq!(terms.label, None);
+    assert_eq!(parsed.canonical(), older, "replayed byte for byte");
+    let (_, json) = crate::wire::command(&parsed);
+    assert!(json.get("label").is_none(), "{json}");
+
+    let mut with_label = terms.clone();
+    with_label.label = Some(alm_core::confirmation::ProductLabel {
+        pack_size: "500 ml: x".into(),
+        uom: "Bottle".into(),
+        mrp: Some(Money::from_minor_units(1_250)),
+    });
+    let intent = Intent::SaveProduct(with_label.clone());
+    let text = intent.canonical();
+    assert_eq!(text, format!("{older} label=500%20ml%3A%20x:Bottle:1250"));
+    assert_eq!(Intent::parse(&text), Some(intent.clone()));
+    let (_, json) = crate::wire::command(&intent);
+    assert_eq!(
+        json["label"],
+        serde_json::json!({"pack_size": "500 ml: x", "uom": "Bottle", "mrp_minor": 1250})
+    );
+    with_label.label.as_mut().unwrap().mrp = None;
+    let blank = Intent::SaveProduct(with_label);
+    assert!(
+        blank
+            .canonical()
+            .ends_with(" label=500%20ml%3A%20x:Bottle:~")
+    );
+    assert_eq!(Intent::parse(&blank.canonical()), Some(blank.clone()));
+    for bad in [
+        format!("{older} label=a:b"),
+        format!("{older} label=a:b:-5"),
+        format!("{older} label=a:b:x"),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn sale_codec_keeps_older_lines_and_marks_piece_and_typed_lines() {
+    let day = BillDate::new(2025, 4, 30).unwrap();
+    let older = "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines=1x2@12050,2x1@5900 load=149";
+    let parsed = Intent::parse(older).unwrap();
+    assert_eq!(parsed.canonical(), older, "replayed byte for byte");
+    let Intent::PostSale(sale) = &parsed else {
+        panic!("{parsed:?}");
+    };
+    assert!(sale.draft.lines().iter().all(|line| !line.has_terms()));
+    let (_, json) = crate::wire::command(&parsed);
+    assert_eq!(
+        json["lines"],
+        serde_json::json!([
+            {"product_id": 1, "quantity": 2, "unit_price_minor": 12050},
+            {"product_id": 2, "quantity": 1, "unit_price_minor": 5900}
+        ])
+    );
+
+    let lines = vec![
+        DraftLine::new(ProductId::new(1), NonZeroU32::new(4).unwrap())
+            .with_unit(alm_core::SaleUnit::Piece),
+        DraftLine::new(ProductId::new(2), NonZeroU32::new(1).unwrap())
+            .with_rate(Some(Money::from_minor_units(5_000))),
+        DraftLine::new(ProductId::new(1), NonZeroU32::new(3).unwrap())
+            .with_unit(alm_core::SaleUnit::Piece)
+            .with_rate(Some(Money::from_minor_units(0))),
+    ];
+    let sale = Intent::PostSale(SaleIntent {
+        draft: ProvisionalDraft::new(DraftId::new(7), lines)
+            .with_customer(DraftCustomer::Selected {
+                id: DraftCustomerId::new("c".into()),
+                name: "C".into(),
+            })
+            .with_bill_date(Some(day)),
+        date: day,
+        paid: Money::from_minor_units(0),
+        prices: vec![
+            Money::from_minor_units(1_250),
+            Money::from_minor_units(5_000),
+            Money::from_minor_units(0),
+        ],
+    });
+    let text = sale.canonical();
+    assert!(
+        text.ends_with("lines=1x4@1250:pc,2x1@5000:typed,1x3@0:pc:typed"),
+        "{text}"
+    );
+    assert_eq!(Intent::parse(&text), Some(sale.clone()));
+    let (_, json) = crate::wire::command(&sale);
+    assert_eq!(
+        json["lines"],
+        serde_json::json!([
+            {"product_id": 1, "quantity": 4, "unit_price_minor": 1250, "piece": true},
+            {"product_id": 2, "quantity": 1, "unit_price_minor": 5000, "typed": true},
+            {"product_id": 1, "quantity": 3, "unit_price_minor": 0, "piece": true, "typed": true}
+        ])
+    );
+    for bad in ["1x4@1250:pcs", "1x4@1250:typed:pc", "1x4@1250:"] {
+        let text = older.replace("1x2@12050", bad);
+        assert_eq!(Intent::parse(&text), None, "{bad}");
+    }
 }

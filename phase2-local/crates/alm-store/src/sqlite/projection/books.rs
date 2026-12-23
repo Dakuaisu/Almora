@@ -25,6 +25,15 @@ pub(super) fn write_books(
     let m = Money::minor_units;
     for (i, r) in s.products.iter().enumerate() {
         tx.execute(
+            "INSERT INTO projected_product_labels VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                position(i)?,
+                r.label.pack_size,
+                r.label.uom,
+                r.label.mrp.map(m)
+            ],
+        )?;
+        tx.execute(
             "INSERT INTO projected_products VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             rusqlite::params![
                 position(i)?,
@@ -80,7 +89,10 @@ pub(super) fn read_books(conn: &Connection) -> Result<ProjectionSnapshot, DraftS
     Ok(ProjectionSnapshot {
         products: rows(
             conn,
-            "SELECT id, item, brand, sell, reorder_level FROM projected_products ORDER BY position",
+            "SELECT p.id, p.item, p.brand, p.sell, p.reorder_level, coalesce(l.pack_size, ''),
+                 coalesce(l.uom, ''), l.mrp
+             FROM projected_products p LEFT JOIN projected_product_labels l USING (position)
+             ORDER BY p.position",
             |r| {
                 Ok(ProjectedProductTerms {
                     id: id(r, 0)?,
@@ -88,6 +100,11 @@ pub(super) fn read_books(conn: &Connection) -> Result<ProjectionSnapshot, DraftS
                     brand: r.get(2)?,
                     sell: money(r, 3)?,
                     reorder_level: r.get(4)?,
+                    label: alm_core::confirmation::ProductLabel {
+                        pack_size: r.get(5)?,
+                        uom: r.get(6)?,
+                        mrp: r.get::<_, Option<i64>>(7)?.map(Money::from_minor_units),
+                    },
                 })
             },
         )?,

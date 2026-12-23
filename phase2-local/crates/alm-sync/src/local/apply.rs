@@ -39,7 +39,13 @@ pub(super) fn apply(
             {
                 return Err(rejected("crate row"));
             }
-            let priced = priced_draft(fixture, role, &sale.draft).map_err(rejected)?;
+            let priced = priced_draft(fixture, role, &sale.draft).map_err(|error| match error {
+                // The authority's own words, as SQL raises them.
+                alm_core::confirmation::ConfirmationError::PieceRateRequired => {
+                    AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
+                }
+                other => rejected(other),
+            })?;
             let current: Vec<_> = priced.lines.iter().map(|line| line.unit_price).collect();
             if current != sale.prices {
                 return Err(AuthorityError::StaleReview);

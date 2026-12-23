@@ -14,10 +14,13 @@ fn m(value: Money) -> i64 {
 fn encode_rows(s: &ProjectionSnapshot) -> Value {
     let mut rows = json!({
         "sales_unsupported": s.sales_unsupported.map(alm_core::DraftId::to_json),
-        "catalog": s.catalog.iter().map(|r| json!({"id": r.id, "name": r.name, "rate": m(r.rate)}))
+        "catalog": s.catalog.iter().map(|r| json!({"id": r.id, "name": r.name, "rate": m(r.rate),
+            "pack_size": r.label.pack_size, "uom": r.label.uom, "mrp": r.label.mrp.map(m),
+            "pack": r.pack}))
             .collect::<Vec<_>>(),
         "products": s.products.iter().map(|r| json!({"id": r.id, "item": r.item,
-            "brand": r.brand, "sell": m(r.sell), "reorder_level": r.reorder_level}))
+            "brand": r.brand, "sell": m(r.sell), "reorder_level": r.reorder_level,
+            "pack_size": r.label.pack_size, "uom": r.label.uom, "mrp": r.label.mrp.map(m)}))
             .collect::<Vec<_>>(),
         "stock": s.stock.iter().map(|r| json!({"product": r.product, "item": r.item,
             "brand": r.brand, "on_hand": r.on_hand, "reorder_level": r.reorder_level}))

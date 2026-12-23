@@ -20,8 +20,8 @@ mod schema;
 mod write;
 use read::{date, id, money, read_snapshot};
 use schema::{
-    BOOK_TABLES, DRAFT_TEXT_TABLES, OWNER_BOOK_TABLES, OWNER_TABLES, RAW_TABLES, SHARED_TABLES,
-    clear_rows, has_numeric_draft_ids,
+    BOOK_TABLES, DRAFT_TEXT_TABLES, LABEL_TABLES, OWNER_BOOK_TABLES, OWNER_TABLES, RAW_TABLES,
+    SHARED_TABLES, clear_rows, has_numeric_draft_ids,
 };
 use write::write_snapshot;
 
@@ -104,6 +104,7 @@ impl ProjectionStore {
         if super::scoped::uninitialized(&tx)? {
             tx.execute_batch(SHARED_TABLES)?;
             tx.execute_batch(BOOK_TABLES)?;
+            tx.execute_batch(LABEL_TABLES)?;
             if role == Role::Owner {
                 tx.execute_batch(OWNER_TABLES)?;
                 tx.execute_batch(OWNER_BOOK_TABLES)?;
@@ -153,6 +154,21 @@ impl ProjectionStore {
             if role == Role::Owner {
                 tx.execute_batch(&schema::tables_named(OWNER_TABLES, &DRAFT_TEXT_TABLES))?;
             }
+            clear_rows(&tx, role)?;
+            tx.execute("DELETE FROM projection_checkpoint", [])?;
+            tx.commit()?;
+        }
+        // DEC-039: a file from before Pack Size, Unit and MRP gets their tables and is rebuilt
+        // from the authority on the next pull, so its rows carry them.
+        let labelled: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'projected_product_labels'",
+            [],
+            |row| row.get(0),
+        )?;
+        if labelled == 0 {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(LABEL_TABLES)?;
+            tx.execute_batch(RAW_TABLES)?;
             clear_rows(&tx, role)?;
             tx.execute("DELETE FROM projection_checkpoint", [])?;
             tx.commit()?;

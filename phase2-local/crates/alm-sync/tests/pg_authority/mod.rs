@@ -80,8 +80,10 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
             .execute(
                 "INSERT INTO public.products (id, item, brand, sell_minor, buy_minor, stock,
                      reorder_level, provisional_minor, fridge, seeded_opening, gst_rate, cess, hsn,
-                     purchase_item, purchase_buy_minor, purchase_avg_minor, purchase_cost_seq)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                     purchase_item, purchase_buy_minor, purchase_avg_minor, purchase_cost_seq,
+                     pack_label, uom, mrp_minor)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                     $18, $19, $20)",
                 &[
                     &sql_id(p.id),
                     &d.item,
@@ -100,6 +102,9 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
                     &purchase.map(|(_, _, buy)| buy.minor_units()),
                     &average,
                     &cost_seq,
+                    &d.label.pack_size,
+                    &d.label.uom,
+                    &d.label.mrp.map(alm_core::Money::minor_units),
                 ],
             )
             .expect("seed product");

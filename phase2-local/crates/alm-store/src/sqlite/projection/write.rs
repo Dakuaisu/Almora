@@ -83,6 +83,16 @@ pub(super) fn write_snapshot(
             "INSERT INTO projected_catalog VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![signed(i as u64)?, signed(r.id)?, r.name, m(r.rate)],
         )?;
+        tx.execute(
+            "INSERT INTO projected_catalog_labels VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                signed(i as u64)?,
+                r.label.pack_size,
+                r.label.uom,
+                r.label.mrp.map(m),
+                r.pack.max(1)
+            ],
+        )?;
     }
     for (i, r) in s.cash_days.iter().enumerate() {
         let a = r.amounts;

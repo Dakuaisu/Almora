@@ -10,7 +10,9 @@ use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::{BillDate, DraftId, Money, ProvisionalDraft};
 
 /// A reviewed sale: the saved draft, the confirmed date and payment, and the unit price of
-/// every line as reviewed. The authority rejects it as stale if any price changed.
+/// every line as reviewed. The authority rejects it as stale if any price changed. A line sold
+/// by Piece or at a typed rate (DEC-039) carries that in the draft; a typed rate posts as it
+/// is, the reviewed price of every other line must still be current.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SaleIntent {
     pub draft: ProvisionalDraft,
@@ -206,6 +208,8 @@ pub struct ProductTerms {
     pub reviewed: Option<(Money, Money)>,
     /// Pcs/Packet; `None` (a request from before the field) leaves the pack as it is.
     pub pack: Option<std::num::NonZeroU32>,
+    /// Pack Size, Unit and MRP (DEC-039); `None` (a request from before them) leaves them.
+    pub label: Option<alm_core::confirmation::ProductLabel>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

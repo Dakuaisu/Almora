@@ -73,6 +73,7 @@ impl SqliteDraftStore {
         let tx = store.begin()?;
         tx.execute_batch(schema::DRAFT_TABLES)?;
         tx.execute_batch(schema::LOADING_TABLE)?;
+        tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         tx.execute_batch(schema::OWNER_PENDING_TABLE)?;
         tx.commit()?;
         store.enable_wal()?;
@@ -125,6 +126,7 @@ impl SqliteDraftStore {
             [&id],
         )?;
         for table in [
+            "provisional_draft_line_terms",
             "provisional_draft_customers",
             "provisional_draft_lines",
             "provisional_draft_crates",
@@ -169,6 +171,10 @@ impl SqliteDraftStore {
                 "INSERT INTO provisional_draft_lines (draft_id, position, product_id, quantity)
                  VALUES (?1, ?2, ?3, ?4)",
             )?;
+            let mut terms = tx.prepare(
+                "INSERT INTO provisional_draft_line_terms (draft_id, position, piece, rate)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
             for (position, line) in draft.lines().iter().enumerate() {
                 let position =
                     i64::try_from(position).map_err(|_| DraftStorageError::TooManyLines)?;
@@ -178,6 +184,14 @@ impl SqliteDraftStore {
                     line.product_id().value().to_string(),
                     line.quantity().get(),
                 ))?;
+                if line.has_terms() {
+                    terms.execute((
+                        &id,
+                        position,
+                        i64::from(line.unit() == alm_core::SaleUnit::Piece),
+                        line.rate().map(alm_core::Money::minor_units),
+                    ))?;
+                }
             }
         }
         if !draft.crate_rows().is_empty() {
@@ -242,9 +256,39 @@ impl SqliteDraftStore {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(draft_rows::decode(id, decoded)?.map(|draft| match loading {
+        let Some(mut draft) = draft_rows::decode(id, decoded)?.map(|draft| match loading {
             Some(rate) => draft.with_loading_rate(alm_core::Money::from_minor_units(rate)),
             None => draft,
-        }))
+        }) else {
+            return Ok(None);
+        };
+        let mut terms = self.conn.prepare(
+            "SELECT position, piece, rate FROM provisional_draft_line_terms WHERE draft_id = ?1
+             ORDER BY position",
+        )?;
+        let mut rows = terms.query([id.value().to_string()])?;
+        while let Some(row) = rows.next()? {
+            let (position, piece, rate): (i64, i64, Option<i64>) =
+                (row.get(0)?, row.get(1)?, row.get(2)?);
+            let number = usize::try_from(position)
+                .ok()
+                .and_then(|p| std::num::NonZeroUsize::new(p + 1))
+                .ok_or(DraftStorageError::InvalidOutput)?;
+            let line = *draft
+                .lines()
+                .get(number.get() - 1)
+                .ok_or(DraftStorageError::InvalidOutput)?;
+            let unit = match piece {
+                0 => alm_core::SaleUnit::Case,
+                1 => alm_core::SaleUnit::Piece,
+                _ => return Err(DraftStorageError::InvalidOutput),
+            };
+            let rate = match rate {
+                Some(rate) if rate < 0 => return Err(DraftStorageError::InvalidOutput),
+                rate => rate.map(alm_core::Money::from_minor_units),
+            };
+            draft.replace_line(number, line.with_unit(unit).with_rate(rate));
+        }
+        Ok(Some(draft))
     }
 }

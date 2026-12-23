@@ -79,6 +79,12 @@ fn owner_snapshot() -> ProjectionSnapshot {
             id: 1,
             name: "Synthetic Lime".into(),
             rate: money(12_050),
+            label: alm_core::confirmation::ProductLabel {
+                pack_size: "600 ml".into(),
+                uom: "Crate".into(),
+                mrp: Some(money(600)),
+            },
+            pack: 24,
         }],
         cash_days: vec![ProjectedCashDay {
             id: 1,
@@ -94,6 +100,11 @@ fn owner_snapshot() -> ProjectionSnapshot {
             brand: "Synthetic".into(),
             sell: money(12_050),
             reorder_level: 5,
+            label: alm_core::confirmation::ProductLabel {
+                pack_size: "600 ml".into(),
+                uom: "Crate".into(),
+                mrp: None,
+            },
         }],
         suppliers: vec![ProjectedSupplier {
             id: 0,
@@ -313,6 +324,55 @@ fn an_older_projection_file_is_upgraded_and_rebuilt() {
         .apply(&batch(Role::Owner, 4, Some(owner_snapshot())))
         .unwrap();
     assert_eq!(store.load().unwrap().unwrap().snapshot, owner_snapshot());
+}
+
+/// DEC-039: a device file from before Pack Size, Unit and MRP (no label tables) opens, gains
+/// the tables and is rebuilt on the next pull, which then carries the labels for both roles.
+#[test]
+fn a_projection_file_from_before_product_labels_is_upgraded_and_rebuilt() {
+    for role in [Role::Owner, Role::Manager] {
+        let root = Root::new(&format!("before-labels-{role:?}"));
+        let snapshot = match role {
+            Role::Owner => owner_snapshot(),
+            Role::Manager => ProjectionSnapshot {
+                catalog: owner_snapshot().catalog,
+                ..ProjectionSnapshot::default()
+            },
+        };
+        let mut store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
+        store
+            .apply(&batch(role, 3, Some(snapshot.clone())))
+            .unwrap();
+        drop(store);
+        let suffix = match role {
+            Role::Owner => "-owner.sqlite3",
+            Role::Manager => "-manager.sqlite3",
+        };
+        let file = std::fs::read_dir(root.0.join("projections"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(suffix))
+            .unwrap();
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        conn.execute_batch(
+            "DROP TABLE projected_product_labels; DROP TABLE projected_catalog_labels;",
+        )
+        .unwrap();
+        drop(conn);
+        let mut store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            None,
+            "{role:?}: rebuilt from the authority"
+        );
+        store
+            .apply(&batch(role, 4, Some(snapshot.clone())))
+            .unwrap();
+        let loaded = store.load().unwrap().unwrap().snapshot;
+        assert_eq!(loaded, snapshot, "{role:?}");
+        assert_eq!(loaded.catalog[0].label.mrp, Some(money(600)));
+        assert_eq!(loaded.catalog[0].pack, 24);
+    }
 }
 
 /// A file from before drafts carried their device (draft IDs in INTEGER columns) is recreated

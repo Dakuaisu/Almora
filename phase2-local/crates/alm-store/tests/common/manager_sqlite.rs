@@ -18,6 +18,11 @@ const COLUMNS: &str = concat!(
     "table|provisional_draft_customers|name\n",
     "table|provisional_draft_dates|draft_id\n",
     "table|provisional_draft_dates|bill_date\n",
+    // DEC-039: a line's Packet/Piece and typed rate (no cost).
+    "table|provisional_draft_line_terms|draft_id\n",
+    "table|provisional_draft_line_terms|position\n",
+    "table|provisional_draft_line_terms|piece\n",
+    "table|provisional_draft_line_terms|rate\n",
     "table|provisional_draft_lines|draft_id\n",
     "table|provisional_draft_lines|position\n",
     "table|provisional_draft_lines|product_id\n",

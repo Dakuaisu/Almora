@@ -346,6 +346,8 @@ fn each_manager_projection_table_holds_no_cost_buy_rate_fifo_margin_or_profit_da
         filled,
         [
             "projected_catalog",
+            // DEC-039: the catalog's Pack Size, Unit, MRP and Pcs/Packet (no cost).
+            "projected_catalog_labels",
             "projected_customer_contacts",
             "projected_customer_names",
             "projected_customers",

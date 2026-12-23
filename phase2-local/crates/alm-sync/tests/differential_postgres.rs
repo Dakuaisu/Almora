@@ -1799,3 +1799,161 @@ fn walk_in_cash_sales() {
     );
     p.finish();
 }
+
+/// DEC-039: Pack Size, Unit and MRP on Products; a pack of six with an MRP; loose pieces at the
+/// MRP and at typed rates by each role; a stale untouched rate; a Piece without an MRP; edit,
+/// cancel and restore of a piece line; a mixed bill with a crate.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn loose_pieces_and_typed_rates() {
+    use alm_core::confirmation::ProductLabel;
+    use alm_core::{Money, SaleUnit};
+    const SIX: u64 = 9;
+    let Some(mut p) = Pair::new("loose_pieces") else {
+        return;
+    };
+    let item = "Synthetic Six Pack";
+    let labelled = |mrp: Option<i64>, new: bool| {
+        let Intent::SaveProduct(terms) = product_pack(SIX, new, item, 6_000, 6) else {
+            unreachable!()
+        };
+        Intent::SaveProduct(alm_sync::ProductTerms {
+            label: Some(ProductLabel {
+                pack_size: " 500 ml ".into(),
+                uom: "Bottle".into(),
+                mrp: mrp.map(Money::from_minor_units),
+            }),
+            ..terms
+        })
+    };
+    p.owner("new pack 6 with MRP", &labelled(Some(1_250), true));
+    let po = created(p.owner(
+        "po",
+        &purchase(
+            "Synthetic Wholesale",
+            "2025-03-01",
+            &[(item, Some(SIX), 5, 3_000)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive",
+        &receive(&core, po, None, "2025-03-01", &[(5, 3_000)]),
+    );
+    let bill = |draft: u64, paid: i64| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines: &[(SIX, 1)],
+        date: "2025-03-02",
+        paid,
+        loading: 149,
+    };
+    // `(quantity, unit, price, typed)` on the one line.
+    let core = p.core();
+    let line = |draft: u64, paid: i64, terms: (u32, SaleUnit, i64, bool)| {
+        let Intent::PostSale(mut sale) = sale(&core, &bill(draft, paid)) else {
+            unreachable!()
+        };
+        let base = alm_core::DraftLine::new(
+            alm_core::ProductId::new(SIX),
+            std::num::NonZeroU32::new(terms.0).unwrap(),
+        )
+        .with_unit(terms.1)
+        .with_rate(terms.3.then(|| Money::from_minor_units(terms.2)));
+        sale.draft.replace_line(std::num::NonZeroUsize::MIN, base);
+        sale.prices = vec![Money::from_minor_units(terms.2)];
+        Intent::PostSale(sale)
+    };
+    let four = line(1, 10, (4, SaleUnit::Piece, 1_250, false));
+    let stale = line(2, 10, (4, SaleUnit::Piece, 1_000, false));
+    let negative = line(3, 10, (4, SaleUnit::Piece, -1, true));
+    let typed_manager = line(4, 10, (1, SaleUnit::Case, 5_500, true));
+    let typed_owner = line(5, 0, (2, SaleUnit::Piece, 0, true));
+    assert!(
+        p.run(Role::Manager, "stale untouched piece", &stale)
+            .is_none()
+    );
+    assert!(
+        p.run(Role::Manager, "negative typed rate", &negative)
+            .is_none()
+    );
+    let sold = |o: Option<Outcome>| match o {
+        Some(Outcome::Sale(receipt)) => receipt.total.minor_units(),
+        other => panic!("a sale, got {other:?}"),
+    };
+    assert_eq!(
+        sold(p.run(Role::Manager, "4 loose pieces at the MRP", &four)),
+        5_099
+    );
+    assert_eq!(
+        sold(p.run(Role::Manager, "typed packet rate", &typed_manager)),
+        5_649
+    );
+    assert_eq!(sold(p.owner("typed free pieces", &typed_owner)), 50);
+    let edited = p.owner(
+        "edit the piece line",
+        &Intent::EditSale {
+            draft: alm_core::DraftId::new(1),
+            lines: vec![(5, 1_100)],
+        },
+    );
+    assert_eq!(sold(edited), 5_624);
+    assert!(
+        p.run(
+            Role::Manager,
+            "cancel",
+            &Intent::CancelSale {
+                draft: alm_core::DraftId::new(1),
+            },
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "restore",
+            &Intent::RestoreSale {
+                draft: alm_core::DraftId::new(1),
+            },
+        )
+        .is_some()
+    );
+    let no_mrp = line(6, 10, (1, SaleUnit::Piece, 0, false));
+    p.owner("later label", &labelled(None, false));
+    assert!(
+        p.run(Role::Manager, "piece without an MRP", &no_mrp)
+            .is_none()
+    );
+    let core = p.core();
+    let Intent::PostSale(mut mixed) = mixed_sale(
+        &core,
+        &bill(7, 10),
+        &[(Some("Soda Case"), 9_000, 1, &[(SODA, 1, false)])],
+    ) else {
+        unreachable!()
+    };
+    let piece = alm_core::DraftLine::new(
+        alm_core::ProductId::new(SIX),
+        std::num::NonZeroU32::new(3).unwrap(),
+    )
+    .with_unit(SaleUnit::Piece)
+    .with_rate(Some(Money::from_minor_units(900)));
+    mixed.draft.replace_line(std::num::NonZeroUsize::MIN, piece);
+    mixed.prices[0] = Money::from_minor_units(900);
+    assert!(
+        p.owner(
+            "mixed bill with a typed piece line",
+            &Intent::PostSale(mixed)
+        )
+        .is_some()
+    );
+    let core = p.core();
+    assert_eq!(
+        core.stock
+            .iter()
+            .find(|r| r.product == SIX)
+            .map(|r| r.on_hand),
+        Some(2),
+        "30 pieces less 5, 1 packet, 2 and 3 pieces: 16, 2 + 4pc"
+    );
+    p.finish();
+}

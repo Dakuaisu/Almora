@@ -40,6 +40,8 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             };
             entry.apply_text(&text).map_err(failed)?;
             entry.packet_quantity = p.pack;
+            // DEC-039: a save from before Pack Size, Unit and MRP leaves them as they are.
+            entry.label.clone_from(&p.label);
             fixture.save_product_entry(ROLE, &entry).map_err(failed)?;
             Ok(Outcome::Done)
         }

@@ -40,6 +40,25 @@ fn date(value: &Value) -> Result<BillDate, AuthorityError> {
         .ok_or(AuthorityError::Invalid)
 }
 
+/// Pack Size, Unit and MRP (DEC-039): `pack_size`, `uom`, `mrp`, absent from older authorities.
+fn label(r: &Value) -> Result<alm_core::confirmation::ProductLabel, AuthorityError> {
+    let mrp = match &r["mrp"] {
+        Value::Null => None,
+        value => Some(
+            value
+                .as_i64()
+                .filter(|mrp| *mrp >= 0)
+                .map(Money::from_minor_units)
+                .ok_or(AuthorityError::Invalid)?,
+        ),
+    };
+    Ok(alm_core::confirmation::ProductLabel {
+        pack_size: text(&r["pack_size"]),
+        uom: text(&r["uom"]),
+        mrp,
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 /// One snapshot's rows in the wire format, for `role`.
 ///
@@ -53,12 +72,20 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
         },
         catalog: list(&d["catalog"])
             .iter()
-            .map(|r| ProjectedProduct {
-                id: number(&r["id"]),
-                name: text(&r["name"]),
-                rate: money(&r["rate"]),
+            .map(|r| {
+                Ok(ProjectedProduct {
+                    id: number(&r["id"]),
+                    name: text(&r["name"]),
+                    rate: money(&r["rate"]),
+                    label: label(r)?,
+                    pack: if r["pack"].is_null() {
+                        1
+                    } else {
+                        small(&r["pack"])?.max(1)
+                    },
+                })
             })
-            .collect(),
+            .collect::<Result<_, AuthorityError>>()?,
         ..ProjectionSnapshot::default()
     };
     if role != Role::Owner {
@@ -94,6 +121,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
                 brand: text(&r["brand"]),
                 sell: money(&r["sell"]),
                 reorder_level: small(&r["reorder_level"])?,
+                label: label(r)?,
             })
         })
         .collect::<Result<_, AuthorityError>>()?;

@@ -62,6 +62,8 @@ fn customer_entry_survives_process_restart_and_isolated_edit() {
             "provisional_draft_crates",
             "provisional_draft_customers",
             "provisional_draft_dates",
+            // DEC-039: a line's Packet/Piece and typed rate.
+            "provisional_draft_line_terms",
             "provisional_draft_lines",
             "provisional_draft_loading",
             "provisional_drafts"
