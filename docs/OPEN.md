@@ -179,8 +179,6 @@ Each of these needs a written owner decision:
 - **Bill image renderer:** the app draws the invoice layout itself; the HTML converts its invoice page to a PNG. Accept this, or ask for the HTML's route.
 - **Walk-in bills:** New Bill offers "Local - Neighbor (Cash)" for items only, paid in full, with no editing ([record](RESULTS.md#walk-in-cash-sales)). The HTML also allows part payment, online payment, crates, editing, and any other typed name that is not in the customer list. Decide which of these to allow; a part payment or an unlisted name would leave a due with no customer account behind it.
 
-Not a decision, but needs the owner: the hosted test project stopped resolving (found 2026-12-23), so migration `20261223000000` is not applied there. Restore the project or supply a new one.
-
 The dated entries below are history and may describe departures that are now closed.
 
 Recorded at `66dfcfe` from the batch 1 and partial batch 2 screen ports in `phase2-local/crates/alm-app`. The dated entries below preserve that history; see the [current source status](../phase2-local/rehearsal/PRETEST.md#current-work-and-its-next-gate) for implementations that landed later. Any remaining material departure still needs a written owner decision to keep, or a fix to match the HTML. Earlier unported sub-actions are listed per screen in the commits and in [RESULTS.md](RESULTS.md#review-fixes-batch-1-book-screens-batch-1-integrated-check-and-partial-batch-2).
