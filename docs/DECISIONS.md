@@ -375,3 +375,22 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Messages:** the downgrade, revocation and sign-out messages say this account's backups were removed from this device. The Backup section says backups stay on the device only until sign-out, and to share or save a copy to keep one. No message claims a removal that did not happen; a failed step is reported as incomplete cleanup.
 - **Not a device copy:** the built-in simulation's own authority ledger (`simulated-authority/`) stands in for the server's records and is not removed; it exists only in the offline trial, never with a real authority.
 - **Unchanged:** a normal sign-out still keeps the account's unsent queued actions for its next sign-in, and a downgrade or revocation still discards them. Queued actions are outside this decision.
+
+## DEC-038 Screen departures from the HTML (OPEN-013)
+- Decided by: owner (2026-12-23, written in `docs/OPEN.md`, then "go"). The owner's words are quoted in each item.
+- Status: OWNER DECISION
+
+- **Deleting a product that is on a posted bill** ("this is good"): the app keeps refusing. The HTML deletes it.
+- **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder** ("remove them"): the inactive controls are removed, along with log wording used only by them. The app's own server connection, backups, exports and activity log stay.
+- **Bill image** ("just need to send to whatsapp in png (or anything just need it to look good for the customer) rest doesnt matter"): the app's own PNG stays; the HTML's page-to-image route is not needed. A shop detail that is not set, such as the mobile number, leaves no empty label.
+- **Walk-in bills** ("yeah good"): "Local - Neighbor (Cash)" stays items only, paid in full, with no editing. Other names not in the customer list stay refused.
+- **Restoring a backup** (the owner asked what the difference is, was told, and said "go"): stays settings only, with posted data reloaded from the authority. A backup file therefore cannot bring back posted records if the server's data is lost, so automatic server backups are required before going live.
+
+## DEC-039 Product details, loose pieces and rates on New Bill
+- Decided by: owner (2026-12-23: "go and save all 3 pack size, unit and MRP stored"). The New Bill rules were proposed by the reviewer and accepted with "go". The owner was asked whether Managers may change a rate and did not answer separately; the reviewer's recommendation applies until the owner says otherwise.
+- Status: OWNER DECISION
+
+- **Stored:** Pack Size (text), Unit (text) and MRP are stored with the product by the authority, entered on Products, and used wherever the HTML uses them. None is a cost, so a Manager may see them (DEC-034). They are separate from Pcs/Packet, which alone drives piece accounting.
+- **Loose pieces:** a New Bill line is sold by Packet or by Piece, as in the HTML. A piece line's rate starts at the MRP. With no MRP the rate must be typed; it is never silently zero. Stock stays exact in pieces and loading is charged per packet, rounded per bill (DEC-035).
+- **Typed rate:** the Owner and a Manager may type a different rate on a line while billing. A typed rate is what posts; an untouched rate still follows the authority's current price and its stale-price check. A refusal never reveals a cost to a Manager.
+- **Past bills:** a posted bill keeps the pack, unit, MRP and rate it was made with. Later product changes do not alter it.

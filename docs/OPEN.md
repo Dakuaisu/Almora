@@ -168,16 +168,15 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OWNER-BLOCKED on the items below; every other listed departure is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
+- Status: DECIDED (2026-12-23, [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill)); implementation pending for the items marked below. Everything else listed here is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
 
-Each of these needs a written owner decision:
-
-- **Deleting a product that is on a posted bill:** the app refuses; the HTML deletes it.
-- **Restoring a backup:** the app replaces the shop settings and reloads posted data from the authority; the HTML replaces all live data with the file.
-- **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder:** shown but inactive, along with their `clear` and hosted `sync` log entries. Decide the scope of each, or remove it.
-- **Pack Size text, Unit and MRP on Products:** not stored by the authority, so a bill image can't show them for products created in the app. Pcs/Packet is stored.
-- **Bill image renderer:** the app draws the invoice layout itself; the HTML converts its invoice page to a PNG. Accept this, or ask for the HTML's route.
-- **Walk-in bills:** New Bill offers "Local - Neighbor (Cash)" for items only, paid in full, with no editing ([record](RESULTS.md#walk-in-cash-sales)). The HTML also allows part payment, online payment, crates, editing, and any other typed name that is not in the customer list. Decide which of these to allow; a part payment or an unlisted name would leave a due with no customer account behind it.
+- **Deleting a product that is on a posted bill:** stays refused.
+- **Restoring a backup:** stays settings only. Automatic server backups are needed before going live.
+- **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder:** to be removed. (pending)
+- **Pack Size text, Unit and MRP on Products:** to be stored. (pending)
+- **Bill image:** the app's own PNG stays, for sending on WhatsApp. An empty "Mob:" is to be hidden. (pending)
+- **Walk-in bills:** stay as built ([record](RESULTS.md#walk-in-cash-sales)).
+- **New Bill, missed by the audit:** the HTML sells a line by Packet or Piece and lets the rate be typed (HTML L3684-3750); the app does neither. (pending)
 
 The dated entries below are history and may describe departures that are now closed.
 
