@@ -282,3 +282,124 @@ fn a_listed_customer_named_local_neighbor_stays_a_listed_customer() {
             .contains("90000 22222 · No old balance")
     );
 }
+
+fn sales_row(trial: &mut Trial, invoice: u64) -> String {
+    let html = trial.render("sales").unwrap();
+    let start = html
+        .find(&format!("<b>#{invoice}</b>"))
+        .unwrap_or_else(|| panic!("bill #{invoice} in Sales: {html}"));
+    html[start..start + html[start..].find("</tr>").unwrap()].to_owned()
+}
+
+fn owner_posts(trial: &mut Trial, paid: &str) -> u64 {
+    trial.sale_prepare(&terms(paid)).unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    let invoice = trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    invoice
+}
+
+fn edit_terms(id: DraftId) -> std::collections::HashMap<String, String> {
+    [
+        ("id", id.to_string()),
+        ("qty_0", "3".into()),
+        ("rate_0", "12.00".into()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect()
+}
+
+#[test]
+fn sales_offers_no_edit_on_a_walk_in_and_the_edit_commands_refuse_it() {
+    use alm_core::confirmation::WALK_IN_NOT_EDITABLE;
+    let root = Root::new("walk-in-no-edit");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    for owner in [true, false] {
+        trial.set_owner(owner).unwrap();
+        let id = walk_in_bill(&mut trial, 1);
+        let total = trial.walk_in_total().unwrap().to_rupee_text();
+        let invoice = if owner {
+            owner_posts(&mut trial, &total)
+        } else {
+            trial.bill_post(&total).unwrap()
+        };
+        let row = sales_row(&mut trial, invoice);
+        assert!(!row.contains("sale_edit_open"), "no Edit: {row}");
+        for kept in [
+            r#"data-q="estimate""#,
+            r#"data-command="bill_image_share""#,
+            r#"data-action="sale_cancel""#,
+        ] {
+            assert!(row.contains(kept), "{kept}: {row}");
+        }
+        let before = trial.projected().unwrap().snapshot.sales;
+        assert_eq!(
+            trial.sale_edit_open(id),
+            Err(WALK_IN_NOT_EDITABLE.to_owned())
+        );
+        assert_eq!(trial.sale_edit, None);
+        assert_eq!(
+            trial.sale_edit_save(edit_terms(id)),
+            Err(WALK_IN_NOT_EDITABLE.to_owned())
+        );
+        assert_eq!(trial.projected().unwrap().snapshot.sales, before);
+        trial.estimate_html(id).unwrap();
+        trial.bill_image_png(id).unwrap();
+        trial.send(&Intent::CancelSale { draft: id }).unwrap();
+        trial.refresh().unwrap();
+        let cancelled = sales_row(&mut trial, invoice);
+        assert!(cancelled.contains("CANCELLED"));
+        assert_eq!(
+            cancelled.contains("sale_restore"),
+            owner,
+            "Undo is the Owner's"
+        );
+        trial.set_owner(true).unwrap();
+        trial.send(&Intent::RestoreSale { draft: id }).unwrap();
+        trial.refresh().unwrap();
+    }
+}
+
+#[test]
+fn a_listed_namesake_keeps_edit_on_its_bill() {
+    let root = Root::new("walk-in-namesake-edit");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial
+        .send(&Intent::SaveCustomer(
+            alm_core::confirmation::owner_billing::CustomerContact {
+                id: None,
+                name: WALK_IN.into(),
+                mobile: String::new(),
+                addr1: String::new(),
+                addr2: String::new(),
+            },
+        ))
+        .unwrap();
+    trial.refresh().unwrap();
+    let namesake = trial
+        .directory
+        .customers
+        .iter()
+        .find(|c| c.name == WALK_IN)
+        .unwrap()
+        .id
+        .clone();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), std::num::NonZeroU32::MIN)
+        .unwrap();
+    trial
+        .bill_header(Header::new(&namesake, DATE, None, HeaderIntent::Save))
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    let invoice = owner_posts(&mut trial, "0");
+    let row = sales_row(&mut trial, invoice);
+    assert!(
+        row.contains(WALK_IN) && row.contains("sale_edit_open"),
+        "{row}"
+    );
+    trial.sale_edit_open(id).unwrap();
+    assert_eq!(trial.sale_edit, Some(id));
+}

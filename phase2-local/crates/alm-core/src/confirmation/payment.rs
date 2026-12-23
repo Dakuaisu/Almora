@@ -55,6 +55,9 @@ pub const WALK_IN_PAID_IN_FULL: &str =
 pub const WALK_IN_ITEMS_ONLY: &str =
     "A Local - Neighbor bill holds items only: bill crates to a listed customer.";
 
+pub const WALK_IN_NOT_EDITABLE: &str =
+    "A Local - Neighbor bill can't be edited: cancel it and bill again.";
+
 pub fn is_walk_in(customer: &DraftCustomer) -> bool {
     matches!(customer, DraftCustomer::Typed(name) if name == WALK_IN)
 }

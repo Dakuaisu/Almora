@@ -104,7 +104,10 @@ pub use image_handoff::{
 pub use manual_godown::{
     GodownCases, ManualGodownError, ManualGodownInput, ManualGodownList, ManualGodownRow,
 };
-pub use payment::{ProposedPayment, WALK_IN, WALK_IN_ITEMS_ONLY, WALK_IN_PAID_IN_FULL, is_walk_in};
+pub use payment::{
+    ProposedPayment, WALK_IN, WALK_IN_ITEMS_ONLY, WALK_IN_NOT_EDITABLE, WALK_IN_PAID_IN_FULL,
+    is_walk_in,
+};
 pub use pending::PendingError;
 pub use piece_demand::PieceDemand;
 use preview::PreviewPayment;

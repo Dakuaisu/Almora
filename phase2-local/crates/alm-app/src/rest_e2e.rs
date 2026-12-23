@@ -1256,5 +1256,17 @@ fn walk_in_cash_sales_post_paid_in_full_through_rest() {
         assert_eq!(sale.customer, WALK_IN);
         assert_eq!(sale.balance, Money::from_minor_units(0));
         assert_eq!(sale.paid, sale.total);
+        let html = trial.render("sales").unwrap();
+        let start = html.find(&format!("<b>#{invoice}</b>")).unwrap();
+        let row = &html[start..start + html[start..].find("</tr>").unwrap()];
+        assert!(
+            !row.contains("sale_edit_open") && row.contains("sale_cancel"),
+            "{row}"
+        );
+        assert_eq!(
+            trial.sale_edit_open(sale.draft_id),
+            Err(alm_core::confirmation::WALK_IN_NOT_EDITABLE.to_owned()),
+            "the same words over REST"
+        );
     }
 }

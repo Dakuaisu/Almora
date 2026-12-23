@@ -170,11 +170,24 @@ fn sales_screen_inner(
                 },
             )
         } else {
+            // The core edits named bills only: a walk-in keeps its full cash payment.
+            let walk_in = fixture
+                .and_then(|fixture| fixture.current_sale(role, id).ok())
+                .is_some_and(|(review, _)| {
+                    alm_core::confirmation::is_walk_in(review.draft().customer())
+                });
+            let edit = if walk_in {
+                String::new()
+            } else {
+                format!(
+                    r#" <button class="btn sm" data-action="sale_edit_open" data-id="{id}">Edit</button>"#
+                )
+            };
             (
                 "",
                 "",
                 format!(
-                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">🖨 Estimate</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm" data-action="sale_edit_open" data-id="{id}">Edit</button> <details style="display:inline-block"><summary class="btn sm danger">Cancel</summary><button class="btn sm danger" data-action="sale_cancel" data-id="{id}">Cancel this bill</button></details>"#
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">🖨 Estimate</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{edit} <details style="display:inline-block"><summary class="btn sm danger">Cancel</summary><button class="btn sm danger" data-action="sale_cancel" data-id="{id}">Cancel this bill</button></details>"#
                 ),
             )
         };

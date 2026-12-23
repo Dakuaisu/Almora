@@ -206,6 +206,31 @@ pub fn sale_cancel(state: State<'_, AppState>, id: IpcDraft) -> Result<String, S
 }
 
 impl crate::Trial {
+    /// A posted bill that may be edited: a walk-in may not, whichever authority holds it.
+    fn editable_sale(
+        &self,
+        role: alm_core::Role,
+        id: alm_core::DraftId,
+    ) -> Result<&alm_core::ProvisionalDraft, String> {
+        let draft = self
+            .posted
+            .current_sale(role, id)
+            .map_err(refusal)?
+            .0
+            .draft();
+        if alm_core::confirmation::is_walk_in(draft.customer()) {
+            return Err(alm_core::confirmation::WALK_IN_NOT_EDITABLE.into());
+        }
+        Ok(draft)
+    }
+
+    pub(crate) fn sale_edit_open(&mut self, id: alm_core::DraftId) -> Result<(), String> {
+        let role = self.require(alm_core::permissions::Capability::EditSale)?;
+        self.editable_sale(role, id)?;
+        self.sale_edit = Some(id);
+        Ok(())
+    }
+
     pub(crate) fn sale_edit_save(
         &mut self,
         mut terms: std::collections::HashMap<String, String>,
@@ -215,12 +240,7 @@ impl crate::Trial {
             .remove("id")
             .and_then(|text| alm_core::DraftId::parse(&text).ok())
             .ok_or("Unknown bill.")?;
-        let draft = self
-            .posted
-            .current_sale(role, id)
-            .map_err(refusal)?
-            .0
-            .draft();
+        let draft = self.editable_sale(role, id)?;
         // Ordinary lines, then each crate line (crates and rate).
         let lines = draft.lines().len() + draft.crate_rows().len();
         let edits = (0..lines)
@@ -257,12 +277,7 @@ impl crate::Trial {
 #[tauri::command(async)]
 pub fn sale_edit_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
     let id = id.value();
-    with(&state, "sales", |trial| {
-        let role = trial.require(alm_core::permissions::Capability::EditSale)?;
-        trial.posted.current_sale(role, id).map_err(refusal)?;
-        trial.sale_edit = Some(id);
-        Ok(())
-    })
+    with(&state, "sales", |trial| trial.sale_edit_open(id))
 }
 
 #[tauri::command(async)]
