@@ -4188,3 +4188,92 @@ Cleanup: the app was uninstalled, and only this emulator was stopped. The APK co
 - **Manager, landscape:** the same 20 items. All were reached, tapped and stayed in view; Owner-only items open their screen with "Only the owner can do this."
 
 The earlier "clips the side menu" note was wrong: nothing is out of reach, so no code changed. The emulator, the APK copies, the key and the userdata were removed.
+
+## Product details, loose pieces and typed rates
+
+Implements [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) (dead Settings controls, empty shop details on the bill image) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill). Synthetic development data only.
+
+**Settings (DEC-038):** Cloud Sync, Google Sheets, Connect Backup Folder and the Danger Zone's Clear All are removed with their markup, their only helpers and their inert hint text. Data Safety now lists only the device database and the on-device backups. The REST connection, Backup & Restore, exports and the activity log are unchanged. The tests that pinned the inactive cards now assert that they are absent.
+
+**Bill image (DEC-038):** With no shop mobile set, neither the shared full-invoice PNG nor the canvas layout prints "Mob:". The estimate already printed FSSAI and GSTIN only when they are set, and the tagline and address lines draw nothing when empty.
+
+**Products (DEC-039):** The form has Pack Size, Unit, Pcs/Packet and MRP ₹ (HTML L7628–7700), prefilled on edit. A new product starts with the Unit "ml", as in the HTML. The list shows `500 ml Bottle × 6` and `₹12.5` or `—` (L7532–7535).
+- MRP is exact rupees: blank means not set, and negative or sub-paisa values are refused with "MRP must be an amount in rupees (0 or more), or blank."
+- The core, the built-in simulation and SQL (`products.pack_label`, `uom`, `mrp_minor`) store all three.
+- The request text and wire add `label=pack:uom:mrp` and `"label"` only when sent. An older queued save replays byte for byte and leaves the stored values alone.
+
+**Piece price:** It was `round(sell ÷ pack)` and is now the MRP, or 0 while none is set. The only readers are `review_checkout`'s Piece lines, the dashboard's checkout prices and the frozen checkout snapshots. Posted bills keep their stored prices, so no posted value changes.
+
+**Where the HTML reads them:**
+- the bill image's Pack, MRP and "You saved" (each line's snapshot);
+- the receive form (the PO view's Pack and MRP) and the PO print;
+- the Rate List picker and print (`500 ml Bottle ×6`, `₹12.5`);
+- the workbook's Products sheet and the Sales CSV Pack cell (through the archive);
+- the crate component suggestions (`MRP ₹12.5`) and the crate suggested price (a Piece component at the MRP, falling back to the earlier crate-only piece MRP);
+- the GST item fill (`p.sellRate || p.mrp`).
+
+**Posted lines:** Each posted line keeps the pack text, unit, MRP and pack size it was sold with. This covers the core's `PostedLineItem.label` and the SQL `sale_lines.pack_label`, `uom`, `mrp_minor` and `pack_size`, and carries through the owner book `items`, the archive lines and `line_labels`. Bills posted before this have no snapshot and show no Pack or MRP; nothing is filled in from the current product. Older archives keep taking the MRP from the product, as they did.
+
+**New Bill (DEC-039):** Each ordinary line has the HTML's MRP, Pcs/Pkt, Packet/Piece select and an editable rate (L3684–3750, `fillItem` L3994–3999).
+- Changing the unit resets the rate to that unit's default: the sell rate for a Packet, the MRP for a Piece.
+- A rate typed in the box is kept as typed, even when it equals the default. A cleared box goes back to the default.
+- A Piece line with no MRP, or an MRP of 0, cannot be priced or saved until a rate is typed: "Enter a rate for the Piece line: this item has no MRP to sell a piece at."
+- A typed 0 posts as a free line, as the HTML's `rate: +li.rate || 0` does. A negative or overflowing typed rate is refused.
+- The GST split is left out of the preview once any line has its own unit or rate, because the split prices every line of a product alike. The bill total is unaffected.
+- The unit and typed rate survive save, reopen and restart (`provisional_draft_line_terms`, created on older draft files too) and the pending Owner approval (outer prefix `12|`, unused by earlier snapshots).
+
+**Posting:**
+- The request marks a line `:pc` or `:typed` in its text and `"piece"` or `"typed"` in its JSON, only when set. Earlier queued requests therefore replay byte for byte.
+- A typed rate posts as typed for both roles. An untouched rate must still be the current price (the MRP for a Piece), or the post is refused as a stale review, as before.
+- SQL `post_piece_sale_body` checks the typed rate (never negative, no line overflow) and the Piece MRP. Refusals name no cost.
+- Stock, FIFO, cost and movements are kept exactly in pieces. Loading is charged per packet with DEC-035's per-bill rounding.
+- Edit keeps each line's unit (SQL `edit_mixed_sale_body`). Cancel and restore move the exact pieces.
+
+**Pulls:**
+- Both roles' pulls carry the product label in `catalog` and `products`, the piece flag and frozen `line_packs` on book sales, and the line snapshots.
+- A Manager's pull still holds no cost, buy rate, FIFO lot or allocation.
+- A device projection file from before the label tables gains them and is rebuilt from the authority on its next pull, for either role.
+
+**Migration:** `20261224000000_product_details_and_loose_pieces` adds the columns and `alm_private.sale_line_terms`. It patches six live function bodies, each at seams that must be found exactly once: `save_product_api`, `post_piece_sale_body`, `edit_mixed_sale_body`, `owner_book_before_pieces`, `pull_projection_body` and `pull_projection_api`. The seams were read from a fully migrated disposable database. No earlier migration changed.
+
+**Tests:**
+- core 11 (`tests/dec039_loose_pieces.rs` 9, the pending snapshot 1, the empty mobile 1);
+- request text and wire 2;
+- draft file 1;
+- device projection upgrade 1;
+- conformance `loose_pieces_and_typed_rates` (LocalAuthority and Postgres);
+- differential `loose_pieces_and_typed_rates`;
+- pgTAP `product_details_loose_pieces` 35/35;
+- app 5 (`dec039_tests.rs`) and refusal wording 1;
+- glue 1;
+- REST end to end `loose_pieces_and_typed_rates_post_through_rest`, now in `server_checks.sh`.
+
+The core test covers a pack of six at ₹12.50 MRP with 4 loose pieces sold: 26 pieces left; cost 4/6 of ₹30 = ₹20; profit ₹30; loading 4/6 × ₹1.49 = ₹0.99; cancel and restore exact. It also covers a typed rate for each role, the stale untouched price, a Piece without an MRP and the Manager pull with no cost.
+
+**Changed expectations:**
+1. `settings_tests`, `field_attribute_tests`: the removed controls are asserted absent (DEC-038).
+2. The trial bill PNG height in `screen_tests`, 1166 → 1154 px: no "Mob:" line (DEC-038). It then goes to 1044 px: the line's MRP savings now use its stored Pcs/Packet, 1 for the seeded Lime (the directory's 24 was display only), so no "You saved" box shows.
+3. The `batch3` PNG height, for the same two reasons: 1274 → 1242 → 1132 px.
+4. `pcs_packet.rs` (4 asserts) and pgTAP `product_pack_size` (4 asserts): the piece price is 0 without an MRP, instead of sell ÷ pack.
+5. `product_rename_operational`, `dead_stock_tests/history`: a posted line carries its label snapshot.
+6. `bill_entry/tests`: the rate is an input box showing `59.00`.
+7. `products_pack_tests`: the Pack cell is `packSize + " " + uom + " × 6"`.
+8. The crate autocomplete test: a Manager now sees `MRP ₹6`, not a cost, and it is still checked to show no buy rate.
+9. The Rate List screen test: the picker's Pack column.
+10. `manager_projection_tables` and six Manager draft-file schema allowlists (`common/manager_sqlite.rs`, `crate_checkout/sqlite_records.rs`, `fifo.rs`, `sqlite_restart.rs`, `sqlite_restart/customer.rs`, `sqlite_restart/reconnect.rs`): the new cost-free tables.
+
+No test was deleted, ignored or weakened.
+
+**Gates (offline cargo, from `phase2-local`):**
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: passed.
+- `cargo test --workspace`: 1,034 passed, 0 failed, 141 ignored. The one-minute load was 5–8, so `ALM_SKIP_PERF` was not set.
+- `scripts/ui_checks.sh`: 43 passed (`tablet-parity.test.cjs` skipped without Chrome).
+- `scripts/server_checks.sh`: passed on disposable loopback containers, with every Docker call time-limited. 23 pgTAP files passed 775/775, and 152 server Rust tests passed, including 19 differential scenarios and the new REST test.
+
+**Not run:** the hosted project (the migration is not applied there), the macOS and Android GUIs, and the Chrome tablet-parity check.
+
+**Owner questions:**
+1. A Manager may type a rate (the reviewer's recommendation under DEC-039). Confirm, or restrict typed rates to the Owner.
+2. A typed 0 posts a free line, as the HTML does. Confirm, or refuse a 0 rate.
+3. Existing `checkout_terms.piece_minor` values on hosted stay at sell ÷ pack until the product is next saved. Nothing prices from them now. A migration could reset them to the MRP if wanted.
+4. The PO supplier print and the Rate List header still print "Mob:" with an empty mobile, as the HTML does. DEC-038 named the bill image and the estimate.
