@@ -257,11 +257,25 @@ fn render_rate_list(
     } else {
         format!("— {}", esc(sub))
     };
+    // DEC-038: a shop detail that is not set leaves no empty label or separator.
+    let mut parts = Vec::new();
+    if !tagline.is_empty() {
+        parts.push(esc(tagline));
+    }
+    if !mobile.is_empty() {
+        parts.push(format!("Mob: {}", esc(mobile)));
+    }
+    let details = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div style=\"font-size:12px;color:#555\">{}</div>\n      ",
+            parts.join(" · ")
+        )
+    };
     let mut html = format!(
-        "<div style=\"background:#fff;color:#1a1a1a;padding:22px;max-width:760px;margin:0 auto\">\n    <div style=\"text-align:center;border-bottom:3px solid #2563eb;padding-bottom:10px;margin-bottom:14px\">\n      <div style=\"font-size:22px;font-weight:800;color:#1d4ed8\">{}</div>\n      <div style=\"font-size:12px;color:#555\">{} · Mob: {}</div>\n      <div style=\"font-size:13px;font-weight:700;margin-top:6px\">RATE LIST {sub} <span style=\"font-weight:400;color:#888\">({})</span></div>\n    </div>",
+        "<div style=\"background:#fff;color:#1a1a1a;padding:22px;max-width:760px;margin:0 auto\">\n    <div style=\"text-align:center;border-bottom:3px solid #2563eb;padding-bottom:10px;margin-bottom:14px\">\n      <div style=\"font-size:22px;font-weight:800;color:#1d4ed8\">{}</div>\n      {details}<div style=\"font-size:13px;font-weight:700;margin-top:6px\">RATE LIST {sub} <span style=\"font-weight:400;color:#888\">({})</span></div>\n    </div>",
         esc(name),
-        esc(tagline),
-        esc(mobile),
         display_date(today)
     );
     for (group, items) in groups {
@@ -326,11 +340,29 @@ mod tests {
         assert!(html.contains(
             "<div style=\"font-size:22px;font-weight:800;color:#1d4ed8\">Synthetic &amp; Co</div>"
         ));
-        assert!(
-            html.contains(
-                "<div style=\"font-size:12px;color:#555\">Test &lt;only&gt; · Mob: </div>"
+        // DEC-038: no "Mob:" label or separator without a shop mobile.
+        assert!(html.contains("<div style=\"font-size:12px;color:#555\">Test &lt;only&gt;</div>"));
+        assert!(!html.contains("Mob:"));
+        let with_mobile = fixture
+            .rate_list_html(
+                Role::Owner,
+                &mut selection,
+                ("Synthetic & Co", "Test <only>", "90000 00000"),
+                day,
             )
-        );
+            .unwrap()
+            .unwrap();
+        assert!(with_mobile.contains(
+            "<div style=\"font-size:12px;color:#555\">Test &lt;only&gt; · Mob: 90000 00000</div>\n      <div style=\"font-size:13px"
+        ));
+        let bare = fixture
+            .rate_list_html(Role::Owner, &mut selection, ("Synthetic & Co", "", ""), day)
+            .unwrap()
+            .unwrap();
+        assert!(bare.contains(
+            "Synthetic &amp; Co</div>\n      <div style=\"font-size:13px;font-weight:700;margin-top:6px\">RATE LIST"
+        ));
+        assert!(!bare.contains("color:#555\">"));
         assert!(html.contains(
             "RATE LIST  <span style=\"font-weight:400;color:#888\">(21-Feb-2025)</span>"
         ));

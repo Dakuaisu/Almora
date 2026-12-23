@@ -61,8 +61,23 @@ pub(super) fn order_html(document: &SupplierDocument<'_>) -> String {
         ));
     }
     let name = escape_text(business.name);
-    let address = escape_text(business.address);
-    let mobile = escape_text(business.mobile);
+    // DEC-038: a shop detail that is not set leaves no empty label.
+    let address = if business.address.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n      <div style=\"font-size:12px;margin-top:4px;max-width:340px;overflow-wrap:break-word\">{}</div>",
+            escape_text(business.address)
+        )
+    };
+    let mobile = if business.mobile.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n      <div style=\"font-size:12px;font-weight:700\">Mob: {}</div>",
+            escape_text(business.mobile)
+        )
+    };
     let supplier = escape_text(document.supplier_name);
     let number = purchase_order_number(document.number);
     let date = display_date(document.date);
@@ -76,9 +91,7 @@ pub(super) fn order_html(document: &SupplierDocument<'_>) -> String {
         r#"<div style="background:#fff;color:#000;font-family:'Segoe UI',Arial,sans-serif;padding:26px 30px;width:100%;max-width:720px;margin:0 auto;box-sizing:border-box;border:1.5px solid #334155;border-radius:6px">
     <style>.pot{{border-collapse:collapse;width:100%;font-size:14px}}.pot td,.pot th{{border:1px solid #8b97a8;padding:7px 9px}}.pot th{{background:#eef2fb;text-align:left}}.pot .r{{text-align:right}}.pot .c{{text-align:center}}</style>
     <div style="display:flex;justify-content:space-between;border-bottom:3px solid #2563eb;padding-bottom:12px">
-      <div><div style="font-size:24px;font-weight:800;color:#1d4ed8">{name}</div>
-      <div style="font-size:12px;margin-top:4px;max-width:340px;overflow-wrap:break-word">{address}</div>
-      <div style="font-size:12px;font-weight:700">Mob: {mobile}</div></div>
+      <div><div style="font-size:24px;font-weight:800;color:#1d4ed8">{name}</div>{address}{mobile}</div>
       <div style="text-align:right"><div style="font-size:18px;font-weight:700;letter-spacing:1px;color:#1d4ed8">PURCHASE ORDER</div>
       <div style="font-size:13px;margin-top:8px"><b>{number}</b></div>
       <div style="font-size:13px"><b>Date:</b> {date}</div></div>

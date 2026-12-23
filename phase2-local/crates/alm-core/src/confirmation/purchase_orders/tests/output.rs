@@ -290,3 +290,28 @@ fn l07_03_manager_and_missing_order_do_not_reach_any_sink() {
 }
 
 mod whatsapp;
+
+#[test]
+fn dec038_supplier_print_leaves_out_empty_shop_details() {
+    let (fixture, _) = fixture_with_prior_receipt();
+    let (_, with_details) = capture_outputs(&fixture);
+    let mut output = output_request(&fixture);
+    output.business = PurchaseBusiness {
+        name: "Synthetic & Co.",
+        address: "",
+        mobile: "",
+    };
+    let mut printed = Vec::new();
+    fixture
+        .print_purchase_order(output, &mut |doc| printed.push(doc))
+        .unwrap();
+    let [print]: [_; 1] = printed.try_into().unwrap();
+    assert!(!print.html.contains("Mob:"));
+    assert!(!print.html.contains("overflow-wrap:break-word\"></div>"));
+    assert!(print.html.contains(
+        "<div><div style=\"font-size:24px;font-weight:800;color:#1d4ed8\">Synthetic &amp; Co.</div></div>"
+    ));
+    assert!(with_details.contains(
+        "<div style=\"font-size:12px;margin-top:4px;max-width:340px;overflow-wrap:break-word\">Fixture &lt;Lane&gt;</div>\n      <div style=\"font-size:12px;font-weight:700\">Mob: 00000 00000</div></div>"
+    ));
+}
