@@ -48,10 +48,11 @@ create function pg_temp.terms(p_id bigint) returns text language sql as $$
     select format('%s %s %s', pack, piece_minor, case_minor) from public.checkout_terms where product_id = p_id
 $$;
 
--- A new product with Pcs/Packet 6: received in packets, sold in pieces.
+-- A new product with Pcs/Packet 6: received in packets, sold in pieces. DEC-039: the piece price
+-- is the MRP, zero while none is set (no longer the sell rate divided by the pack).
 select is(public.save_product('pack-new', pg_temp.product(89201, true, '{"pack":6}')),
     '{"done": true}'::jsonb, 'a new product saves its Pcs/Packet');
-select is(pg_temp.terms(89201), '6 1000 6000', 'checkout terms carry the pack, the case price and the piece price');
+select is(pg_temp.terms(89201), '6 0 6000', 'checkout terms carry the pack, the case price and the piece price');
 select ok((select pack_size = 6 and checkout_pack_declared and piece_qty = 0 from public.products where id = 89201)
     and (select bool_and(pack_size = 6) from public.product_lots where product_id = 89201),
     'the product and its opening lot take pack 6 with no stock');
@@ -83,17 +84,17 @@ select is(pg_temp.state(89201), (select state from before_refusal), 'refusals an
 -- Saves that keep the pack: the same pack, no pack, a null pack.
 select public.save_product('pack-same', pg_temp.product(89201, false, '{"pack":6,"brand":"Synthetic Co"}'));
 select ok((select brand = 'Synthetic Co' and pack_size = 6 and piece_qty = 26 from public.products where id = 89201)
-    and pg_temp.terms(89201) = '6 1000 6000', 'the same pack saves the other fields and keeps the terms');
+    and pg_temp.terms(89201) = '6 0 6000', 'the same pack saves the other fields and keeps the terms');
 select public.save_product('pack-absent', pg_temp.product(89201, false, '{"sell_minor":6600}'));
 select public.save_product('pack-null', pg_temp.product(89201, false, '{"sell_minor":6600,"pack":null}'));
 select ok((select sell_minor = 6600 and pack_size = 6 and piece_qty = 26 from public.products where id = 89201)
-    and pg_temp.terms(89201) = '6 1000 6000', 'a save without a pack, or with null, leaves the pack as it is');
+    and pg_temp.terms(89201) = '6 0 6000', 'a save without a pack, or with null, leaves the pack as it is');
 
 -- At zero stock the pack changes; past lots and the sale keep pack 6, new receipts use 12.
 select public.count_stock('pack-zero', '{"product_id":89201,"date":"2026-01-01","counted":0,"loose_piece_qty":0,"on_hand_piece_qty":26,"pack_size":6}');
 select is(public.save_product('pack-twelve', pg_temp.product(89201, false, '{"sell_minor":6600,"pack":12}')),
     '{"done": true}'::jsonb, 'the pack changes at zero stock');
-select is(pg_temp.terms(89201), '12 550 6600', 'the terms follow the new pack and the sell rate');
+select is(pg_temp.terms(89201), '12 0 6600', 'the terms follow the new pack and the sell rate');
 select ok((select pack_size = 12 and piece_qty = 0 from public.products where id = 89201),
     'the product shows pack 12 with no stock');
 select ok((select bool_and(pack_size = 6) from public.sale_lines where product_id = 89201)
