@@ -42,14 +42,14 @@ create temp table before_all as select pg_temp.effects() as state;
 -- Refused: part paid, overpaid, another typed name, crate rows. Nothing changes.
 select pg_temp.as_role('manager');
 select throws_ok($$select public.post_sale('walkin-part', pg_temp.walk_in('tap:walkin-1', 2, 125))$$,
-    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.',
+    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in bill: enter the full bill amount as paid.',
     'a part-paid walk-in is refused for a Manager');
 select throws_ok($$select public.post_sale('walkin-zero', pg_temp.walk_in('tap:walkin-1', 2, 0))$$,
-    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.',
+    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in bill: enter the full bill amount as paid.',
     'an unpaid walk-in is refused');
 select pg_temp.as_role('owner');
 select throws_ok($$select public.post_sale('walkin-over', pg_temp.walk_in('tap:walkin-1', 2, 251))$$,
-    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.',
+    'ALM05', 'invalid_terms: Local - Neighbor is a walk-in bill: enter the full bill amount as paid.',
     'an overpaid walk-in is refused for the Owner');
 select throws_ok($$select public.post_sale('walkin-case', pg_temp.walk_in('tap:walkin-1', 2, 250, 'local - neighbor'))$$,
     'ALM05', 'invalid_terms: customer, date or amount paid', 'the label is exact');
