@@ -14,7 +14,7 @@ fn competing_clients_with_identical_approval_receive_the_same_receipt() {
         [(71, 1), (71, 1)],
         Dispatch {
             order: [0, 1],
-            rejection: None,
+            second: Second::Same,
         },
     );
 }
@@ -26,20 +26,21 @@ fn competing_clients_with_distinct_requests_for_one_draft_reject_the_second() {
         [(71, 1), (72, 1)],
         Dispatch {
             order: [0, 1],
-            rejection: Some(ConfirmationError::DraftAlreadyPosted),
+            second: Second::Rejected(ConfirmationError::DraftAlreadyPosted),
         },
     );
 }
 
+/// DEC-041: two bills for the last stock both post; the one delivered second goes below zero.
 #[test]
-fn competing_clients_for_last_stock_post_only_the_first_delivered_draft() {
+fn competing_clients_for_last_stock_both_post_and_the_second_goes_below_zero() {
     for order in [[0, 1], [1, 0]] {
         compete(
             2,
             [(71, 1), (72, 2)],
             Dispatch {
                 order,
-                rejection: Some(ConfirmationError::InsufficientStock),
+                second: Second::Posted,
             },
         );
     }
@@ -47,7 +48,16 @@ fn competing_clients_for_last_stock_post_only_the_first_delivered_draft() {
 
 struct Dispatch {
     order: [usize; 2],
-    rejection: Option<ConfirmationError>,
+    second: Second,
+}
+
+/// What the second delivered approval gets.
+enum Second {
+    /// The first's receipt (the same request).
+    Same,
+    Rejected(ConfirmationError),
+    /// Its own receipt: a second bill.
+    Posted,
 }
 
 fn compete(stock: u32, submissions: [(u64, u64); 2], dispatch: Dispatch) {
@@ -61,7 +71,7 @@ fn compete(stock: u32, submissions: [(u64, u64); 2], dispatch: Dispatch) {
         id: RequestId::new(request),
         review: authority.review(Role::Owner, DraftId::new(draft)).unwrap(),
     });
-    let pristine = (stock, 0, 1, 0, 0);
+    let pristine = (i64::from(stock), 0, 1, 0, 0);
     assert_eq!(effects(&authority), pristine);
 
     // When: release both fresh clients, then decode and independently read back both sends.
@@ -101,14 +111,35 @@ fn compete(stock: u32, submissions: [(u64, u64); 2], dispatch: Dispatch) {
         due: None,
         customer_balance: None,
     };
-    let requests = BTreeMap::from([(winner.id, (winner.review.clone(), receipt.clone()))]);
-    let posted = BTreeMap::from([(receipt.draft_id, winner.id)]);
-    let second_result = dispatch.rejection.map_or_else(|| Ok(receipt.clone()), Err);
+    let mut requests = BTreeMap::from([(winner.id, (winner.review.clone(), receipt.clone()))]);
+    let mut posted = BTreeMap::from([(receipt.draft_id, winner.id)]);
+    let loser = &approved[second];
+    let second_result = match dispatch.second {
+        Second::Same => Ok(receipt.clone()),
+        Second::Rejected(error) => Err(error),
+        Second::Posted => Ok(Receipt {
+            draft_id: loser.review.draft().id(),
+            invoice: 2,
+            ..receipt.clone()
+        }),
+    };
+    let both = matches!(dispatch.second, Second::Posted);
     let mut received = [String::new(), String::new()];
-    for (i, expected) in [(first, Ok(receipt)), (second, second_result)] {
+    let pieces = i64::from(stock);
+    for (step, (i, expected)) in [(first, Ok(receipt)), (second, second_result)]
+        .into_iter()
+        .enumerate()
+    {
         let result = authority.confirm(Role::Owner, sent[i].id, &sent[i].review);
         assert_eq!(result, expected);
-        assert_eq!(effects(&authority), (stock - 2, 386, 2, 1, 1));
+        if both && step == 1 {
+            let second_receipt = result.clone().unwrap();
+            requests.insert(loser.id, (loser.review.clone(), second_receipt.clone()));
+            posted.insert(second_receipt.draft_id, loser.id);
+            assert_eq!(effects(&authority), (pieces - 4, 772, 3, 2, 2));
+        } else {
+            assert_eq!(effects(&authority), (pieces - 2, 386, 2, 1, 1));
+        }
         assert_eq!(authority.requests(), &requests);
         assert_eq!(authority.posted(), &posted);
 
@@ -148,7 +179,6 @@ pub(super) fn worker(database: &Path, input: &mut impl Iterator<Item = io::Resul
                 .unwrap();
             match reply.as_str() {
                 "REJECTED DraftAlreadyPosted" => Err(ConfirmationError::DraftAlreadyPosted),
-                "REJECTED InsufficientStock" => Err(ConfirmationError::InsufficientStock),
                 frame => Ok(read_receipt(frame).expect("expected an authority response")),
             }
         })

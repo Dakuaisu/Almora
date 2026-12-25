@@ -131,17 +131,18 @@ pub enum Intent {
         cases: String,
         note: String,
     },
-    /// A physical count against the on-hand quantity the form showed.
+    /// A physical count against the on-hand quantity the form showed. Whole packets and
+    /// pieces are signed: stock may be below zero (DEC-041).
     CountStock {
         product: u64,
-        counted: u32,
+        counted: i64,
         fridge: Option<u32>,
         date: BillDate,
         reason: Option<String>,
         note: Option<String>,
-        on_hand: u32,
+        on_hand: i64,
         loose: Option<u32>,
-        on_hand_pieces: Option<u32>,
+        on_hand_pieces: Option<i64>,
         pack: Option<u32>,
     },
     /// A standalone GST bill record (`GstBill::to_record_text`), numbered by the authority.

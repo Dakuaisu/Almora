@@ -102,9 +102,11 @@ fn stale_terms_and_failures_leave_no_effect() {
         authority.post_sale(Role::Owner, &request("trial-1"), &intent),
         Err(AuthorityError::StaleReview)
     );
-    let too_many = sale(&authority, 1, 500);
+    // DEC-041: stock never refuses a sale; paying below zero still does.
+    let mut paid_below_zero = sale(&authority, 1, 2);
+    paid_below_zero.paid = Money::from_minor_units(-1);
     assert!(matches!(
-        authority.post_sale(Role::Owner, &request("trial-1"), &too_many),
+        authority.post_sale(Role::Owner, &request("trial-1"), &paid_below_zero),
         Err(AuthorityError::Rejected(_))
     ));
     assert_eq!(authority.checkpoint(), 0);
@@ -115,6 +117,13 @@ fn stale_terms_and_failures_leave_no_effect() {
             .post_sale(Role::Owner, &request("trial-1"), &ok)
             .is_ok()
     );
+    let too_many = sale(&authority, 2, 500);
+    assert!(
+        authority
+            .post_sale(Role::Owner, &request("trial-2"), &too_many)
+            .is_ok()
+    );
+    assert!(authority.product_stock(ProductId::new(1)).unwrap() < 0);
 }
 
 #[test]
@@ -264,7 +273,7 @@ fn old_changed_packet_count_replays_without_admitting_new_blank_counts() {
         on_hand_pieces: None,
         pack: None,
     };
-    let target = (count.on_hand + 1) * count.pack;
+    let target = (count.on_hand + 1) * i64::from(count.pack);
     std::fs::write(
         &path,
         format!("R\told-count\t{}\t1700000000000\n", old.canonical()),
@@ -301,7 +310,7 @@ fn exact_counts_allow_both_roles_and_preserve_atomicity() {
             (5, None, None),
             (5, Some(0), Some(30)),
             (3, Some(8), Some(26)),
-            (u32::MAX, Some(1), None),
+            (i64::from(u32::MAX), Some(1), None),
         ] {
             let mut shop = fixture().unwrap();
             shop.set_checkout_product(

@@ -113,14 +113,18 @@ fn walk_in_cash_lost_reply_reopens_inertly_and_only_matching_retry_clears_entry(
             .review_walk_in_cash(Role::Owner, rejection.id())
             .unwrap(),
     };
+    // DEC-041: stock no longer refuses a bill; a price changed since the review still does.
+    authority
+        .set_unit_price(Money::from_minor_units(126))
+        .unwrap();
     let mut client = Client::start("walk_in_reject", dir);
     client.write_frame(&rejected.encode());
     assert_eq!(client.sent(), rejected);
     assert_eq!(
         authority.confirm_acknowledged(Role::Owner, rejected.id, &rejected.review),
-        Err(ConfirmationError::InsufficientStock)
+        Err(ConfirmationError::StaleReview)
     );
-    client.write_frame("REJECT_STOCK");
+    client.write_frame("REJECT_STALE");
     assert_eq!(client.finish(), ["REJECTED"]);
 
     assert_eq!(effects(&authority), (3, 250, 2, 1, 1));
@@ -223,7 +227,7 @@ pub(super) fn worker(
                 "walk_in_reject" => {
                     assert_eq!(
                         outcome.unwrap(),
-                        ConfirmationOutcome::Rejected(ConfirmationError::InsufficientStock)
+                        ConfirmationOutcome::Rejected(ConfirmationError::StaleReview)
                     );
                     "REJECTED".to_owned()
                 }
@@ -259,8 +263,8 @@ fn read_ack(
         return Ok(None);
     };
     let frame = frame.unwrap();
-    if frame == "REJECT_STOCK" {
-        return Err(ConfirmationError::InsufficientStock);
+    if frame == "REJECT_STALE" {
+        return Err(ConfirmationError::StaleReview);
     }
     let (request, receipt) = frame.split_once('\t').unwrap();
     let request = OwnerRequest::decode(request);

@@ -37,7 +37,7 @@ pub struct World {
     pub brand: String,
     pub sell: Money,
     pub buy: Money,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub customer: (String, String),
     pub supplier: u64,
 }
@@ -97,6 +97,22 @@ pub fn draft_sale(w: &World, draft: DraftId, quantity: u32, price: Money) -> Int
         prices: vec![price],
         mode: alm_core::confirmation::PaymentMode::Cash,
     })
+}
+
+/// `intent` paying a negative amount: refused by every authority. DEC-041: a sale beyond the
+/// stock is no longer a refusal to test with.
+fn paying_below_zero(intent: Intent) -> Intent {
+    match intent {
+        Intent::PostSale(mut sale) => {
+            sale.paid = money(-1);
+            Intent::PostSale(sale)
+        }
+        Intent::SellCrate(mut sale) => {
+            sale.paid = money(-1);
+            Intent::SellCrate(sale)
+        }
+        other => other,
+    }
 }
 
 fn setup<A: SalesAuthority>(a: &mut A, case: &str, tag: &str, intent: &Intent) -> Outcome {
@@ -205,7 +221,7 @@ fn sale_of(s: &ProjectionSnapshot, draft: u64) -> Option<&alm_core::projection::
         .find(|x| x.draft_id == alm_core::DraftId::new(draft))
 }
 
-fn stock_of(s: &ProjectionSnapshot, product: u64) -> Option<u32> {
+fn stock_of(s: &ProjectionSnapshot, product: u64) -> Option<i64> {
     s.stock
         .iter()
         .find(|x| x.product == product)
@@ -221,7 +237,7 @@ pub fn post_sale<A: SalesAuthority>(a: &mut A) {
         &sale(&w, 101, 2, w.sell),
         &sale(&w, 101, 3, w.sell),
         Some(&sale(&w, 102, 1, money(w.sell.minor_units() + 1))),
-        Some(&sale(&w, 103, on_hand + 1_000, w.sell)),
+        Some(&paying_below_zero(sale(&w, 103, 1, w.sell))),
         |s| sale_of(s, 101).is_some() && stock_of(s, product) == Some(on_hand - 2),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -819,8 +835,8 @@ fn book_sale(s: &ProjectionSnapshot, draft: u64) -> alm_core::projection::book::
 
 /// Any bill is cancelled whatever was paid or moved since (HTML `cancelSale`), here an unpaid
 /// one after a later sale and a receipt of goods, with a Reason shown on its Sales row, in the
-/// book and the activity log; a restore takes back the same pieces, the rest oldest lot first,
-/// keeps the bill's cost, and is refused when the product is short.
+/// book and the activity log; a restore takes back the same pieces, the rest oldest lot first
+/// and short beyond the lots (DEC-041), and keeps the bill's cost.
 pub fn cancel_any_bill<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     let cancel = |draft: u64, reason: Option<&str>| Intent::CancelSale {
@@ -888,18 +904,45 @@ pub fn cancel_any_bill<A: SalesAuthority>(a: &mut A) {
         "pieces taken from a later lot: {:?}",
         restored.allocations
     );
-    // Short in total: the restore is refused and changes nothing.
+    // Short in total: the restore takes the last packet and the rest short (DEC-041).
     setup(a, "anybill", "cancel-again", &cancel(181, None));
     let (_, s) = state(a);
     let all = stock_of(&s, w.product).expect("stock");
-    setup(a, "anybill", "sell-all", &sale(&w, 184, all - 1, w.sell));
-    let short = state(a);
-    let refused = a
-        .submit(Role::Owner, &req("anybill", "short"), &restore(181))
-        .expect_err("short stock refuses the restore");
-    assert!(refused.is_definite(), "{refused:?}");
-    assert_eq!(state(a), short, "a refused restore changes nothing");
-    assert_eq!(a.status(Role::Owner, &req("anybill", "short")), Ok(None));
+    setup(
+        a,
+        "anybill",
+        "sell-all",
+        &sale(&w, 184, u32::try_from(all - 1).unwrap(), w.sell),
+    );
+    setup(a, "anybill", "short", &restore(181));
+    let (_, s) = state(a);
+    let restored = book_sale(&s, 181);
+    assert!(!restored.cancelled);
+    assert_eq!(stock_of(&s, w.product), Some(-1));
+    assert_eq!(
+        restored.cost, cost,
+        "a restore beyond the stock keeps the bill's cost"
+    );
+    let after = s
+        .owner
+        .as_ref()
+        .unwrap()
+        .book
+        .products
+        .iter()
+        .find(|p| p.id == w.product)
+        .unwrap()
+        .piece_qty;
+    assert_eq!(
+        restored
+            .shorts
+            .iter()
+            .map(|x| i64::from(x.piece_qty))
+            .sum::<i64>(),
+        -after,
+        "the restore's short pieces are the stock below zero: {:?}",
+        restored.shorts
+    );
 }
 
 fn bill_edit(
@@ -1431,7 +1474,7 @@ pub fn sell_crate<A: SalesAuthority>(a: &mut A) {
         &crate_sale(&w, template, 151, 1, 40_000),
         &crate_sale(&w, template, 151, 2, 40_000),
         Some(&crate_sale(&w, template, 152, 1, 41_000)),
-        Some(&crate_sale(&w, template, 153, on_hand + 1_000, 40_000)),
+        Some(&paying_below_zero(crate_sale(&w, template, 153, 1, 40_000))),
         |s| stock_of(s, product) == Some(on_hand - 2),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -1486,7 +1529,7 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
         &piece_sale(181, 2),
         &piece_sale(181, 1),
         None,
-        Some(&piece_sale(182, on_hand)),
+        Some(&paying_below_zero(piece_sale(182, 1))),
         |s| stock_of(s, product) == Some(on_hand - 6),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -1894,7 +1937,7 @@ pub fn mixed_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         &mixed_sale(&w, 171, 2, w.sell, 1),
         &mixed_sale(&w, 171, 2, w.sell, 2),
         Some(&mixed_sale(&w, 172, 2, money(w.sell.minor_units() + 1), 1)),
-        Some(&mixed_sale(&w, 173, 1, w.sell, on_hand)),
+        Some(&paying_below_zero(mixed_sale(&w, 173, 1, w.sell, 1))),
         |s| sale_of(s, 171).is_some() && stock_of(s, product) == Some(on_hand - 4),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -1985,7 +2028,7 @@ pub fn crate_only_bill<A: SalesAuthority>(a: &mut A) {
         &crate_only_sale(&w, 191, 1, 3),
         &crate_only_sale(&w, 191, 2, 3),
         None,
-        Some(&crate_only_sale(&w, 192, 1, on_hand)),
+        Some(&paying_below_zero(crate_only_sale(&w, 192, 1, 1))),
         |s| sale_of(s, 191).is_some() && stock_of(s, product) == Some(on_hand - 5),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -2150,7 +2193,7 @@ pub fn count_stock<A: SalesAuthority>(a: &mut A) {
         .find(|p| p.id == w.product)
         .unwrap();
     let (pieces, pack) = (product_row.piece_qty, product_row.pack_size);
-    let count = |product: u64, counted: u32, on_hand: u32| Intent::CountStock {
+    let count = |product: u64, counted: i64, on_hand: i64| Intent::CountStock {
         product,
         counted,
         fridge: Some(2),

@@ -90,7 +90,7 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
                     &d.brand,
                     &p.sell.minor_units(),
                     &p.buy.minor_units(),
-                    &small(p.stock),
+                    &i32::try_from(p.stock).unwrap(),
                     &small(d.reorder_level),
                     &provisional,
                     &small(p.fridge),

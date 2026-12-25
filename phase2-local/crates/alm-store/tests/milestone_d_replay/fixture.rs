@@ -61,7 +61,7 @@ pub(super) fn feb(day: u8) -> BillDate {
     BillDate::new(2025, 2, day).expect("valid February fixture date")
 }
 
-pub(super) fn stock(fixture: &ConfirmationFixture) -> [u32; 2] {
+pub(super) fn stock(fixture: &ConfirmationFixture) -> [i64; 2] {
     [A, B].map(|id| fixture.product_stock(id).unwrap())
 }
 

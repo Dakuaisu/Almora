@@ -278,7 +278,7 @@ pub fn crate_sale(
     })
 }
 
-pub fn on_hand(core: &ProjectionSnapshot, product: u64) -> u32 {
+pub fn on_hand(core: &ProjectionSnapshot, product: u64) -> i64 {
     core.stock
         .iter()
         .find(|s| s.product == product)
@@ -288,7 +288,7 @@ pub fn on_hand(core: &ProjectionSnapshot, product: u64) -> u32 {
 pub fn count(
     core: &ProjectionSnapshot,
     product: u64,
-    counted: u32,
+    counted: i64,
     fridge: Option<u32>,
     date: &str,
 ) -> Intent {

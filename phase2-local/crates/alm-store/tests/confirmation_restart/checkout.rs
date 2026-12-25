@@ -137,15 +137,27 @@ fn mixed_checkout_survives_lost_response_and_sqlite_process_restart() {
 }
 
 #[test]
-fn late_case_shortage_rolls_back_every_effect() {
+fn late_case_beyond_the_stock_posts_the_rest_short() {
+    // DEC-041: 24 pieces from 18 post; the last six are short, at the lot's ₹0.80 a case.
     let mut authority = configured(&[(3, Money::from_minor_units(80))], [12, 2]);
     let approved = approval(&mut authority);
+    authority
+        .confirm(Role::Owner, approved.id, &approved.review)
+        .unwrap();
+    assert_eq!(authority.catalog().lot_snapshot(ProductId::new(1)), vec![0]);
     assert_eq!(
-        authority.confirm(Role::Owner, approved.id, &approved.review),
-        Err(ConfirmationError::InsufficientStock)
+        authority.catalog().allocation_snapshot(),
+        vec![(43, 0, 0, 2, Some(160)), (43, 1, 0, 1, Some(80))]
     );
-    assert_eq!(authority.catalog().lot_snapshot(ProductId::new(1)), vec![3]);
-    assert!(authority.catalog().allocation_snapshot().is_empty());
+    assert_eq!(
+        authority.catalog().short_snapshot(),
+        vec![(43, 1, 1, 6, 80, true)]
+    );
+    assert_eq!(
+        authority.catalog().allocated_cost(DraftId::new(43)),
+        Some(Some(320))
+    );
+    assert_eq!(authority.product_stock_pieces(ProductId::new(1)), Some(-6));
     assert_eq!(
         (
             authority.ledger().minor_units(),
@@ -155,7 +167,7 @@ fn late_case_shortage_rolls_back_every_effect() {
             authority.requests().len(),
             authority.posted().len()
         ),
-        (0, 0, 0, 1, 0, 0)
+        (556, 100, 456, 2, 1, 1)
     );
 }
 
@@ -255,7 +267,7 @@ fn changed_pack_or_unit_prices_reject_the_original_review() {
                 authority.next_invoice(),
                 authority.requests().len()
             ),
-            (42 / terms.pack.get(), 0, 0, 0, 1, 0)
+            (i64::from(42 / terms.pack.get()), 0, 0, 0, 1, 0)
         );
         assert_eq!(authority.product_stock_pieces(ProductId::new(1)), Some(42));
         assert!(authority.catalog().allocation_snapshot().is_empty());

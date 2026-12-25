@@ -196,7 +196,7 @@ fn milestone_b_reconciles_planned_purchase_backdated_receipts_and_crate_sale() {
     );
 }
 
-fn stock(fixture: &ConfirmationFixture) -> [u32; 2] {
+fn stock(fixture: &ConfirmationFixture) -> [i64; 2] {
     [A, B].map(|id| fixture.product_stock(id).unwrap())
 }
 

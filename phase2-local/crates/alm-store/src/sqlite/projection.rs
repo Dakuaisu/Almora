@@ -384,6 +384,7 @@ fn manager_raw_rows_allowed(rows: &StoredRows) -> bool {
                 | "sale_costs"
                 | "cost_basis"
                 | "allocations"
+                | "shorts"
                 | "line_units"
                 | "supplier_prices"
                 | "purchase_avg_minor"

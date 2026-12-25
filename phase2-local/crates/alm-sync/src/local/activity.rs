@@ -151,12 +151,13 @@ fn entry(
                 .as_ref()?
                 .item
                 .clone();
-            let describe = |pieces| {
-                let pack = to.pack.get();
-                let whole = indian_number(i64::from(pieces / pack));
-                match pieces % pack {
+            // Below zero as `stockLabel`: −15 pieces of a 6-pack are "-3 + 3pc" (DEC-041).
+            let describe = |pieces: i64| {
+                let pack = i64::from(to.pack.get());
+                let whole = indian_number(pieces.div_euclid(pack));
+                match pieces.rem_euclid(pack) {
                     0 => whole,
-                    loose => format!("{whole} + {}pc", indian_number(i64::from(loose))),
+                    loose => format!("{whole} + {}pc", indian_number(loose)),
                 }
             };
             let moved = format!("{} → {}", describe(from), describe(to.pieces));

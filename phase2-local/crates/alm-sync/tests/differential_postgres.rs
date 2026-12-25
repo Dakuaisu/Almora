@@ -574,9 +574,23 @@ fn l10_crate_fifo() {
         "crate sale typed customer",
         &crate_sale(7, template, 1, ("walk-in", "Walk In"), 0, 30_000, &twins),
     );
-    p.owner(
-        "crate sale shortage",
-        &crate_sale(7, template, 500, CUSTOMER, 0, 30_000, &twins),
+    // DEC-041: 500 crates beyond the stock post in both, and their cancel gives back every piece.
+    assert!(
+        p.owner(
+            "crate sale beyond stock",
+            &crate_sale(701, template, 500, CUSTOMER, 0, 30_000, &twins),
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "crate sale beyond stock cancelled",
+            &Intent::CancelSale {
+                draft: alm_core::DraftId::new(701),
+                reason: None,
+            },
+        )
+        .is_some()
     );
     let sold = p.owner(
         "crate sale",
@@ -603,7 +617,12 @@ fn l10_crate_fifo() {
     assert!(p.owner("crate edit down", &edit(2, 29_500)).is_some());
     // DEC-040: the extra paid stays as the customer's advance.
     assert!(p.owner("crate edit below paid", &edit(1, 100)).is_some());
-    assert!(p.owner("crate edit shortage", &edit(500, 30_000)).is_none());
+    // DEC-041: an edit beyond the stock saves in both, and editing back returns the pieces.
+    assert!(
+        p.owner("crate edit beyond stock", &edit(500, 30_000))
+            .is_some()
+    );
+    assert!(p.owner("crate edit back", &edit(1, 100)).is_some());
     p.owner(
         "crate edit two lines",
         &Intent::EditSale {
@@ -755,13 +774,27 @@ fn l10_mixed_bills() {
         "mixed paid below zero",
         &mixed_sale(&core, &bill(11, &[(LIME, 2)], -1, 0), &[lime_twins]),
     );
-    p.owner(
-        "mixed shortage",
-        &mixed_sale(
-            &core,
-            &bill(11, &[(LIME, 2)], 0, 0),
-            &[(Some("Lime Twins"), 30_000, 500, twins)],
-        ),
+    // DEC-041: a mixed bill beyond the stock posts in both; its cancel gives back every piece.
+    assert!(
+        p.owner(
+            "mixed beyond stock",
+            &mixed_sale(
+                &core,
+                &bill(702, &[(LIME, 2)], 0, 0),
+                &[(Some("Lime Twins"), 30_000, 500, twins)],
+            ),
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "mixed beyond stock cancelled",
+            &Intent::CancelSale {
+                draft: alm_core::DraftId::new(702),
+                reason: None,
+            },
+        )
+        .is_some()
     );
     assert!(
         p.owner(
@@ -815,10 +848,12 @@ fn l10_mixed_bills() {
     assert!(p.owner("mixed edit down", &edit(1, 2, 29_500)).is_some());
     // DEC-040: the extra paid stays as the customer's advance.
     assert!(p.owner("mixed edit below paid", &edit(1, 1, 100)).is_some());
+    // DEC-041: an edit beyond the stock saves in both, and editing back returns the pieces.
     assert!(
-        p.owner("mixed edit shortage", &edit(1, 500, 30_000))
-            .is_none()
+        p.owner("mixed edit beyond stock", &edit(1, 500, 30_000))
+            .is_some()
     );
+    assert!(p.owner("mixed edit back", &edit(1, 1, 100)).is_some());
     p.owner(
         "mixed edit one entry",
         &Intent::EditSale {
@@ -948,8 +983,8 @@ fn piece_crates_without_pack_terms() {
 }
 
 /// Bills of crate rows only (HTML `saveBill` whose lines are all crates): two and three crate
-/// rows with no item line, with and without loading, a shortage, edits up and down, a refused
-/// edit below the amount paid, cancel and restore of the bill moved last.
+/// rows with no item line, with and without loading, rows beyond the stock (DEC-041), edits up
+/// and down, a refused edit below the amount paid, cancel and restore of the bill moved last.
 #[test]
 #[ignore = "requires local ALM_PG_URL"]
 fn crate_only_bills() {
@@ -1006,9 +1041,10 @@ fn crate_only_bills() {
         matches!(sold, Some(Outcome::Sale(r)) if r.quantity == 8),
         "{sold:?}"
     );
+    // DEC-041: crate rows beyond the stock post in both; their cancel gives back every piece.
     assert!(
         p.owner(
-            "crate rows shortage",
+            "crate rows beyond stock",
             &mixed_sale(
                 &core,
                 &bill(33, 0, 0),
@@ -1018,7 +1054,17 @@ fn crate_only_bills() {
                 ],
             ),
         )
-        .is_none()
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "crate rows beyond stock cancelled",
+            &Intent::CancelSale {
+                draft: alm_core::DraftId::new(33),
+                reason: None,
+            },
+        )
+        .is_some()
     );
     let edit = |a: u32, b: u32, rate: i64| Intent::EditSale {
         draft: alm_core::DraftId::new(31),
@@ -2137,7 +2183,7 @@ fn payment_on_a_bill() {
 
 /// Cancel, restore and edit any bill: an unpaid bill cancelled with a Reason after a later sale
 /// of its product, a receipt of goods and a stock count; restored after its first lot sold
-/// (the rest from the next lot); refused when the product is short; a Manager's restore
+/// (the rest from the next lot, then short, DEC-041); a Manager's restore
 /// denied. A bill older than another edited as a whole (lines changed, added and dropped, a
 /// Piece line, a crate row added and dropped, another customer, date, mode, payment and
 /// loading) by the Owner and a Manager; a stale edit, a walk-in and a cancelled bill refused.
@@ -2221,7 +2267,7 @@ fn cancel_and_edit_any_bill() {
     assert!(p.owner("restore from the next lot", &restore(1)).is_some());
     assert!(p.owner("cancel for short", &cancel(1, None)).is_some());
     let core = p.core();
-    let lines = [(LIME, on_hand(&core, LIME))];
+    let lines = [(LIME, u32::try_from(on_hand(&core, LIME)).unwrap())];
     p.owner(
         "sell the rest",
         &sale(
@@ -2232,9 +2278,10 @@ fn cancel_and_edit_any_bill() {
             },
         ),
     );
-    assert_eq!(p.owner("restore refused short", &restore(1)), None);
+    // DEC-041: the restore goes below zero in both; cancelling bill 4 covers the shortage.
+    assert!(p.owner("restore beyond stock", &restore(1)).is_some());
     p.owner("cancel the rest", &cancel(4, Some("returned")));
-    assert!(p.owner("restore now", &restore(1)).is_some());
+    assert!(p.owner("restore again is a no-op", &restore(1)).is_some());
 
     // Bill 2, older than bills 3 and 1's restore, edited as a whole.
     let template = created(p.owner(

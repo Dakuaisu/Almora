@@ -29,6 +29,14 @@ fn small(value: &Value) -> Result<u32, AuthorityError> {
     u32::try_from(number(value)).map_err(|_| AuthorityError::Invalid)
 }
 
+/// A stock figure, which may be below zero (DEC-041); as lenient as [`number`] otherwise.
+fn signed(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|t| t.parse().ok()))
+        .unwrap_or(0)
+}
+
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -132,7 +140,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
                 product: number(&r["product"]),
                 item: text(&r["item"]),
                 brand: text(&r["brand"]),
-                on_hand: small(&r["on_hand"])?,
+                on_hand: signed(&r["on_hand"]),
                 reorder_level: small(&r["reorder_level"])?,
             })
         })

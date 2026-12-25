@@ -18,7 +18,7 @@ use alm_store::SqliteSales;
 
 pub(super) fn assert_reorder(
     fixture: &ConfirmationFixture,
-    expected: &[(ProductId, u32, u32, u64)],
+    expected: &[(ProductId, i64, u32, u64)],
 ) {
     let rows = fixture.open_reorder_planner(OWNER).unwrap();
     let actual: Vec<_> = rows
@@ -153,7 +153,7 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
     assert_manager_boundary(fixture, &book, supplier);
 }
 
-fn assert_dead_stock(fixture: &ConfirmationFixture, (b_on_hand, b_value): (u32, i64)) -> i64 {
+fn assert_dead_stock(fixture: &ConfirmationFixture, (b_on_hand, b_value): (i64, i64)) -> i64 {
     for day in [12, 13] {
         let rows = fixture.dead_stock_report(OWNER, feb(day)).unwrap();
         assert!(rows.is_empty(), "Feb {day} cutoff excludes the Feb 13 sale");

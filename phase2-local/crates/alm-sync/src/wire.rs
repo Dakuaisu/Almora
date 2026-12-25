@@ -254,9 +254,9 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             let mut terms = json!({"product_id": product, "counted": counted, "fridge": fridge,
                 "date": day(*date), "reason": reason, "note": note, "on_hand": on_hand});
             for (key, value) in [
-                ("loose_piece_qty", loose),
-                ("on_hand_piece_qty", on_hand_pieces),
-                ("pack_size", pack),
+                ("loose_piece_qty", loose.map(i64::from)),
+                ("on_hand_piece_qty", *on_hand_pieces),
+                ("pack_size", pack.map(i64::from)),
             ] {
                 if let Some(value) = value {
                     terms[key] = json!(value);

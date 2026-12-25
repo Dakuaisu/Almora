@@ -71,7 +71,7 @@ pub(crate) fn post_partials(
             };
             assert_eq!(saved.receipts().last(), Some(&receipt));
         }
-        assert_eq!(stock(fixture), on_hand);
+        assert_eq!(stock(fixture), on_hand.map(i64::from));
         let fifo_total = fifo_value(&fifo(fixture));
         assert_eq!(fifo_total, value);
         println!(

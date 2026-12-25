@@ -229,7 +229,7 @@ fn explicit_retry_after_client_restart_returns_original_receipt() {
     assert_eq!(effects(&fixture), committed);
 }
 
-fn effects(fixture: &ConfirmationFixture) -> (u32, i64, u64, usize, usize) {
+fn effects(fixture: &ConfirmationFixture) -> (i64, i64, u64, usize, usize) {
     (
         fixture.stock(),
         fixture.ledger().minor_units(),

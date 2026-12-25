@@ -221,7 +221,12 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
                 opt(reason.as_deref(), escape),
                 opt(note.as_deref(), escape)
             );
-            for (key, value) in [("loose", loose), ("pieces", on_hand_pieces), ("pack", pack)] {
+            let optional = [
+                ("loose", loose.map(i64::from)),
+                ("pieces", *on_hand_pieces),
+                ("pack", pack.map(i64::from)),
+            ];
+            for (key, value) in optional {
                 if let Some(value) = value {
                     line.push_str(&format!(" {key}={value}"));
                 }

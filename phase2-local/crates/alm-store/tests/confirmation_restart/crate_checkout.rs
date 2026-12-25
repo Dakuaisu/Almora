@@ -215,18 +215,21 @@ fn sole_crate_persists_and_posts_once_after_lost_response() {
 }
 
 #[test]
-fn last_crate_component_shortage_rolls_back_all_effects() {
+fn last_crate_component_beyond_the_stock_posts_the_rest_short() {
+    // DEC-041: the case component takes the 18 pieces left and six short, at the newest lot's
+    // ₹0.40 a case (no buy price).
     let mut authority = authority(true, distinct_order());
     let review = approval(&mut authority);
+    authority.confirm(Role::Owner, REQUEST, &review).unwrap();
+    assert_eq!(authority.catalog().lot_snapshot(PIECE), vec![0, 3]);
+    assert_eq!(authority.catalog().lot_snapshot(CASE), vec![0, 0]);
     assert_eq!(
-        authority.confirm(Role::Owner, REQUEST, &review),
-        Err(ConfirmationError::InsufficientStock)
+        authority.catalog().short_snapshot(),
+        vec![(43, 1, 1, 6, 40, true)]
     );
-    assert_eq!(authority.catalog().lot_snapshot(PIECE), vec![2, 4]);
-    assert_eq!(authority.catalog().lot_snapshot(CASE), vec![3, 0]);
-    assert!(authority.catalog().allocation_snapshot().is_empty());
-    assert_eq!(authority.catalog().allocated_cost(ID), None);
-    assert_eq!(effects(&authority), (0, 0, 0, 1, 0, 0));
+    assert_eq!(authority.product_stock_pieces(CASE), Some(-6));
+    assert_eq!(authority.catalog().allocated_cost(ID), Some(Some(310)));
+    assert_eq!(effects(&authority), (991, 100, 891, 2, 1, 1));
 }
 
 #[test]

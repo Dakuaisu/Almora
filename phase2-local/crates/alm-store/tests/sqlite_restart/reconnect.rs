@@ -146,6 +146,6 @@ pub(super) fn reopen_and_confirm(path: &Path) {
 
 fn assert_unposted(fixture: &ConfirmationFixture) {
     assert_eq!(fixture.posted_count(), 0);
-    assert_eq!(fixture.stock(), STOCK);
+    assert_eq!(fixture.stock(), i64::from(STOCK));
     assert_eq!(fixture.ledger(), Money::from_minor_units(0));
 }
