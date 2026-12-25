@@ -4413,3 +4413,100 @@ Otherwise the test changes only add the new field to struct literals as cash (`m
 2. Cancelling a bill with nothing paid (On Credit) stays refused, as before; the HTML cancels any bill.
 3. Full + Old fills 0 when the customer's advance is larger than the bill (the HTML fills a negative amount). Confirm.
 4. Bills recorded before this are cash, so part-paid ones that the Counter and Sales tagged Credit are now tagged Cash, as the HTML would tag them. Confirm.
+
+## Cancelling and editing any bill
+
+Implements the "Cancelling and restoring a bill" and "Editing a bill" items of [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html): any posted bill can be cancelled, restored and edited as the HTML allows (`cancelSale` L6190-6226, `undoCancelSale` L6228-6239, `editBill` L4137-4198 over `buildBillForm` L3440-3940 and `saveBill` L4022-4132). This also settles owner questions 1 and 2 of [Payment on a bill](#payment-on-a-bill). Synthetic development data only.
+
+**Before this change:** a bill could be cancelled only when something had been paid and no later stock movement had happened, so an earlier bill could not be cancelled after the next sale. Sales cancelled at once with no Reason, and Undo restored at once. Edit Bill changed only the quantity and rate of the existing lines; the customer, date, Payment Mode, amount paid, loading and items stayed as posted.
+
+**Cancel (HTML L6190-6226):** any bill not already cancelled, whatever was paid or has moved since: unpaid, walk-in, crate, mixed and imported bills alike. Its pieces go back to the lots they came from. Cancel Bill has the HTML's text and an optional Reason ("e.g. entry mistake / order returned"). The Reason is trimmed, and a blank one counts as none. It is stored with the bill, added to the activity log entry ("… — order returned", as the HTML's `logAct`) and set as the CANCELLED tag's title (HTML L6118-6122). Cancelling a cancelled bill again changes nothing and keeps its Reason. The Owner and a Manager may cancel (DEC-034).
+
+**Undo (HTML L6228-6239):** the Owner only, after the HTML's question "Restore bill #N?". The bill takes back the same pieces from the same lots, and what those lots no longer hold from the oldest lots left; its cost as sold does not change. When a product does not hold enough in total, Undo is refused with "Not enough stock for this bill." and nothing changes (see owner question 2). The Reason goes with the CANCELLED mark.
+
+**Edit Bill (HTML L4137-4198):** the whole bill, on a copy of its own, so a bill on the New Bill tab is untouched. It has a listed customer, the date, Payment Mode, Paid Now with Paid Full, Full + Old and On Credit, the loading charge, lines (Unit, Rate, Qty, remove, add an item) and crate rows (add, remove, crates, rate). Bill Amount, Old Balance, Paid and New Balance follow the typing.
+- Saving replaces the bill and keeps its number. Removed and reduced lines give their pieces back first, then increased and new lines take theirs in order; the customer's balance and the Cash Book follow.
+- A kept line keeps its cost, pack and Pack Size, Unit and MRP as sold; changing its Unit makes it a new line. A new line without a typed rate sells at the current price.
+- Walk-in bills (DEC-038), cancelled bills, and walk-in or unlisted customers are refused.
+- A save from a copy older than the bill (another device's edit, say) or at a price no longer current is refused with "The bill or a price changed since this edit was opened — close it and edit the bill again."
+- Closing a changed dialog with Esc or the backdrop asks "Discard changes?" (the HTML's `guard`, L1536-1595). Errors show inside the open dialog.
+
+**Movement epoch:** still recorded, and still moved by counts, receiving and product saves, but nothing is refused by it any more.
+
+**By layer:**
+- **Core:** `cancel_sale_with_reason`, a lot-exact restore with the oldest-first fallback, `edit_bill` taking a `BillEdit` made from the bill at its `revision` (the bill's edits so far), and `bill_edit_amounts` for the dialog's totals. A sale, an edit and a restore share one stock check, `check_stock` in `catalog.rs`.
+- **Request text and wire:** `cancel` gains ` reason=` and `"reason"` only when a Reason is given. A whole-bill edit is the new `editbill` request. It goes through the same `edit_sale` function with a `revision` key, so the permission matrix is unchanged. Cancel, restore and line-only edit requests queued before this keep their text and terms byte for byte.
+- **Built-in simulation and `LocalAuthority`:** follow the core, and the journal replays the earlier requests beside the new ones.
+- **SQL:** migration `20261226000000_cancel_and_edit_any_bill`:
+  - adds `sales.cancel_reason` (set only on a cancelled bill);
+  - adds `alm_private.require_stock`, the one stock rule, now used by `allocate_pieces` and `allocate`;
+  - rewrites `set_sale_cancelled_body`, and adds `edit_bill_body`, which `edit_sale_api` calls when the terms carry `revision`;
+  - puts the Reason in the activity log (`on_sale_state`);
+  - keeps a crate checkout only while the bill holds crate rows alone (`crate_rows`);
+  - carries the Reason in both roles' books (`sale_cancel_reasons`, from `pull_projection_api`) and in the Owner's Sales rows (`pull_projection_body`). Every other row is unchanged, so its row hash is too.
+
+  The patches replace seams found exactly once in bodies read from a disposable database with all 48 earlier migrations. No earlier migration changed.
+- **Device files:** a projection file gains `projected_cancel_reasons`; a file from before keeps its rows without a rebuild.
+- **App:** Sales' 🚫 Cancel opens Cancel Bill, Undo opens its question, and Edit opens the whole bill. The glue gains three generic behaviours, each driven by Rust markup:
+  - `data-dismiss` marks the control that Esc and the backdrop press;
+  - `data-flush` sends a form's pending typing before any other action;
+  - messages show inside an open dialog.
+
+**Tests:**
+- core: `confirmation/tests/any_bill.rs` 8 (an unpaid bill cancelled with its Reason and restored; an old bill cancelled after later sales, a receipt and a count; a restore after its lots sold; a restore refused for a short product; walk-in, crate, mixed and piece bills; a whole-bill edit; its refusals; a 400-step random sequence that conserves lots, value and ledgers) and `tests/cancel_and_edit_any_bill.rs` 2 (every reader before and after; piece lines);
+- request text 3, including earlier requests byte for byte, and the `LocalAuthority` journal 1;
+- conformance `cancel_any_bill` and `edit_whole_bill` on `LocalAuthority`, Postgres and REST;
+- differential `cancel_and_edit_any_bill`;
+- the randomized test now also edits whole bills (some from stale copies), cancels any bill with or without a Reason, restores after other sales, and checks that no piece or its cost leaves the lots and the active bills;
+- pgTAP `cancel_and_edit_any_bill` 42/42;
+- device projection upgrade 1;
+- app `sale_edit_tests.rs` 8 (Cancel with a Reason; Undo's question and roles; Undo refused for stock; the whole-bill edit; a stale save, and a bill cancelled while its edit is open; Discard changes?; a Manager; the New Bill draft untouched);
+- glue 4 (Esc and the backdrop with and without `data-dismiss`, `data-flush`, messages in a dialog);
+- REST end to end `cancel_restore_and_edit_any_bill_through_rest` (two devices, a stale save, a Manager), now in `server_checks.sh`.
+
+**Changed expectations.** Cancel and Undo no longer depend on later stock movements or on a payment:
+1. `confirmation::tests::cancellation::intervening_stock_movement_rejects_cancel_and_undo_atomically` is now `intervening_stock_movement_no_longer_blocks_cancel_or_undo`. It checks that the pieces go back to their own lots, and that a restore after the oldest lot sold takes the rest oldest first and keeps the bill's cost.
+2. `tests/l11_02.rs`: `l11_02_only_real_correction_invalidates_cancel_undo` is now `l11_02_a_count_no_longer_blocks_undo_of_a_cancelled_sale`. It checks which lot the packet comes back from.
+3. Differential `l10_crate_fifo`: "crate cancel unpaid", refused by both before, is now accepted by both and followed by a restore.
+4. Conformance `draft_sale` loses the comment "The development core cancels only bills with a part payment"; the sale is unchanged.
+5. The randomized test no longer aims cancels and restores at the bill moved last.
+
+Edit Bill is now the HTML's form, and Cancel opens a dialog:
+
+6. `walk_in_tests::sales_offers_no_edit_on_a_walk_in_and_the_edit_commands_refuse_it`: Cancel is `sale_cancel_open`.
+7. `dec040_tests::an_advance_shows_on_sales_customers_the_estimate_and_edit_and_moves_on_cancel`: instead of "Paid ₹300 (Online) stays as entered on the bill.", Edit Bill shows Paid Now 300.00 and Online, both editable.
+8. `batch1_edit::in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard`: the quantity box is "Quantity for item 1".
+9. `dec039_tests::four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_and_loading`: the Unit is a Packet or Piece choice.
+10. `restart_tests::a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales`: the crate line reads "📦 Party Crate".
+11. `glue-transport.test.cjs` checks the ID sent by `sale_cancel_open`, `sale_restore_open` and `sale_restore`; `sale_cancel` is now the dialog's form.
+12. `rest_e2e::a_signed_in_manager_works_the_shop_through_rest_without_costs` loses the comment "Only the bill whose stock moved last can be cancelled"; its steps are unchanged.
+
+`a_signed_in_manager_works_the_shop_through_rest_without_costs` and `two_devices_through_rest_see_the_same_posted_rows` now save their edits as whole-bill edits, with the same expectations. Otherwise the test changes add `reason: None` or `cancel_reason: None` to struct literals. No test was deleted, ignored or weakened.
+
+**Looked at:** these screens were rendered from the app's real HTML in headless Chrome with the app's shell, CSS and glue, at 1280×744 and 800×1224:
+- Sales with a cancelled bill, Cancel Bill and Undo's question;
+- Edit Bill for the Owner and a Manager, and a bill of 14 lines and a crate row scrolled to its end;
+- "Discard changes?".
+
+The screenshots were looked at, and a script measured them: nothing leaves the view or overlaps, and every control is at least 48 px. The first render cut off the customer's name in portrait. Edit Bill's header now gives the customer box more room, and the new-item box says "Type item…", as on New Bill and in the HTML. In portrait the Sales table scrolls sideways inside its own frame, as before.
+
+**Gates (offline cargo, from `phase2-local`):**
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `scripts/ui_checks.sh` (54 passed) passed after the last change. `tablet-parity.test.cjs` with Chrome: 6 passed.
+- `cargo test --workspace`: 1,081 passed, 1 failed, 151 ignored. The one-minute load was 9.4 at the start, so `ALM_SKIP_PERF` was not set.
+  - The failure was a timing bound in `alm-sync --test scale`: the local legacy import took 114,866 ms, over five times the recorded 7,305 ms, as other sessions pushed the load to 277 during the run. That test binary then passed on its own at load 8.5, with the bounds on.
+  - No test changed after this run.
+- `scripts/server_checks.sh` on this Mac, with the one-minute load between 25 and 408 from other sessions (261 at the start, so the timing bounds were off): 25 pgTAP files 855/855, conformance on Postgres 49, permission matrix 4, differential 21, `dec035` 3 and piece projection restore 1. The randomized comparison agreed on seeds 0x5eed0001 (1,549 steps) and 0xc0ffee (1,461 steps), then stopped on 0x0badcafe with "pull: Unavailable".
+- **Why it stopped:** Docker Desktop was quit from its Dock menu at 00:52:54 IST (the macOS log shows "Handling Quit AppleEvent").
+  - It powered off its VM by 00:53:08, taking the database container with it; the script ended at 00:53:10.
+  - The test's Postgres authority reports `Unavailable` only for an error without a SQLSTATE, or when the savepoint, role or rollback statement around a call fails. A statement timeout arrives with SQLSTATE 57014 on a connection that stays usable, so it would read as `Rejected`. No statement timeout is configured.
+  - The VM's logs show no out-of-memory kill and an orderly power-off.
+  - Docker stays off by the owner's decision. The planned before/after timing of a full pull was dropped, and the whole of `server_checks.sh` runs in CI instead.
+  - The run's containers `alm-checks-43692-db`, `alm-checks-43692-rest` and `alm-checks-43692-auth` and its network `alm-checks-43692-net` could not be removed with Docker off and were left alone.
+- Before the app work, the same SQL passed on a disposable database with all 49 migrations: pgTAP 855/855, conformance on Postgres 49, differential 21, `dec035` 3, piece projection restore 1, permission matrix 4, `postgres_authority` 2 and `postgres_replay` 5.
+
+**Not run:** Android (checks 20 to 26 in [ANDROID_PENDING](ANDROID_PENDING.md#cancelling-and-editing-any-bill)), the hosted project (the migration is not applied there) and the macOS app.
+
+**Owner questions:**
+1. The Reason shows only as the CANCELLED tag's title, as in the HTML. A title does not show on a touch screen, though a screen reader reads it from the tag's label. Show the Reason as text on the row?
+2. DEC-041 (the owner's "always allow" for selling beyond the recorded stock) is the next round. Until it is built, an Undo or an edit that needs more than a product holds is refused with "Not enough stock for this bill." The rule is in one place per layer: `check_stock` in the core's `catalog.rs` and `alm_private.require_stock` in SQL.
+3. The HTML takes stock back by totals, so after a cancel or an edit it can value the remaining stock differently from the app. The app returns each piece to the lot it came from and keeps each bill's cost as sold. Record this as a known departure?
