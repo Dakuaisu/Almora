@@ -4,7 +4,7 @@
 --   confirmation::tests::changed_draft_or_terms_rejects_stale_review
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(18);
 -- The functions require the Owner role claim (20261124000000_authority_commands.sql).
 select set_config('request.jwt.claims', '{"app_metadata": {"role": "owner"}}', true);
 
@@ -46,19 +46,20 @@ select throws_ok(
     'ALM01', 'request_conflict', 'reusing a request ID with a changed quantity is rejected');
 select is((select stock from public.products where id = 1), 3, 'rejected requests do not move stock');
 
--- Stale terms and shortages leave everything unchanged.
+-- Stale terms leave everything unchanged; DEC-041: more than the stock on hand posts.
 select throws_ok(
     $$ select public.post_sale('3', '{"draft_id": "3", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 200}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}') $$,
     'ALM03', 'stale_review', 'a price other than the current sell price is stale');
-select throws_ok(
-    $$ select public.post_sale('4', '{"draft_id": "4", "lines": [{"product_id": 1, "quantity": 4, "unit_price_minor": 125}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}') $$,
-    'ALM04', 'insufficient_stock', 'more than the stock on hand is rejected');
-select is((select count(*) from public.sale_requests), 1::bigint, 'failed posts record no request');
+select is(
+    (public.post_sale('4', '{"draft_id": "4", "lines": [{"product_id": 1, "quantity": 4, "unit_price_minor": 125}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}') ->> 'invoice')::bigint,
+    2::bigint, 'more than the stock on hand posts');
+select is((select stock from public.products where id = 1), -1, 'and takes stock below zero');
+select is((select count(*) from public.sale_requests), 2::bigint, 'the stale post records no request');
 
--- A second sale takes the next invoice number.
+-- A further sale takes the next invoice number.
 select is(
     (public.post_sale('5', '{"draft_id": "5", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 125}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}') ->> 'invoice')::bigint,
-    2::bigint, 'the next sale is invoice 2');
+    3::bigint, 'the next sale is invoice 3');
 
 -- Deny-by-default: client roles cannot call the function or read the tables.
 select is(has_function_privilege('anon', 'public.post_sale(text, jsonb)', 'execute'), false,

@@ -129,8 +129,8 @@ select * from pg_temp.battery('post-sale', 'post_sale',
     '{"draft_id": "tap:p-1", "lines": [{"product_id": 1, "quantity": 2, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
     '{"draft_id": "tap:p-1", "lines": [{"product_id": 1, "quantity": 3, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": 2000}',
     '{"draft_id": "tap:p-2", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 12051}]}',
-    '{"draft_id": "tap:p-3", "lines": [{"product_id": 1, "quantity": 999, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30"}',
-    'ALM04', true);
+    '{"draft_id": "tap:p-3", "lines": [{"product_id": 1, "quantity": 1, "unit_price_minor": 12050}], "customer_id": "c1", "customer": "Synthetic Customer", "date": "2025-04-30", "paid_minor": -1}',
+    'ALM05', true);
 select is((select stock from public.products where id = 1), 48, 'the sale took 2 from stock');
 select is((select cost_minor from public.sale_lines), 14000::bigint, 'the sale line keeps its FIFO cost');
 

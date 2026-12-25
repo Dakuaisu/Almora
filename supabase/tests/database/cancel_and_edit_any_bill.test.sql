@@ -1,12 +1,12 @@
 -- Cancel, restore and edit any bill (20261226000000): any bill is cancelled, paid or not and
 -- whatever stock moved since, with an optional Reason stored, logged and named in the book and
--- the Sales rows; a restore takes back the same pieces, the rest oldest lot first, keeps the
--- bill's cost and is refused when the product is short (Owner only); terms with the bill's
+-- the Sales rows; a restore takes back the same pieces, the rest oldest lot first and then short
+-- (20261227000000), and keeps the bill's cost (Owner only); terms with the bill's
 -- `revision` edit the whole bill; an older copy is stale. Mirrors alm-core
 -- `tests/any_bill.rs` and the conformance cases `cancel_any_bill` and `edit_whole_bill`.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(42);
+select plan(44);
 
 create function pg_temp.as_role(p_role text) returns void language sql as $$
     select set_config('request.jwt.claims', jsonb_build_object('sub', 'anybill-' || p_role,
@@ -113,7 +113,7 @@ select is((pg_temp.sale('tap:any-1')).cancel_reason, 'order returned', 'and keep
 select throws_ok($$select public.set_sale_cancelled('any-bad', '{"draft_id": "tap:any-1",
         "cancel": true, "reason": 7}')$$, 'ALM05', null, 'a Reason that is not text is refused');
 
--- Restore: the Owner only; from its own lot, the rest oldest lot first; short is refused.
+-- Restore: the Owner only; from its own lot, the rest oldest lot first, then short.
 select pg_temp.as_role('manager');
 select throws_ok($$select public.set_sale_cancelled('any-m-restore', '{"draft_id": "tap:any-1",
         "cancel": false}')$$, 'ALM06', null, 'a Manager does not restore');
@@ -140,9 +140,16 @@ select is(public.set_sale_cancelled('any-cancel-3', '{"draft_id": "tap:any-1", "
 select is(public.post_sale('any-4', pg_temp.bill('tap:any-4', 5, 0)) ->> 'total_minor', '625',
     'the rest is sold');
 create temporary table before_short as select pg_temp.effects() as value;
-select throws_ok($$select public.set_sale_cancelled('any-short', '{"draft_id": "tap:any-1",
-        "cancel": false}')$$, 'ALM04', null, 'a restore is refused when the product is short');
-select is(pg_temp.effects(), (select value from before_short), 'and changes nothing');
+select is(public.set_sale_cancelled('any-short', '{"draft_id": "tap:any-1", "cancel": false}'),
+    '{"done": true}'::jsonb, 'a restore beyond the stock is not refused (DEC-041)');
+select ok((select piece_qty = -2 from public.products where id = 1)
+        and pg_temp.lots() = '[0, 0]'::jsonb and (pg_temp.sale('tap:any-1')).cost_minor = 240,
+    'it takes what is left and the rest short, and keeps its cost');
+select is(public.set_sale_cancelled('any-short-again', '{"draft_id": "tap:any-1", "cancel": true}'),
+    '{"done": true}'::jsonb, 'and is cancelled again');
+select is(jsonb_build_array(pg_temp.effects() -> 3, pg_temp.effects() -> 4),
+    (select jsonb_build_array(value -> 3, value -> 4) from before_short),
+    'its cancel gives every piece back where it came from');
 
 -- The whole-bill edit of the older bill 2 (revision 0).
 select is(public.edit_sale('any-edit', pg_temp.edit(0, '[
@@ -175,9 +182,23 @@ select throws_ok($$select public.edit_sale('any-kept', pg_temp.edit(1, '[
 select throws_ok($$select public.edit_sale('any-walk-in', pg_temp.edit(1, '[
         {"product_id": 2, "quantity": 1, "unit_price_minor": 200}]', null, 'Local - Neighbor'))$$,
     'ALM05', null, 'an edit cannot make the bill a walk-in');
-select throws_ok($$select public.edit_sale('any-much', pg_temp.edit(1, '[
-        {"product_id": 2, "quantity": 99, "unit_price_minor": 200}]'))$$,
-    'ALM04', null, 'an edit cannot take more stock than there is');
+create function pg_temp.edited_stock(p_terms jsonb) returns bigint language plpgsql as $$
+declare
+    v_stock bigint;
+begin
+    begin
+        perform public.edit_sale('any-much', p_terms);
+        select piece_qty into v_stock from public.products where id = 2;
+        raise exception 'rolled back' using errcode = 'ALM99';
+    exception when sqlstate 'ALM99' then
+        return v_stock;
+    end;
+end;
+$$;
+select is(pg_temp.edited_stock(pg_temp.edit(1, '[
+        {"product_id": 2, "quantity": 99, "unit_price_minor": 200}]')),
+    (select piece_qty from public.products where id = 2) + 2 - 99,
+    'an edit beyond the stock saves and takes stock below zero (DEC-041)');
 select is(public.edit_sale('any-old-edit', '{"draft_id": "tap:any-2",
         "lines": [{"quantity": 1, "rate_minor": 140}, {"quantity": 2, "rate_minor": 200}]}')
         ->> 'total_minor', '570', 'the line-only edit queued before this still applies');
@@ -187,7 +208,6 @@ select throws_ok($$select public.edit_sale('any-cancelled', jsonb_build_object('
         "unit_price_minor": 125, "keep": 0}]'::jsonb))$$,
     'ALM08', null, 'a cancelled bill is not edited');
 select ok(not has_function_privilege('authenticated', 'alm_private.edit_bill_body(text,jsonb)', 'execute')
-        and not has_function_privilege('anon', 'alm_private.require_stock(bigint,bigint)', 'execute')
         and not has_function_privilege('authenticated', 'alm_private.sale_cancel_reasons(jsonb)', 'execute'),
     'the new functions are not callable by the API roles');
 

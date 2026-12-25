@@ -57,12 +57,10 @@ select is(pg_temp.probe('manager', pg_temp.terms() - array['on_hand_piece_qty','
 select throws_ok($$select public.count_stock('count-loose-text', pg_temp.terms() || '{"loose_piece_qty":"bad"}')$$,
     'ALM05', 'invalid_terms: Loose pieces must be a whole number.', 'invalid loose text has its own message');
 select is_empty($$select role, terms from (values
-    ('owner', pg_temp.terms() || '{"counted":-1,"loose_piece_qty":0}'::jsonb),
     ('manager', pg_temp.terms() || '{"counted":1.5,"loose_piece_qty":0}'::jsonb),
     ('owner', pg_temp.terms() || '{"loose_piece_qty":-1}'::jsonb),
     ('manager', pg_temp.terms() || '{"loose_piece_qty":1.5}'::jsonb),
     ('owner', pg_temp.terms() || '{"loose_piece_qty":"bad"}'::jsonb),
-    ('manager', pg_temp.terms() || '{"counted_piece_qty":-1}'::jsonb),
     ('owner', pg_temp.terms() || '{"fridge":-1}'::jsonb),
     ('manager', pg_temp.terms() || '{"fridge":2147483648}'::jsonb),
     ('owner', pg_temp.terms() || '{"counted":9999999999999999999,"loose_piece_qty":0}'::jsonb),

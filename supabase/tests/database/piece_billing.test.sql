@@ -48,8 +48,13 @@ values (98763, 0, 30, 1, 3), (98763, 0, 60, 2, 3);
 select lives_ok($$select public.post_sale('billing-partial-lots', '{"draft_id":"tap:billing-partial-lots-1","lines":[{"product_id":98763,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}')$$, 'ordinary packets can span partial FIFO lots');
 select is((select piece_qty from public.products where id = 98763), 0::bigint, 'ordinary sale consumes all three pieces');
 select is((select cost_minor from public.sales where draft_id = 'tap:billing-partial-lots-1'), 50::bigint, 'FIFO cost sums fractions from different lots');
-select throws_ok($$select public.post_sale('billing-shortage', '{"draft_id":"tap:billing-shortage-1","lines":[{"product_id":98763,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}')$$, 'ALM04', null, 'shortage rejects the entire sale');
-select ok(not exists (select 1 from public.sales where draft_id = 'tap:billing-shortage-1'), 'shortage rolls back sale creation');
+-- DEC-041: a sale beyond the stock posts, its pieces short at the newest lot's rate (no buy price).
+select lives_ok($$select public.post_sale('billing-shortage', '{"draft_id":"tap:billing-shortage-1","lines":[{"product_id":98763,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}')$$, 'a sale beyond the stock posts');
+select ok((select piece_qty = -3 from public.products where id = 98763)
+    and (select cost_minor = 60 from public.sales where draft_id = 'tap:billing-shortage-1'),
+    'stock goes below zero and the short pieces cost the newest lot''s rate');
+select public.set_sale_cancelled('billing-shortage-cancel', '{"draft_id":"tap:billing-shortage-1","cancel":true}');
+select is((select piece_qty from public.products where id = 98763), 0::bigint, 'its cancel gives the short pieces back');
 insert into public.products (id, item, sell_minor, stock) values (98764, 'Synthetic fractional cost', 100, 0);
 insert into public.checkout_terms values (98764, 3, 1, 100);
 update public.products set stock = 1 where id = 98764;
