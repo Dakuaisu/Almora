@@ -57,7 +57,7 @@ fn zero_opening() -> ConfirmationFixture {
     f
 }
 
-type Lots = (u32, Vec<(Option<BillDate>, u32, i64)>, Option<i64>);
+type Lots = (i64, Vec<(Option<BillDate>, u32, i64)>, Option<i64>);
 
 fn lots(trial: &Trial, id: ProductId) -> Lots {
     let lots = trial.authority.open_stock_lots(OWNER, id).unwrap();

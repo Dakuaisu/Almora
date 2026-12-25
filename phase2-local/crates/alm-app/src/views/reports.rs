@@ -68,7 +68,7 @@ pub fn reports_screen(
                 .product_stock_quantity(role, row.product)
                 .map_or_else(
                     || "—".to_owned(),
-                    |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                    |stock| stock_label(stock.pieces, stock.pack.into()),
                 ),
             row.last_sale
                 .map_or_else(|| "never".to_owned(), alm_core::BillDate::display),

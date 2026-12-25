@@ -21,7 +21,7 @@ fn date(text: &str) -> BillDate {
     text.parse().unwrap()
 }
 
-fn effects(trial: &Trial) -> (usize, Option<u32>, Option<u32>, Money, Money) {
+fn effects(trial: &Trial) -> (usize, Option<i64>, Option<i64>, Money, Money) {
     let a = &trial.authority;
     (
         a.posted_count(),

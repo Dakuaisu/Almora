@@ -77,7 +77,7 @@ pub fn products_screen(
             money_r(row.buy),
             money_r(row.sell),
             row.margin_percent.as_deref().unwrap_or("—"),
-            stock_label(u64::from(row.stock.pieces), row.stock.pack.into()),
+            stock_label(row.stock.pieces, row.stock.pack.into()),
             row.product,
             esc(&row.item)
         );

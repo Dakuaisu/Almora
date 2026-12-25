@@ -7,7 +7,7 @@ use alm_core::{BillDate, Role};
 use super::report_movement_state::{MovementMode, ReportsState};
 use super::{denied, reports_screen};
 use crate::gst_print::esc;
-use crate::quantity_display::stock_label;
+use crate::quantity_display::magnitude_label;
 
 pub struct ReportsView<'a> {
     pub fixture: &'a ConfirmationFixture,
@@ -156,7 +156,7 @@ fn movement(view: &ReportsView<'_>) -> Result<String, String> {
 }
 
 fn signed(pieces: i64, pack: std::num::NonZeroU32) -> String {
-    let value = stock_label(pieces.unsigned_abs(), pack.into());
+    let value = magnitude_label(pieces.unsigned_abs(), pack.into());
     if pieces < 0 {
         format!("−{value}")
     } else {

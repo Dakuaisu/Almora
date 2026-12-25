@@ -65,7 +65,7 @@ pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<Strin
             r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="num{out}">{}</td><td class="num">{}</td><td class="num" style="font-weight:700;color:var(--accent)">{} pkt</td>{priced}<td>{tag}</td></tr>"#,
             esc(&row.item),
             esc(&row.brand),
-            stock_label(u64::from(row.stock.pieces), row.stock.pack.into()),
+            stock_label(row.stock.pieces, row.stock.pack.into()),
             indian_digits(u64::from(row.reorder_level)),
             indian_digits(row.suggested_quantity.get()),
         );

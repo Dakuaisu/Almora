@@ -25,7 +25,6 @@ const VARIANTS: &[&str] = &[
     "StaleReview",
     "RequestConflict",
     "DraftAlreadyPosted",
-    "InsufficientStock",
     "Overflow",
     "UnknownProduct",
     "UnsupportedCrateRow",
@@ -260,7 +259,7 @@ fn every_refusal_reads_as_words_not_debug_output() {
     for reason in [
         "InvalidDraft",
         "invalid_terms: whole packs",
-        "Insufficient stock {x}",
+        "Unexpected reason {x}",
     ] {
         let error = AuthorityError::Rejected(reason.into());
         assert_clean(&crate::device::refused(&error), reason);

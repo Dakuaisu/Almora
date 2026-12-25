@@ -73,7 +73,7 @@ pub(crate) fn six_pack(trial: &mut Trial) -> ProductId {
     id
 }
 
-pub(crate) fn pieces(trial: &mut Trial, id: ProductId) -> u32 {
+pub(crate) fn pieces(trial: &mut Trial, id: ProductId) -> i64 {
     trial.refresh().unwrap();
     trial.posted.product_stock_pieces(id).unwrap()
 }

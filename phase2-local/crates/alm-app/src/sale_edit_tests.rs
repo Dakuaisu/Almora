@@ -63,7 +63,7 @@ fn sale(trial: &mut Trial, id: DraftId) -> ProjectedSale {
         .unwrap()
 }
 
-fn on_hand(trial: &mut Trial, product: u64) -> u32 {
+fn on_hand(trial: &mut Trial, product: u64) -> i64 {
     trial
         .projected()
         .unwrap()
@@ -258,9 +258,10 @@ fn undo_asks_first_restores_the_bill_and_is_the_owners_alone() {
     assert_eq!(activity(&mut trial).last().unwrap().kind, "bill-restore");
 }
 
-/// DEC-041 (selling beyond stock) is pending: until it is decided, Undo needs the stock back.
+/// DEC-041: Undo is never refused for stock; the bill takes its pieces back and stock goes below
+/// zero until goods are received or counted.
 #[test]
-fn undo_is_refused_while_the_stock_it_needs_is_sold() {
+fn undo_takes_stock_below_zero_when_the_stock_it_needs_is_sold() {
     let root = Root::new("restore-stock");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let first = post(&mut trial, 10, "0");
@@ -273,14 +274,12 @@ fn undo_is_refused_while_the_stock_it_needs_is_sold() {
     post(&mut trial, 45, "0");
     assert_eq!(on_hand(&mut trial, 1), 5);
     trial.sale_restore_open(first).unwrap();
-    let refused = trial.sale_restore(first).unwrap_err();
-    assert!(
-        refused.contains("Not enough stock for this bill."),
-        "{refused}"
-    );
-    assert_eq!(trial.sale_restore, Some(first), "the question stays open");
-    assert!(sale(&mut trial, first).cancelled);
-    assert_eq!(on_hand(&mut trial, 1), 5);
+    trial.sale_restore(first).unwrap();
+    assert_eq!(trial.sale_restore, None, "the question closes");
+    assert!(!sale(&mut trial, first).cancelled);
+    assert_eq!(on_hand(&mut trial, 1), -5);
+    let stock = trial.render("stock").unwrap();
+    assert!(stock.contains(">-5</td>"), "{stock}");
 }
 
 #[test]

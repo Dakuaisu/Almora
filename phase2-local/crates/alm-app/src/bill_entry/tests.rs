@@ -35,7 +35,7 @@ fn header(customer: &str, intent: Intent) -> Header {
     }
 }
 
-fn effects(trial: &Trial) -> (usize, Option<u32>, Option<u32>, Money, Money, Money) {
+fn effects(trial: &Trial) -> (usize, Option<i64>, Option<i64>, Money, Money, Money) {
     let authority = &trial.authority;
     (
         authority.posted_count(),

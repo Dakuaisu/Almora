@@ -47,8 +47,8 @@ fn packet_parts(numerator: u128, denominator: u128) -> String {
     }
 }
 
-/// Current stock in whole pieces, displayed as whole packets and loose pieces.
-pub(crate) fn stock_label(pieces: u64, pieces_per_packet: NonZeroU64) -> String {
+/// A count of pieces, not below zero, displayed as whole packets and loose pieces.
+pub(crate) fn magnitude_label(pieces: u64, pieces_per_packet: NonZeroU64) -> String {
     let size = pieces_per_packet.get();
     let whole = indian_digits(pieces / size);
     let loose = pieces % size;
@@ -56,6 +56,21 @@ pub(crate) fn stock_label(pieces: u64, pieces_per_packet: NonZeroU64) -> String 
         whole
     } else {
         format!("{whole} + {loose}pc")
+    }
+}
+
+/// Stock on hand as whole packets and loose pieces. Below zero (DEC-041) the packets round
+/// down, as the HTML's `stockLabel`: −15 pieces of a 6-pack read "-3 + 3pc".
+pub(crate) fn stock_label(pieces: i64, pieces_per_packet: NonZeroU64) -> String {
+    if let Ok(pieces) = u64::try_from(pieces) {
+        return magnitude_label(pieces, pieces_per_packet);
+    }
+    let size = i128::from(pieces_per_packet.get());
+    let pieces = i128::from(pieces);
+    let whole = indian_digits(u64::try_from(-pieces.div_euclid(size)).unwrap_or(u64::MAX));
+    match pieces.rem_euclid(size) {
+        0 => format!("-{whole}"),
+        loose => format!("-{whole} + {loose}pc"),
     }
 }
 
@@ -114,6 +129,23 @@ mod tests {
             (93, 10, "9 + 3pc"),
             (100, 10, "10"),
             (123_453, 10, "12,345 + 3pc"),
+        ] {
+            assert_eq!(stock_label(pieces, pack(size)), expected);
+        }
+    }
+
+    /// DEC-041, as the HTML's `stockLabel` (`Math.floor`): whole packets below the figure and
+    /// the loose pieces above them.
+    #[test]
+    fn stock_below_zero_rounds_packets_down_as_stock_label() {
+        for (pieces, size, expected) in [
+            (-1, 1, "-1"),
+            (-15, 6, "-3 + 3pc"),
+            (-12, 6, "-2"),
+            (-3, 6, "-1 + 3pc"),
+            (-1, 6, "-1 + 5pc"),
+            (-1_234_560, 10, "-1,23,456"),
+            (i64::MIN, 1, "-92,23,37,20,36,85,47,75,808"),
         ] {
             assert_eq!(stock_label(pieces, pack(size)), expected);
         }

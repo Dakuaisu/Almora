@@ -1645,24 +1645,20 @@ fn cancel_restore_and_edit_any_bill_through_rest() {
     let listed = row(&mut trial, first);
     assert!(listed.contains(r#"title="order returned""#), "{listed}");
 
-    // Undo needs its stock back: refused while another bill holds it.
-    let (_, b) = post(&mut trial, lime - 1);
+    // DEC-041: Undo is never refused for stock. With another bill holding all but one packet,
+    // the bill takes that one and the other short; cancelling the other bill covers it.
+    let (_, b) = post(&mut trial, u32::try_from(lime - 1).unwrap());
     trial.sale_restore_open(a).unwrap();
-    let refused = trial.sale_restore(a).unwrap_err();
-    assert!(
-        refused.contains("Not enough stock for this bill."),
-        "{refused}"
-    );
-    assert!(sale(&mut trial, a).cancelled);
+    trial.sale_restore(a).unwrap();
+    let restored = sale(&mut trial, a);
+    assert_eq!((restored.cancelled, restored.cancel_reason), (false, None));
+    assert_eq!(on_hand(&mut trial, 1), -1);
     trial
         .send(&Intent::CancelSale {
             draft: b,
             reason: None,
         })
         .unwrap();
-    trial.sale_restore(a).unwrap();
-    let restored = sale(&mut trial, a);
-    assert_eq!((restored.cancelled, restored.cancel_reason), (false, None));
     assert_eq!(on_hand(&mut trial, 1), lime - 2);
 
     // The whole bill: another customer, date, Payment Mode and Paid Now, a changed rate and a

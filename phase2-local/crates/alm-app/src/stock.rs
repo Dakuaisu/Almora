@@ -39,23 +39,26 @@ pub struct Count {
 }
 
 impl crate::Trial {
-    /// The Stock "physical count" form: sent with the on-hand quantity it showed.
+    /// The Stock "physical count" form: sent with the on-hand quantity it showed. Stock and
+    /// the counted figure may be below zero, as the HTML's (DEC-041).
     pub(crate) fn stock_count(&mut self, count: &Count) -> Result<(), String> {
         self.require(alm_core::permissions::Capability::CountStock)?;
         let whole = |text: &str| text.trim().parse::<u32>();
+        let signed = |text: &str| text.trim().parse::<i64>();
         let product = count
             .product
             .parse::<u64>()
             .map_err(|_| "Unknown product.".to_owned())?;
-        let on_hand = whole(&count.on_hand).map_err(|_| "Unknown stock.".to_owned())?;
-        let optional = |value: &str| {
-            (!value.trim().is_empty())
-                .then(|| whole(value))
-                .transpose()
-                .map_err(|_| "Unknown stock.".to_owned())
-        };
-        let on_hand_pieces = optional(&count.on_hand_pieces)?;
-        let pack = optional(&count.pack)?;
+        let on_hand = signed(&count.on_hand).map_err(|_| "Unknown stock.".to_owned())?;
+        let unknown = |_| "Unknown stock.".to_owned();
+        let on_hand_pieces = (!count.on_hand_pieces.trim().is_empty())
+            .then(|| signed(&count.on_hand_pieces))
+            .transpose()
+            .map_err(unknown)?;
+        let pack = (!count.pack.trim().is_empty())
+            .then(|| whole(&count.pack))
+            .transpose()
+            .map_err(unknown)?;
         self.refresh()?;
         let role = self.require(alm_core::permissions::Capability::CountStock)?;
         let current = self
@@ -76,7 +79,7 @@ impl crate::Trial {
         if count.counted.trim().is_empty() {
             return Err(early_error("Enter the counted quantity"));
         }
-        let counted = whole(&count.counted)
+        let counted = signed(&count.counted)
             .map_err(|_| early_error("Enter the actual count in whole packets."))?;
         let loose = match count.loose.trim() {
             "" => None,

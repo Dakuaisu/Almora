@@ -93,7 +93,7 @@ pub fn order_screen(
                 .product_stock_quantity(role, row.product)
                 .map_or_else(
                     || "—".to_owned(),
-                    |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                    |stock| stock_label(stock.pieces, stock.pack.into()),
                 ),
             indian_digits(u64::from(row.reorder_level)),
             row.suggested_quantity,

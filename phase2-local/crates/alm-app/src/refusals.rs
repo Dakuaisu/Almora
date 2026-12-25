@@ -45,7 +45,6 @@ fn wording(token: &str) -> Option<&'static str> {
         "StaleReview" => {
             "Prices, stock or the bill changed since this was reviewed — review it again."
         }
-        "InsufficientStock" => "Not enough stock for this bill.",
         "DraftAlreadyPosted" | "AlreadyPosted" => "This bill is already posted.",
         "RequestConflict" | "Conflict" | "ProductIdInUse" => {
             "Another change got there first — open it again and retry."
@@ -152,8 +151,6 @@ fn reason(text: &str) -> Option<&'static str> {
         PAYMENT_MODE
     } else if text.contains("holds items only") {
         alm_core::confirmation::WALK_IN_ITEMS_ONLY
-    } else if text.contains("stock") {
-        "Not enough stock for this bill."
     } else if text.contains("customer") {
         "Pick a customer"
     } else if text.contains("date") {

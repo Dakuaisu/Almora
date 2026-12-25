@@ -74,7 +74,7 @@ pub fn stock_screen(
             .product_stock_quantity(role, ProductId::new(row.product))
             .map_or_else(
                 || "—".to_owned(),
-                |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                |stock| stock_label(stock.pieces, stock.pack.into()),
             );
         html += &stock_row((row, *status), role, &quantity);
     }
@@ -90,7 +90,7 @@ pub fn stock_screen(
             r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). {} on hand.</div><div class="tbl-wrap"><table><thead><tr><th>Received</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
             fixture.product_stock_quantity(role, id).map_or_else(
                 || "—".to_owned(),
-                |stock| stock_label(u64::from(stock.pieces), stock.pack.into()),
+                |stock| stock_label(stock.pieces, stock.pack.into()),
             )
         );
         for (lot, quantity) in lots
@@ -103,7 +103,7 @@ pub fn stock_screen(
                 r#"<tr><td>{}</td><td class="num" style="font-weight:800">{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
                 lot.date
                     .map_or_else(|| "Opening".to_owned(), alm_core::BillDate::display),
-                stock_label(u64::from(quantity.pieces), quantity.pack.into()),
+                stock_label(quantity.pieces, quantity.pack.into()),
                 lot.unit_cost.map_or_else(|| "—".to_owned(), money_r),
                 lot.value.map_or_else(|| "—".to_owned(), money_r)
             );
@@ -192,7 +192,7 @@ fn adjust(
     };
     let body = format!(
         r#"<form data-action="stock_count" data-payload="terms"><p class="help" style="margin-bottom:12px">Current on-hand: <b>{shown}</b>{suffix}. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason.</p><input type="hidden" name="product" value="{id}"><input type="hidden" name="on_hand" value="{on_hand}"><input type="hidden" name="on_hand_pieces" value="{on_hand_pieces}"><input type="hidden" name="pack" value="{pack}">{quantities}<div class="f2"><div><label>Reason <select class="inp" name="reason">{reasons}</select></label></div><div><label>Note <input class="inp" name="note" placeholder="optional note"></label></div></div><div class="row"><button class="btn" type="button" data-action="stock_adjust_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
-        shown = stock_label(u64::from(count.on_hand_pieces), pack),
+        shown = stock_label(count.on_hand_pieces, pack),
         suffix = if count.pack > 1 { "" } else { " packets" },
         id = id.value(),
         on_hand = count.on_hand,
