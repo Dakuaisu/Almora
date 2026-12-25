@@ -182,6 +182,7 @@ fn a_manager_adds_a_crate_row_and_edits_and_cancels_posted_bills() {
     trial
         .send(&Intent::CancelSale {
             draft: bill.draft_id,
+            reason: None,
         })
         .unwrap();
     assert!(

@@ -205,12 +205,7 @@ impl Trial {
             "sales" => {
                 let stored = self.held_projection()?;
                 let mut html = self.freshness(&stored)?;
-                if let Some(id) = self.sale_edit
-                    && let Ok(role) = self.require(alm_core::permissions::Capability::EditSale)
-                {
-                    html += &views::sale_edit_form(&self.posted, &self.directory, role, id)
-                        .map_err(refusal)?;
-                }
+                html += &self.sales_modal()?;
                 html + &views::sales_screen_with_inventory(
                     self.screen_rows(&stored),
                     &self.posted,

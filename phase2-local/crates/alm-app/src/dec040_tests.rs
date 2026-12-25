@@ -321,7 +321,8 @@ fn an_advance_shows_on_sales_customers_the_estimate_and_edit_and_moves_on_cancel
     trial.sale_edit = Some(id);
     let form = trial.render("sales").unwrap();
     assert!(
-        form.contains("Paid ₹300 (Online) stays as entered on the bill."),
+        form.contains(r#"name="paid" inputmode="decimal" value="300.00""#)
+            && form.contains(r#"<option value="Online" selected>Online</option>"#),
         "{form}"
     );
     // An edit below what was paid grows the advance.
@@ -339,7 +340,10 @@ fn an_advance_shows_on_sales_customers_the_estimate_and_edit_and_moves_on_cancel
         "System total for 30-Apr-2025: Cash ₹0 · Online ₹300"
     );
     trial
-        .send(&alm_sync::Intent::CancelSale { draft: id })
+        .send(&alm_sync::Intent::CancelSale {
+            draft: id,
+            reason: None,
+        })
         .unwrap();
     trial.refresh().unwrap();
     assert_eq!(balance(&trial), 0);

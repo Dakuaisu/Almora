@@ -64,6 +64,8 @@
   font-weight: 700;
 }
 .bill-totals { flex: 0 1 260px; }
+/* Edit Bill's header: the customer box shares its column with its Browse button. */
+.f3.edit-head { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
 
 /* A bill's payment (Owner review, Post): its fields beside its totals, wrapping below them when
    the screen is narrow. */
@@ -101,4 +103,5 @@
   #side .brand, #side .sidefoot, #nav .navsec { display: none; }
   #nav { display: flex; overflow-x: auto; flex: none; }
   #nav button.navitem { width: auto; }
+  .f3.edit-head { grid-template-columns: 1fr; }
 }

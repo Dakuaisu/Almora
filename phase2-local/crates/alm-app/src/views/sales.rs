@@ -158,12 +158,21 @@ fn sales_screen_inner(
     for row in history.rows {
         let id = row.draft_id;
         let (style, tag, action) = if row.cancelled {
+            // The Reason is the tag's title (HTML L6121).
+            let reason = row.cancel_reason.as_deref().unwrap_or_default();
             (
                 "opacity:.55",
-                r#" <span class="tag out">CANCELLED</span>"#,
+                if reason.is_empty() {
+                    r#" <span class="tag out">CANCELLED</span>"#.to_owned()
+                } else {
+                    format!(
+                        r#" <span class="tag out" title="{0}" aria-label="CANCELLED: {0}">CANCELLED</span>"#,
+                        esc(reason)
+                    )
+                },
                 if role == Role::Owner {
                     format!(
-                        r#"<button class="btn sm" data-action="sale_restore" data-id="{id}">Undo</button>"#
+                        r#"<button class="btn sm" data-action="sale_restore_open" data-id="{id}">Undo</button>"#
                     )
                 } else {
                     String::new()
@@ -185,9 +194,9 @@ fn sales_screen_inner(
             };
             (
                 "",
-                "",
+                String::new(),
                 format!(
-                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">🖨 Estimate</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{edit} <details style="display:inline-block"><summary class="btn sm danger">Cancel</summary><button class="btn sm danger" data-action="sale_cancel" data-id="{id}">Cancel this bill</button></details>"#
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">🖨 Estimate</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{edit} <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button>"#
                 ),
             )
         };

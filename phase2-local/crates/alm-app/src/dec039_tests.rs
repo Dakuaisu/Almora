@@ -307,7 +307,10 @@ fn four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_an
     assert!(texts.iter().any(|t| t == "4pc"), "{texts:?}");
     trial.sale_edit_open(id_posted).unwrap();
     let edit = trial.render("sales").unwrap();
-    assert!(edit.contains(r#"<td class="muted">Piece</td>"#), "{edit}");
+    assert!(
+        edit.contains(r#"<option value="Piece" selected>Piece</option>"#),
+        "{edit}"
+    );
     trial
         .sale_edit_save(map(&[
             ("id", &id_posted.to_string()),
@@ -317,7 +320,10 @@ fn four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_an
         .unwrap();
     assert_eq!(pieces(&mut trial, id), 25, "the edit keeps counting pieces");
     trial
-        .send(&alm_sync::Intent::CancelSale { draft: id_posted })
+        .send(&alm_sync::Intent::CancelSale {
+            draft: id_posted,
+            reason: None,
+        })
         .unwrap();
     assert_eq!(pieces(&mut trial, id), 30);
     trial

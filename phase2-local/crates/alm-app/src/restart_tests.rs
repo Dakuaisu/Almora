@@ -656,7 +656,7 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
     trial.sale_edit = Some(trial.local_draft(1));
     let form = trial.render("sales").unwrap();
     assert!(
-        form.contains("Crate: Party Crate") && form.contains(r#"name="qty_0""#),
+        form.contains("📦 Party Crate") && form.contains(r#"name="qty_0""#),
         "{form}"
     );
     trial
@@ -695,6 +695,7 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
     trial
         .send(&alm_sync::Intent::CancelSale {
             draft: trial.local_draft(1),
+            reason: None,
         })
         .unwrap();
     assert_eq!(

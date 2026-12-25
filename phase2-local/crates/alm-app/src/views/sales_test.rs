@@ -19,6 +19,7 @@ fn manager_sales_formats_whole_packet_reports_without_profit() {
             paid: Money::from_minor_units(100),
             mode: alm_core::confirmation::PaymentMode::Cash,
             cancelled: false,
+            cancel_reason: None,
             balance: Money::from_minor_units(0),
         }],
         ..ProjectionSnapshot::default()

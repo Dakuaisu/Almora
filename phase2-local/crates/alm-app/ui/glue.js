@@ -1,7 +1,7 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
-// Rust renders: <template id="screen-modal">, data-live forms, data-search inputs, data-copy,
-// data-set buttons.
+// Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
+// data-search inputs, data-copy, data-set buttons.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -13,7 +13,9 @@ function note(text, alert) {
   div.className = "help no-print";
   if (alert) div.setAttribute("role", "alert");
   div.textContent = text;
-  view.prepend(div);
+  // An open dialog covers the screen: its own body shows the note.
+  const body = overlay?.classList.contains("show") && mount?.querySelector(".modal .body");
+  (body || view).prepend(div);
 }
 
 // Shows the modal Rust rendered in this response, or closes any open one.
@@ -340,7 +342,7 @@ async function sendEdits(source) {
     if (form === source) {
       clearTimeout(send.timer);
       timers.delete(form);
-    } else if (form.dataset.live === "bill_live") {
+    } else if (form.dataset.live === "bill_live" || form.dataset.flush !== undefined) {
       await send();
     }
   }
@@ -403,6 +405,26 @@ function onSearchKey(event) {
   highlight(search, Math.min(last, Math.max(0, next)));
 }
 
+// Closing by the dimmed backdrop presses the modal's own close button; a form that asks before
+// throwing away its changes (the HTML's `guard`) marks the control that asks with data-dismiss,
+// and Esc presses it too, once any open suggestion list has closed.
+function dismiss() {
+  const ask = overlay.querySelector(".modal [data-dismiss]");
+  if (ask) return ask.click();
+  const close = overlay.querySelector(".modal .x[data-action]");
+  if (close) act(close);
+}
+
+function onKey(event) {
+  if (event.key === "Escape" && !event.isComposing && !openSearch && overlay?.classList.contains("show")) {
+    if (overlay.querySelector(".modal [data-dismiss]")) {
+      event.preventDefault();
+      return dismiss();
+    }
+  }
+  return onSearchKey(event);
+}
+
 function onClick(event) {
   dismissOutside(event.target);
   const option = event.target.closest("button[data-fill]");
@@ -434,18 +456,15 @@ app.addEventListener("mousedown", (event) => {
   if (event.target.closest("button[data-fill],button[data-search-open]")) event.preventDefault();
 });
 app.addEventListener("focusout", onFocusOut);
-app.addEventListener("keydown", onSearchKey);
+app.addEventListener("keydown", onKey);
 for (const root of [view, overlay]) {
   if (!root) continue;
   root.addEventListener("submit", onSubmit);
   root.addEventListener("input", onInput);
 }
 if (overlay) {
-  // A click on the dimmed backdrop presses the modal's own close button.
   overlay.addEventListener("mousedown", (event) => {
-    if (event.target !== overlay) return;
-    const close = overlay.querySelector(".modal .x[data-action]");
-    if (close) act(close);
+    if (event.target === overlay) dismiss();
   });
 }
 

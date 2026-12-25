@@ -243,6 +243,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
     trial
         .send(&alm_sync::Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         })
         .unwrap();
     assert_eq!(customer(&mut trial), Money::from_minor_units(-1_000));
@@ -1108,10 +1109,10 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
             mode: crate::receipts::Mode::Cash,
         })
         .unwrap();
-    // Only the bill whose stock moved last can be cancelled (the core's rule).
     trial
         .send(&Intent::CancelSale {
             draft: second.draft_id,
+            reason: None,
         })
         .unwrap();
     trial
@@ -1525,7 +1526,10 @@ fn payment_on_a_bill_through_rest() {
         .map(|s| s.draft_id)
         .unwrap();
     trial
-        .send(&alm_sync::Intent::CancelSale { draft: walk_in })
+        .send(&alm_sync::Intent::CancelSale {
+            draft: walk_in,
+            reason: None,
+        })
         .unwrap();
     assert_eq!(
         system(&mut trial),
@@ -1538,4 +1542,260 @@ fn payment_on_a_bill_through_rest() {
         .send(&alm_sync::Intent::RestoreSale { draft: walk_in })
         .unwrap();
     assert_eq!(system(&mut trial), expected);
+}
+
+/// Cancel with a Reason, Undo and Edit Bill on the whole bill through REST: the Reason is stored
+/// and pulled with the bill, Undo without the stock it needs is refused in the app's words
+/// (DEC-041 is pending), a save from a copy older than another device's edit is refused, and a
+/// Manager edits and cancels but does not undo.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+#[allow(clippy::too_many_lines)]
+fn cancel_restore_and_edit_any_bill_through_rest() {
+    use alm_sync::Intent;
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let device_a = Root::new("rest-any-bill-a");
+    let mut trial = Trial::open(&device_a.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let post = |trial: &mut Trial, packets: u32| {
+        trial.current = None;
+        trial.render("bill").unwrap();
+        trial
+            .bill_add(
+                alm_core::ProductId::new(1),
+                std::num::NonZeroU32::new(packets).unwrap(),
+            )
+            .unwrap();
+        trial
+            .bill_header(crate::bill_entry::Header::new(
+                "batch1-customer",
+                "2025-04-30",
+                None,
+                crate::bill_entry::HeaderIntent::Save,
+            ))
+            .unwrap();
+        trial
+            .sale_prepare(&crate::billing::Terms {
+                date: "2025-04-30".into(),
+                paid: "0".into(),
+                mode: String::new(),
+            })
+            .unwrap();
+        let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+        let invoice = trial.sale_confirm(serial).unwrap();
+        let stored = trial.projected().unwrap();
+        let sale = stored.snapshot.sales.iter().find(|s| s.invoice == invoice);
+        (invoice, sale.unwrap().draft_id)
+    };
+    let sale = |trial: &mut Trial, id: DraftId| {
+        let stored = trial.projected().unwrap();
+        stored
+            .snapshot
+            .sales
+            .into_iter()
+            .find(|s| s.draft_id == id)
+            .unwrap()
+    };
+    let on_hand = |trial: &mut Trial, product: u64| {
+        let stored = trial.projected().unwrap();
+        let row = stored.snapshot.stock.iter().find(|r| r.product == product);
+        row.unwrap().on_hand
+    };
+    let balance = |trial: &mut Trial, id: &str| {
+        let stored = trial.projected().unwrap();
+        let row = stored.snapshot.customers.iter().find(|c| c.id == id);
+        row.unwrap().balance.minor_units()
+    };
+    let row = |trial: &mut Trial, invoice: u64| {
+        let html = trial.render("sales").unwrap();
+        let start = html.find(&format!("<b>#{invoice}</b>")).unwrap();
+        html[start..start + html[start..].find("</tr>").unwrap()].to_owned()
+    };
+    let lime = on_hand(&mut trial, 1);
+    let (first, a) = post(&mut trial, 2);
+    let bill = a.to_string();
+    assert_eq!(on_hand(&mut trial, 1), lime - 2);
+
+    // An unpaid bill is cancelled with its Reason, stored and pulled with the bill.
+    trial.sale_cancel_open(a).unwrap();
+    trial
+        .sale_cancel(&map(&[
+            ("id", &bill),
+            ("intent", "cancel"),
+            ("reason", "  order returned "),
+        ]))
+        .unwrap();
+    let cancelled = sale(&mut trial, a);
+    assert_eq!(
+        (cancelled.cancelled, cancelled.cancel_reason.as_deref()),
+        (true, Some("order returned"))
+    );
+    assert_eq!(on_hand(&mut trial, 1), lime);
+    let listed = row(&mut trial, first);
+    assert!(listed.contains(r#"title="order returned""#), "{listed}");
+
+    // Undo needs its stock back: refused while another bill holds it.
+    let (_, b) = post(&mut trial, lime - 1);
+    trial.sale_restore_open(a).unwrap();
+    let refused = trial.sale_restore(a).unwrap_err();
+    assert!(
+        refused.contains("Not enough stock for this bill."),
+        "{refused}"
+    );
+    assert!(sale(&mut trial, a).cancelled);
+    trial
+        .send(&Intent::CancelSale {
+            draft: b,
+            reason: None,
+        })
+        .unwrap();
+    trial.sale_restore(a).unwrap();
+    let restored = sale(&mut trial, a);
+    assert_eq!((restored.cancelled, restored.cancel_reason), (false, None));
+    assert_eq!(on_hand(&mut trial, 1), lime - 2);
+
+    // The whole bill: another customer, date, Payment Mode and Paid Now, a changed rate and a
+    // new line at its current price.
+    let soda = on_hand(&mut trial, 2);
+    let customer = balance(&mut trial, "batch1-customer");
+    let market = balance(&mut trial, "batch1-market");
+    trial.sale_edit_open(a).unwrap();
+    trial
+        .sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", "add"),
+            ("add_product", "2"),
+            ("add_qty", "2"),
+        ]))
+        .unwrap();
+    trial
+        .sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", "save"),
+            ("customer", "batch1-market"),
+            ("customer_q", "Synthetic Market"),
+            ("date", "2025-04-29"),
+            ("mode", "Online"),
+            ("loading", "0.00"),
+            ("paid", "100"),
+            ("qty_0", "3"),
+            ("rate_0", "118"),
+            ("qty_1", "2"),
+            ("rate_1", "62.50"),
+        ]))
+        .unwrap();
+    let edited = sale(&mut trial, a);
+    assert_eq!(edited.customer, "Synthetic Market");
+    assert_eq!(edited.date, BillDate::new(2025, 4, 29).unwrap());
+    assert_eq!(edited.mode, alm_core::confirmation::PaymentMode::Online);
+    assert_eq!(
+        (edited.total, edited.paid),
+        (
+            Money::from_minor_units(47_900),
+            Money::from_minor_units(10_000)
+        )
+    );
+    assert_eq!(
+        (on_hand(&mut trial, 1), on_hand(&mut trial, 2)),
+        (lime - 3, soda - 2)
+    );
+    assert_eq!(balance(&mut trial, "batch1-customer"), customer - 24_100);
+    assert_eq!(balance(&mut trial, "batch1-market"), market + 37_900);
+
+    // A save from a copy older than another device's edit is refused; opened again, it lands.
+    let device_b = Root::new("rest-any-bill-b");
+    let mut other = Trial::open(&device_b.0, Some(day())).unwrap();
+    let device = other.device_id.clone();
+    use_rest(
+        &mut other,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    other.set_owner(true).unwrap();
+    let packets = |qty: &str| {
+        map(&[
+            ("id", &bill),
+            ("intent", "save"),
+            ("qty_0", qty),
+            ("rate_0", "118.00"),
+            ("paid", "100.00"),
+        ])
+    };
+    trial.sale_edit_open(a).unwrap();
+    other.sale_edit_open(a).unwrap();
+    other.sale_edit_save(packets("4")).unwrap();
+    assert_eq!(
+        trial.sale_edit_save(packets("5")),
+        Err(crate::sale_edit::STALE_EDIT.to_owned())
+    );
+    assert_eq!(sale(&mut trial, a).total, Money::from_minor_units(59_700));
+    trial.sale_edit_close();
+    trial.sale_edit_open(a).unwrap();
+    trial.sale_edit_save(packets("5")).unwrap();
+    assert_eq!(sale(&mut trial, a).total, Money::from_minor_units(71_500));
+
+    // A Manager edits and cancels any bill; Undo stays the Owner's.
+    trial.set_owner(false).unwrap();
+    let listed = row(&mut trial, first);
+    assert!(
+        listed.contains("sale_edit_open") && listed.contains("sale_cancel_open"),
+        "{listed}"
+    );
+    trial.sale_edit_open(a).unwrap();
+    trial.sale_edit_save(packets("6")).unwrap();
+    trial.sale_cancel_open(a).unwrap();
+    trial
+        .sale_cancel(&map(&[
+            ("id", &bill),
+            ("intent", "cancel"),
+            ("reason", "wrong customer"),
+        ]))
+        .unwrap();
+    let listed = row(&mut trial, first);
+    assert!(
+        listed.contains(r#"title="wrong customer""#) && !listed.contains("sale_restore"),
+        "{listed}"
+    );
+    assert_eq!(
+        trial.sale_restore_open(a),
+        Err(crate::refusals::OWNER_ONLY.to_owned())
+    );
+
+    trial.set_owner(true).unwrap();
+    let subject = format!("#{first} ");
+    let log: Vec<String> = trial
+        .projected()
+        .unwrap()
+        .snapshot
+        .owner
+        .unwrap()
+        .book
+        .activity
+        .iter()
+        .filter(|a| a.subject.starts_with(&subject))
+        .map(|a| format!("{} {}", a.kind, a.message()))
+        .collect();
+    assert_eq!(
+        log,
+        [
+            format!("bill-save #{first} Synthetic Customer ₹241"),
+            format!("bill-cancel #{first} Synthetic Customer ₹241 — order returned"),
+            format!("bill-restore #{first} Synthetic Customer"),
+            format!("bill-edit #{first} Synthetic Market ₹479"),
+            format!("bill-edit #{first} Synthetic Market ₹597"),
+            format!("bill-edit #{first} Synthetic Market ₹715"),
+            format!("bill-edit #{first} Synthetic Market ₹833"),
+            format!("bill-cancel #{first} Synthetic Market ₹833 — wrong customer"),
+        ]
+    );
 }

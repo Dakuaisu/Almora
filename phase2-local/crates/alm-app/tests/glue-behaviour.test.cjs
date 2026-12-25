@@ -602,3 +602,99 @@ test("a data-set button fills its form's field and sends that form's live update
   assert.equal(form.values.paid, "0");
   assert.equal(h.calls.filter((c) => c.command === "pay_live").length, 1);
 });
+
+// Rust marks the control a dialog's Esc and backdrop press with data-dismiss (the HTML's
+// dismissModal: a changed form asks first); an open suggestion list closes before the dialog.
+test("Esc and the backdrop press a dialog's data-dismiss control, after an open list closes", async () => {
+  const h = harness({ search: "one option" });
+  await tick(0);
+  const pressed = [];
+  const ask = { click: () => pressed.push("dismiss") };
+  h.ids.overlay.querySelector = (selector) => (selector === ".modal [data-dismiss]" ? ask : null);
+  h.ids.overlay.classList.add("show");
+  const { list, click, key } = searchWidget(h, { dataset: { search: "search" } });
+  await click();
+  assert.equal(list.classList.contains("show"), true);
+  assert.equal(key("Escape").event.prevented, true);
+  assert.equal(list.classList.contains("show"), false, "the list closes first");
+  assert.deepEqual(pressed, []);
+  const composing = { key: "Escape", isComposing: true, target: element(), preventDefault() { this.prevented = true; } };
+  h.ids.app.listeners.keydown(composing);
+  assert.equal(composing.prevented, undefined, "an Esc that ends an IME composition is the box's");
+  assert.deepEqual(pressed, []);
+  assert.equal(key("Escape").event.prevented, true);
+  assert.deepEqual(pressed, ["dismiss"]);
+  h.ids.overlay.listeners.mousedown({ target: element() });
+  assert.deepEqual(pressed, ["dismiss"], "a press inside the dialog is not the backdrop");
+  h.ids.overlay.listeners.mousedown({ target: h.ids.overlay });
+  assert.deepEqual(pressed, ["dismiss", "dismiss"]);
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start" && c !== "search"), []);
+});
+
+test("without data-dismiss the backdrop presses the dialog's close and Esc leaves it open", async () => {
+  const h = harness({ sale_restore_close: "<p>sales</p>" });
+  await tick(0);
+  const close = element({ dataset: { action: "sale_restore_close" } });
+  h.ids.overlay.querySelector = (selector) => (selector === ".modal .x[data-action]" ? close : null);
+  h.ids.overlay.classList.add("show");
+  const esc = { key: "Escape", target: element(), preventDefault() { this.prevented = true; } };
+  h.ids.app.listeners.keydown(esc);
+  assert.equal(esc.prevented, undefined);
+  assert.deepEqual(h.calls.slice(1), []);
+  h.ids.overlay.listeners.mousedown({ target: h.ids.overlay });
+  await tick(0);
+  assert.deepEqual(h.calls.slice(1).map((c) => c.command), ["sale_restore_close"]);
+});
+
+test("a data-flush form sends its pending live edit before an action outside it", async () => {
+  const h = harness({ sale_edit_live: '<div id="edit-body"></div>', sale_edit_close: "<p>sales</p>" });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { id: "trial:dev-1", qty_0: "5" },
+    dataset: { live: "sale_edit_live", target: "edit-body", payload: "terms", action: "sale_edit_save", flush: "" },
+  });
+  const qty = { name: "qty_0", dataset: {}, closest: () => form };
+  const close = element({ dataset: { action: "sale_edit_close" } });
+  close.closest = (s) => (s.includes("button[data-action]") ? close : null);
+  const commands = () => h.calls.map((c) => c.command).filter((c) => c !== "start");
+
+  h.ids.overlay.listeners.input({ target: qty });
+  await h.ids.app.listeners.click({ target: close });
+  assert.deepEqual(commands(), ["sale_edit_live", "sale_edit_close"]);
+  assert.equal(h.calls.find((c) => c.command === "sale_edit_live").args.terms.qty_0, "5");
+  await tick(300);
+  assert.deepEqual(commands(), ["sale_edit_live", "sale_edit_close"], "nothing is sent late");
+
+  // Without data-flush the pending edit would follow the close and reach a closed dialog.
+  delete form.dataset.flush;
+  h.calls.length = 0;
+  h.ids.overlay.listeners.input({ target: qty });
+  await h.ids.app.listeners.click({ target: close });
+  assert.deepEqual(commands(), ["sale_edit_close"]);
+  await tick(300);
+  assert.deepEqual(commands(), ["sale_edit_close", "sale_edit_live"]);
+});
+
+test("an error while a dialog is open shows inside the dialog, else at the top of the screen", async () => {
+  const refusal = "Each line needs a whole quantity above zero and a rate in rupees.";
+  const h = harness({ sale_edit_save: () => { throw refusal; } });
+  await tick(0);
+  const inDialog = [];
+  const onScreen = [];
+  const body = element({ prepend: (div) => inDialog.push(div.textContent) });
+  h.ids.modalmount.querySelector = (selector) => (selector === ".modal .body" ? body : null);
+  h.view.prepend = (div) => onScreen.push(div.textContent);
+  const form = element({ tagName: "FORM", values: { intent: "save" }, dataset: { action: "sale_edit_save", payload: "terms" } });
+
+  h.ids.overlay.classList.add("show");
+  h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
+  await tick(0);
+  assert.deepEqual(inDialog, [refusal]);
+  assert.deepEqual(onScreen, []);
+
+  h.ids.overlay.classList.remove("show");
+  h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
+  await tick(0);
+  assert.deepEqual(inDialog, [refusal]);
+  assert.deepEqual(onScreen, [refusal]);
+});

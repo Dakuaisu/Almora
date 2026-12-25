@@ -274,72 +274,27 @@ pub fn sales_filter(
 }
 
 #[tauri::command(async)]
-pub fn sale_cancel(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
+pub fn sale_cancel_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
     let id = id.value();
-    with(&state, "sales", |trial| {
-        trial.send(&Intent::CancelSale { draft: id }).map(drop)
-    })
+    with(&state, "sales", |trial| trial.sale_cancel_open(id))
 }
 
-impl crate::Trial {
-    /// A posted bill that may be edited: a walk-in may not, whichever authority holds it.
-    fn editable_sale(
-        &self,
-        role: alm_core::Role,
-        id: alm_core::DraftId,
-    ) -> Result<&alm_core::ProvisionalDraft, String> {
-        let draft = self
-            .posted
-            .current_sale(role, id)
-            .map_err(refusal)?
-            .0
-            .draft();
-        if alm_core::confirmation::is_walk_in(draft.customer()) {
-            return Err(alm_core::confirmation::WALK_IN_NOT_EDITABLE.into());
-        }
-        Ok(draft)
-    }
+#[tauri::command(async)]
+pub fn sale_cancel(
+    state: State<'_, AppState>,
+    terms: std::collections::HashMap<String, String>,
+) -> Result<String, String> {
+    with(&state, "sales", |trial| trial.sale_cancel(&terms))
+}
 
-    pub(crate) fn sale_edit_open(&mut self, id: alm_core::DraftId) -> Result<(), String> {
-        let role = self.require(alm_core::permissions::Capability::EditSale)?;
-        self.editable_sale(role, id)?;
-        self.sale_edit = Some(id);
-        Ok(())
-    }
+#[tauri::command(async)]
+pub fn sale_cancel_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", crate::Trial::sale_cancel_close)
+}
 
-    pub(crate) fn sale_edit_save(
-        &mut self,
-        mut terms: std::collections::HashMap<String, String>,
-    ) -> Result<(), String> {
-        let role = self.require(alm_core::permissions::Capability::EditSale)?;
-        let id = terms
-            .remove("id")
-            .and_then(|text| alm_core::DraftId::parse(&text).ok())
-            .ok_or("Unknown bill.")?;
-        let draft = self.editable_sale(role, id)?;
-        // Ordinary lines, then each crate line (crates and rate).
-        let lines = draft.lines().len() + draft.crate_rows().len();
-        let edits = (0..lines)
-            .map(|i| {
-                let qty = terms.remove(&format!("qty_{i}")).unwrap_or_default();
-                let rate = terms.remove(&format!("rate_{i}")).unwrap_or_default();
-                alm_core::confirmation::LineEdit::from_text(&qty, &rate)
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| {
-                "Each line needs a whole quantity above zero and a rate in rupees.".to_owned()
-            })?;
-        let lines = edits
-            .iter()
-            .map(|edit| (edit.quantity.get(), edit.price.minor_units()))
-            .collect();
-        let outcome = self.send(&Intent::EditSale { draft: id, lines })?;
-        self.sale_edit = None;
-        if let Outcome::Sale(receipt) = outcome {
-            self.message = format!("Bill #{} saved ✓", receipt.invoice);
-        }
-        Ok(())
-    }
+#[tauri::command(async)]
+pub fn sale_cancel_keep(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", crate::Trial::sale_cancel_keep)
 }
 
 #[tauri::command(async)]
@@ -351,9 +306,14 @@ pub fn sale_edit_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String
 #[tauri::command(async)]
 pub fn sale_edit_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "sales", |trial| {
-        trial.sale_edit = None;
+        trial.sale_edit_close();
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn sale_edit_keep(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", crate::Trial::sale_edit_keep)
 }
 
 #[tauri::command(async)]
@@ -365,9 +325,41 @@ pub fn sale_edit_save(
 }
 
 #[tauri::command(async)]
+pub fn sale_edit_live(
+    state: State<'_, AppState>,
+    terms: std::collections::HashMap<String, String>,
+) -> Result<String, String> {
+    let mut trial = state.lock()?;
+    trial.sale_edit_live(&terms)
+}
+
+#[tauri::command(async)]
+pub fn sale_edit_customer_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    let trial = state.lock()?;
+    trial.require(alm_core::permissions::Capability::EditSale)?;
+    Ok(trial.sale_edit_customer_search(&q))
+}
+
+#[tauri::command(async)]
+pub fn sale_edit_item_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    let trial = state.lock()?;
+    trial.require(alm_core::permissions::Capability::EditSale)?;
+    Ok(trial.sale_edit_item_search(&q))
+}
+
+#[tauri::command(async)]
+pub fn sale_restore_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
+    let id = id.value();
+    with(&state, "sales", |trial| trial.sale_restore_open(id))
+}
+
+#[tauri::command(async)]
 pub fn sale_restore(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
     let id = id.value();
-    with(&state, "sales", |trial| {
-        trial.send(&Intent::RestoreSale { draft: id }).map(drop)
-    })
+    with(&state, "sales", |trial| trial.sale_restore(id))
+}
+
+#[tauri::command(async)]
+pub fn sale_restore_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", crate::Trial::sale_restore_close)
 }

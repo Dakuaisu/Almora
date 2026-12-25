@@ -64,7 +64,8 @@ fn outbox_resolves_lost_responses_and_restarts_without_ever_posting_by_itself() 
             Role::Owner,
             &request,
             &Intent::CancelSale {
-                draft: alm_core::DraftId::new(1)
+                draft: alm_core::DraftId::new(1),
+                reason: None,
             }
         ),
         Err(alm_sync::AuthorityError::Conflict)
@@ -78,6 +79,7 @@ fn outbox_resolves_lost_responses_and_restarts_without_ever_posting_by_itself() 
             &pending,
             &Intent::CancelSale {
                 draft: alm_core::DraftId::new(1),
+                reason: None,
             }
             .canonical(),
         )
@@ -456,6 +458,7 @@ fn request_ids_name_the_account_and_this_device_install_and_old_ids_stay_resolva
             "trial-2",
             &Intent::CancelSale {
                 draft: alm_core::DraftId::new(1),
+                reason: None,
             }
             .canonical(),
         )

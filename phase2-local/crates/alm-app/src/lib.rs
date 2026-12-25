@@ -59,6 +59,9 @@ mod report_movement_tests;
 mod rest_e2e;
 #[cfg(test)]
 mod restart_tests;
+mod sale_edit;
+#[cfg(test)]
+mod sale_edit_tests;
 #[cfg(test)]
 mod scale_tests;
 #[cfg(test)]
@@ -200,11 +203,20 @@ pub fn run() {
                 billing::sale_prepare,
                 billing::sale_confirm,
                 billing::sales_filter,
+                billing::sale_cancel_open,
                 billing::sale_cancel,
+                billing::sale_cancel_close,
+                billing::sale_cancel_keep,
+                billing::sale_restore_open,
                 billing::sale_restore,
+                billing::sale_restore_close,
                 billing::sale_edit_open,
                 billing::sale_edit_close,
                 billing::sale_edit_save,
+                billing::sale_edit_live,
+                billing::sale_edit_keep,
+                billing::sale_edit_customer_search,
+                billing::sale_edit_item_search,
                 outputs::platform::bill_image_share,
                 outputs::platform::open_url,
                 outputs::export::export_file,

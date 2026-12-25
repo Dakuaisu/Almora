@@ -62,7 +62,7 @@ function button(action, id) {
   return { target: { closest: (selector) => selector.includes("button[data-action]") ? button : null } };
 }
 
-for (const action of ["draft_open", "sale_confirm", "sale_cancel", "sale_restore"]) {
+for (const action of ["draft_open", "sale_confirm", "sale_cancel_open", "sale_restore_open", "sale_restore"]) {
   test(`${action} sends the exact decimal ID in its IPC payload`, async () => {
     const requests = [];
     const session = {

@@ -53,6 +53,9 @@ impl Trial {
         self.reviewed = None;
         self.posting.invalidate();
         self.sale_edit = None;
+        self.bill_edit = None;
+        self.sale_cancel = None;
+        self.sale_restore = None;
         self.cash_form = None;
         self.gst_form = None;
         self.customers = crate::views::CustomersState::default();

@@ -40,9 +40,17 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "outbox_check" | "outbox_retry" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,
         "sales_filter" => C::Sales,
-        "sale_cancel" => C::CancelSale,
-        "sale_restore" => C::RestoreSale,
-        "sale_edit_open" | "sale_edit_close" | "sale_edit_save" => C::EditSale,
+        "sale_cancel_open" | "sale_cancel" | "sale_cancel_close" | "sale_cancel_keep" => {
+            C::CancelSale
+        }
+        "sale_restore_open" | "sale_restore" | "sale_restore_close" => C::RestoreSale,
+        "sale_edit_open"
+        | "sale_edit_close"
+        | "sale_edit_save"
+        | "sale_edit_live"
+        | "sale_edit_keep"
+        | "sale_edit_customer_search"
+        | "sale_edit_item_search" => C::EditSale,
         "bill_image_share" | "open_url" => C::ShareBill,
         "export_file" => C::Export,
         // The PO print view is checked again for its own row (`PrintPurchaseOrder`).

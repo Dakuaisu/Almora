@@ -56,7 +56,9 @@ pub use reorder::reorder_screen;
 pub use report_movement::{ReportsView, reports_page};
 pub use report_movement_state::ReportsState;
 pub use reports::reports_screen;
-pub use sale_edit::sale_edit_form;
+pub use sale_edit::{
+    SaleEditView, sale_cancel_form, sale_edit_body, sale_edit_form, sale_restore_form,
+};
 #[cfg(test)]
 pub use sales::sales_screen;
 pub use sales::{Filter, SalesFilter, sales_screen_with_inventory};

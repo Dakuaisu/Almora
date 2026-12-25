@@ -105,7 +105,13 @@ pub(crate) struct Trial {
     pub(crate) receiving: Option<alm_core::confirmation::PurchaseOrderId>,
     pub(crate) crate_form: Option<views::CrateForm>,
     pub(crate) rates: alm_core::confirmation::rate_list::RateListSelection,
+    /// The posted bill open in Edit Bill, and the dialog's own copy of it.
     pub(crate) sale_edit: Option<DraftId>,
+    pub(crate) bill_edit: Option<crate::sale_edit::SaleEdit>,
+    /// The bill open in Cancel Bill, with its Reason as typed.
+    pub(crate) sale_cancel: Option<crate::sale_edit::CancelDialog>,
+    /// The cancelled bill Undo asks about.
+    pub(crate) sale_restore: Option<DraftId>,
     /// Generated files (bill images); on Android the cache dir, shareable via FileProvider.
     pub(crate) outputs: std::path::PathBuf,
     /// Device-local presentation preferences (one file per key).
@@ -241,6 +247,9 @@ impl Trial {
             crate_form: None,
             rates: Default::default(),
             sale_edit: None,
+            bill_edit: None,
+            sale_cancel: None,
+            sale_restore: None,
             outputs: device_root.join("outputs"),
             prefs: alm_store::preferences::Preferences::load(&prefs_dir),
             shop,

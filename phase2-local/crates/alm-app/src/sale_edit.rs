@@ -1,0 +1,712 @@
+//! Edit Bill on the whole bill (ALM_Business_Manager.html `editBill` L4137-4198 → `buildBillForm`
+//! L3440-3940 → `saveBill` L4022-4132), Cancel with its Reason (`cancelSale` L6190-6226) and
+//! Undo (`undoCancelSale` L6228-6239). The edit works on its own copy of the bill: the New Bill
+//! draft is never touched (L4134-4136).
+use std::collections::HashMap;
+use std::num::NonZeroU32;
+
+use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine, PaymentMode};
+use alm_core::permissions::Capability;
+use alm_core::{DraftCustomer, DraftId, DraftLine, Money, ProductId, Role, SaleUnit};
+use alm_sync::{AuthorityError, Intent, Outcome};
+
+use crate::{Trial, refusal, views};
+
+/// A line's quantity, or a rate, that is not a whole number above zero or rupees.
+pub(crate) const BAD_LINE: &str =
+    "Each line needs a whole quantity above zero and a rate in rupees.";
+
+/// What a save made from an older copy of the bill, or at a price no longer current, reads.
+pub(crate) const STALE_EDIT: &str =
+    "The bill or a price changed since this edit was opened — close it and edit the bill again.";
+
+/// The Edit Bill dialog's own copy of a posted bill.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SaleEdit {
+    pub(crate) id: DraftId,
+    pub(crate) invoice: u64,
+    /// The bill as the dialog opened it; the copy is unsaved while it differs.
+    pub(crate) opened: BillEdit,
+    /// The bill's due as stored, left out of its customer's old balance (HTML L3510).
+    pub(crate) due: Money,
+    pub(crate) edit: BillEdit,
+    /// Paid Now and the loading charge as typed: a box keeps what is typed.
+    pub(crate) paid: String,
+    pub(crate) loading: String,
+    /// "Discard changes?" is asked: the copy was closed by Esc or the backdrop unsaved.
+    pub(crate) asking: bool,
+}
+
+impl SaleEdit {
+    pub(crate) fn unsaved(&self) -> bool {
+        self.edit != self.opened
+            || self.paid != self.opened.paid.to_rupee_text()
+            || self.loading != self.opened.loading_rate.to_rupee_text()
+    }
+
+    /// The price the rate box of ordinary line `index` shows.
+    pub(crate) fn rate_text(&self, index: usize) -> String {
+        self.edit
+            .lines
+            .get(index)
+            .map_or_else(String::new, |line| line.price.to_rupee_text())
+    }
+
+    fn opened_price(&self, keep: usize) -> Option<Money> {
+        self.opened
+            .lines
+            .iter()
+            .find(|line| line.keep == Some(keep))
+            .map(|line| line.price)
+    }
+}
+
+/// The Cancel Bill dialog: the bill and the Reason as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CancelDialog {
+    pub(crate) id: DraftId,
+    pub(crate) reason: String,
+    pub(crate) asking: bool,
+}
+
+fn field<'a>(terms: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
+    terms.get(name).map(String::as_str)
+}
+
+fn quantity(text: &str) -> Option<NonZeroU32> {
+    text.trim().parse().ok()
+}
+
+fn rupees(text: &str) -> Option<Money> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(Money::from_minor_units(0));
+    }
+    Money::parse_rupees(text)
+        .ok()
+        .filter(|money| money.minor_units() >= 0)
+}
+
+impl Trial {
+    /// The bill as the Edit Bill dialog opens it: refused for a walk-in (DEC-038) and for a
+    /// cancelled bill, whichever authority holds it.
+    fn bill_copy(&self, role: Role, id: DraftId) -> Result<SaleEdit, String> {
+        let (_, _, _, cancelled) = self.posted.sale_summary(role, id).map_err(refusal)?;
+        let (review, receipt) = self.posted.current_sale(role, id).map_err(refusal)?;
+        let draft = review.draft();
+        if alm_core::confirmation::is_walk_in(draft.customer()) {
+            return Err(alm_core::confirmation::WALK_IN_NOT_EDITABLE.into());
+        }
+        if cancelled {
+            return Err("This bill is cancelled.".into());
+        }
+        let opened = BillEdit {
+            revision: self.posted.sale_revision(role, id).map_err(refusal)?,
+            customer: draft.customer().clone(),
+            date: draft.bill_date().ok_or("This bill has no date.")?,
+            mode: review.mode(),
+            paid: receipt.received.unwrap_or(Money::from_minor_units(0)),
+            loading_rate: review.loading_rate(),
+            lines: draft
+                .lines()
+                .iter()
+                .zip(review.unit_prices())
+                .enumerate()
+                .map(|(index, (line, price))| EditedLine {
+                    keep: Some(index),
+                    line: *line,
+                    price: *price,
+                })
+                .collect(),
+            crates: draft
+                .crate_rows()
+                .iter()
+                .enumerate()
+                .map(|(index, row)| EditedCrate {
+                    keep: Some(index),
+                    row: row.clone(),
+                })
+                .collect(),
+        };
+        Ok(SaleEdit {
+            id,
+            invoice: receipt.invoice,
+            due: receipt.due.unwrap_or(Money::from_minor_units(0)),
+            edit: opened.clone(),
+            paid: opened.paid.to_rupee_text(),
+            loading: opened.loading_rate.to_rupee_text(),
+            opened,
+            asking: false,
+        })
+    }
+
+    pub(crate) fn sale_edit_open(&mut self, id: DraftId) -> Result<(), String> {
+        let role = self.require(Capability::EditSale)?;
+        let copy = self.bill_copy(role, id)?;
+        self.sale_cancel = None;
+        self.sale_restore = None;
+        self.sale_edit = Some(id);
+        self.bill_edit = Some(copy);
+        Ok(())
+    }
+
+    pub(crate) fn sale_edit_close(&mut self) {
+        self.sale_edit = None;
+        self.bill_edit = None;
+    }
+
+    /// "Keep editing": back to the copy as it was typed.
+    pub(crate) fn sale_edit_keep(&mut self) -> Result<(), String> {
+        self.sale_edit_copy()?.asking = false;
+        Ok(())
+    }
+
+    /// The open dialog's copy, made from the bill when the dialog was opened without one.
+    pub(crate) fn sale_edit_copy(&mut self) -> Result<&mut SaleEdit, String> {
+        let role = self.require(Capability::EditSale)?;
+        let id = self.sale_edit.ok_or("No bill is open for editing.")?;
+        if self.bill_edit.as_ref().is_none_or(|copy| copy.id != id) {
+            self.bill_edit = Some(self.bill_copy(role, id)?);
+        }
+        self.bill_edit
+            .as_mut()
+            .ok_or_else(|| "No bill is open for editing.".into())
+    }
+
+    /// The customer a listed choice names; an edit never makes a bill a walk-in (DEC-038).
+    fn listed_customer(&self, id: &str) -> Option<DraftCustomer> {
+        match self.manager_customers() {
+            Some(names) => names
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| (c.id.clone(), c.name.clone())),
+            None => self
+                .directory
+                .customers(self.drafting())
+                .find(|c| c.id == id)
+                .map(|c| (c.id.clone(), c.name.clone())),
+        }
+        .map(|(id, name)| DraftCustomer::Selected {
+            id: alm_core::DraftCustomerId::new(id),
+            name,
+        })
+    }
+
+    /// Applies the dialog's fields: `strict` (Save) refuses what live typing passes over.
+    fn sale_edit_apply(
+        &mut self,
+        terms: &HashMap<String, String>,
+        strict: bool,
+    ) -> Result<(), String> {
+        let chosen = field(terms, "customer")
+            .filter(|id| !id.is_empty())
+            .map(|id| self.listed_customer(id).ok_or("Select a listed customer."));
+        let chosen = match chosen {
+            Some(Err(error)) if strict => return Err(error.into()),
+            Some(Ok(customer)) => Some(customer),
+            _ => None,
+        };
+        let copy = self.sale_edit_copy()?;
+        let fail = |strict: bool, message: &str| -> Result<(), String> {
+            if strict { Err(message.into()) } else { Ok(()) }
+        };
+        if let Some(customer) = chosen {
+            copy.edit.customer = customer;
+        }
+        if let Some(text) = field(terms, "date") {
+            match text.parse() {
+                Ok(date) => copy.edit.date = date,
+                Err(_) => fail(strict, "Enter a valid bill date.")?,
+            }
+        }
+        if let Some(mode) = field(terms, "mode").and_then(PaymentMode::from_label) {
+            copy.edit.mode = mode;
+        }
+        if let Some(text) = field(terms, "paid") {
+            copy.paid = text.to_owned();
+        }
+        if let Some(text) = field(terms, "loading") {
+            copy.loading = text.to_owned();
+        }
+        let ordinary = copy.edit.lines.len();
+        for index in 0..ordinary {
+            if let Some(text) = field(terms, &format!("qty_{index}")) {
+                match quantity(text) {
+                    Some(n) => {
+                        let line = copy.edit.lines[index].line;
+                        copy.edit.lines[index].line = DraftLine::new(line.product_id(), n)
+                            .with_unit(line.unit())
+                            .with_rate(line.rate());
+                    }
+                    None => fail(strict, BAD_LINE)?,
+                }
+            }
+            let unit = match field(terms, &format!("unit_{index}")) {
+                Some("Piece") => Some(SaleUnit::Piece),
+                Some("Packet") => Some(SaleUnit::Case),
+                _ => None,
+            };
+            if let Some(unit) = unit
+                && unit != copy.edit.lines[index].line.unit()
+            {
+                // A changed unit makes a new line at that unit's rate (`li.costAtSale = null`).
+                let line = copy.edit.lines[index].line;
+                copy.edit.lines[index].keep = None;
+                copy.edit.lines[index].line =
+                    DraftLine::new(line.product_id(), line.quantity()).with_unit(unit);
+                continue;
+            }
+            let Some(text) = field(terms, &format!("rate_{index}")) else {
+                continue;
+            };
+            if text.trim() == copy.rate_text(index) {
+                continue;
+            }
+            let edited = copy.edit.lines[index];
+            if text.trim().is_empty() {
+                match edited.keep.and_then(|keep| copy.opened_price(keep)) {
+                    Some(price) => copy.edit.lines[index].price = price,
+                    None => copy.edit.lines[index].line = edited.line.with_rate(None),
+                }
+                continue;
+            }
+            match Money::parse_rupees(text.trim()) {
+                Ok(rate) if rate.minor_units() >= 0 => {
+                    copy.edit.lines[index].price = rate;
+                    if edited.keep.is_none() {
+                        copy.edit.lines[index].line = edited.line.with_rate(Some(rate));
+                    }
+                }
+                _ => fail(strict, BAD_LINE)?,
+            }
+        }
+        for row in 0..copy.edit.crates.len() {
+            let index = ordinary + row;
+            if let Some(text) = field(terms, &format!("qty_{index}")) {
+                match quantity(text) {
+                    Some(n) => {
+                        copy.edit.crates[row].row = copy.edit.crates[row].row.with_quantity(n)
+                    }
+                    None => fail(strict, BAD_LINE)?,
+                }
+            }
+            if let Some(text) = field(terms, &format!("rate_{index}")) {
+                let current = copy.edit.crates[row].row.rate();
+                match rupees(text) {
+                    Some(rate) if Some(rate) != current && !text.trim().is_empty() => {
+                        let name = copy.edit.crates[row]
+                            .row
+                            .name()
+                            .unwrap_or("Crate")
+                            .to_owned();
+                        copy.edit.crates[row].row =
+                            copy.edit.crates[row].row.clone().with_price(name, rate);
+                    }
+                    Some(_) => {}
+                    None => fail(strict, BAD_LINE)?,
+                }
+            }
+        }
+        self.sale_edit_reprice();
+        Ok(())
+    }
+
+    /// A new line at its unit's default rate follows the current price (DEC-039).
+    fn sale_edit_reprice(&mut self) {
+        let Some(copy) = self.bill_edit.as_mut() else {
+            return;
+        };
+        for edited in &mut copy.edit.lines {
+            if edited.keep.is_none() && edited.line.rate().is_none() {
+                edited.price = self
+                    .posted
+                    .edit_line_rate(edited.line)
+                    .unwrap_or(Money::from_minor_units(0));
+            }
+        }
+    }
+
+    /// The whole bill as Save sends it.
+    fn sale_edit_terms(&self) -> Result<(DraftId, BillEdit), String> {
+        let copy = self
+            .bill_edit
+            .as_ref()
+            .ok_or("No bill is open for editing.")?;
+        let mut edit = copy.edit.clone();
+        edit.paid = rupees(&copy.paid).ok_or("Enter the amount paid in rupees (0 or more).")?;
+        edit.loading_rate =
+            rupees(&copy.loading).ok_or("Enter the loading charge in rupees per packet.")?;
+        if edit.lines.is_empty() && edit.crates.is_empty() {
+            return Err("Add at least one item with quantity".into());
+        }
+        Ok((copy.id, edit))
+    }
+
+    /// Edit Bill's form: its fields, then what was pressed (`intent`): Save (also the old form's
+    /// plain submit), remove or add a line or crate row, pick a customer, or close unsaved
+    /// (Esc and the backdrop ask first, as the HTML's `guard` does).
+    pub(crate) fn sale_edit_save(
+        &mut self,
+        mut terms: HashMap<String, String>,
+    ) -> Result<(), String> {
+        let role = self.require(Capability::EditSale)?;
+        if let Some(id) = terms
+            .get("id")
+            .and_then(|text| alm_core::DraftId::parse(text).ok())
+            && self.sale_edit != Some(id)
+        {
+            let copy = self.bill_copy(role, id)?;
+            self.sale_edit = Some(id);
+            self.bill_edit = Some(copy);
+        }
+        let intent = terms.remove("intent").unwrap_or_else(|| "save".into());
+        let saving = intent == "save";
+        self.sale_edit_apply(&terms, saving)?;
+        let copy = self.sale_edit_copy()?;
+        copy.asking = false;
+        match intent.split_once(':') {
+            Some(("remove", index)) => {
+                let index: usize = index.parse().map_err(|_| "Unknown line.")?;
+                if index < copy.edit.lines.len() {
+                    copy.edit.lines.remove(index);
+                }
+                return Ok(());
+            }
+            Some(("remove_crate", index)) => {
+                let index: usize = index.parse().map_err(|_| "Unknown line.")?;
+                if index < copy.edit.crates.len() {
+                    copy.edit.crates.remove(index);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        match intent.as_str() {
+            "add" => {
+                let product = field(&terms, "add_product")
+                    .and_then(|id| id.trim().parse().ok())
+                    .map(ProductId::new)
+                    .ok_or(crate::refusals::NO_ITEM)?;
+                let n = match field(&terms, "add_qty") {
+                    Some(text) => quantity(text).ok_or(BAD_LINE)?,
+                    None => NonZeroU32::MIN,
+                };
+                copy.edit.lines.push(EditedLine {
+                    keep: None,
+                    line: DraftLine::new(product, n),
+                    price: Money::from_minor_units(0),
+                });
+                self.sale_edit_reprice();
+                Ok(())
+            }
+            "crate" => {
+                let template = field(&terms, "add_crate")
+                    .and_then(|id| id.trim().parse::<u64>().ok())
+                    .ok_or("Choose a crate.")?;
+                let n = field(&terms, "add_crates")
+                    .map_or(Some(NonZeroU32::MIN), quantity)
+                    .ok_or(BAD_LINE)?;
+                let role = self.role();
+                let mut draft = alm_core::ProvisionalDraft::new(DraftId::new(0), Vec::new());
+                let id = self
+                    .drafting()
+                    .crate_template_id(role, template)
+                    .map_err(refusal)?;
+                self.drafting()
+                    .load_crate_template(role, id, n, &mut draft)
+                    .map_err(refusal)?;
+                let row = draft
+                    .crate_rows()
+                    .first()
+                    .cloned()
+                    .ok_or("Choose a crate.")?;
+                self.sale_edit_copy()?
+                    .edit
+                    .crates
+                    .push(EditedCrate { keep: None, row });
+                Ok(())
+            }
+            "dismiss" => {
+                if copy.unsaved() {
+                    copy.asking = true;
+                } else {
+                    self.sale_edit_close();
+                }
+                Ok(())
+            }
+            "pick" => Ok(()),
+            _ => {
+                let (id, edit) = self.sale_edit_terms()?;
+                let outcome = self
+                    .send(&Intent::EditBill {
+                        draft: id,
+                        edit: Box::new(edit),
+                    })
+                    .map_err(|error| {
+                        if error == crate::device::refused(&AuthorityError::StaleReview) {
+                            STALE_EDIT.to_owned()
+                        } else {
+                            error
+                        }
+                    })?;
+                self.sale_edit_close();
+                if let Outcome::Sale(receipt) = outcome {
+                    self.message = format!("Bill #{} saved ✓", receipt.invoice);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The Sales screen's open dialog: Cancel Bill, Undo's question or Edit Bill.
+    pub(crate) fn sales_modal(&mut self) -> Result<String, String> {
+        if let Some(dialog) = &self.sale_cancel
+            && let Ok(role) = self.require(Capability::CancelSale)
+        {
+            return views::sale_cancel_form(&self.posted, role, dialog).map_err(refusal);
+        }
+        if let Some(id) = self.sale_restore
+            && let Ok(role) = self.require(Capability::RestoreSale)
+        {
+            return views::sale_restore_form(&self.posted, role, id).map_err(refusal);
+        }
+        let (Some(id), Ok(role)) = (self.sale_edit, self.require(Capability::EditSale)) else {
+            return Ok(String::new());
+        };
+        // The bill may have been cancelled since the dialog opened, here or on another device.
+        if let Err(error) = self.bill_copy(role, id) {
+            self.sale_edit_close();
+            self.message = error;
+            return Ok(String::new());
+        }
+        self.sale_edit_copy()?;
+        let old = self.sale_edit_old_balance();
+        let crates = self.bill_crates();
+        let copy = self.sale_edit_copy()?.clone();
+        Ok(views::sale_edit_form(&views::SaleEditView {
+            fixture: &self.posted,
+            directory: &self.directory,
+            catalog: self.manager_catalog().as_deref(),
+            role,
+            copy: &copy,
+            old,
+            crates: &crates,
+        }))
+    }
+
+    /// Live typing in Edit Bill: the fields as far as they read, and the dialog's body again.
+    pub(crate) fn sale_edit_live(
+        &mut self,
+        terms: &HashMap<String, String>,
+    ) -> Result<String, String> {
+        self.sale_edit_apply(terms, false)?;
+        self.sale_edit_body()
+    }
+
+    /// The dialog's body (`#edit-body`) for the copy as it stands.
+    pub(crate) fn sale_edit_body(&mut self) -> Result<String, String> {
+        let role = self.require(Capability::EditSale)?;
+        self.sale_edit_copy()?;
+        let old = self.sale_edit_old_balance();
+        let crates = self.bill_crates();
+        let copy = self.sale_edit_copy()?.clone();
+        Ok(views::sale_edit_body(&views::SaleEditView {
+            fixture: &self.posted,
+            directory: &self.directory,
+            catalog: self.manager_catalog().as_deref(),
+            role,
+            copy: &copy,
+            old,
+            crates: &crates,
+        }))
+    }
+
+    /// The chosen customer's balance without this bill (HTML L3510: `custBalance(id, draft.id)`);
+    /// `None` on a device holding no balances (DEC-034).
+    fn sale_edit_old_balance(&self) -> Option<Money> {
+        if self.manager_customers().is_some() {
+            return None;
+        }
+        let copy = self.bill_edit.as_ref()?;
+        let DraftCustomer::Selected { id, .. } = &copy.edit.customer else {
+            return None;
+        };
+        let balance = self.customer_balance_for_picker(id.value()).minor_units();
+        let own =
+            matches!(&copy.opened.customer, DraftCustomer::Selected { id: was, .. } if was == id);
+        Some(Money::from_minor_units(if own {
+            balance - copy.due.minor_units()
+        } else {
+            balance
+        }))
+    }
+
+    /// Listed customers only: an edit never turns a bill into a walk-in (DEC-038).
+    pub(crate) fn sale_edit_customer_search(&self, q: &str) -> String {
+        let found: Vec<(String, String, String)> = match self.manager_customers() {
+            Some(names) => {
+                alm_core::confirmation::owner_billing::BillingDirectory::search_customer_names(
+                    &names, q,
+                )
+                .into_iter()
+                .map(|c| (c.id.clone(), c.name.clone(), String::new()))
+                .collect()
+            }
+            None => self
+                .directory
+                .search_customers(self.drafting(), q)
+                .into_iter()
+                .map(|c| {
+                    let closing = self.customer_balance_for_picker(&c.id);
+                    let sub = if closing.minor_units() > 0 {
+                        format!("due {}", views::money_r(closing))
+                    } else {
+                        c.mobile
+                    };
+                    (c.id, c.name, sub)
+                })
+                .collect(),
+        };
+        let fills: Vec<_> = found
+            .iter()
+            .map(|(id, name, _)| [("customer", id.as_str()), ("customer_q", name.as_str())])
+            .collect();
+        views::search_options(
+            &found
+                .iter()
+                .zip(&fills)
+                .map(|((_, name, sub), fill)| views::SearchOption {
+                    fill,
+                    label: name,
+                    sub,
+                    submit: Some("pick"),
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    pub(crate) fn sale_edit_item_search(&self, q: &str) -> String {
+        let catalog = self.manager_catalog();
+        let found = match &catalog {
+            Some(catalog) => {
+                alm_core::confirmation::owner_billing::BillingDirectory::search_catalog(catalog, q)
+            }
+            None => self.directory.search_products(self.drafting(), q),
+        };
+        let ids: Vec<String> = found.iter().map(|(id, _)| id.to_string()).collect();
+        let fills: Vec<_> = found
+            .iter()
+            .zip(&ids)
+            .map(|((_, name), id)| [("add_product", id.as_str()), ("add_q", *name)])
+            .collect();
+        views::search_options(
+            &found
+                .iter()
+                .zip(&fills)
+                .map(|((_, name), fill)| views::SearchOption {
+                    fill,
+                    label: name,
+                    sub: "",
+                    submit: Some("add"),
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// Cancel opens the HTML's dialog, which asks for an optional Reason.
+    pub(crate) fn sale_cancel_open(&mut self, id: DraftId) -> Result<(), String> {
+        let role = self.require(Capability::CancelSale)?;
+        let (_, _, _, cancelled) = self.posted.sale_summary(role, id).map_err(refusal)?;
+        if cancelled {
+            return Err("This bill is cancelled.".into());
+        }
+        self.sale_edit_close();
+        self.sale_restore = None;
+        self.sale_cancel = Some(CancelDialog {
+            id,
+            reason: String::new(),
+            asking: false,
+        });
+        Ok(())
+    }
+
+    /// The Cancel Bill form: "Cancel this bill", or closed by Esc or the backdrop (asked first
+    /// once a Reason is typed).
+    pub(crate) fn sale_cancel(&mut self, terms: &HashMap<String, String>) -> Result<(), String> {
+        self.require(Capability::CancelSale)?;
+        let id = field(terms, "id")
+            .and_then(|text| alm_core::DraftId::parse(text).ok())
+            .or_else(|| self.sale_cancel.as_ref().map(|dialog| dialog.id))
+            .ok_or("Unknown bill.")?;
+        let reason = field(terms, "reason").unwrap_or_default().trim().to_owned();
+        if field(terms, "intent") == Some("dismiss") {
+            match self.sale_cancel.as_mut() {
+                Some(dialog) if !reason.is_empty() => {
+                    dialog.reason = reason;
+                    dialog.asking = true;
+                }
+                _ => self.sale_cancel = None,
+            }
+            return Ok(());
+        }
+        let invoice = self
+            .posted
+            .sale_summary(self.role(), id)
+            .map(|(invoice, ..)| invoice)
+            .ok();
+        self.send(&Intent::CancelSale {
+            draft: id,
+            reason: (!reason.is_empty()).then_some(reason),
+        })?;
+        self.sale_cancel = None;
+        if let Some(invoice) = invoice {
+            self.message = format!("Bill #{invoice} cancelled");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sale_cancel_close(&mut self) -> Result<(), String> {
+        self.require(Capability::CancelSale)?;
+        self.sale_cancel = None;
+        Ok(())
+    }
+
+    pub(crate) fn sale_cancel_keep(&mut self) -> Result<(), String> {
+        self.require(Capability::CancelSale)?;
+        if let Some(dialog) = self.sale_cancel.as_mut() {
+            dialog.asking = false;
+        }
+        Ok(())
+    }
+
+    /// Undo asks first, as the HTML's `confirmDialog` does.
+    pub(crate) fn sale_restore_open(&mut self, id: DraftId) -> Result<(), String> {
+        let role = self.require(Capability::RestoreSale)?;
+        self.posted.sale_summary(role, id).map_err(refusal)?;
+        self.sale_edit_close();
+        self.sale_cancel = None;
+        self.sale_restore = Some(id);
+        Ok(())
+    }
+
+    pub(crate) fn sale_restore(&mut self, id: DraftId) -> Result<(), String> {
+        self.require(Capability::RestoreSale)?;
+        let invoice = self
+            .posted
+            .sale_summary(self.role(), id)
+            .map(|(invoice, ..)| invoice)
+            .ok();
+        self.send(&Intent::RestoreSale { draft: id })?;
+        self.sale_restore = None;
+        if let Some(invoice) = invoice {
+            self.message = format!("Bill #{invoice} restored ✓");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sale_restore_close(&mut self) -> Result<(), String> {
+        self.require(Capability::RestoreSale)?;
+        self.sale_restore = None;
+        Ok(())
+    }
+}

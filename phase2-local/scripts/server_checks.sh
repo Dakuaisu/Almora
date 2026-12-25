@@ -157,6 +157,9 @@ ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
 seed
 ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::payment_on_a_bill_through_rest
+seed
+ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
+  suite -p alm-app --lib rest_e2e::cancel_restore_and_edit_any_bill_through_rest
 for fixture in a b; do
   seed
   ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \

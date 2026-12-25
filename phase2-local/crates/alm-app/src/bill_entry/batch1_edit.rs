@@ -261,7 +261,12 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
 
     trial.sale_edit = Some(trial.local_draft(1));
     let form = trial.render("sales").unwrap();
-    assert!(form.contains(r#"name="qty_0" inputmode="numeric" aria-label="Edit quantity Synthetic Lime" value="2""#), "{form}");
+    assert!(
+        form.contains(
+            r#"name="qty_0" inputmode="numeric" value="2" aria-label="Quantity for item 1""#
+        ),
+        "{form}"
+    );
     let bill = trial.local_draft(1).to_string();
     let terms = |qty: &str, rate: &str| -> HashMap<String, String> {
         [("id", bill.as_str()), ("qty_0", qty), ("rate_0", rate)]

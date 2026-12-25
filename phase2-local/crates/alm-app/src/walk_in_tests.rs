@@ -168,7 +168,12 @@ fn an_owner_walk_in_survives_restart_and_posts_paid_in_full_on_every_screen() {
     let backup = trial.backup_create().unwrap();
     trial.backup_restore(&backup).unwrap();
 
-    trial.send(&Intent::CancelSale { draft: id }).unwrap();
+    trial
+        .send(&Intent::CancelSale {
+            draft: id,
+            reason: None,
+        })
+        .unwrap();
     trial.refresh().unwrap();
     assert_eq!(dues(&trial), before);
     assert_eq!(
@@ -332,7 +337,7 @@ fn sales_offers_no_edit_on_a_walk_in_and_the_edit_commands_refuse_it() {
         for kept in [
             r#"data-q="estimate""#,
             r#"data-command="bill_image_share""#,
-            r#"data-action="sale_cancel""#,
+            r#"data-action="sale_cancel_open""#,
         ] {
             assert!(row.contains(kept), "{kept}: {row}");
         }
@@ -349,7 +354,12 @@ fn sales_offers_no_edit_on_a_walk_in_and_the_edit_commands_refuse_it() {
         assert_eq!(trial.projected().unwrap().snapshot.sales, before);
         trial.estimate_html(id).unwrap();
         trial.bill_image_png(id).unwrap();
-        trial.send(&Intent::CancelSale { draft: id }).unwrap();
+        trial
+            .send(&Intent::CancelSale {
+                draft: id,
+                reason: None,
+            })
+            .unwrap();
         trial.refresh().unwrap();
         let cancelled = sales_row(&mut trial, invoice);
         assert!(cancelled.contains("CANCELLED"));
