@@ -4316,3 +4316,13 @@ No test was deleted, ignored or weakened.
 **Hosted (2026-12-24):** 20261224000000 applied in one transaction with its ledger row; hosted_check matched 47/47; pgTAP 775/775 across 23 files, each rolled back; row counts identical before and after.
 
 **Cleanup:** The emulator was stopped, and the scratch AVD with the app and its data, the APK copies and the key were deleted. The original AVD's configuration is unchanged, but **its saved user data was deleted**: the first two launches passed `-wipe-data` to it instead of to a copy. There was no backup to restore it from.
+
+### Owner review and New Bill fixes, 2026-12-25
+
+- **Paid box:** Owner review started every ordinary bill with ₹20.00 filled in as paid, a value left over from the demo, and went back to it after "Review sale terms". It now starts at 0, as the HTML's bill does (`newDraft`, L3425), and keeps the date and amount last reviewed for that bill. Walk-in bills still start at their full total.
+- **Save straight after typing:** Save pressed within 250 ms of typing a quantity or rate kept the old value in the saved draft; the typed value arrived afterwards and made the draft unsaved again, so it could not post wrongly. The typed line is now sent before the action.
+- **Set and ×:** they sit side by side on a tablet, so a landscape line is one control high. In portrait they are at the end of the item name's line.
+
+Each has a test that failed before the fix. App tests: 216 passed, 0 failed, 9 ignored. UI glue: 48 passed. `tablet-parity.test.cjs`, run separately with Chrome: 4 passed. Formatting and app Clippy passed. The real New Bill and Owner review screens were also rendered in headless Chrome at 800×1224 and 1280×744 and looked at. Not run on Android or in the macOS app.
+
+The same work found features the OPEN-013 audit missed; they are listed in [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html).

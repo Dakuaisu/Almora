@@ -168,15 +168,21 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: DECIDED (2026-12-23, [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill)); implementation pending for the items marked below. Everything else listed here is closed ([audit](RESULTS.md#open-013-audit), fixes in `733408b`).
+- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), but the [audit](RESULTS.md#open-013-audit) only rechecked departures already listed here and missed others.
 
-- **Deleting a product that is on a posted bill:** stays refused.
-- **Restoring a backup:** stays settings only. Automatic server backups are needed before going live.
-- **Clear All, Cloud Sync, Google Sheets and Connect Backup Folder:** to be removed. (pending)
-- **Pack Size text, Unit and MRP on Products:** to be stored. (pending)
-- **Bill image:** the app's own PNG stays, for sending on WhatsApp. An empty "Mob:" is to be hidden. (pending)
-- **Walk-in bills:** stay as built ([record](RESULTS.md#walk-in-cash-sales)).
-- **New Bill, missed by the audit:** the HTML sells a line by Packet or Piece and lets the rate be typed (HTML L3684-3750); the app does neither. (pending)
+**Missing from the app (found 2026-12-25 by comparing the HTML's buttons, fields and column labels with the app, then reading both).** None is a recorded decision; each is to be built to match the HTML.
+
+- **Payment on a bill:** no Payment Mode, so a bill paid online is recorded as cash and overstates the Cash Book's cash. New Bill says "Set during Owner review", which offers cash only. Also missing: Paid Full, Full + Old and On Credit, and the old and new balance (HTML L3421, L3524-3533, L3853-3939). Paying more than the bill to clear an old balance is refused.
+- **WhatsApp:** payment reminders to customers, a purchase order to its supplier, and a bill to the customer's own chat (HTML L4459, L4768, L5846, L6806, L10404).
+- **Suppliers:** mobile and note, edit, rename and delete (HTML L10440-10520).
+- **Products:** GST %, Cess %, HSN, average cost and opening stock cost (HTML L7703-7712).
+- **Crates on a bill:** building or changing a one-off crate; only saved templates can be added (HTML `openCrateBuilder`).
+- **Stock:** the Adjust Log (HTML `showAdjustLog`, L8266).
+- **Order Planner:** grouping by supplier (HTML L10621).
+- **Rate List:** Select shown and Clear shown (HTML L11358-11365).
+- **Cash Book:** the notes on Goods Purchase and Misc Expense (HTML L8658-8661).
+
+Not from the HTML, but seen on the tablet: Android's Back key leaves the app from any screen and an unsaved order cart is lost.
 
 The dated entries below are history and may describe departures that are now closed.
 

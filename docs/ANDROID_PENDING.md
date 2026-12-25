@@ -36,9 +36,9 @@ Retake the New Bill portrait screenshot too. `/tmp/alm-newbill-port.png` is from
 
 ## Noticed on the device, not changed
 
-- **Paid box:** on Owner review, "Paid in cash (₹)" goes back to 20.00 after "Review sale terms". The bill still posted with the ₹60.00 that was typed, but pressing Review again would use 20.00.
 - **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards.
-- **Set and ×** sit one above the other on a tablet, because their column is narrower than two 48 px buttons. Nothing is cut off, but each bill line is about 100 px tall.
+
+Fixed since, and to be seen on Android with checks 2 and 3: Owner review's Paid box starts at 0 and keeps the reviewed date and amount, and Set and × sit side by side (in portrait, on the item name's line).
 
 ## Running it with less memory
 
