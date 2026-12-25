@@ -4404,6 +4404,7 @@ Otherwise the test changes only add the new field to struct literals as cash (`m
 - `cargo test --workspace`: 1,057 passed, 0 failed, 145 ignored. The one-minute load was 12.6, so `ALM_SKIP_PERF` was not set.
 - `scripts/ui_checks.sh`: 49 passed. `tablet-parity.test.cjs` with Chrome: 6 passed.
 - `scripts/server_checks.sh`: passed on disposable loopback containers, with every Docker call time-limited: 24 pgTAP files 813/813, and the server Rust suites (148 tests, plus the seed runs), including 47 conformance cases on Postgres and 50 on REST, 20 differential scenarios and 10 REST end-to-end tests. The load stayed under 16, so the timing bounds stayed on.
+- CI on `61817e2`: server checks, app builds (Android and macOS) and the Windows build all succeeded.
 
 **Not run:** the hosted project (the migration is not applied there), Android (checks 11 to 19 in [ANDROID_PENDING](ANDROID_PENDING.md#payment-on-a-bill-dec-040)) and the macOS app.
 
