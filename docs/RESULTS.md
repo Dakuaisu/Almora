@@ -4326,3 +4326,89 @@ No test was deleted, ignored or weakened.
 Each has a test that failed before the fix. App tests: 216 passed, 0 failed, 9 ignored. UI glue: 48 passed. `tablet-parity.test.cjs`, run separately with Chrome: 4 passed. Formatting and app Clippy passed. The real New Bill and Owner review screens were also rendered in headless Chrome at 800×1224 and 1280×744 and looked at. Not run on Android or in the macOS app.
 
 The same work found features the OPEN-013 audit missed; they are listed in [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html).
+
+## Payment on a bill
+
+Implements [DEC-040](DECISIONS.md#dec-040-payment-on-a-bill-and-walk-ins-paying-online) and the "Payment on a bill" item of [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html). Synthetic development data only.
+
+**Before this change:** every bill was recorded as cash. The core had `ReceiptMode` on a review and its readers (Cash Book, Dashboard, Sales collected) already split by it, but nothing set it: the app sent no mode, the request text, wire and SQL had none, and the owner book and the Owner's Sales rows always said `"online": false`. Owner review offered "Paid in cash" only; New Bill said "Set during Owner review". Paying more than the bill was refused by the core, `LocalAuthority` and SQL, and so were edits below the amount paid and cancelling such a bill.
+
+**Payment Mode (HTML L3421, L3524-3533):** a bill is Cash, Online or Credit.
+- **Core:** `PaymentMode` replaces the review's `ReceiptMode`. `SaleTerms` and `CrateSaleTerms` carry it; `OwnerPosting::prepare` and `sell_crate` set it. `Review::payment_mode()` still answers where the money counts (Credit counts as cash) and `Review::mode()` gives the mode chosen.
+- **Readers:** the Cash Book, the Dashboard's collected figures and Payment mix, and Sales' collected split count Online as online and Cash and Credit as cash (HTML L3159, L3346-3350, L8588). The Counter tag, the Sales Mode tag and the Sales CSV Mode column show the mode chosen (HTML L2444, L6131, L10069), and a backup's records keep it. The workbook's Sales sheet has no mode, as in the HTML (L10093). The customer ledger and Reports show no mode, as in the HTML.
+- **Built-in simulation and `LocalAuthority`:** follow the core. The simulation's journal replays each request's text, so it keeps the mode across a restart.
+- **Request text and wire:** ` mode=online` or ` mode=credit` and `"payment_mode"` are written only when the bill is not cash, for `post_sale` and `sell_crate`. Cash requests, including every request queued before this, keep their text and terms byte for byte. `mode=cash` is not canonical, so it is not read.
+- **SQL:** `sales.payment_mode` (`cash`, `online` or `credit`, existing rows `cash`). `post_piece_sale_body` stores the terms' mode, refuses any other value with "payment mode", and refuses Credit on a walk-in. The owner book (and the Manager's book made from it) reports `"online"` from the sale, and `"credit": true` inside a Credit bill's payment. The Owner's Sales rows report `"online"` from the sale and `"credit": true` only on a Credit bill. Every other row is unchanged, so its row hash is too.
+- **Pulls and device files:** both roles' books and the Owner's Sales rows carry the mode. A device projection file gains `projected_credit_sales`; a file from before keeps its rows (all cash or online) without a rebuild. A Manager's pull still holds no cost, buy rate, lot or allocation.
+- **Pending Owner approvals:** Credit is the new outer prefix `13|` and an online walk-in is `8|7|…`. Earlier snapshots decode as they did.
+- **Edit, cancel and restore** keep the mode: an edit changes lines only, and cancel and restore move the bill's payment out of and back into the drawer it went to.
+
+**Credit:** in the HTML, Credit is a label: whatever is paid on a Credit bill counts as cash, and the tag shows the label whatever is due. The app used to tag a bill Credit whenever something was still due. It now stores the label and shows and counts it as the HTML does. So a part-paid Cash bill, which includes every bill recorded before this, is tagged Cash, and a Credit bill paid in full is tagged Credit. The HTML's Collected breakdown table ("Credit — part paid") is not in the app, as before.
+
+**Taking the payment (HTML L3853-3939):** Owner review, the Manager's Post on New Bill, and a one-crate bill's Post now have Payment Mode, Paid Now, Paid Full, Full + Old and On Credit, and Bill Amount, Old Balance (when not zero), Paid and New Balance.
+- An ordinary bill starts unpaid in cash (`newDraft`). Owner review keeps the mode, date and amount last reviewed for that bill; a refused review clears the previous one.
+- The buttons fill Paid Now with amounts Rust rendered (glue `data-set`); typing or a button sends `pay_live`, which returns only the totals. A typed amount that is not rupees counts as 0 there, as the HTML's `+draft.paid || 0`; posting still refuses it.
+- Balances follow DEC-034: the Owner and a Manager with its book see them; a Manager device holding no balances shows neither Old nor New Balance nor Full + Old.
+- Full + Old is the bill plus the old balance. When an advance is larger than the bill it fills 0: the HTML would fill a negative amount, which no authority here accepts.
+- The New Bill header says "Set during Owner review" for the Owner's ordinary bills and "Set below, when the bill is posted" for a Manager and for a one-crate bill. The Edit Bill dialog names the mode: "Paid ₹300 (Online) stays as entered on the bill."
+
+**Paid above the bill (DEC-040):** a listed customer may pay more than the bill. The bill's due is negative, so the extra clears the old balance or becomes an advance, everywhere balances are read: the ledger, Customers, Sales' Balance ("₹180 adv"), the estimate and bill image ("Balance Due" below zero, as the HTML prints it), the ageing and the Counter's debtors. In the core, `LocalAuthority` and SQL, such a bill can be edited below what was paid (the extra grows the advance), cancelled and restored. `edit_sale_body`, `edit_mixed_sale_body`, `edit_mixed_sale_packets_body`, `edit_crate_sale_body` and `set_sale_cancelled_body` no longer refuse it. The app's "The new total is below the amount already paid." could no longer occur and is removed.
+
+**Walk-ins (DEC-040):** "Local - Neighbor" pays exactly in full, in cash or online. Owner review and Post offer Cash and Online only, Paid Full only, and no Old or New Balance. Credit is refused with "A Local - Neighbor bill is paid in cash or online: choose Cash or Online."; any other amount with "Local - Neighbor is a walk-in bill: enter the full bill amount as paid.", in the core and in SQL. The note reads "Local - Neighbor is a walk-in bill: paid in full, in cash or online, no udhaar." The suggestion label stays the HTML's "🚶 Local - Neighbor (Cash)". The core's `ProposedPayment::WalkInCash` is now `WalkIn`, with the review's mode beside it; the simulation's state keeps the old serde name, and walk-ins recorded before load as cash. Items only, no editing, no ledger or balance and no other typed names stay as they were. The app also maps SQL's earlier "walk-in cash bill" wording, from an authority not yet migrated.
+
+**Migration:** `20261225000000_payment_on_a_bill` adds the column and patches eight live function bodies, each at seams found exactly once: `post_piece_sale_body`, `set_sale_cancelled_body`, `edit_sale_body`, `edit_crate_sale_body`, `edit_mixed_sale_packets_body`, `edit_mixed_sale_body`, `owner_book_before_pieces` and `pull_projection_body`. The seams were read from a disposable database with all 47 earlier migrations applied, and the patched bodies were compared with the originals. No earlier migration changed.
+
+**Tests:**
+- core: `tests/dec040_payment_on_a_bill.rs` 10 (an online bill in every reader and both books; an online part payment; Full + Old; an advance; cancel and restore of each; Credit; walk-ins; edit below paid; crate and mixed bills; book rows from before) and the pending snapshots 1;
+- request text and wire 1, including earlier requests replaying byte for byte as cash;
+- `LocalAuthority` journal 1 (an earlier cash line beside online and Credit sales, across a reopen);
+- conformance `payment_on_a_bill` on `LocalAuthority`, Postgres and REST (a Manager's online part payment with both books and no cost, Credit, Full + Old, an advance, cancel and restore, walk-ins);
+- differential `payment_on_a_bill`;
+- pgTAP `payment_on_a_bill` 38/38;
+- device projection upgrade 1;
+- app 6 (`dec040_tests.rs`: Owner review with Full + Old online across a restart, with the Cash Book, Sales, Counter, Dashboard, Sales CSV and backup; a Manager posting online with no cost; walk-ins; an advance with estimate, image, edit, cancel and restore; Credit; a crate bill);
+- glue 1 (`data-set`); tablet-parity 2 (the payment form at 800×1224 and 1280×744);
+- REST end to end `payment_on_a_bill_through_rest`, now in `server_checks.sh`.
+
+**Changed expectations.** Paying above the bill, or editing below what was paid, is no longer refused for a listed customer (DEC-040). Each of these pinned that refusal; where the test went on from it, its refusal now uses an amount still refused, and the new behaviour is checked instead:
+1. `owner_billing_tests::manager_and_stale_serial_cannot_change_authority`: 120.51 on a 120.50 bill now reviews; the refusal that clears a pending review uses −0.01.
+2. `owner_billing_tests::refused_crate_sales_leave_the_registered_review_usable`: 200.01 on a 200 crate is no longer refused; −0.01 is.
+3. `pending::tests::online_snapshot_rejects_undated_and_invalid_named_payments`: a snapshot paying 1.26 on 1.25 now decodes, and is asserted.
+4. `tests::checkout_guard::rejected_review_does_not_replace_valid_approval`: the rejected review pays −0.01 instead of above the bill.
+5. `tests::customer_ageing::customer_ageing_replays_openings_thresholds_and_identity`: reviewing 1.02 on 1.01 now succeeds.
+6. `tests::named_payment::invalid_named_input_and_manager_review_do_not_post`: 2.51 on 2.50 now reviews; −0.01 is still refused.
+7. `edit_lines_tests::in_place_edit_moves_stock_lots_balance_and_keeps_the_frozen_unit_cost` and 8. `tests::mixed_bills::a_mixed_bill_is_edited_cancelled_and_restored_in_place`: an edit below the amount paid leaves an advance.
+9. Conformance `edit_crate_sale`: its invalid edit is a negative rate instead of a total below paid.
+10. Differential `batch2`: "overpaid refused" is "paid above the bill", accepted by both.
+11. Differential `l10_crate_fifo` and 12. `l10_mixed_bills`: the "paid above total" step pays −0.01; the "edit below paid" step is accepted by both.
+13. Differential `crate_only_bills`: "crate rows edit below paid" is accepted by both.
+14. `batch1_edit::in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard`: its refused edit (₹40 on ₹50.01 paid) is a negative rate.
+15. `restart_tests::a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales`: its refused edit is a zero quantity, since "below the amount already paid" no longer occurs.
+
+The tag and the Sales CSV now show the mode chosen, as the HTML does, not "Credit" for anything still due:
+16. `counter::recents_tests::recents_tag_unpaid_remainders_as_credit_without_amounts_or_effects` is now `recents_tag_each_bill_with_its_payment_mode_without_amounts_or_effects`, with an Online and a Credit bill added.
+17. `billing_tests::counter_lists_counts_and_recent_bills_without_amounts` and 18. `billing_tests::sales_balance_column_shows_the_core_balance_side`: a part-paid cash bill is tagged Cash.
+19. `batch1_edit::edited_bill_conflicting_request_and_latest_estimate_balance_reconcile` and `in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard`: the Sales tag is Cash.
+20. `screen_tests::structured_exports_follow_the_read_model_and_deny_the_manager`: the Sales CSV Mode is Cash.
+
+The walk-in messages are reworded for an online walk-in:
+21. `walk_in_tests::an_owner_walk_in_survives_restart_and_posts_paid_in_full_on_every_screen`: the note.
+22. pgTAP `walk_in_cash_sales`: three assertions of the refusal text.
+
+Otherwise the test changes only add the new field to struct literals as cash (`mode: PaymentMode::Cash`, `mode: String::new()`) and rename `ProposedPayment::WalkInCash` to `WalkIn` in two tests. No test was deleted, ignored or weakened.
+
+**Looked at:** Owner review (a listed customer, after Review sale terms, a walk-in), the Manager's New Bill with its Post form, Sales, the Edit Bill dialog, the Counter, the Cash Book day card and the Dashboard were rendered from the app's real HTML in headless Chrome with the app's shell, CSS and glue, at viewports of 1280×744 and 800×1224, and the screenshots were looked at. A script also measured them: nothing leaves the view, nothing overlaps and every control is at least 48 px. The first render showed the payment fields stacked in a narrow column; a grid now puts them in a row, beside the totals in landscape and above them in portrait.
+
+**Gates (offline cargo, from `phase2-local`):**
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: passed.
+- `cargo test --workspace`: 1,057 passed, 0 failed, 145 ignored. The one-minute load was 12.6, so `ALM_SKIP_PERF` was not set.
+- `scripts/ui_checks.sh`: 49 passed. `tablet-parity.test.cjs` with Chrome: 6 passed.
+- `scripts/server_checks.sh`: passed on disposable loopback containers, with every Docker call time-limited: 24 pgTAP files 813/813, and the server Rust suites (148 tests, plus the seed runs), including 47 conformance cases on Postgres and 50 on REST, 20 differential scenarios and 10 REST end-to-end tests. The load stayed under 16, so the timing bounds stayed on.
+
+**Not run:** the hosted project (the migration is not applied there), Android (checks 11 to 19 in [ANDROID_PENDING](ANDROID_PENDING.md#payment-on-a-bill-dec-040)) and the macOS app.
+
+**Owner questions:**
+1. The HTML's Edit Bill also changes a bill's Payment Mode and amount paid; the app's edit keeps both, as before. Add them to Edit Bill?
+2. Cancelling a bill with nothing paid (On Credit) stays refused, as before; the HTML cancels any bill.
+3. Full + Old fills 0 when the customer's advance is larger than the bill (the HTML fills a negative amount). Confirm.
+4. Bills recorded before this are cash, so part-paid ones that the Counter and Sales tagged Credit are now tagged Cash, as the HTML would tag them. Confirm.
