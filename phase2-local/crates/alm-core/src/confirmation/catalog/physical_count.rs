@@ -121,7 +121,7 @@ impl ConfirmationFixture {
     }
 
     /// Saves a physical count against current stock. An equal count can update the fridge
-    /// display independently and does not record a movement or invalidate cancel/undo.
+    /// display independently and does not record a movement.
     ///
     /// # Errors
     /// Rejects stale snapshots, invalid quantities, unknown products, and overflow atomically.

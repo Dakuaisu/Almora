@@ -203,6 +203,7 @@ impl ConfirmationFixture {
                 customer_balance: receipt.customer_balance,
                 edits: *edits,
                 cancelled,
+                cancel_reason: self.cancel_reasons.get(id).cloned(),
                 epoch,
                 creation_key: key.map(CreationKey::value),
                 items: self
@@ -386,6 +387,9 @@ impl ConfirmationFixture {
                 .current_sales
                 .insert(id, (review, receipt, sale.edits));
             fixture.lifecycle.insert(id, (sale.cancelled, sale.epoch));
+            if let Some(reason) = &sale.cancel_reason {
+                fixture.cancel_reasons.insert(id, reason.clone());
+            }
             fixture
                 .first_posts
                 .push((id, sale.creation_key.map(CreationKey::new)));

@@ -193,6 +193,7 @@ impl ConfirmationFixture {
                     .lifecycle
                     .get(id)
                     .is_some_and(|(cancelled, _)| *cancelled),
+                cancel_reason: self.cancel_reasons.get(id).cloned(),
                 as_on_bill_date: balances.for_sale(
                     self,
                     *id,

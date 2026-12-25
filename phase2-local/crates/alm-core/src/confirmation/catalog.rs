@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 
 use super::{ConfirmationError, DraftId, Money, ProductId, ProvisionalDraft, Review};
 
+mod bill_edit;
 mod book;
 mod cancellation;
 mod daily_movement;
@@ -26,6 +27,7 @@ mod stock_lots;
 #[cfg(test)]
 mod lot_layer_replay;
 
+pub(super) use bill_edit::EditedDemand;
 pub use daily_movement::{DailyMovementError, DailyMovementRow};
 pub use daily_piece_movement::{DailyPieceMovementRow, MovementRange, PieceMovementError};
 use physical_count::PhysicalCountState;
@@ -130,6 +132,15 @@ struct AllocationState {
 type Allocation = (u32, Option<i64>);
 type LineCostBasis = (i128, i128, u32);
 type SaleLine = (DraftId, usize);
+
+/// The one rule a sale, an edit and a restore share: they never take more pieces than the
+/// product holds. The HTML has no such check (the owner is asked); change it here only.
+fn check_stock(product: &Product, pieces: u32) -> Result<u32, ConfirmationError> {
+    product
+        .stock
+        .checked_sub(pieces)
+        .ok_or(ConfirmationError::InsufficientStock)
+}
 
 /// A bill's checked stock and lot moves, applied by [`Catalog::commit_sale`].
 pub(super) struct StagedSale {
@@ -338,10 +349,7 @@ impl Catalog {
             let product = products
                 .get_mut(&line.product().value())
                 .ok_or(ConfirmationError::InvalidDraft)?;
-            product.stock = product
-                .stock
-                .checked_sub(line.pieces())
-                .ok_or(ConfirmationError::InsufficientStock)?;
+            product.stock = check_stock(product, line.pieces())?;
             let mut remaining = line.pieces();
             for lot_index in product.fifo_lot_indices() {
                 let lot = &mut product.lots[lot_index];

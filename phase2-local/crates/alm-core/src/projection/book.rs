@@ -22,7 +22,8 @@ pub struct BookSettings {
     pub loading_rate: Money,
     pub crate_rate: Option<Money>,
     pub next_invoice: u64,
-    /// The stock movement epoch (cancel and restore require none since the bill's change).
+    /// The stock movement epoch: one more for each sale, edit, cancel, restore, receipt, count or
+    /// product change. A record only: nothing is refused by it.
     pub movement: u64,
     /// Sum of active bill totals and of their received amounts.
     pub ledger: Money,
@@ -169,6 +170,8 @@ pub struct BookSale {
     pub customer_balance: Option<Money>,
     pub edits: u64,
     pub cancelled: bool,
+    /// The Reason given when the bill was cancelled; `None` without one.
+    pub cancel_reason: Option<String>,
     /// The movement epoch of the bill's last change.
     pub epoch: u64,
     pub creation_key: Option<u64>,
@@ -334,6 +337,9 @@ impl ActivityRow {
     pub fn message(&self) -> String {
         let amount = self.amount.map(money_r).unwrap_or_default();
         match self.kind.as_str() {
+            "bill-cancel" if !self.detail.is_empty() => {
+                format!("{} {amount} — {}", self.subject, self.detail)
+            }
             "bill-save" | "bill-edit" | "bill-cancel" => format!("{} {amount}", self.subject),
             "payment" => format!("{} {amount} ({})", self.subject, self.detail),
             "grn" => format!("{} — goods received", self.subject),

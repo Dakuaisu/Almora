@@ -26,6 +26,8 @@ pub struct ProjectedSale {
     /// `online`, and `credit` on a Credit bill, in the rows; cash in rows from before them.
     pub mode: crate::confirmation::PaymentMode,
     pub cancelled: bool,
+    /// The Reason the bill was cancelled with (the CANCELLED tag's title, HTML L6121).
+    pub cancel_reason: Option<String>,
     /// The customer's balance shown on the row (zero when cancelled).
     pub balance: Money,
 }

@@ -2,6 +2,7 @@ use super::*;
 use crate::{BillDate, DraftCustomer, DraftLine};
 use std::num::NonZeroU32;
 
+mod any_bill;
 mod bill_guard;
 mod cancellation;
 mod cashbook_numeric_replay;

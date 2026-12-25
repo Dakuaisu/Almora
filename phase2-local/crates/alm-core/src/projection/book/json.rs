@@ -221,7 +221,7 @@ fn encode_sale(s: &BookSale) -> Value {
     if s.mode == PaymentMode::Credit {
         payment["credit"] = json!(true);
     }
-    json!({
+    let mut sale = json!({
         "draft": s.draft.to_json(), "invoice": s.invoice, "customer": customer, "date": od(s.date),
         "loading": m(s.loading_rate),
         "lines": s.lines.iter().map(|l| if l.piece {
@@ -254,7 +254,12 @@ fn encode_sale(s: &BookSale) -> Value {
         "allocations": s.allocations.iter().map(|a| json!([a.line, a.product, a.lot,
             a.quantity, om(a.cost), a.piece_qty, a.pack_size,
             a.cost_basis.map(|(n, d, p)| (n.to_string(), d.to_string(), p))])).collect::<Vec<_>>(),
-    })
+    });
+    // Named only on a bill cancelled with a Reason, so every other row is as before.
+    if let Some(reason) = &s.cancel_reason {
+        sale["cancel_reason"] = json!(reason);
+    }
+    sale
 }
 
 fn decode_crate_row(c: &Value) -> R<BookCrateRow> {
@@ -345,6 +350,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
         customer_balance: opt_money(&r["customer_balance"]),
         edits: number(&r["edits"]),
         cancelled: flag(&r["cancelled"]),
+        cancel_reason: r["cancel_reason"].as_str().map(str::to_owned),
         epoch: number(&r["epoch"]),
         creation_key: r["creation_key"].as_u64(),
         items: rows(&r["items"], |i| Ok((number(&i[0]), opt_text(&i[1]))))?,

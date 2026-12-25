@@ -290,6 +290,22 @@ pub fn post_saved_sale(
     result
 }
 
+/// Saves a whole-bill edit as the authority's `edit_sale` does: the customer must be a listed
+/// one (an edit never turns a bill into a walk-in), then [`ConfirmationFixture::edit_bill`].
+///
+/// # Errors
+/// `Customer` for a customer not in the directory; otherwise as `edit_bill`.
+pub fn edit_saved_bill(
+    authority: &mut ConfirmationFixture,
+    directory: &BillingDirectory,
+    role: Role,
+    id: crate::DraftId,
+    edit: &super::BillEdit,
+) -> Result<Receipt, OwnerBillingError> {
+    directory.check_customer(authority, &edit.customer)?;
+    Ok(authority.edit_bill(role, id, edit)?)
+}
+
 /// Records a standalone receipt for a directory customer, dated independently of any bill.
 pub fn save_receipt(
     authority: &mut ConfirmationFixture,

@@ -221,6 +221,9 @@ pub struct Sale {
     pub total_minor: i64,
     pub paid_minor: i64,
     pub cancelled: bool,
+    /// The Reason a cancelled bill was cancelled with (`s.cancelReason`); absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
     /// What the bill printed "as on bill date" when it was archived: copied, not recalculated.
     /// Archives written before it existed regenerate the Latest balance only.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -252,11 +252,14 @@ fn l11_02_fridge_does_not_cover_posting_shortage() {
 }
 
 #[test]
-fn l11_02_only_real_correction_invalidates_cancel_undo() {
-    let stale = Err(ConfirmationError::StaleReview);
-    for (request, expected, state) in [
-        (input("7", Some("12")), Ok(()), (6, 12, 0)),
-        (input("3", None), stale, (3, 11, 1)),
+fn l11_02_a_count_no_longer_blocks_undo_of_a_cancelled_sale() {
+    for (request, state, remaining) in [
+        (
+            input("7", Some("12")),
+            (6, 12, 0),
+            vec![(2, Some(OLDER)), (4, Some(NEWER))],
+        ),
+        (input("3", None), (2, 11, 1), vec![(2, Some(NEWER))]),
     ] {
         // Given a canceled sale, plus rejected and no-op submissions before undo.
         let mut fixture = fixture();
@@ -268,13 +271,20 @@ fn l11_02_only_real_correction_invalidates_cancel_undo() {
         let unchanged = input("7", None);
         fixture.submit_physical_count(OWNER, unchanged).unwrap();
 
-        // When the Owner saves the count and tries to undo cancellation.
+        // When the Owner saves the count and undoes the cancellation.
         fixture.submit_physical_count(OWNER, request).unwrap();
         let result = fixture.undo_cancel_sale(OWNER, DRAFT);
 
-        // Then only a real correction makes undo stale.
-        assert_eq!(result, expected);
+        // Then undo takes the sale's packet back: from its own lot while it holds it, else from
+        // the oldest lot left after a real correction.
+        assert_eq!(result, Ok(()));
         assert_eq!(counts(&fixture), state);
+        let held: Vec<_> = lots(&fixture)
+            .rows
+            .iter()
+            .map(|row| (row.remaining.get(), row.unit_cost))
+            .collect();
+        assert_eq!(held, remaining);
         println!("l11_02 epoch: target={} undo={result:?}", request.counted);
     }
 }

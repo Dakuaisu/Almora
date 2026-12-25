@@ -111,6 +111,7 @@ impl ConfirmationFixture {
                 paid: row.bill.received.unwrap_or(zero),
                 mode: review.payment_mode,
                 cancelled: row.cancelled,
+                cancel_reason: self.cancel_reasons.get(&id).cloned(),
                 balance: row.balance,
             });
             if !row.cancelled {

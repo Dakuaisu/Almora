@@ -161,29 +161,61 @@ fn manager_and_stale_edits_cannot_mutate_or_report() {
 }
 
 #[test]
-fn intervening_stock_movement_rejects_cancel_and_undo_atomically() {
+fn intervening_stock_movement_no_longer_blocks_cancel_or_undo() {
+    let totals = |f: &ConfirmationFixture| {
+        (
+            f.stock(),
+            f.ledger().minor_units(),
+            f.received_ledger().minor_units(),
+            f.customer_due("customer").minor_units(),
+        )
+    };
+    // A later sale of the same product: the bill's pieces go back to the lots they came from.
     let (mut f, _, _) = setup();
     let id = DraftId::new(1);
     f.register_draft(draft(2, 1)).unwrap();
     let second = f.review(Role::Owner, DraftId::new(2)).unwrap();
     f.confirm(Role::Owner, RequestId::new(2), &second).unwrap();
-    let before = f.clone();
-    assert_eq!(
-        f.cancel_sale(Role::Owner, id),
-        Err(ConfirmationError::StaleReview)
-    );
-    assert_eq!(f, before);
+    let allocations = f.catalog.allocation_snapshot();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![0, 1]);
+    f.cancel_sale(Role::Owner, id).unwrap();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![1, 2]);
+    assert_eq!(totals(&f), (3, 125, 0, 0));
+    f.undo_cancel_sale(Role::Owner, id).unwrap();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![0, 1]);
+    assert_eq!(f.catalog.allocation_snapshot(), allocations);
+    assert_eq!(totals(&f), (1, 375, 100, 150));
+
+    // Cancelled first, then its oldest lot sold: the restore takes the rest oldest lot first and
+    // the bill keeps its frozen cost.
     let (mut f, _, _) = setup();
     f.cancel_sale(Role::Owner, id).unwrap();
     f.register_draft(draft(2, 1)).unwrap();
     let second = f.review(Role::Owner, DraftId::new(2)).unwrap();
     f.confirm(Role::Owner, RequestId::new(2), &second).unwrap();
-    let before = f.clone();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![0, 3]);
+    f.undo_cancel_sale(Role::Owner, id).unwrap();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![0, 1]);
+    assert_eq!(totals(&f), (1, 375, 100, 150));
+    assert_eq!(f.catalog.allocated_cost(id), Some(Some(100)));
     assert_eq!(
-        f.undo_cancel_sale(Role::Owner, id),
-        Err(ConfirmationError::StaleReview)
+        f.gross_profit(Role::Owner, id).unwrap(),
+        Some(Money::from_minor_units(150))
     );
-    assert_eq!(f, before);
+    let book = f
+        .owner_book(Role::Owner, &manual_cashbook::ManualCashBook::default())
+        .unwrap();
+    let sale = book.sales.iter().find(|s| s.draft == id).unwrap();
+    let held: Vec<_> = sale
+        .allocations
+        .iter()
+        .map(|a| (a.lot, a.piece_qty, a.cost))
+        .collect();
+    assert_eq!(held, vec![(1, 2, Some(Money::from_minor_units(120)))]);
+    assert_eq!(
+        sale.line_units,
+        vec![(0, Some(Money::from_minor_units(50)))]
+    );
 }
 
 #[test]

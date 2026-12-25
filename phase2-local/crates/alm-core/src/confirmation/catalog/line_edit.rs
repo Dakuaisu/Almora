@@ -6,7 +6,7 @@ use super::{Catalog, ConfirmationError};
 use crate::DraftId;
 
 /// Rounds `cost / qty` to whole paise, halves away from zero (`Math.round` on positive costs).
-fn unit_cost(cost: i64, quantity: u32) -> Option<i64> {
+pub(super) fn unit_cost(cost: i64, quantity: u32) -> Option<i64> {
     let qty = i64::from(quantity);
     if qty == 0 {
         return None;
@@ -53,30 +53,41 @@ impl Catalog {
         Ok(staged)
     }
 
-    fn line_cost(&self, sale: DraftId, line: usize) -> Option<i64> {
+    /// The unit cost a line not yet frozen freezes at: its frozen cost (as posted) per piece, as
+    /// the SQL authority freezes `cost_minor`.
+    pub(super) fn first_frozen_unit(&self, sale: DraftId, line: usize) -> Option<i64> {
+        let pieces = self.line_pieces(sale, line);
+        let cost = match self.allocations.line_bases.get(&(sale, line)) {
+            Some(basis) => super::piece_accounting::scaled_basis(*basis, pieces).ok(),
+            None => self.line_cost(sale, line),
+        };
+        cost.and_then(|cost| unit_cost(cost, pieces))
+    }
+
+    pub(super) fn line_cost(&self, sale: DraftId, line: usize) -> Option<i64> {
         self.allocations
             .records
-            .iter()
-            .filter(|((s, l, _, _), _)| *s == sale && *l == line)
+            .range((sale, line, 0, 0)..)
+            .take_while(|((s, l, _, _), _)| *s == sale && *l == line)
             .try_fold(0_i64, |sum, (_, (_, cost))| sum.checked_add((*cost)?))
     }
 
-    fn take(
+    /// Takes `pieces` for `line` oldest lot first; the exact cost of what it took, `None` when a
+    /// lot's cost is unknown.
+    pub(super) fn take(
         &mut self,
         sale: DraftId,
         line: usize,
         product: u64,
-        packets: u32,
-    ) -> Result<(), ConfirmationError> {
+        pieces: u32,
+    ) -> Result<Option<super::piece_accounting::CostFraction>, ConfirmationError> {
         let item = self
             .products
             .get_mut(&product)
             .ok_or(ConfirmationError::InvalidDraft)?;
-        item.stock = item
-            .stock
-            .checked_sub(packets)
-            .ok_or(ConfirmationError::InsufficientStock)?;
-        let mut remaining = packets;
+        item.stock = super::check_stock(item, pieces)?;
+        let mut cost = Some(super::piece_accounting::CostFraction::zero());
+        let mut remaining = pieces;
         for lot_index in item.fifo_lot_indices() {
             let lot = &mut item.lots[lot_index];
             let taken = remaining.min(lot.remaining);
@@ -85,6 +96,13 @@ impl Catalog {
             }
             lot.remaining -= taken;
             remaining -= taken;
+            cost = match (cost, lot.unit_cost) {
+                (Some(mut fraction), Some(unit)) => {
+                    fraction.add(unit, taken, lot.pack)?;
+                    Some(fraction)
+                }
+                _ => None,
+            };
             let entry = self
                 .allocations
                 .records
@@ -101,13 +119,13 @@ impl Catalog {
                 _ => None,
             };
             if remaining == 0 {
-                return Ok(());
+                return Ok(cost);
             }
         }
         Err(ConfirmationError::InsufficientStock)
     }
 
-    fn release(
+    pub(super) fn release(
         &mut self,
         sale: DraftId,
         line: usize,

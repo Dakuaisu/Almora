@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use crate::{DraftId, Money, ProductId, ProvisionalDraft, Role};
 
 mod archive_records;
+mod bill_edit;
 pub mod bill_image;
 mod bill_image_details;
 pub mod invoice_image;
@@ -54,6 +55,7 @@ pub(crate) mod serde_pairs;
 #[cfg(feature = "test-support")]
 mod test_support;
 pub use crate::SaleUnit;
+pub use bill_edit::{BillEdit, BillEditAmounts, EditedCrate, EditedLine};
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
 use catalog::Catalog;
 pub use catalog::{
@@ -268,6 +270,9 @@ pub struct ConfirmationFixture {
     posted_sale_items: BTreeMap<DraftId, Vec<PostedLineItem>>,
     preview_payments: Vec<PreviewPayment>,
     lifecycle: BTreeMap<DraftId, (bool, u64)>,
+    /// The Reason typed when a bill was cancelled (`s.cancelReason`); a restore removes it.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    cancel_reasons: BTreeMap<DraftId, String>,
     movement_epoch: u64,
     gst_bills: BTreeMap<GstBillId, GstBill>,
     gst_deleted: std::collections::BTreeSet<GstBillId>,
@@ -325,6 +330,7 @@ impl ConfirmationFixture {
             posted_sale_items: BTreeMap::new(),
             preview_payments: Vec::new(),
             lifecycle: BTreeMap::new(),
+            cancel_reasons: BTreeMap::new(),
             movement_epoch: 0,
             gst_bills: BTreeMap::new(),
             gst_deleted: std::collections::BTreeSet::new(),
