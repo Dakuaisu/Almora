@@ -402,3 +402,11 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Walk-in bills:** "Local - Neighbor" may be paid in cash or online, still in full. This changes DEC-038 on that point only; items only, no editing and no other unlisted names stay as they were.
 - **Payment mode:** every bill carries how it was paid, as in the HTML, so online money is not counted as cash in the Cash Book. Bills recorded before this are cash.
 - **Paid above the bill:** as in the HTML, a listed customer may pay more than the bill. The extra clears the old balance or becomes an advance. A walk-in may not.
+
+## DEC-041 Selling more than the recorded stock
+- Decided by: owner (2026-12-25, asked whether a bill may post when the recorded stock is too low: "always allow it")
+- Status: OWNER DECISION
+
+- **Never blocked:** a sale, an edit or a restored bill is never refused for lack of stock, for the Owner or a Manager, as in the HTML. Stock goes below zero until the goods are received or counted.
+- **No extra step:** there is no confirmation or warning to press through. Stock below zero is shown as the HTML shows it.
+- **Cost:** pieces sold beyond the lots are costed as the HTML costs them, and a bill keeps the cost it was sold at.

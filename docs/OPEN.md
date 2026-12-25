@@ -172,7 +172,7 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 
 **Missing from the app (found 2026-12-25 by comparing the HTML's buttons, fields and column labels with the app, then reading both).** None is a recorded decision; each is to be built to match the HTML.
 
-- **Payment on a bill:** no Payment Mode, so a bill paid online is recorded as cash and overstates the Cash Book's cash. New Bill says "Set during Owner review", which offers cash only. Also missing: Paid Full, Full + Old and On Credit, and the old and new balance (HTML L3421, L3524-3533, L3853-3939). Paying more than the bill to clear an old balance is refused.
+- **Selling more than the recorded stock:** the app refuses the bill; the owner decided it is always allowed ([DEC-041](DECISIONS.md#dec-041-selling-more-than-the-recorded-stock)).
 - **WhatsApp:** payment reminders to customers, a purchase order to its supplier, and a bill to the customer's own chat (HTML L4459, L4768, L5846, L6806, L10404).
 - **Suppliers:** mobile and note, edit, rename and delete (HTML L10440-10520).
 - **Products:** GST %, Cess %, HSN, average cost and opening stock cost (HTML L7703-7712).
@@ -181,6 +181,8 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - **Order Planner:** grouping by supplier (HTML L10621).
 - **Rate List:** Select shown and Clear shown (HTML L11358-11365).
 - **Cash Book:** the notes on Goods Purchase and Misc Expense (HTML L8658-8661).
+
+Built since: payment on a bill ([DEC-040](DECISIONS.md#dec-040-payment-on-a-bill-and-walk-ins-paying-online), [record](RESULTS.md#payment-on-a-bill)), and cancelling, restoring and editing any bill ([record](RESULTS.md#cancelling-and-editing-any-bill)).
 
 Not from the HTML, but seen on the tablet: Android's Back key leaves the app from any screen and an unsaved order cart is lost.
 

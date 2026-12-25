@@ -4514,3 +4514,7 @@ The screenshots were looked at, and a script measured them: nothing leaves the v
 1. The Reason shows only as the CANCELLED tag's title, as in the HTML. A title does not show on a touch screen, though a screen reader reads it from the tag's label. Show the Reason as text on the row?
 2. DEC-041 (the owner's "always allow" for selling beyond the recorded stock) is the next round. Until it is built, an Undo or an edit that needs more than a product holds is refused with "Not enough stock for this bill." The rule is in one place per layer: `check_stock` in the core's `catalog.rs` and `alm_private.require_stock` in SQL.
 3. The HTML takes stock back by totals, so after a cancel or an edit it can value the remaining stock differently from the app. The app returns each piece to the lot it came from and keeps each bill's cost as sold. Record this as a known departure?
+
+### Hosted test project at 49 migrations (2026-12-26)
+
+`20261225000000_payment_on_a_bill` and `20261226000000_cancel_and_edit_any_bill` were each applied in one transaction with their ledger row. `hosted_check.sh` matched 49/49. pgTAP passed 813/813 across 24 files after the first and 855/855 across 25 files after the second, each file rolled back, with row counts identical before and after.
