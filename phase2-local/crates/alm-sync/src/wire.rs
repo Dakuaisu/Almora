@@ -103,10 +103,13 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             }
             ("sell_crate", terms)
         }
-        Intent::CancelSale { draft } => (
-            "set_sale_cancelled",
-            json!({"draft_id": draft.to_string(), "cancel": true}),
-        ),
+        Intent::CancelSale { draft, reason } => {
+            let mut terms = json!({"draft_id": draft.to_string(), "cancel": true});
+            if let Some(reason) = reason {
+                terms["reason"] = json!(reason);
+            }
+            ("set_sale_cancelled", terms)
+        }
         Intent::RestoreSale { draft } => (
             "set_sale_cancelled",
             json!({"draft_id": draft.to_string(), "cancel": false}),
@@ -116,6 +119,7 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             json!({"draft_id": draft.to_string(), "lines": lines.iter()
                 .map(|(q, r)| json!({"quantity": q, "rate_minor": r})).collect::<Vec<_>>()}),
         ),
+        Intent::EditBill { draft, edit } => ("edit_sale", bill_edit_terms(*draft, edit)),
         Intent::RecordReceipt {
             customer,
             date,
@@ -277,6 +281,68 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 .unwrap_or(Value::Null)), "deleted": deleted}),
         ),
     }
+}
+
+/// A whole-bill edit's `edit_sale` terms: the bill's `revision` marks them apart from the
+/// line-only edit queued before them. `keep` names the posted line or crate row kept.
+fn bill_edit_terms(draft: alm_core::DraftId, edit: &alm_core::confirmation::BillEdit) -> Value {
+    let lines: Vec<Value> = edit
+        .lines
+        .iter()
+        .map(|edited| {
+            let line = edited.line;
+            let mut terms = json!({"product_id": line.product_id().value(),
+                "quantity": line.quantity(), "unit_price_minor": edited.price.minor_units()});
+            if line.unit() == alm_core::SaleUnit::Piece {
+                terms["piece"] = json!(true);
+            }
+            if line.rate().is_some() {
+                terms["typed"] = json!(true);
+            }
+            if let Some(keep) = edited.keep {
+                terms["keep"] = json!(keep);
+            }
+            terms
+        })
+        .collect();
+    let mut terms = json!({"draft_id": draft.to_string(), "revision": edit.revision,
+        "date": day(edit.date), "paid_minor": edit.paid.minor_units(), "lines": lines});
+    match &edit.customer {
+        DraftCustomer::Selected { id, name } => {
+            terms["customer_id"] = json!(id.value());
+            terms["customer"] = json!(name);
+        }
+        DraftCustomer::Typed(name) => terms["customer"] = json!(name),
+        DraftCustomer::Unassigned => {}
+    }
+    let load = edit.loading_rate.minor_units();
+    if load != 0 {
+        terms["loading_minor"] = json!(load);
+    }
+    if !edit.crates.is_empty() {
+        terms["crates"] = edit
+            .crates
+            .iter()
+            .map(|edited| {
+                let row = &edited.row;
+                let mut terms = json!({"name": row.name().unwrap_or_default(),
+                    "rate_minor": row.rate().map(Money::minor_units),
+                    "quantity": row.quantity().get(),
+                    "components": row.components().iter().map(|c| json!({
+                        "product_id": c.product.value(), "quantity": c.quantity.get(),
+                        "piece": c.unit == alm_core::SaleUnit::Piece}))
+                        .collect::<Vec<_>>()});
+                if let Some(keep) = edited.keep {
+                    terms["keep"] = json!(keep);
+                }
+                terms
+            })
+            .collect();
+    }
+    if let Some(mode) = payment_mode(edit.mode) {
+        terms["payment_mode"] = json!(mode);
+    }
+    terms
 }
 
 /// Reads a command's JSON outcome.

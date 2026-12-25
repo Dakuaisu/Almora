@@ -152,6 +152,7 @@ fn every_intent() -> Vec<Intent> {
         }),
         Intent::CancelSale {
             draft: DraftId::new(9),
+            reason: None,
         },
         Intent::RestoreSale {
             draft: DraftId::new(9),

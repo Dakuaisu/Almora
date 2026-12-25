@@ -56,6 +56,7 @@ fn owner_snapshot() -> ProjectionSnapshot {
             paid: money(2_000),
             mode: alm_core::confirmation::PaymentMode::Cash,
             cancelled: false,
+            cancel_reason: None,
             balance: money(28_350),
         }],
         receipts: Vec::new(),
@@ -462,4 +463,62 @@ fn a_projection_file_from_before_the_payment_mode_keeps_its_rows_and_then_stores
     assert_eq!(loaded, later);
     assert!(loaded.sales[0].is_credit() && !loaded.sales[1].is_credit());
     assert_eq!(loaded.sales[2].mode, PaymentMode::Online);
+}
+
+#[test]
+fn a_projection_file_from_before_cancel_reasons_keeps_its_rows_and_then_stores_a_reason() {
+    let root = Root::new("before-cancel-reasons");
+    let mut earlier = owner_snapshot();
+    let mut cancelled = earlier.sales[0].clone();
+    cancelled.draft_id = alm_core::DraftId::new(2);
+    cancelled.invoice = 2;
+    cancelled.cancelled = true;
+    cancelled.balance = money(0);
+    earlier.sales.push(cancelled);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    store
+        .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
+        .unwrap();
+    drop(store);
+    let file = std::fs::read_dir(root.0.join("projections"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
+        .unwrap();
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("DROP TABLE projected_cancel_reasons;")
+        .unwrap();
+    drop(conn);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let kept = store
+        .load()
+        .unwrap()
+        .expect("the rows are kept, not rebuilt");
+    assert_eq!(kept.snapshot, earlier);
+    assert!(
+        kept.snapshot
+            .sales
+            .iter()
+            .all(|s| s.cancel_reason.is_none())
+    );
+
+    let mut later = earlier.clone();
+    later.sales[1].cancel_reason = Some("order returned — 2 crates".into());
+    store
+        .apply(&batch(Role::Owner, 4, Some(later.clone())))
+        .unwrap();
+    let loaded = store.load().unwrap().unwrap().snapshot;
+    assert_eq!(loaded, later);
+    assert_eq!(
+        loaded.sales[1].cancel_reason.as_deref(),
+        Some("order returned — 2 crates")
+    );
+    drop(store);
+    let reopened = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner)
+        .unwrap()
+        .load()
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    assert_eq!(reopened, later);
 }

@@ -1,10 +1,13 @@
 //! Randomized consistency check: seeded bills mixing item lines, crates (Case and Piece
 //! components; several crate rows with no item line among them), loading charges and payments,
-//! with edits, cancels, restores and receipts, each sent by the Owner or (DEC-034) a Manager, run through the core's `LocalAuthority` always and through the dev Postgres authority when
-//! `ALM_PG_URL` is set. Every step's outcome must match, the effects are compared every
-//! `COMPARE_EVERY` steps and at the end, and every posted or edited bill's total must be its
-//! rows plus its loading charge (New Bill pricing, the receipt, the projection and the bill
-//! preview alike).
+//! with line edits, whole-bill edits (lines, crate rows, customer, date, mode, payment and
+//! loading; some from a stale copy), cancels with and without a Reason, restores of any bill and
+//! receipts, each sent by the Owner or (DEC-034) a Manager, run through the core's
+//! `LocalAuthority` always and through the dev Postgres authority when `ALM_PG_URL` is set. Every
+//! step's outcome must match, the effects are compared every `COMPARE_EVERY` steps and at the
+//! end, every posted or edited bill's total must be its rows plus its loading charge (New Bill
+//! pricing, the receipt, the projection and the bill preview alike), and every piece and its
+//! cost stays in a lot or with an active bill.
 //!
 //! Replay one case: `ALM_RANDOM_SEED=<seed> ALM_RANDOM_BILLS=<n> cargo test -p alm-sync --test
 //! randomized`; a failure prints its seed and step.
@@ -18,7 +21,10 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::demo_fixture::{fixture, seed_purchasing};
-use alm_core::confirmation::{BalanceMode, ProductTerms};
+use alm_core::confirmation::manual_cashbook::ManualCashBook;
+use alm_core::confirmation::{
+    BalanceMode, BillEdit, EditedCrate, EditedLine, PaymentMode, ProductTerms,
+};
 use alm_core::{DraftId, Money, ProductId, Role};
 use alm_sync::{AuthorityError, Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
 use differential::script::{
@@ -121,6 +127,8 @@ struct Run {
     step: usize,
     local: LocalAuthority,
     pg: Option<PgAuthority>,
+    /// Every piece and its cost once the goods are received: no step changes them after.
+    held: Option<BTreeMap<u64, (u64, i64)>>,
 }
 
 impl Run {
@@ -161,13 +169,72 @@ impl Run {
         core
     }
 
+    /// Per product: every piece in a lot or held by an active bill, and the value of the pieces
+    /// of known cost, each at its lot's cost (scaled by 12 so pieces of a pack of two are whole).
+    fn holdings(&self) -> BTreeMap<u64, (u64, i64)> {
+        let book = self
+            .local
+            .fixture()
+            .owner_book(Role::Owner, &ManualCashBook::default())
+            .expect("owner book");
+        let mut out = BTreeMap::<u64, (u64, i64)>::new();
+        let lots: BTreeMap<u64, _> = book.products.iter().map(|p| (p.id, &p.lots)).collect();
+        let mut add = |product: u64, lot: &alm_core::projection::book::BookLot, pieces: u32| {
+            let entry = out.entry(product).or_default();
+            entry.0 += u64::from(pieces);
+            entry.1 += lot.unit_cost.map_or(0, Money::minor_units) * i64::from(pieces) * 12
+                / i64::from(lot.pack_size);
+        };
+        for (product, lots) in &lots {
+            for lot in lots.iter() {
+                add(*product, lot, lot.piece_qty);
+            }
+        }
+        for sale in book.sales.iter().filter(|s| !s.cancelled) {
+            for a in &sale.allocations {
+                add(
+                    a.product,
+                    &lots[&a.product][usize::try_from(a.lot).unwrap()],
+                    a.piece_qty,
+                );
+            }
+        }
+        out
+    }
+
     fn compare_effects(&mut self) {
+        if let Some(held) = &self.held
+            && &self.holdings() != held
+        {
+            self.fail(&format!(
+                "pieces or their cost left the lots and the active bills: {held:?} → {:?}",
+                self.holdings()
+            ));
+        }
         if let Some(pg) = &self.pg {
             let differences = compare(&local_effects(&self.local), &pg_effects(pg));
             if !differences.is_empty() {
                 self.fail(&format!("effects differ:\n{}", differences.join("\n")));
             }
         }
+    }
+
+    /// The lots bill `draft` holds pieces from, with their pieces.
+    fn lots_of(&self, draft: DraftId) -> Vec<(u64, u64, u32)> {
+        self.local
+            .fixture()
+            .owner_book(Role::Owner, &ManualCashBook::default())
+            .expect("owner book")
+            .sales
+            .into_iter()
+            .find(|s| s.draft == draft)
+            .map(|s| {
+                s.allocations
+                    .iter()
+                    .map(|a| (a.line, a.lot, a.piece_qty))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn owner(&self) -> alm_core::projection::ProjectionSnapshot {
@@ -209,6 +276,176 @@ impl Run {
     }
 }
 
+/// A whole-bill edit of `draft` made from the core's copy of it: lines and crate rows kept,
+/// changed, dropped or added (Case lines at today's price, crates from a template), with
+/// another customer, date, mode, payment and loading. One in six is made from a copy one
+/// revision old. Returns the intent, the bill as the generator models it, and whether it is
+/// stale; `None` for a cancelled bill.
+fn whole_bill_edit(
+    run: &Run,
+    rng: &mut Rng,
+    draft: DraftId,
+    templates: &[Template],
+    sell: &BTreeMap<u64, i64>,
+) -> Option<(Intent, Posted, bool)> {
+    let fixture = run.local.fixture();
+    if fixture.sale_summary(Role::Owner, draft).ok()?.3 {
+        return None;
+    }
+    let (review, _) = fixture.current_sale(Role::Owner, draft).ok()?;
+    let mut revision = fixture.sale_revision(Role::Owner, draft).ok()?;
+    let quantity = |rng: &mut Rng, most: u64| {
+        NonZeroU32::new(1 + u32::try_from(rng.below(most)).unwrap()).unwrap()
+    };
+    let mut lines: Vec<EditedLine> = review
+        .draft()
+        .lines()
+        .iter()
+        .zip(review.unit_prices())
+        .enumerate()
+        .map(|(index, (line, price))| EditedLine {
+            keep: Some(index),
+            line: *line,
+            price: *price,
+        })
+        .collect();
+    if lines.len() > 1 && rng.chance(30) {
+        lines.remove(usize::try_from(rng.below(lines.len() as u64)).unwrap());
+    }
+    for edited in &mut lines {
+        if rng.chance(40) {
+            edited.line = alm_core::DraftLine::new(edited.line.product_id(), quantity(rng, 6));
+        }
+        if rng.chance(20) {
+            edited.price = Money::from_minor_units(edited.price.minor_units() + 50);
+        }
+    }
+    if rng.chance(40) {
+        let product = *rng.pick(&[LIME, SODA]);
+        lines.push(EditedLine {
+            keep: None,
+            line: alm_core::DraftLine::new(ProductId::new(product), quantity(rng, 4)),
+            price: Money::from_minor_units(sell[&product]),
+        });
+    }
+    let mut crates: Vec<EditedCrate> = review
+        .draft()
+        .crate_rows()
+        .iter()
+        .enumerate()
+        .map(|(index, row)| EditedCrate {
+            keep: Some(index),
+            row: row.clone(),
+        })
+        .collect();
+    if !crates.is_empty() && rng.chance(25) {
+        crates.remove(usize::try_from(rng.below(crates.len() as u64)).unwrap());
+    }
+    for edited in &mut crates {
+        if rng.chance(40) {
+            edited.row = edited.row.with_quantity(quantity(rng, 3));
+        }
+    }
+    if rng.chance(30) {
+        let template = rng.pick(templates);
+        let components = template
+            .components
+            .iter()
+            .map(|&(product, qty, piece)| {
+                alm_core::CrateComponent::new(
+                    ProductId::new(product),
+                    NonZeroU32::new(qty).unwrap(),
+                    if piece {
+                        alm_core::SaleUnit::Piece
+                    } else {
+                        alm_core::SaleUnit::Case
+                    },
+                )
+            })
+            .collect();
+        crates.push(EditedCrate {
+            keep: None,
+            row: alm_core::CrateRow::new(quantity(rng, 2), components).with_price(
+                template.name.into(),
+                Money::from_minor_units(template.price),
+            ),
+        });
+    }
+    if lines.is_empty() && crates.is_empty() {
+        lines.push(EditedLine {
+            keep: None,
+            line: alm_core::DraftLine::new(ProductId::new(LIME), quantity(rng, 2)),
+            price: Money::from_minor_units(sell[&LIME]),
+        });
+    }
+    let loading = if rng.chance(40) {
+        i64::try_from(rng.below(5)).unwrap() * 25
+    } else {
+        0
+    };
+    let edited = Posted {
+        lines: lines
+            .iter()
+            .map(|l| {
+                (
+                    l.line.product_id().value(),
+                    l.line.quantity().get(),
+                    l.price.minor_units(),
+                )
+            })
+            .collect(),
+        crates: crates
+            .iter()
+            .map(|c| {
+                (
+                    c.row.name().unwrap_or_default().to_owned(),
+                    c.row.rate().map_or(0, Money::minor_units),
+                    c.row.quantity().get(),
+                    c.row
+                        .components()
+                        .iter()
+                        .map(|x| {
+                            (
+                                x.product.value(),
+                                x.quantity.get(),
+                                x.unit == alm_core::SaleUnit::Piece,
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+        loading,
+    };
+    let total = u64::try_from(edited.total()?).unwrap_or(0);
+    let customer = *rng.pick(&[CUSTOMER, MARKET]);
+    let stale = revision > 0 && rng.chance(16);
+    if stale {
+        revision -= 1;
+    }
+    let edit = BillEdit {
+        revision,
+        customer: alm_core::DraftCustomer::Selected {
+            id: alm_core::DraftCustomerId::new(customer.0.into()),
+            name: customer.1.into(),
+        },
+        date: rng.pick(DATES).parse().unwrap(),
+        mode: *rng.pick(&[PaymentMode::Cash, PaymentMode::Online, PaymentMode::Credit]),
+        paid: Money::from_minor_units(i64::try_from(rng.below(total + 500)).unwrap()),
+        loading_rate: Money::from_minor_units(loading),
+        lines,
+        crates,
+    };
+    Some((
+        Intent::EditBill {
+            draft,
+            edit: Box::new(edit),
+        },
+        edited,
+        stale,
+    ))
+}
+
 fn bills() -> usize {
     std::env::var("ALM_RANDOM_BILLS")
         .ok()
@@ -240,6 +477,7 @@ fn setup(seed: u64, with_sql: bool) -> (Run, Vec<Template>) {
         step: 0,
         local,
         pg,
+        held: None,
     };
     let po = match run.submit(&purchase(
         "Synthetic Depot",
@@ -275,6 +513,7 @@ fn setup(seed: u64, with_sql: bool) -> (Run, Vec<Template>) {
         ),
         ("Odd Soda", 5_000, vec![(SODA, 3, true)]),
     ];
+    run.held = Some(run.holdings());
     let mut templates = Vec::new();
     for (name, price, components) in specs {
         let id = match run.submit(&crate_terms(None, name, price, &components)) {
@@ -300,7 +539,13 @@ struct Counts {
     /// Posted bills of several crate rows and no item line.
     crate_only: usize,
     edits: usize,
+    /// Whole-bill edits saved, and those refused as made from a stale copy.
+    bill_edits: usize,
+    stale_edits: usize,
     cancels: usize,
+    /// Cancels with a Reason, and restores that took pieces from other lots.
+    reasons: usize,
+    moved_restores: usize,
     restores: usize,
     receipts: usize,
     /// Commands a Manager sent that committed (DEC-034).
@@ -321,9 +566,6 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
     let mut posted: Vec<(DraftId, Posted)> = Vec::new();
     let mut next_draft = 10_000;
     let mut n = Counts::default();
-    // Only the latest stock movement can be undone (the core's epoch rule), so cancels and
-    // restores mostly target the bill moved last.
-    let mut last_moved: Option<usize> = None;
     while n.bills < bills() {
         let role = if rng.chance(50) {
             Role::Manager
@@ -434,10 +676,9 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     };
                     run.check_total(draft, &bill, Some(receipt.total));
                     posted.push((draft, bill));
-                    last_moved = Some(posted.len() - 1);
                 }
             }
-            65..=79 if !posted.is_empty() => {
+            65..=71 if !posted.is_empty() => {
                 let index = usize::try_from(rng.below(posted.len() as u64)).unwrap();
                 let (draft, bill) = posted[index].clone();
                 let mut edited = bill.clone();
@@ -463,32 +704,55 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     n.by_manager += manager;
                     run.check_total(draft, &edited, None);
                     posted[index].1 = edited;
-                    last_moved = Some(index);
+                }
+            }
+            72..=79 if !posted.is_empty() => {
+                let index = usize::try_from(rng.below(posted.len() as u64)).unwrap();
+                let draft = posted[index].0;
+                let Some((intent, edited, stale)) =
+                    whole_bill_edit(&run, &mut rng, draft, &templates, &sell)
+                else {
+                    continue;
+                };
+                let result = run.submit_as(role, &intent);
+                match result {
+                    Ok(Outcome::Sale(receipt)) if !stale => {
+                        n.bill_edits += 1;
+                        n.by_manager += manager;
+                        run.check_total(draft, &edited, Some(receipt.total));
+                        posted[index].1 = edited;
+                    }
+                    Err(AuthorityError::StaleReview) if stale => n.stale_edits += 1,
+                    Err(AuthorityError::Rejected(_)) if !stale => {}
+                    other => run.fail(&format!("whole-bill edit (stale: {stale}): {other:?}")),
                 }
             }
             80..=89 if !posted.is_empty() => {
-                let index = match last_moved {
-                    Some(index) if rng.chance(80) => index,
-                    _ => usize::try_from(rng.below(posted.len() as u64)).unwrap(),
-                };
+                let index = usize::try_from(rng.below(posted.len() as u64)).unwrap();
                 let (draft, bill) = posted[index].clone();
                 let cancel = rng.chance(60);
+                let reason = (cancel && rng.chance(50)).then(|| format!("reason {}", run.step));
                 let intent = if cancel {
-                    Intent::CancelSale { draft }
+                    Intent::CancelSale {
+                        draft,
+                        reason: reason.clone(),
+                    }
                 } else {
                     Intent::RestoreSale { draft }
                 };
+                let lots_before = run.lots_of(draft);
                 let result = run.submit_as(role, &intent);
                 if !cancel && role == Role::Manager && result != Err(AuthorityError::Denied) {
                     run.fail("a Manager restored a bill");
                 }
                 if result.is_ok() {
                     n.by_manager += manager;
-                    last_moved = Some(index);
                     if cancel {
                         n.cancels += 1;
+                        n.reasons += usize::from(reason.is_some());
                     } else {
                         n.restores += 1;
+                        n.moved_restores += usize::from(run.lots_of(draft) != lots_before);
                     }
                     run.check_total(draft, &bill, None);
                 }
@@ -573,11 +837,21 @@ fn run_bills(with_sql: bool) {
         ],
         Err(_) => SEEDS.to_vec(),
     };
+    let all_seeds = seeds.len() == SEEDS.len();
+    let mut moved_restores = 0;
     for seed in seeds {
         let n = run_seed(seed, with_sql);
         if bills() >= 100 {
             assert!(n.loose > 0, "seed {seed:#x}: no loose-piece bill posted");
+            for (what, count) in [
+                ("whole-bill edit", n.bill_edits),
+                ("stale edit", n.stale_edits),
+                ("cancel Reason", n.reasons),
+            ] {
+                assert!(count > 0, "seed {seed:#x}: no {what}");
+            }
         }
+        moved_restores += n.moved_restores;
         assert!(
             n.by_manager > 0,
             "seed {seed:#x}: no Manager command committed"
@@ -588,5 +862,8 @@ fn run_bills(with_sql: bool) {
             "core only"
         };
         println!("seed {seed:#x}: {n:?}; {sql}");
+    }
+    if all_seeds && bills() >= 100 {
+        assert!(moved_restores > 0, "no restore took pieces from other lots");
     }
 }

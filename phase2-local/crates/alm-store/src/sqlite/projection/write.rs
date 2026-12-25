@@ -42,6 +42,12 @@ pub(super) fn write_snapshot(
                 [signed(i as u64)?],
             )?;
         }
+        if let Some(reason) = &r.cancel_reason {
+            tx.execute(
+                "INSERT INTO projected_cancel_reasons VALUES (?1, ?2)",
+                rusqlite::params![signed(i as u64)?, reason],
+            )?;
+        }
     }
     for (i, r) in s.receipts.iter().enumerate() {
         tx.execute(

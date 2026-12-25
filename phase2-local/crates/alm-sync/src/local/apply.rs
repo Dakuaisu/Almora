@@ -2,10 +2,10 @@
 use alm_core::Role;
 use alm_core::confirmation::manual_cashbook::{CashBookDeletion, ManualCashBookDraft};
 use alm_core::confirmation::owner_billing::{
-    BillingDirectory, CrateSaleTerms, ReceiptTerms, SaleTerms, post_saved_sale, priced_draft,
-    save_receipt_at, sell_crate,
+    BillingDirectory, CrateSaleTerms, OwnerBillingError, ReceiptTerms, SaleTerms, edit_saved_bill,
+    post_saved_sale, priced_draft, save_receipt_at, sell_crate,
 };
-use alm_core::confirmation::{LineEdit, ReceiptMode};
+use alm_core::confirmation::{ConfirmationError, LineEdit, ReceiptMode};
 
 use super::{State, commands, rejected};
 use crate::{AuthorityError, Intent, Outcome, SaleReceipt};
@@ -121,10 +121,30 @@ pub(super) fn apply(
                 total: receipt.total,
             }))
         }
-        Intent::CancelSale { draft } => fixture
-            .cancel_sale(role, *draft)
+        Intent::CancelSale { draft, reason } => fixture
+            .cancel_sale_with_reason(role, *draft, reason.as_deref())
             .map(|()| Outcome::Done)
             .map_err(rejected),
+        Intent::EditBill { draft, edit } => {
+            let receipt = edit_saved_bill(fixture, directory, role, *draft, edit).map_err(
+                |error| match error {
+                    // As SQL raises them: a stale copy, and the Piece rate refusal's own words.
+                    OwnerBillingError::Confirmation(ConfirmationError::StaleReview) => {
+                        AuthorityError::StaleReview
+                    }
+                    OwnerBillingError::Confirmation(ConfirmationError::PieceRateRequired) => {
+                        AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
+                    }
+                    other => rejected(other),
+                },
+            )?;
+            Ok(Outcome::Sale(SaleReceipt {
+                draft: *draft,
+                invoice: receipt.invoice,
+                quantity: receipt.quantity,
+                total: receipt.total,
+            }))
+        }
         Intent::RestoreSale { draft } => fixture
             .undo_cancel_sale(role, *draft)
             .map(|()| Outcome::Done)

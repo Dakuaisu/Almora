@@ -47,6 +47,7 @@ fn batch1() {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     p.owner(
@@ -59,6 +60,7 @@ fn batch1() {
         "cancel again",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     p.owner(
@@ -324,6 +326,7 @@ fn batch4() {
         "cancel unpaid refused",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(2),
+            reason: None,
         },
     );
     p.owner(
@@ -334,6 +337,7 @@ fn batch4() {
         "cancel after movement",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     p.finish();
@@ -363,6 +367,7 @@ fn milestone_c() {
         "manager cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     p.finish();
@@ -422,6 +427,7 @@ fn l14_ledger() {
         "cancel paid",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(2),
+            reason: None,
         },
     );
     p.owner("clear opening", &opening(CUSTOMER.0, None, None));
@@ -514,6 +520,7 @@ fn l10_crate_fifo() {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     p.owner(
@@ -608,7 +615,8 @@ fn l10_crate_fifo() {
         p.owner(
             "crate cancel",
             &Intent::CancelSale {
-                draft: alm_core::DraftId::new(7)
+                draft: alm_core::DraftId::new(7),
+                reason: None,
             }
         )
         .is_some()
@@ -623,14 +631,25 @@ fn l10_crate_fifo() {
         )
         .is_some()
     );
+    // An unpaid crate bill is cancelled and restored like any other.
     assert!(
         p.owner(
             "crate cancel unpaid",
             &Intent::CancelSale {
+                draft: alm_core::DraftId::new(8),
+                reason: None,
+            }
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "crate restore unpaid",
+            &Intent::RestoreSale {
                 draft: alm_core::DraftId::new(8)
             }
         )
-        .is_none()
+        .is_some()
     );
     p.owner(
         "receipt after crate",
@@ -811,7 +830,8 @@ fn l10_mixed_bills() {
         p.owner(
             "mixed cancel",
             &Intent::CancelSale {
-                draft: alm_core::DraftId::new(11)
+                draft: alm_core::DraftId::new(11),
+                reason: None,
             }
         )
         .is_some()
@@ -865,6 +885,7 @@ fn piece_crates_without_pack_terms() {
             "piece crate cancel",
             Intent::CancelSale {
                 draft: alm_core::DraftId::new(21),
+                reason: None,
             },
         ),
         (
@@ -911,6 +932,7 @@ fn piece_crates_without_pack_terms() {
             "piece cancel",
             Intent::CancelSale {
                 draft: alm_core::DraftId::new(22),
+                reason: None,
             },
         ),
         (
@@ -1017,6 +1039,7 @@ fn crate_only_bills() {
             "crate rows cancel",
             Intent::CancelSale {
                 draft: alm_core::DraftId::new(31),
+                reason: None,
             },
         ),
         (
@@ -1414,7 +1437,13 @@ fn two_devices_first_drafts() {
         ),
     );
     p.owner("device B draft 1 again", &on_device(sale(&core, &bill), &b));
-    p.owner("cancel device A", &Intent::CancelSale { draft: id(&a) });
+    p.owner(
+        "cancel device A",
+        &Intent::CancelSale {
+            draft: id(&a),
+            reason: None,
+        },
+    );
     p.owner(
         "edit device B",
         &Intent::EditSale {
@@ -1427,6 +1456,7 @@ fn two_devices_first_drafts() {
         "cancel bare",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(1),
+            reason: None,
         },
     );
     let sales = p.core().sales;
@@ -1544,6 +1574,7 @@ fn manager_posts_edits_and_cancels() {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(31),
+            reason: None,
         },
     );
     manager(
@@ -1752,6 +1783,7 @@ fn walk_in_cash_sales() {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(2),
+            reason: None,
         },
     );
     p.owner(
@@ -1910,6 +1942,7 @@ fn loose_pieces_and_typed_rates() {
             "cancel",
             &Intent::CancelSale {
                 draft: alm_core::DraftId::new(1),
+                reason: None,
             },
         )
         .is_some()
@@ -2020,7 +2053,10 @@ fn payment_on_a_bill() {
     p.run(
         Role::Manager,
         "cancel full + old",
-        &Intent::CancelSale { draft: bill_id(3) },
+        &Intent::CancelSale {
+            draft: bill_id(3),
+            reason: None,
+        },
     );
     p.owner(
         "restore full + old",
@@ -2031,7 +2067,13 @@ fn payment_on_a_bill() {
         "manager advance online",
         &online(sale(&core, &bill(4, &[(SODA, 1)], sell(SODA) + 1_000))),
     );
-    p.owner("cancel advance", &Intent::CancelSale { draft: bill_id(4) });
+    p.owner(
+        "cancel advance",
+        &Intent::CancelSale {
+            draft: bill_id(4),
+            reason: None,
+        },
+    );
     p.owner(
         "restore advance",
         &Intent::RestoreSale { draft: bill_id(4) },
@@ -2090,5 +2132,237 @@ fn payment_on_a_bill() {
         )),
     );
     p.owner("close", &cash_day(None, "2025-06-04", 0, 0, 0));
+    p.finish();
+}
+
+/// Cancel, restore and edit any bill: an unpaid bill cancelled with a Reason after a later sale
+/// of its product, a receipt of goods and a stock count; restored after its first lot sold
+/// (the rest from the next lot); refused when the product is short; a Manager's restore
+/// denied. A bill older than another edited as a whole (lines changed, added and dropped, a
+/// Piece line, a crate row added and dropped, another customer, date, mode, payment and
+/// loading) by the Owner and a Manager; a stale edit, a walk-in and a cancelled bill refused.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn cancel_and_edit_any_bill() {
+    use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine, PaymentMode};
+    use alm_core::{CrateComponent, CrateRow, DraftLine, Money, ProductId, SaleUnit};
+    use differential::script::rs;
+    let Some(mut p) = Pair::new("any_bill") else {
+        return;
+    };
+    let core = p.core();
+    let sell = |id: u64| core.products.iter().find(|x| x.id == id).unwrap().sell;
+    let bill = |draft: u64, lines: &'static [(u64, u32)], paid: i64| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines,
+        date: "2025-06-10",
+        paid,
+        loading: 0,
+    };
+    let id = alm_core::DraftId::new;
+    let cancel = |draft: u64, reason: Option<&str>| Intent::CancelSale {
+        draft: id(draft),
+        reason: reason.map(str::to_owned),
+    };
+    let restore = |draft: u64| Intent::RestoreSale { draft: id(draft) };
+    p.owner("unpaid", &sale(&core, &bill(1, &[(LIME, 3)], 0)));
+    p.owner(
+        "later sale",
+        &sale(&core, &bill(2, &[(LIME, 2), (SODA, 1)], 100)),
+    );
+    let po = created(p.owner(
+        "order",
+        &purchase(
+            "Synthetic Depot",
+            "2025-06-11",
+            &[("Synthetic Lime", Some(LIME), 10, 7_500)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive",
+        &receive(&core, po, Some("2025-06-11"), "2025-06-11", &[(10, 7_500)]),
+    );
+    let core = p.core();
+    p.owner(
+        "count",
+        &count(&core, SODA, on_hand(&core, SODA) - 1, None, "2025-06-11"),
+    );
+    assert!(
+        p.run(
+            Role::Manager,
+            "cancel unpaid old bill",
+            &cancel(1, Some("entry mistake"))
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner("cancel again is a no-op", &cancel(1, Some("x")))
+            .is_some()
+    );
+    let core = p.core();
+    let first = core.owner.as_ref().unwrap().book.products[0].lots[0].remaining;
+    let lines = [(LIME, first)];
+    p.owner(
+        "sell its first lot",
+        &sale(
+            &core,
+            &Bill {
+                lines: &lines,
+                ..bill(3, &[], 0)
+            },
+        ),
+    );
+    assert_eq!(
+        p.run(Role::Manager, "manager restore denied", &restore(1)),
+        None
+    );
+    assert!(p.owner("restore from the next lot", &restore(1)).is_some());
+    assert!(p.owner("cancel for short", &cancel(1, None)).is_some());
+    let core = p.core();
+    let lines = [(LIME, on_hand(&core, LIME))];
+    p.owner(
+        "sell the rest",
+        &sale(
+            &core,
+            &Bill {
+                lines: &lines,
+                ..bill(4, &[], 0)
+            },
+        ),
+    );
+    assert_eq!(p.owner("restore refused short", &restore(1)), None);
+    p.owner("cancel the rest", &cancel(4, Some("returned")));
+    assert!(p.owner("restore now", &restore(1)).is_some());
+
+    // Bill 2, older than bills 3 and 1's restore, edited as a whole.
+    let template = created(p.owner(
+        "crate",
+        &crate_terms(None, "Lime Twins", 30_000, &[(LIME, 2, false)]),
+    ));
+    let line = |keep: Option<usize>, product: u64, quantity: u32, price: Money| EditedLine {
+        keep,
+        line: DraftLine::new(
+            ProductId::new(product),
+            std::num::NonZeroU32::new(quantity).unwrap(),
+        ),
+        price,
+    };
+    let twins = EditedCrate {
+        keep: None,
+        row: CrateRow::new(
+            std::num::NonZeroU32::new(1).unwrap(),
+            vec![CrateComponent::new(
+                ProductId::new(LIME),
+                std::num::NonZeroU32::new(2).unwrap(),
+                SaleUnit::Case,
+            )],
+        )
+        .with_price("Lime Twins".into(), rs(30_000)),
+    };
+    let edit =
+        |revision: u64, customer: (&str, &str), lines, crates, mode, paid: i64| Intent::EditBill {
+            draft: id(2),
+            edit: Box::new(BillEdit {
+                revision,
+                customer: alm_core::DraftCustomer::Selected {
+                    id: alm_core::DraftCustomerId::new(customer.0.into()),
+                    name: customer.1.into(),
+                },
+                date: "2025-06-12".parse().unwrap(),
+                mode,
+                paid: rs(paid),
+                loading_rate: rs(149),
+                lines,
+                crates,
+            }),
+        };
+    let mut piece = line(None, LIME, 2, rs(600));
+    piece.line = piece.line.with_unit(SaleUnit::Piece);
+    assert!(template > 0);
+    assert!(
+        p.owner(
+            "edit: customer, date, mode, paid, loading, lines, a piece line and a crate",
+            &edit(
+                0,
+                MARKET,
+                vec![
+                    line(Some(0), LIME, 1, rs(11_000)),
+                    line(Some(1), SODA, 3, sell(SODA)),
+                    piece
+                ],
+                vec![twins],
+                PaymentMode::Online,
+                90_000,
+            ),
+        )
+        .is_some()
+    );
+    assert_eq!(
+        p.owner(
+            "a stale edit",
+            &edit(
+                0,
+                MARKET,
+                vec![line(Some(0), LIME, 1, rs(1))],
+                vec![],
+                PaymentMode::Cash,
+                0
+            ),
+        ),
+        None
+    );
+    assert!(
+        p.run(
+            Role::Manager,
+            "manager edit: drop a line and the crate, Credit",
+            &edit(
+                1,
+                CUSTOMER,
+                vec![
+                    line(Some(1), SODA, 2, sell(SODA)),
+                    line(None, SODA, 1, sell(SODA))
+                ],
+                vec![],
+                PaymentMode::Credit,
+                0,
+            ),
+        )
+        .is_some()
+    );
+    let walk_in = Intent::EditBill {
+        draft: id(2),
+        edit: Box::new(BillEdit {
+            revision: 2,
+            customer: alm_core::DraftCustomer::Typed(alm_core::confirmation::WALK_IN.into()),
+            date: "2025-06-12".parse().unwrap(),
+            mode: PaymentMode::Cash,
+            paid: rs(0),
+            loading_rate: rs(0),
+            lines: vec![line(Some(0), SODA, 2, sell(SODA))],
+            crates: vec![],
+        }),
+    };
+    assert_eq!(p.owner("an edit into a walk-in refused", &walk_in), None);
+    assert!(
+        p.owner("cancel the edited bill", &cancel(2, None))
+            .is_some()
+    );
+    assert_eq!(
+        p.owner(
+            "a cancelled bill is not edited",
+            &edit(
+                3,
+                CUSTOMER,
+                vec![line(Some(0), SODA, 1, sell(SODA))],
+                vec![],
+                PaymentMode::Cash,
+                0
+            ),
+        ),
+        None
+    );
+    assert!(p.owner("restore the edited bill", &restore(2)).is_some());
     p.finish();
 }

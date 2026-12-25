@@ -32,8 +32,9 @@ pub(super) fn read_snapshot(
     let sales = rows(
         conn,
         "SELECT s.draft_id, s.invoice, s.date, s.customer, s.items, s.lines, s.packets, s.total,
-             s.paid, s.online, s.cancelled, s.balance, c.position IS NOT NULL
+             s.paid, s.online, s.cancelled, s.balance, c.position IS NOT NULL, r.reason
          FROM projected_sales s LEFT JOIN projected_credit_sales c USING (position)
+             LEFT JOIN projected_cancel_reasons r USING (position)
          ORDER BY s.position",
         |r| {
             let items: String = r.get(4)?;
@@ -57,6 +58,7 @@ pub(super) fn read_snapshot(
                     (false, false) => alm_core::confirmation::PaymentMode::Cash,
                 },
                 cancelled: r.get(10)?,
+                cancel_reason: r.get(13)?,
                 balance: money(r, 11)?,
             })
         },

@@ -209,7 +209,10 @@ pub trait SalesAuthority {
         cancel: bool,
     ) -> Result<(), AuthorityError> {
         let intent = if cancel {
-            Intent::CancelSale { draft }
+            Intent::CancelSale {
+                draft,
+                reason: None,
+            }
         } else {
             Intent::RestoreSale { draft }
         };

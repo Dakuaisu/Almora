@@ -21,7 +21,7 @@ mod write;
 use read::{date, id, money, read_snapshot};
 use schema::{
     BOOK_TABLES, DRAFT_TEXT_TABLES, LABEL_TABLES, MODE_TABLES, OWNER_BOOK_TABLES, OWNER_TABLES,
-    RAW_TABLES, SHARED_TABLES, clear_rows, has_numeric_draft_ids,
+    RAW_TABLES, REASON_TABLES, SHARED_TABLES, clear_rows, has_numeric_draft_ids,
 };
 use write::write_snapshot;
 
@@ -175,6 +175,7 @@ impl ProjectionStore {
         }
         conn.execute_batch(RAW_TABLES)?;
         conn.execute_batch(MODE_TABLES)?;
+        conn.execute_batch(REASON_TABLES)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self { conn, role })
     }

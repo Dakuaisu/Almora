@@ -582,6 +582,7 @@ fn the_manager_pull_holds_no_owner_values() {
     assert_eq!(manager.catalog.len(), 2);
     let _ = Intent::CancelSale {
         draft: alm_core::DraftId::new(1),
+        reason: None,
     };
 }
 
@@ -965,5 +966,123 @@ fn a_journal_from_before_the_payment_mode_replays_as_cash_beside_online_and_cred
     assert!(lines[1].contains(" mode=online\t") && lines[2].contains(" mode=credit\t"));
     let reopened = LocalAuthority::open(&path, fixture().unwrap(), directory()).unwrap();
     assert_eq!(modes(&reopened), expected);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A journal holding a cancel, a restore and a line-only edit written before Reasons and
+/// whole-bill edits replays byte for byte; a cancel with a Reason and a whole-bill edit
+/// appended after them replay to the same state, Reason and activity entry after a reopen.
+#[test]
+fn a_journal_replays_earlier_cancels_and_edits_beside_reasons_and_whole_bill_edits() {
+    use alm_core::confirmation::{BillEdit, EditedLine, PaymentMode};
+    let dir = scratch_retry::create(&std::env::temp_dir(), "alm-anybill-journal-").unwrap();
+    let path = dir.join("journal.txt");
+    let earlier = concat!(
+        "R\ttrial-1\tsale draft=1 customer=s:batch1-customer:Synthetic%20Customer billdate=2025-04-30 date=2025-04-30 paid=2000 lines=1x2@12050\t1700000000000\n",
+        "R\ttrial-2\tcancel draft=1\t1700000000001\n",
+        "R\ttrial-3\trestore draft=1\t1700000000002\n",
+        "R\ttrial-4\tedit draft=1 lines=3@11800\t1700000000003\n",
+    );
+    std::fs::write(&path, earlier).unwrap();
+    let mut authority = LocalAuthority::open(&path, fixture().unwrap(), directory()).unwrap();
+    authority
+        .submit(
+            Role::Owner,
+            &request("trial-5"),
+            &Intent::PostSale(sale(&authority, 2, 1)),
+        )
+        .unwrap();
+    authority
+        .submit(
+            Role::Manager,
+            &request("trial-6"),
+            &Intent::CancelSale {
+                draft: alm_core::DraftId::new(2),
+                reason: Some("order returned".into()),
+            },
+        )
+        .unwrap();
+    let edit = Intent::EditBill {
+        draft: alm_core::DraftId::new(1),
+        edit: Box::new(BillEdit {
+            revision: 3,
+            customer: alm_core::DraftCustomer::Selected {
+                id: alm_core::DraftCustomerId::new("batch1-market".into()),
+                name: "Synthetic Market".into(),
+            },
+            date: day(),
+            mode: PaymentMode::Online,
+            paid: Money::from_minor_units(10_000),
+            loading_rate: Money::from_minor_units(0),
+            lines: vec![
+                EditedLine {
+                    keep: Some(0),
+                    line: DraftLine::new(alm_core::ProductId::new(1), NonZeroU32::new(1).unwrap()),
+                    price: Money::from_minor_units(11_800),
+                },
+                EditedLine {
+                    keep: None,
+                    line: DraftLine::new(alm_core::ProductId::new(1), NonZeroU32::new(2).unwrap()),
+                    price: Money::from_minor_units(12_050),
+                },
+            ],
+            crates: Vec::new(),
+        }),
+    };
+    let receipt = authority
+        .submit(Role::Manager, &request("trial-7"), &edit)
+        .unwrap();
+    assert!(
+        matches!(receipt, Outcome::Sale(r) if r.invoice == 1 && r.total.minor_units() == 35_900)
+    );
+    let seen = |authority: &LocalAuthority| {
+        let snapshot = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
+        let mut sales: Vec<_> = snapshot
+            .sales
+            .iter()
+            .map(|s| {
+                (
+                    s.invoice,
+                    s.customer.clone(),
+                    s.total.minor_units(),
+                    s.cancelled,
+                    s.cancel_reason.clone(),
+                )
+            })
+            .collect();
+        sales.sort();
+        let book = snapshot.owner.unwrap().book;
+        let cancels: Vec<_> = book
+            .activity
+            .iter()
+            .filter(|r| r.kind == "bill-cancel")
+            .map(|r| r.detail.clone())
+            .collect();
+        (sales, cancels)
+    };
+    let expected = (
+        vec![
+            (1, "Synthetic Market".to_owned(), 35_900, false, None),
+            (
+                2,
+                "Synthetic Customer".to_owned(),
+                12_050,
+                true,
+                Some("order returned".to_owned()),
+            ),
+        ],
+        vec![String::new(), "order returned".to_owned()],
+    );
+    assert_eq!(seen(&authority), expected);
+    drop(authority);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.starts_with(earlier),
+        "earlier lines kept byte for byte"
+    );
+    assert!(text.contains("\tcancel draft=2 reason=order%20returned\t"));
+    assert!(text.contains("\teditbill draft=1 rev=3 customer=s:batch1-market:Synthetic%20Market "));
+    let reopened = LocalAuthority::open(&path, fixture().unwrap(), directory()).unwrap();
+    assert_eq!(seen(&reopened), expected);
     std::fs::remove_dir_all(dir).unwrap();
 }

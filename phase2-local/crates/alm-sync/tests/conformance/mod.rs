@@ -93,7 +93,6 @@ pub fn draft_sale(w: &World, draft: DraftId, quantity: u32, price: Money) -> Int
         })
         .with_bill_date(Some(day())),
         date: day(),
-        // The development core cancels only bills with a part payment.
         paid: money(2_000),
         prices: vec![price],
         mode: alm_core::confirmation::PaymentMode::Cash,
@@ -370,6 +369,7 @@ pub fn payment_on_a_bill<A: SalesAuthority>(a: &mut A) {
     assert_eq!(paid_drawers, (cash + 500 + sell + old, online + 2_000));
     let cancel = |draft: u64| Intent::CancelSale {
         draft: DraftId::new(draft),
+        reason: None,
     };
     let restore = |draft: u64| Intent::RestoreSale {
         draft: DraftId::new(draft),
@@ -631,6 +631,7 @@ pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         "walkin-cancel",
         &Intent::CancelSale {
             draft: DraftId::new(141),
+            reason: None,
         },
         &Intent::RestoreSale {
             draft: DraftId::new(141),
@@ -648,6 +649,7 @@ pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         },
         &Intent::CancelSale {
             draft: DraftId::new(141),
+            reason: None,
         },
         None,
         None,
@@ -726,6 +728,7 @@ pub fn cancel_sale<A: SalesAuthority>(a: &mut A) {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(111),
+            reason: None,
         },
         &Intent::RestoreSale {
             draft: alm_core::DraftId::new(111),
@@ -733,6 +736,7 @@ pub fn cancel_sale<A: SalesAuthority>(a: &mut A) {
         None,
         Some(&Intent::CancelSale {
             draft: alm_core::DraftId::new(999),
+            reason: None,
         }),
         |s| sale_of(s, 111).is_some_and(|x| x.cancelled),
     );
@@ -747,6 +751,7 @@ pub fn restore_sale<A: SalesAuthority>(a: &mut A) {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(111),
+            reason: None,
         },
     );
     exercise(
@@ -757,6 +762,7 @@ pub fn restore_sale<A: SalesAuthority>(a: &mut A) {
         },
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(111),
+            reason: None,
         },
         None,
         Some(&Intent::RestoreSale {
@@ -789,6 +795,252 @@ pub fn edit_sale<A: SalesAuthority>(a: &mut A) {
         |s| sale_of(s, 121).is_some_and(|x| x.total == money(rate * 3)),
     );
     assert!(matches!(outcome, Outcome::Sale(r) if r.quantity == 3));
+}
+
+fn unpaid_sale(w: &World, draft: u64, quantity: u32) -> Intent {
+    let Intent::PostSale(mut terms) = sale(w, draft, quantity, w.sell) else {
+        unreachable!("a sale")
+    };
+    terms.paid = money(0);
+    Intent::PostSale(terms)
+}
+
+fn book_sale(s: &ProjectionSnapshot, draft: u64) -> alm_core::projection::book::BookSale {
+    s.owner
+        .as_ref()
+        .expect("the Owner's book")
+        .book
+        .sales
+        .iter()
+        .find(|x| x.draft == DraftId::new(draft))
+        .cloned()
+        .expect("the bill in the book")
+}
+
+/// Any bill is cancelled whatever was paid or moved since (HTML `cancelSale`), here an unpaid
+/// one after a later sale and a receipt of goods, with a Reason shown on its Sales row, in the
+/// book and the activity log; a restore takes back the same pieces, the rest oldest lot first,
+/// keeps the bill's cost, and is refused when the product is short.
+pub fn cancel_any_bill<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let cancel = |draft: u64, reason: Option<&str>| Intent::CancelSale {
+        draft: DraftId::new(draft),
+        reason: reason.map(str::to_owned),
+    };
+    let restore = |draft: u64| Intent::RestoreSale {
+        draft: DraftId::new(draft),
+    };
+    setup(a, "anybill", "unpaid", &unpaid_sale(&w, 181, 2));
+    setup(a, "anybill", "later", &sale(&w, 182, 1, w.sell));
+    let po = created(setup(
+        a,
+        "anybill",
+        "po",
+        &purchase(&w, Some("Conformance Depot"), 10),
+    ));
+    setup(a, "anybill", "receive", &receive(po, 10, 10));
+    let (_, before) = state(a);
+    let cost = book_sale(&before, 181).cost;
+    let on_hand = stock_of(&before, w.product).expect("stock");
+    exercise(
+        a,
+        "anybill",
+        &cancel(181, Some("order returned")),
+        &cancel(181, Some("another reason")),
+        None,
+        Some(&cancel(996, Some("unknown bill"))),
+        |s| {
+            sale_of(s, 181).is_some_and(|x| {
+                x.cancelled && x.cancel_reason.as_deref() == Some("order returned")
+            }) && stock_of(s, w.product) == Some(on_hand + 2)
+        },
+    );
+    let (_, s) = state(a);
+    assert_eq!(
+        book_sale(&s, 181).cancel_reason.as_deref(),
+        Some("order returned")
+    );
+    let book = &s.owner.as_ref().unwrap().book;
+    assert!(
+        book.activity.iter().any(|r| r.kind == "bill-cancel"
+            && r.detail == "order returned"
+            && r.message().ends_with(" — order returned")),
+        "the activity log names the Reason: {:?}",
+        book.activity
+    );
+    // Its first lot sold since: the restore takes the rest from the lot received after it.
+    let product = book.products.iter().find(|p| p.id == w.product).unwrap();
+    let first = product.lots[0].piece_qty / product.lots[0].pack_size;
+    if first > 0 {
+        setup(a, "anybill", "first-lot", &sale(&w, 183, first, w.sell));
+    }
+    let (_, sold) = state(a);
+    let left = stock_of(&sold, w.product).expect("stock");
+    setup(a, "anybill", "restore", &restore(181));
+    let (_, s) = state(a);
+    let restored = book_sale(&s, 181);
+    assert!(!restored.cancelled && restored.cancel_reason.is_none());
+    assert_eq!(sale_of(&s, 181).unwrap().cancel_reason, None);
+    assert_eq!(stock_of(&s, w.product), Some(left - 2));
+    assert_eq!(restored.cost, cost, "the restore keeps the bill's cost");
+    assert!(
+        restored.allocations.iter().any(|x| x.lot > 0),
+        "pieces taken from a later lot: {:?}",
+        restored.allocations
+    );
+    // Short in total: the restore is refused and changes nothing.
+    setup(a, "anybill", "cancel-again", &cancel(181, None));
+    let (_, s) = state(a);
+    let all = stock_of(&s, w.product).expect("stock");
+    setup(a, "anybill", "sell-all", &sale(&w, 184, all - 1, w.sell));
+    let short = state(a);
+    let refused = a
+        .submit(Role::Owner, &req("anybill", "short"), &restore(181))
+        .expect_err("short stock refuses the restore");
+    assert!(refused.is_definite(), "{refused:?}");
+    assert_eq!(state(a), short, "a refused restore changes nothing");
+    assert_eq!(a.status(Role::Owner, &req("anybill", "short")), Ok(None));
+}
+
+fn bill_edit(
+    revision: u64,
+    customer: &(String, String),
+    lines: Vec<alm_core::confirmation::EditedLine>,
+    paid: i64,
+) -> Intent {
+    Intent::EditBill {
+        draft: DraftId::new(191),
+        edit: Box::new(alm_core::confirmation::BillEdit {
+            revision,
+            customer: DraftCustomer::Selected {
+                id: DraftCustomerId::new(customer.0.clone()),
+                name: customer.1.clone(),
+            },
+            date: BillDate::new(2025, 4, 29).unwrap(),
+            mode: alm_core::confirmation::PaymentMode::Online,
+            paid: money(paid),
+            loading_rate: money(100),
+            lines,
+            crates: Vec::new(),
+        }),
+    }
+}
+
+/// Edit Bill on the whole bill (HTML `editBill` → `saveBill`): a bill older than another gets
+/// another customer, date, Payment Mode, payment and loading, a changed line and a new one,
+/// then loses a line; it keeps its number; the balance moves to the new customer's ledger; an
+/// edit from an older copy is stale; a walk-in customer and a cancelled bill are refused.
+pub fn edit_whole_bill<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::EditedLine;
+    let w = world(a);
+    let (_, s) = state(a);
+    let other = s
+        .customers
+        .iter()
+        .find(|c| c.id != w.customer.0)
+        .map_or_else(|| w.customer.clone(), |c| (c.id.clone(), c.name.clone()));
+    setup(a, "billedit", "first", &sale(&w, 191, 2, w.sell));
+    setup(a, "billedit", "later", &sale(&w, 192, 1, w.sell));
+    let n = |v: u32| std::num::NonZeroU32::new(v).unwrap();
+    let kept = |quantity: u32, rate: i64| EditedLine {
+        keep: Some(0),
+        line: DraftLine::new(ProductId::new(w.product), n(quantity)),
+        price: money(rate),
+    };
+    let added = EditedLine {
+        keep: None,
+        line: DraftLine::new(ProductId::new(w.product), n(1)),
+        price: w.sell,
+    };
+    let rate = w.sell.minor_units() + 100;
+    let good = bill_edit(0, &other, vec![kept(3, rate), added], 500);
+    let total = money(3 * rate + w.sell.minor_units() + 4 * 100);
+    let (_, before) = state(a);
+    let balance = |s: &ProjectionSnapshot, id: &str| {
+        s.customers
+            .iter()
+            .find(|c| c.id == id)
+            .map_or(money(0), |c| c.balance)
+    };
+    let invoice = sale_of(&before, 191).unwrap().invoice;
+    let walk_in = Intent::EditBill {
+        draft: DraftId::new(191),
+        edit: Box::new(alm_core::confirmation::BillEdit {
+            revision: 0,
+            customer: DraftCustomer::Typed(alm_core::confirmation::WALK_IN.into()),
+            date: day(),
+            mode: alm_core::confirmation::PaymentMode::Cash,
+            paid: money(0),
+            loading_rate: money(0),
+            lines: vec![kept(2, w.sell.minor_units())],
+            crates: Vec::new(),
+        }),
+    };
+    let outcome = exercise(
+        a,
+        "billedit",
+        &good,
+        &bill_edit(0, &other, vec![kept(4, rate)], 500),
+        Some(&bill_edit(1, &other, vec![kept(3, rate)], 500)),
+        Some(&walk_in),
+        |s| {
+            sale_of(s, 191).is_some_and(|x| {
+                x.total == total
+                    && x.customer == other.1
+                    && x.mode == alm_core::confirmation::PaymentMode::Online
+                    && x.date == BillDate::new(2025, 4, 29).unwrap()
+            })
+        },
+    );
+    assert!(
+        matches!(outcome, Outcome::Sale(r) if r.total == total && r.invoice == invoice),
+        "{outcome:?}"
+    );
+    let (_, s) = state(a);
+    assert_eq!(sale_of(&s, 191).unwrap().paid, money(500));
+    if other != w.customer {
+        assert_eq!(
+            balance(&s, &w.customer.0),
+            money(
+                balance(&before, &w.customer.0).minor_units() - (2 * w.sell.minor_units() - 2_000)
+            )
+        );
+        assert_eq!(
+            balance(&s, &other.0),
+            money(balance(&before, &other.0).minor_units() + total.minor_units() - 500)
+        );
+    }
+    // A second edit drops the added line; the copy before the first is now stale.
+    let second = bill_edit(1, &other, vec![kept(3, rate)], 0);
+    let stale = bill_edit(0, &other, vec![kept(1, rate)], 0);
+    assert_eq!(
+        a.submit(Role::Manager, &req("billedit", "stale-again"), &stale),
+        Err(AuthorityError::StaleReview)
+    );
+    setup(a, "billedit", "second", &second);
+    let (_, s) = state(a);
+    assert_eq!(sale_of(&s, 191).unwrap().total, money(3 * rate + 3 * 100));
+    assert_eq!(sale_of(&s, 191).unwrap().invoice, invoice);
+    // A cancelled bill is not edited.
+    setup(
+        a,
+        "billedit",
+        "cancel",
+        &Intent::CancelSale {
+            draft: DraftId::new(191),
+            reason: None,
+        },
+    );
+    let cancelled = state(a);
+    let refused = a
+        .submit(
+            Role::Owner,
+            &req("billedit", "cancelled"),
+            &bill_edit(3, &other, vec![kept(2, rate)], 0),
+        )
+        .expect_err("a cancelled bill is not edited");
+    assert!(refused.is_definite(), "{refused:?}");
+    assert_eq!(state(a), cancelled);
 }
 
 pub fn record_receipt<A: SalesAuthority>(a: &mut A) {
@@ -1586,6 +1838,7 @@ pub fn cancel_crate_sale<A: SalesAuthority>(a: &mut A) {
         "cratecancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(156),
+            reason: None,
         },
         &Intent::RestoreSale {
             draft: alm_core::DraftId::new(156),
@@ -1593,6 +1846,7 @@ pub fn cancel_crate_sale<A: SalesAuthority>(a: &mut A) {
         None,
         Some(&Intent::CancelSale {
             draft: alm_core::DraftId::new(997),
+            reason: None,
         }),
         |s| {
             sale_of(s, 156).is_some_and(|x| x.cancelled)
@@ -1679,6 +1933,7 @@ pub fn mixed_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(171),
+            reason: None,
         },
     );
     assert_eq!(stock_of(&state(a).1, product), Some(on_hand));
@@ -1768,6 +2023,7 @@ pub fn crate_only_bill<A: SalesAuthority>(a: &mut A) {
         "cancel",
         &Intent::CancelSale {
             draft: alm_core::DraftId::new(191),
+            reason: None,
         },
     );
     assert_eq!(stock_of(&state(a).1, product), Some(on_hand));
@@ -2372,7 +2628,10 @@ pub fn two_devices_first_draft<A: SalesAuthority>(a: &mut A) {
         a,
         "firstdraft",
         "cancel",
-        &Intent::CancelSale { draft: draft_b },
+        &Intent::CancelSale {
+            draft: draft_b,
+            reason: None,
+        },
     );
     let (_, s) = state(a);
     let cancelled = |draft: DraftId| {
@@ -2393,7 +2652,8 @@ macro_rules! conformance_tests {
     ($make:expr $(, $mode:meta)?) => {
         $crate::conformance_tests!(
             $make; [$($mode)?];
-            post_sale, cancel_sale, restore_sale, edit_sale, record_receipt, save_cash_day,
+            post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
+            record_receipt, save_cash_day,
             delete_cash_day, add_product, edit_product, delete_product, add_supplier,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,

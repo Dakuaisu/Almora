@@ -41,6 +41,9 @@ fn encode_rows(s: &ProjectionSnapshot) -> Value {
             if r.mode == PaymentMode::Credit {
                 row["credit"] = json!(true);
             }
+            if let Some(reason) = &r.cancel_reason {
+                row["cancel_reason"] = json!(reason);
+            }
             row
         }).collect::<Vec<_>>(),
         "receipts": s.receipts.iter().map(|r| json!({"slot": r.slot,

@@ -90,6 +90,14 @@ pub(super) const MODE_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS projected_credit_sales (position INTEGER PRIMARY KEY) STRICT;
 ";
 
+/// The Reason each cancelled Sales row (by position) was cancelled with. Created on older files
+/// too: no bill had a Reason before it.
+pub(super) const REASON_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS projected_cancel_reasons (
+    position INTEGER PRIMARY KEY, reason TEXT NOT NULL
+) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -128,7 +136,8 @@ CREATE TABLE owner_sale_costs (
 CREATE TABLE owner_stock_value (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER) STRICT;
 ";
 
-const PROJECTED: [&str; 21] = [
+const PROJECTED: [&str; 22] = [
+    "projected_cancel_reasons",
     "projected_credit_sales",
     "projected_product_labels",
     "projected_catalog_labels",

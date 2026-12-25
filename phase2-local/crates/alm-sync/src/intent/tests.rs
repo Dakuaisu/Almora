@@ -45,6 +45,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
     for intent in [
         Intent::CancelSale {
             draft: alm_core::DraftId::new(7),
+            reason: None,
         },
         Intent::EditSale {
             draft: alm_core::DraftId::new(7),
@@ -470,6 +471,150 @@ fn payment_mode_is_named_only_when_not_cash_and_earlier_requests_replay_as_cash(
         format!("{} mode=cash", older[0]),
         format!("{} mode=Online", older[0]),
         format!("{} mode=", older[3]),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
+}
+
+/// Requests queued before a Reason and whole-bill edits existed (cancel, restore and the
+/// line-only edit) keep their text and their terms byte for byte.
+#[test]
+fn earlier_cancel_restore_and_line_edits_replay_byte_for_byte() {
+    let older = [
+        (
+            "cancel draft=7",
+            "set_sale_cancelled",
+            r#"{"cancel":true,"draft_id":"7"}"#,
+        ),
+        (
+            "restore draft=7",
+            "set_sale_cancelled",
+            r#"{"cancel":false,"draft_id":"7"}"#,
+        ),
+        (
+            "edit draft=7 lines=3@11800,1@31000",
+            "edit_sale",
+            r#"{"draft_id":"7","lines":[{"quantity":3,"rate_minor":11800},{"quantity":1,"rate_minor":31000}]}"#,
+        ),
+    ];
+    for (text, function, terms) in older {
+        let parsed = Intent::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(parsed.canonical(), text);
+        if let Intent::CancelSale { reason, .. } = &parsed {
+            assert_eq!(reason, &None);
+        }
+        let (name, sent) = crate::wire::command(&parsed);
+        assert_eq!((name, sent.to_string().as_str()), (function, terms));
+    }
+}
+
+#[test]
+fn a_cancel_reason_is_written_only_when_given_and_round_trips() {
+    let intent = Intent::CancelSale {
+        draft: DraftId::new(7),
+        reason: Some("order returned — 2 crates = ₹40".into()),
+    };
+    let text = intent.canonical();
+    assert_eq!(
+        text,
+        "cancel draft=7 reason=order%20returned%20%E2%80%94%202%20crates%20%3D%20%E2%82%B940"
+    );
+    assert_eq!(Intent::parse(&text), Some(intent.clone()));
+    let (function, terms) = crate::wire::command(&intent);
+    assert_eq!(function, "set_sale_cancelled");
+    assert_eq!(terms["reason"], "order returned — 2 crates = ₹40");
+    assert_eq!(terms["cancel"], true);
+    for bad in ["cancel draft=7 reason=%E2", "cancel draft=7 reason=a b"] {
+        assert_eq!(Intent::parse(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_whole_bill_edit_round_trips_its_text_and_names_its_revision() {
+    use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine, PaymentMode};
+    use alm_core::{CrateComponent, CrateRow, SaleUnit};
+    let n = |v| NonZeroU32::new(v).unwrap();
+    let edit = BillEdit {
+        revision: 3,
+        customer: DraftCustomer::Selected {
+            id: DraftCustomerId::new("batch1-market".into()),
+            name: "Synthetic Market".into(),
+        },
+        date: BillDate::new(2025, 5, 2).unwrap(),
+        mode: PaymentMode::Online,
+        paid: Money::from_minor_units(50_000),
+        loading_rate: Money::from_minor_units(149),
+        lines: vec![
+            EditedLine {
+                keep: Some(1),
+                line: DraftLine::new(ProductId::new(1), n(3)),
+                price: Money::from_minor_units(11_800),
+            },
+            EditedLine {
+                keep: None,
+                line: DraftLine::new(ProductId::new(2), n(4))
+                    .with_unit(SaleUnit::Piece)
+                    .with_rate(Some(Money::from_minor_units(700))),
+                price: Money::from_minor_units(700),
+            },
+        ],
+        crates: vec![EditedCrate {
+            keep: Some(0),
+            row: CrateRow::new(
+                n(2),
+                vec![CrateComponent::new(ProductId::new(1), n(1), SaleUnit::Case)],
+            )
+            .with_price("Lime".into(), Money::from_minor_units(31_000)),
+        }],
+    };
+    let intent = Intent::EditBill {
+        draft: DraftId::new(7),
+        edit: Box::new(edit.clone()),
+    };
+    let text = intent.canonical();
+    assert_eq!(
+        text,
+        "editbill draft=7 rev=3 customer=s:batch1-market:Synthetic%20Market billdate=2025-05-02 paid=50000 lines=1x3@11800,2x4@700:pc:typed keep=1,~ load=149 crates=2,31000,076105109101;1,1,1 ckeep=0 mode=online"
+    );
+    assert_eq!(Intent::parse(&text), Some(intent.clone()));
+    let (function, terms) = crate::wire::command(&intent);
+    assert_eq!(function, "edit_sale");
+    assert_eq!(
+        terms,
+        serde_json::json!({"draft_id": "7", "revision": 3, "date": "2025-05-02",
+            "paid_minor": 50_000, "customer_id": "batch1-market", "customer": "Synthetic Market",
+            "loading_minor": 149, "payment_mode": "online",
+            "lines": [{"product_id": 1, "quantity": 3, "unit_price_minor": 11_800, "keep": 1},
+                {"product_id": 2, "quantity": 4, "unit_price_minor": 700, "piece": true,
+                    "typed": true}],
+            "crates": [{"name": "Lime", "rate_minor": 31_000, "quantity": 2, "keep": 0,
+                "components": [{"product_id": 1, "quantity": 1, "piece": false}]}]})
+    );
+    // A cash bill with no crate rows and no loading names none of them.
+    let mut plain = edit;
+    plain.mode = PaymentMode::Cash;
+    plain.loading_rate = Money::from_minor_units(0);
+    plain.crates.clear();
+    let plain = Intent::EditBill {
+        draft: DraftId::new(7),
+        edit: Box::new(plain),
+    };
+    let text = plain.canonical();
+    assert!(text.ends_with("keep=1,~"), "{text}");
+    assert_eq!(Intent::parse(&text), Some(plain.clone()));
+    let (_, terms) = crate::wire::command(&plain);
+    for key in ["crates", "loading_minor", "payment_mode"] {
+        assert!(terms.get(key).is_none(), "{key}");
+    }
+    assert_eq!(
+        plain.capability(),
+        alm_core::permissions::Capability::EditSale
+    );
+    for bad in [
+        text.replace("keep=1,~", "keep=1"),
+        text.replace(" rev=3", ""),
+        text.replace("keep=1,~", "keep=1,x"),
+        format!("{text} mode=cash"),
     ] {
         assert_eq!(Intent::parse(&bad), None, "{bad}");
     }

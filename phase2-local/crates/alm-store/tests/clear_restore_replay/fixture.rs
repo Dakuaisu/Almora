@@ -65,6 +65,7 @@ pub(super) fn marked_records() -> Records {
             total_minor: 80,
             paid_minor: 10,
             cancelled: false,
+            cancel_reason: None,
             as_on_bill_date: None,
             loading_rate_minor: None,
             line_labels: false,

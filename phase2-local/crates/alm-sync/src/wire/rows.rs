@@ -159,6 +159,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
                     _ => alm_core::confirmation::PaymentMode::Cash,
                 },
                 cancelled: r["cancelled"].as_bool().unwrap_or(false),
+                cancel_reason: r["cancel_reason"].as_str().map(str::to_owned),
                 balance: money(&r["balance"]),
             })
         })

@@ -52,17 +52,18 @@ fn entry(
             let (subject, ..) = bill(after, r.draft)?;
             ("bill-save", subject, Some(r.total), none())
         }
-        (Intent::EditSale { draft, .. }, Outcome::Sale(r)) => {
+        (Intent::EditSale { draft, .. } | Intent::EditBill { draft, .. }, Outcome::Sale(r)) => {
             let (subject, ..) = bill(after, *draft)?;
             ("bill-edit", subject, Some(r.total), none())
         }
-        (Intent::CancelSale { draft }, _) => {
+        (Intent::CancelSale { draft, .. }, _) => {
             let (_, _, was) = bill(before, *draft)?;
             let (subject, total, now) = bill(after, *draft)?;
             if was || !now {
                 return None;
             }
-            ("bill-cancel", subject, Some(total), none())
+            let reason = after.fixture.cancel_reason(*draft).unwrap_or_default();
+            ("bill-cancel", subject, Some(total), reason.to_owned())
         }
         (Intent::RestoreSale { draft }, _) => {
             let (_, _, was) = bill(before, *draft)?;

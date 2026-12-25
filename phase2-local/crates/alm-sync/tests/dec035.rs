@@ -149,8 +149,15 @@ fn differential_loose_piece_edit_cancel_and_restore() {
         matches!(pair.run(Role::Manager, "edit", &Intent::EditSale { draft, lines: vec![(2, 5_000)] }), Some(Outcome::Sale(r)) if r.total.minor_units() == 10_099)
     );
     assert!(
-        pair.run(Role::Manager, "cancel", &Intent::CancelSale { draft })
-            .is_some()
+        pair.run(
+            Role::Manager,
+            "cancel",
+            &Intent::CancelSale {
+                draft,
+                reason: None
+            }
+        )
+        .is_some()
     );
     assert!(
         pair.owner("restore", &Intent::RestoreSale { draft })

@@ -10,6 +10,163 @@ use alm_core::{
 use super::codec::{self, escape, unescape};
 use super::{Intent, SaleIntent};
 
+fn customer_text(customer: &DraftCustomer) -> String {
+    match customer {
+        DraftCustomer::Selected { id, name } => {
+            format!("s:{}:{}", escape(id.value()), escape(name))
+        }
+        DraftCustomer::Typed(name) => format!("t:{}", escape(name)),
+        DraftCustomer::Unassigned => "u".into(),
+    }
+}
+
+fn parse_customer(text: &str) -> Option<DraftCustomer> {
+    Some(match text.split(':').collect::<Vec<_>>().as_slice() {
+        ["s", id, name] => DraftCustomer::Selected {
+            id: DraftCustomerId::new(unescape(id)?),
+            name: unescape(name)?,
+        },
+        ["t", name] => DraftCustomer::Typed(unescape(name)?),
+        ["u"] => DraftCustomer::Unassigned,
+        _ => return None,
+    })
+}
+
+fn keep_text(keep: Option<usize>) -> String {
+    keep.map_or_else(|| codec::NONE.into(), |index| index.to_string())
+}
+
+fn parse_keeps(text: &str, count: usize) -> Option<Vec<Option<usize>>> {
+    let keeps: Vec<_> = text
+        .split(',')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part {
+            codec::NONE => Some(None),
+            index => index.parse().ok().map(Some),
+        })
+        .collect::<Option<_>>()?;
+    (keeps.len() == count).then_some(keeps)
+}
+
+/// `editbill draft= rev= customer= billdate= paid= lines= keep=`, then ` load=`, ` crates=`
+/// with ` ckeep=`, and ` mode=` when set. Lines are written as a sale's are.
+fn bill_edit_text(draft: DraftId, edit: &alm_core::confirmation::BillEdit) -> String {
+    let lines = edit
+        .lines
+        .iter()
+        .map(|edited| {
+            let line = edited.line;
+            format!(
+                "{}x{}@{}{}{}",
+                line.product_id().value(),
+                line.quantity(),
+                edited.price.minor_units(),
+                if line.unit() == alm_core::SaleUnit::Piece {
+                    ":pc"
+                } else {
+                    ""
+                },
+                if line.rate().is_some() { ":typed" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let keep = edit
+        .lines
+        .iter()
+        .map(|edited| keep_text(edited.keep))
+        .collect::<Vec<_>>()
+        .join(",");
+    let load = match edit.loading_rate.minor_units() {
+        0 => String::new(),
+        rate => format!(" load={rate}"),
+    };
+    let crates = if edit.crates.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " crates={} ckeep={}",
+            edit.crates
+                .iter()
+                .map(|c| alm_core::encode_crate_row(&c.row))
+                .collect::<Vec<_>>()
+                .join("/"),
+            edit.crates
+                .iter()
+                .map(|c| keep_text(c.keep))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
+    format!(
+        "editbill draft={draft} rev={} customer={} billdate={} paid={} lines={lines} keep={keep}{load}{crates}{}",
+        edit.revision,
+        customer_text(&edit.customer),
+        edit.date,
+        edit.paid.minor_units(),
+        codec::mode_text(edit.mode)
+    )
+}
+
+fn parse_bill_edit<'a>(
+    get: &impl Fn(&str) -> Option<&'a str>,
+) -> Option<alm_core::confirmation::BillEdit> {
+    use alm_core::confirmation::{EditedCrate, EditedLine};
+    let mut lines = Vec::new();
+    for part in get("lines")?.split(',').filter(|p| !p.is_empty()) {
+        let (product, rest) = part.split_once('x')?;
+        let (qty, rest) = rest.split_once('@')?;
+        let mut marks = rest.split(':');
+        let price = Money::from_minor_units(marks.next()?.parse().ok()?);
+        let mut line = DraftLine::new(
+            ProductId::new(product.parse().ok()?),
+            qty.parse::<NonZeroU32>().ok()?,
+        );
+        for mark in marks {
+            line = match mark {
+                "pc" => line.with_unit(alm_core::SaleUnit::Piece),
+                "typed" => line.with_rate(Some(price)),
+                _ => return None,
+            };
+        }
+        lines.push((line, price));
+    }
+    let keeps = parse_keeps(get("keep")?, lines.len())?;
+    let rows = match get("crates") {
+        Some(rows) => rows
+            .split('/')
+            .map(|row| alm_core::decode_crate_row(row).ok())
+            .collect::<Option<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let crate_keeps = match get("ckeep") {
+        Some(text) => parse_keeps(text, rows.len())?,
+        None if rows.is_empty() => Vec::new(),
+        None => return None,
+    };
+    Some(alm_core::confirmation::BillEdit {
+        revision: get("rev")?.parse().ok()?,
+        customer: parse_customer(get("customer")?)?,
+        date: get("billdate")?.parse().ok()?,
+        mode: codec::parse_mode(get("mode"))?,
+        paid: Money::from_minor_units(get("paid")?.parse().ok()?),
+        loading_rate: match get("load") {
+            Some(text) => Money::from_minor_units(text.parse().ok()?),
+            None => Money::from_minor_units(0),
+        },
+        lines: lines
+            .into_iter()
+            .zip(keeps)
+            .map(|((line, price), keep)| EditedLine { keep, line, price })
+            .collect(),
+        crates: rows
+            .into_iter()
+            .zip(crate_keeps)
+            .map(|(row, keep)| EditedCrate { keep, row })
+            .collect(),
+    })
+}
+
 fn amounts_text(a: &CashBookAmounts) -> String {
     [
         a.cash, a.paytm, a.phonepe, a.goods, a.misc, a.salary, a.debt,
@@ -84,8 +241,13 @@ impl Intent {
                     codec::mode_text(sale.mode)
                 )
             }
-            Self::CancelSale { draft } => format!("cancel draft={draft}"),
+            // The Reason is written only when given, so a request from before it keeps its text.
+            Self::CancelSale { draft, reason } => match reason {
+                Some(reason) => format!("cancel draft={draft} reason={}", escape(reason)),
+                None => format!("cancel draft={draft}"),
+            },
             Self::RestoreSale { draft } => format!("restore draft={draft}"),
+            Self::EditBill { draft, edit } => bill_edit_text(*draft, edit),
             Self::EditSale { draft, lines } => format!(
                 "edit draft={draft} lines={}",
                 lines
@@ -184,6 +346,14 @@ impl Intent {
             }
             "cancel" => Self::CancelSale {
                 draft: draft_id("draft")?,
+                reason: match get("reason") {
+                    Some(text) => Some(unescape(text)?),
+                    None => None,
+                },
+            },
+            "editbill" => Self::EditBill {
+                draft: draft_id("draft")?,
+                edit: Box::new(parse_bill_edit(&get)?),
             },
             "restore" => Self::RestoreSale {
                 draft: draft_id("draft")?,

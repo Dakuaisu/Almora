@@ -106,6 +106,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::CancelSale { .. }
         | Intent::RestoreSale { .. }
         | Intent::EditSale { .. }
+        | Intent::EditBill { .. }
         | Intent::RecordReceipt { .. }
         | Intent::SaveCashDay { .. }
         | Intent::DeleteCashDay { .. } => Err(AuthorityError::Invalid),

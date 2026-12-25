@@ -31,14 +31,21 @@ pub enum Intent {
     SellCrate(CrateSale),
     CancelSale {
         draft: DraftId,
+        /// The Reason typed when cancelling; `None` for none, and for every earlier request.
+        reason: Option<String>,
     },
     RestoreSale {
         draft: DraftId,
     },
-    /// `(quantity, rate in paise)` per existing line.
+    /// `(quantity, rate in paise)` per existing line: the edit queued before whole-bill edits.
     EditSale {
         draft: DraftId,
         lines: Vec<(u32, i64)>,
+    },
+    /// The whole bill as Edit Bill saves it, made from the bill at `edit.revision`.
+    EditBill {
+        draft: DraftId,
+        edit: Box<alm_core::confirmation::BillEdit>,
     },
     RecordReceipt {
         customer: String,
@@ -167,7 +174,7 @@ impl Intent {
             Self::SellCrate(_) => C::SellCrate,
             Self::CancelSale { .. } => C::CancelSale,
             Self::RestoreSale { .. } => C::RestoreSale,
-            Self::EditSale { .. } => C::EditSale,
+            Self::EditSale { .. } | Self::EditBill { .. } => C::EditSale,
             Self::RecordReceipt { .. } => C::RecordReceipt,
             Self::SaveCashDay { id: None, .. } => C::CloseCashDay,
             Self::SaveCashDay { id: Some(_), .. } => C::EditCashDay,

@@ -216,6 +216,7 @@ fn main() {
         "cancel-2",
         Intent::CancelSale {
             draft: DraftId::new(2),
+            reason: None,
         },
     );
     let cancelled = snapshot(&a, "after reversal");
