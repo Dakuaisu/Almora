@@ -145,11 +145,23 @@ pub fn posting_review(
     let Some(saved) = saved else {
         return html + "<p>Save or reopen the Manager draft first.</p></div>";
     };
-    let date = saved.bill_date().unwrap_or(today);
+    // The terms last reviewed for this bill stay in the form; a bill starts unpaid (`paid: 0`).
+    let reviewed = posting
+        .map(alm_core::confirmation::owner_billing::PostingReview::review)
+        .filter(|review| review.draft().id() == saved.id());
+    let date = reviewed
+        .and_then(|review| review.draft().bill_date())
+        .or_else(|| saved.bill_date())
+        .unwrap_or(today);
+    let paid = walk_in_total.or_else(|| match reviewed?.payment() {
+        alm_core::confirmation::ProposedPayment::Named(paid)
+        | alm_core::confirmation::ProposedPayment::WalkInCash(paid) => Some(paid),
+        alm_core::confirmation::ProposedPayment::Legacy => None,
+    });
     let _ = write!(
         html,
         r#"<form class="row" data-action="sale_prepare" data-payload="terms"><label>Bill date <input class="inp" type="date" name="date" value="{date}" required></label><label>Paid in cash (₹) <input class="inp" name="paid" inputmode="decimal" value="{paid}" required></label>{note}<button class="btn" type="submit">Review sale terms</button></form>"#,
-        paid = walk_in_total.map_or_else(|| "20.00".to_owned(), alm_core::Money::to_rupee_text),
+        paid = paid.map_or_else(|| "0".to_owned(), alm_core::Money::to_rupee_text),
         note = if walk_in_total.is_some() {
             WALK_IN_NOTE
         } else {

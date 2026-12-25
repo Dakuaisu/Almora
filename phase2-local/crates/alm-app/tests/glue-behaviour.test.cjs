@@ -250,6 +250,35 @@ test("a live reply still updates a box that was not the one typed in", async () 
   assert.equal(after.value, "72.00", "the new Sell Rate must not be hidden behind the old one");
 });
 
+test("Save pressed straight after typing sends the typed line first, once", async () => {
+  const h = harness({ bill_live: "<div></div>", bill_header: "" });
+  const line = element({
+    tagName: "FORM", isConnected: true, values: { line: "1", qty: "5" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+  });
+  const qty = { name: "qty", dataset: {}, closest: () => line };
+  const header = element({ tagName: "FORM", values: { intent: "save" }, dataset: { action: "bill_header", payload: "header" } });
+
+  h.view.listeners.input({ target: qty });
+  await h.view.listeners.submit({ target: header, preventDefault() {} });
+  await tick(300);
+
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"), ["bill_live", "bill_header"]);
+  assert.equal(h.calls.find((c) => c.command === "bill_live").args.terms.qty, "5");
+});
+
+test("a line's own Set replaces its pending live edit", async () => {
+  const h = harness({ bill_live: "<div></div>", bill_quantity: "" });
+  const line = element({
+    tagName: "FORM", isConnected: true, values: { line: "1", qty: "5" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+  });
+  h.view.listeners.input({ target: { name: "qty", dataset: {}, closest: () => line } });
+  await h.view.listeners.submit({ target: line, preventDefault() {} });
+  await tick(300);
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"), ["bill_quantity"]);
+});
+
 test("a live response is dropped when the form was typed in while it was in flight", async () => {
   const target = { outerHTML: "old" };
   const pending = [];

@@ -550,3 +550,45 @@ fn a_piece_line_beside_a_crate_posts_for_a_manager_and_survives_restart() {
     trial.bill_post("10").unwrap();
     assert_eq!(pieces(&mut trial, id), 27);
 }
+
+/// The HTML's bill starts at `paid: 0` (`newDraft`), so an ordinary bill never starts with money
+/// received, and reviewing it again uses the reviewed terms, not the starting ones.
+#[test]
+fn owner_review_starts_unpaid_and_keeps_the_reviewed_date_and_amount() {
+    let root = Root::new("owner-review-paid");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = six_pack(&mut trial);
+    let packet = row("1", "1", "Packet", "", "unit");
+    let first = bill(&mut trial, id, "batch1-customer", &packet);
+    let boxes = |trial: &mut Trial| {
+        let html = trial.render("review").unwrap();
+        let form = html.split(r#"data-action="sale_prepare""#).nth(1).unwrap();
+        let value = |name: &str| {
+            let input = form.split(&format!(r#"name="{name}""#)).nth(1).unwrap();
+            let start = input.find(r#"value=""#).unwrap() + 7;
+            input[start..start + input[start..].find('"').unwrap()].to_owned()
+        };
+        (value("date"), value("paid"))
+    };
+    assert_eq!(boxes(&mut trial), (DATE.to_owned(), "0".to_owned()));
+
+    trial
+        .sale_prepare(&crate::billing::Terms {
+            date: "2025-04-29".into(),
+            paid: "35.50".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        boxes(&mut trial),
+        ("2025-04-29".to_owned(), "35.50".to_owned())
+    );
+
+    bill(&mut trial, id, "batch1-customer", &packet);
+    assert_eq!(
+        boxes(&mut trial),
+        (DATE.to_owned(), "0".to_owned()),
+        "another bill does not take over the first one's payment"
+    );
+    trial.bill_open(first).unwrap();
+    assert_eq!(boxes(&mut trial), (DATE.to_owned(), "0".to_owned()));
+}

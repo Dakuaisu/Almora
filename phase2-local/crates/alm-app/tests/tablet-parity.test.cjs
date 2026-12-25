@@ -147,6 +147,8 @@ const measureBill = `
       card: box(line.closest(".card")),
       rows: [shown(document.getElementById("bill-labels")), shown(line)],
       controls: [...line.querySelectorAll("input:not([type=hidden]), select, button")].map(box),
+      actions: [...line.querySelectorAll("button")].map(box),
+      line: box(line),
       select: {client: select.clientWidth, text: probe.getBoundingClientRect().width},
       save: box(document.getElementById("save-bill")),
     }));
@@ -172,6 +174,10 @@ for (const [orientation, width, height] of [["portrait", 800, 1280], ["landscape
     for (const control of result.controls) {
       assert.ok(control.width >= 48 && control.height >= 48, `${control.width}x${control.height}`);
     }
+    const [set, remove] = result.actions;
+    assert.ok(set.top < remove.bottom && remove.top < set.bottom && set.right <= remove.left, "Set and × are not side by side");
+    const rows = orientation === "portrait" ? 2 : 1;
+    assert.ok(result.line.height <= rows * 60, `one bill line is ${result.line.height}px tall`);
     assert.ok(result.select.client >= result.select.text + 16, `"Packet" does not fit its select: ${JSON.stringify(result.select)}`);
   });
 }

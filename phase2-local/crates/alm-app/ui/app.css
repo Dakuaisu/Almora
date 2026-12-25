@@ -39,6 +39,7 @@
     width: var(--touch-target);
     height: var(--touch-target);
   }
+  .bill-line { --bill-actions: 100px; }
 }
 
 #bill-body { min-width: 0; }
@@ -47,12 +48,13 @@
 .bill-items:focus-within { overflow: visible; }
 .bill-line {
   display: grid;
-  grid-template-columns: minmax(140px, 2fr) .7fr .5fr .85fr .9fr .7fr 1fr 72px;
+  grid-template-columns: minmax(140px, 2fr) .7fr .5fr .85fr .9fr .7fr 1fr var(--bill-actions, 72px);
   min-width: 620px;
   gap: 8px;
   align-items: center;
   margin-bottom: 7px;
 }
+.bill-line > .row { flex-wrap: nowrap; }
 .bill-labels {
   padding: 0 2px 6px;
   font-size: 11px;
@@ -63,16 +65,18 @@
 }
 .bill-totals { flex: 0 1 260px; }
 
-/* A portrait tablet has no room for eight cells in a row: the item name takes its own line. */
+/* A portrait tablet has no room for eight cells in a row: the item name takes its own line, with
+   the line's buttons at its end. */
 @media (max-width: 1000px) {
   .bill-line {
-    grid-template-columns: minmax(48px, .6fr) minmax(52px, .5fr) minmax(76px, 1fr) minmax(78px, 1.1fr) minmax(48px, .6fr) minmax(84px, 1.2fr) 52px;
+    grid-template-columns: minmax(48px, .6fr) minmax(52px, .5fr) minmax(76px, 1fr) minmax(78px, 1.1fr) minmax(48px, .6fr) minmax(84px, 1.2fr);
     gap: 6px;
     min-width: 0;
   }
   .bill-line .inp { padding-left: 6px; padding-right: 6px; }
   .bill-line > :first-child:not([type="hidden"]),
-  .bill-line > input[type="hidden"]:first-child + * { grid-column: 1 / -1; }
+  .bill-line > input[type="hidden"]:first-child + * { grid-area: 1 / 1 / auto / -3; }
+  .bill-line > :last-child { grid-area: 1 / -3 / auto / -1; justify-self: end; }
 }
 
 @media (max-width: 760px) {

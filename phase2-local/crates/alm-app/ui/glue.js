@@ -23,7 +23,8 @@ function syncModal() {
   overlay.classList.toggle("show", Boolean(modal));
 }
 
-async function run(command, args) {
+async function run(command, args, source) {
+  if (timers.size) await sendEdits(source);
   return show(invoke(command, args));
 }
 
@@ -169,7 +170,7 @@ async function act(element, submitter) {
   if (data.owner) args.owner = data.owner === "true";
   if (data.period) args.period = data.period;
   if (data.q !== undefined) args.q = data.q;
-  return run(action, args);
+  return run(action, args, element);
 }
 
 // data-live forms: send the fields (plus the edited box's name) after typing pauses, then
@@ -321,8 +322,27 @@ function onInput(event) {
   const form = input.closest("form[data-live]");
   if (!form) return;
   edits.set(form, (edits.get(form) || 0) + 1);
-  clearTimeout(timers.get(form));
-  timers.set(form, setTimeout(() => live(form, input), 250));
+  clearTimeout(timers.get(form)?.timer);
+  const send = () => {
+    clearTimeout(timer);
+    timers.delete(form);
+    return live(form, input);
+  };
+  const timer = setTimeout(send, 250);
+  timers.set(form, Object.assign(send, { timer }));
+}
+
+// An action taken before the typing pause ends sends the typed bill lines first, or Save would
+// keep their old values. The form being submitted sends its own fields.
+async function sendEdits(source) {
+  for (const [form, send] of [...timers]) {
+    if (form === source) {
+      clearTimeout(send.timer);
+      timers.delete(form);
+    } else if (form.dataset.live === "bill_live") {
+      await send();
+    }
+  }
 }
 
 function dismissOutside(target) {
