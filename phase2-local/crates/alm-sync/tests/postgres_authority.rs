@@ -138,6 +138,7 @@ fn sale(draft: u64, quantity: u32, price: i64) -> SaleIntent {
         date: day,
         paid: Money::from_minor_units(0),
         prices: vec![Money::from_minor_units(price)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     }
 }
 

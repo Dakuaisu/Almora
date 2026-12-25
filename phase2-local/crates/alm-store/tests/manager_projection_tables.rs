@@ -57,6 +57,7 @@ fn busy() -> alm_core::confirmation::ConfirmationFixture {
             SaleTerms {
                 date: "2025-04-30",
                 paid: "20",
+                mode: alm_core::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();

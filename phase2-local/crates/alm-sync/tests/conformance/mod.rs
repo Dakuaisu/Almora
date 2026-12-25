@@ -96,6 +96,7 @@ pub fn draft_sale(w: &World, draft: DraftId, quantity: u32, price: Money) -> Int
         // The development core cancels only bills with a part payment.
         paid: money(2_000),
         prices: vec![price],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }
 
@@ -259,6 +260,7 @@ fn typed_sale(w: &World, draft: u64, quantity: u32, name: &str, paid: Money) -> 
         date: day(),
         paid,
         prices: vec![w.sell],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }
 
@@ -272,6 +274,161 @@ fn balances(s: &ProjectionSnapshot) -> Vec<(String, Money)> {
         .iter()
         .map(|c| (c.id.clone(), c.balance))
         .collect()
+}
+
+/// DEC-040: every bill carries its Payment Mode; a listed customer may pay above the bill (the
+/// extra clears the old balance, or is an advance); a walk-in pays in full, in cash or online.
+/// The Cash Book split is read from each role's pulled book, as the app's screens read it.
+pub fn payment_on_a_bill<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::{ConfirmationFixture, PaymentMode};
+    let w = world(a);
+    let bill = |draft: u64, quantity: u32, paid: i64, mode: PaymentMode| {
+        let Intent::PostSale(mut sale) = sale(&w, draft, quantity, w.sell) else {
+            unreachable!()
+        };
+        sale.paid = money(paid);
+        sale.mode = mode;
+        Intent::PostSale(sale)
+    };
+    let walk_in = |draft: u64, paid: i64, mode: PaymentMode| {
+        let Intent::PostSale(mut sale) = walk_in_sale(&w, draft, 1) else {
+            unreachable!()
+        };
+        sale.paid = money(paid);
+        sale.mode = mode;
+        Intent::PostSale(sale)
+    };
+    let drawers = |a: &A, role: Role| {
+        let snapshot = a.pull(role, None).unwrap().snapshot.unwrap();
+        let book = match role {
+            Role::Owner => snapshot.owner.unwrap().book,
+            Role::Manager => snapshot.manager.unwrap().book,
+        };
+        let (shop, _) = ConfirmationFixture::from_owner_book(&book).unwrap();
+        let day = shop.cashbook_day_close(role, day()).unwrap();
+        (day.cash.minor_units(), day.online.minor_units())
+    };
+    let owed = |a: &A| {
+        state(a)
+            .1
+            .customers
+            .iter()
+            .find(|c| c.id == w.customer.0)
+            .unwrap()
+            .balance
+            .minor_units()
+    };
+    let sell = w.sell.minor_units();
+    let start = (drawers(a, Role::Owner), owed(a));
+
+    // A part payment online, posted by the Manager: the pulled rows and both books carry it.
+    let outcome = exercise(
+        a,
+        "paymode",
+        &bill(151, 2, 2_000, PaymentMode::Online),
+        &bill(151, 2, 2_000, PaymentMode::Cash),
+        None,
+        Some(&bill(151, 2, -1, PaymentMode::Online)),
+        |s| sale_of(s, 151).is_some_and(|x| x.mode == PaymentMode::Online),
+    );
+    assert!(matches!(outcome, Outcome::Sale(r) if r.total == money(2 * sell)));
+    let ((cash, online), balance) = start;
+    assert_eq!(drawers(a, Role::Owner), (cash, online + 2_000));
+    assert_eq!(drawers(a, Role::Manager), (cash, online + 2_000));
+    assert_eq!(owed(a), balance + 2 * sell - 2_000);
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    assert!(manager.owner.is_none(), "a Manager pulls no Owner values");
+    let posted = manager.manager.unwrap().book;
+    let row = posted
+        .sales
+        .iter()
+        .find(|s| s.draft == DraftId::new(151))
+        .unwrap();
+    assert_eq!((row.mode, row.cost), (PaymentMode::Online, None));
+
+    // Credit is a label: what is paid on it counts as cash.
+    setup(
+        a,
+        "paymode",
+        "credit",
+        &bill(152, 1, 500, PaymentMode::Credit),
+    );
+    let s = state(a).1;
+    assert!(sale_of(&s, 152).unwrap().is_credit());
+    assert_eq!(drawers(a, Role::Owner), (cash + 500, online + 2_000));
+
+    // "Full + Old": this bill and the whole old balance; cancel and restore move it back.
+    let old = owed(a);
+    setup(
+        a,
+        "paymode",
+        "full-old",
+        &bill(153, 1, sell + old, PaymentMode::Cash),
+    );
+    assert_eq!(owed(a), 0, "the old balance is cleared");
+    let paid_drawers = drawers(a, Role::Owner);
+    assert_eq!(paid_drawers, (cash + 500 + sell + old, online + 2_000));
+    let cancel = |draft: u64| Intent::CancelSale {
+        draft: DraftId::new(draft),
+    };
+    let restore = |draft: u64| Intent::RestoreSale {
+        draft: DraftId::new(draft),
+    };
+    setup(a, "paymode", "full-old-cancel", &cancel(153));
+    assert_eq!(
+        (drawers(a, Role::Owner), owed(a)),
+        ((cash + 500, online + 2_000), old)
+    );
+    setup(a, "paymode", "full-old-restore", &restore(153));
+    assert_eq!((drawers(a, Role::Owner), owed(a)), (paid_drawers, 0));
+
+    // Above the bill with no old balance left: an advance, paid online.
+    setup(
+        a,
+        "paymode",
+        "advance",
+        &bill(154, 1, sell + 1_000, PaymentMode::Online),
+    );
+    assert_eq!(owed(a), -1_000, "an advance");
+    let advance_drawers = drawers(a, Role::Owner);
+    assert_eq!(advance_drawers.1, online + 2_000 + sell + 1_000);
+    setup(a, "paymode", "advance-cancel", &cancel(154));
+    assert_eq!((drawers(a, Role::Owner), owed(a)), (paid_drawers, 0));
+    setup(a, "paymode", "advance-restore", &restore(154));
+    assert_eq!(
+        (drawers(a, Role::Owner), owed(a)),
+        (advance_drawers, -1_000)
+    );
+
+    // A walk-in pays in full in cash or online; never part paid, above the bill or on Credit.
+    let rejected = |result: Result<Outcome, AuthorityError>| {
+        assert!(
+            matches!(&result, Err(AuthorityError::Rejected(_))),
+            "a definite rejection, got {result:?}"
+        );
+    };
+    let before = state(a);
+    for (tag, paid, mode) in [
+        ("walkin-credit", sell, PaymentMode::Credit),
+        ("walkin-part", sell - 1, PaymentMode::Online),
+        ("walkin-over", sell + 1, PaymentMode::Online),
+    ] {
+        rejected(a.submit(Role::Owner, &req("paymode", tag), &walk_in(155, paid, mode)));
+        assert_eq!(state(a), before, "{tag} left no effect");
+    }
+    setup(
+        a,
+        "paymode",
+        "walkin",
+        &walk_in(155, sell, PaymentMode::Online),
+    );
+    assert_eq!(
+        drawers(a, Role::Owner),
+        (advance_drawers.0, advance_drawers.1 + sell)
+    );
+    assert_eq!(owed(a), -1_000, "a walk-in moves no balance");
+    let s = state(a).1;
+    assert_eq!(sale_of(&s, 155).unwrap().mode, PaymentMode::Online);
 }
 
 /// The "Local - Neighbor" walk-in: paid in full only, no balance moves; a listed namesake owes.
@@ -548,6 +705,7 @@ pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         date: day(),
         paid: money(0),
         prices: vec![w.sell],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     });
     setup(a, "walkin", "namesake-bill", &credit);
     let owed = state(a)
@@ -1001,6 +1159,7 @@ fn crate_sale(w: &World, template: u64, draft: u64, quantity: u32, rate: i64) ->
         paid: money(20_000),
         rate: money(rate),
         components: vec![(w.product, 2, false)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }
 
@@ -1066,6 +1225,7 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
             paid: money(0),
             rate: money(9_000),
             components: vec![(w.product, 3, true)],
+            mode: alm_core::confirmation::PaymentMode::Cash,
         })
     };
     let outcome = exercise(
@@ -1389,7 +1549,8 @@ pub fn edit_crate_sale<A: SalesAuthority>(a: &mut A) {
         &edit(2, 41_000),
         &edit(3, 41_000),
         None,
-        Some(&edit(1, 100)),
+        // DEC-040: a total below the amount paid is now the customer's advance, not refused.
+        Some(&edit(1, -1)),
         |s| stock_of(s, product) == Some(on_hand - 2),
     );
     assert!(
@@ -2235,7 +2396,7 @@ macro_rules! conformance_tests {
             post_sale, cancel_sale, restore_sale, edit_sale, record_receipt, save_cash_day,
             delete_cash_day, add_product, edit_product, delete_product, add_supplier,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft
         );

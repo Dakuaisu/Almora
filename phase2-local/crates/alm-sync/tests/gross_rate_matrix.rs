@@ -55,6 +55,7 @@ fn gross_rate_matrix_posts_exact_local_sales_and_keeps_manager_cost_free() {
             date,
             paid: Money::from_minor_units(0),
             prices: vec![rate],
+            mode: alm_core::confirmation::PaymentMode::Cash,
         };
 
         let receipt = authority

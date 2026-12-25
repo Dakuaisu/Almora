@@ -1,5 +1,6 @@
 //! Projection rows in the wire format, as `pull_projection` sends them.
 use alm_core::Money;
+use alm_core::confirmation::PaymentMode;
 use alm_core::projection::{ProjectionBatch, ProjectionSnapshot};
 use serde_json::{Value, json};
 
@@ -30,11 +31,18 @@ fn encode_rows(s: &ProjectionSnapshot) -> Value {
         "customers": s.customers.iter().map(|r| json!({"id": r.id, "name": r.name,
             "balance": m(r.balance), "mobile": r.mobile, "addr1": r.addr1, "addr2": r.addr2}))
             .collect::<Vec<_>>(),
-        "sales": s.sales.iter().map(|r| json!({"draft_id": r.draft_id.to_json(), "invoice": r.invoice,
-            "date": r.date.to_string(), "customer": r.customer, "items": r.items,
-            "lines": r.lines, "packets": r.packets, "total": m(r.total), "paid": m(r.paid),
-            "online": r.online, "cancelled": r.cancelled, "balance": m(r.balance)}))
-            .collect::<Vec<_>>(),
+        "sales": s.sales.iter().map(|r| {
+            let mut row = json!({"draft_id": r.draft_id.to_json(), "invoice": r.invoice,
+                "date": r.date.to_string(), "customer": r.customer, "items": r.items,
+                "lines": r.lines, "packets": r.packets, "total": m(r.total), "paid": m(r.paid),
+                "online": r.mode == PaymentMode::Online, "cancelled": r.cancelled,
+                "balance": m(r.balance)});
+            // As SQL sends it: `credit` on a Credit bill only, every other row as before.
+            if r.mode == PaymentMode::Credit {
+                row["credit"] = json!(true);
+            }
+            row
+        }).collect::<Vec<_>>(),
         "receipts": s.receipts.iter().map(|r| json!({"slot": r.slot,
             "date": r.date.to_string(), "customer": r.customer, "amount": m(r.amount),
             "online": r.online})).collect::<Vec<_>>(),

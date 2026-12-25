@@ -152,7 +152,12 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
                 packets: small(&r["packets"])?,
                 total: money(&r["total"]),
                 paid: money(&r["paid"]),
-                online: r["online"].as_bool().unwrap_or(false),
+                mode: match (r["credit"].as_bool(), r["online"].as_bool()) {
+                    (Some(true), Some(true)) => return Err(AuthorityError::Invalid),
+                    (Some(true), _) => alm_core::confirmation::PaymentMode::Credit,
+                    (_, Some(true)) => alm_core::confirmation::PaymentMode::Online,
+                    _ => alm_core::confirmation::PaymentMode::Cash,
+                },
                 cancelled: r["cancelled"].as_bool().unwrap_or(false),
                 balance: money(&r["balance"]),
             })

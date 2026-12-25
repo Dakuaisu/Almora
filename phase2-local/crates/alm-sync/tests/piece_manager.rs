@@ -63,6 +63,7 @@ fn manager_loose_sales_round_per_bill() {
             date,
             paid: Money::from_minor_units(0),
             prices: vec![],
+            mode: alm_core::confirmation::PaymentMode::Cash,
         })
     };
     let saved = make_sale(1, 149);

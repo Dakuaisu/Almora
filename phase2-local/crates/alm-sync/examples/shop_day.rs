@@ -47,6 +47,7 @@ fn sale(a: &LocalAuthority, id: u64, paid: i64, loose: Option<CrateTemplateId>) 
         date: day(),
         paid: money(paid),
         prices: vec![SELL],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }
 

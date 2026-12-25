@@ -42,6 +42,7 @@ fn sale(authority: &LocalAuthority, id: u64, qty: u32) -> SaleIntent {
         date: day(),
         paid: Money::from_minor_units(2_000),
         prices,
+        mode: alm_core::confirmation::PaymentMode::Cash,
     }
 }
 
@@ -501,6 +502,7 @@ fn count_review_goes_stale_after_a_one_piece_crate_sale_without_changing_whole_p
         date: day(),
         paid: Money::from_minor_units(0),
         prices: Vec::new(),
+        mode: alm_core::confirmation::PaymentMode::Cash,
     };
     authority
         .post_sale(
@@ -882,6 +884,7 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
             paid: Money::from_minor_units(0),
             rate: Money::from_minor_units(4_000),
             components: loose.to_vec(),
+            mode: alm_core::confirmation::PaymentMode::Cash,
         }),
     );
     assert!(matches!(sold, Ok(Outcome::Sale(_))), "{sold:?}");
@@ -910,4 +913,57 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
     assert_eq!(submit(&mut a, &count), Ok(Outcome::Done));
     assert_eq!(submit(&mut a, &save(12, false)), Ok(Outcome::Done));
     assert_eq!(six(&a), (0, 12, Some(12)));
+}
+
+/// DEC-040: a journal written before the Payment Mode (its sale lines name none) replays as cash
+/// and stays byte for byte; an online and a Credit sale appended after it replay in their modes.
+#[test]
+fn a_journal_from_before_the_payment_mode_replays_as_cash_beside_online_and_credit_sales() {
+    use alm_core::confirmation::PaymentMode;
+    let dir = scratch_retry::create(&std::env::temp_dir(), "alm-paymode-journal-").unwrap();
+    let path = dir.join("journal.txt");
+    let earlier = "R\ttrial-1\tsale draft=1 customer=s:batch1-customer:Synthetic%20Customer billdate=2025-04-30 date=2025-04-30 paid=2000 lines=1x2@12050\t1700000000000\n";
+    std::fs::write(&path, earlier).unwrap();
+    let mut authority = LocalAuthority::open(&path, fixture().unwrap(), directory()).unwrap();
+    for (id, mode) in [(2, PaymentMode::Online), (3, PaymentMode::Credit)] {
+        let intent = SaleIntent {
+            mode,
+            ..sale(&authority, id, 1)
+        };
+        authority
+            .submit(
+                Role::Owner,
+                &request(&format!("trial-{id}")),
+                &Intent::PostSale(intent),
+            )
+            .unwrap();
+    }
+    let modes = |authority: &LocalAuthority| {
+        let snapshot = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
+        let mut sales: Vec<_> = snapshot.sales.iter().map(|s| (s.invoice, s.mode)).collect();
+        sales.sort_unstable_by_key(|(invoice, _)| *invoice);
+        let book = snapshot.owner.unwrap().book;
+        assert_eq!(
+            book.sales.iter().map(|s| s.mode).collect::<Vec<_>>(),
+            sales.iter().map(|(_, mode)| *mode).collect::<Vec<_>>()
+        );
+        sales
+    };
+    let expected = [
+        (1, PaymentMode::Cash),
+        (2, PaymentMode::Online),
+        (3, PaymentMode::Credit),
+    ];
+    assert_eq!(modes(&authority), expected);
+    drop(authority);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.starts_with(earlier),
+        "the earlier line is kept byte for byte"
+    );
+    let lines: Vec<_> = text.lines().collect();
+    assert!(lines[1].contains(" mode=online\t") && lines[2].contains(" mode=credit\t"));
+    let reopened = LocalAuthority::open(&path, fixture().unwrap(), directory()).unwrap();
+    assert_eq!(modes(&reopened), expected);
+    std::fs::remove_dir_all(dir).unwrap();
 }

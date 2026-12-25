@@ -6,6 +6,7 @@ mod outcome;
 mod tests;
 mod text;
 
+use alm_core::confirmation::PaymentMode;
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::{BillDate, DraftId, Money, ProvisionalDraft};
 
@@ -19,6 +20,8 @@ pub struct SaleIntent {
     pub date: BillDate,
     pub paid: Money,
     pub prices: Vec<Money>,
+    /// The bill's Payment Mode (DEC-040); a request from before it is a cash bill.
+    pub mode: PaymentMode,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -251,6 +254,8 @@ pub struct CrateSale {
     pub paid: Money,
     pub rate: Money,
     pub components: Vec<(u64, u32, bool)>,
+    /// The bill's Payment Mode (DEC-040); a request from before it is a cash bill.
+    pub mode: PaymentMode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

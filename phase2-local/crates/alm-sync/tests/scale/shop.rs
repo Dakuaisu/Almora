@@ -104,5 +104,6 @@ pub fn bill(bill: u64, book: &BillingDirectory, snapshot: &ProjectionSnapshot) -
         date,
         paid: Money::from_minor_units(if bill.is_multiple_of(4) { 0 } else { 500 }),
         prices: vec![price],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }

@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS projected_catalog_labels (
 ) STRICT;
 ";
 
+/// DEC-040: the Sales rows (by position) whose Payment Mode is Credit; online is the sales row's
+/// own column. Created on older files too, whose rows are all cash or online.
+pub(super) const MODE_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS projected_credit_sales (position INTEGER PRIMARY KEY) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -122,7 +128,8 @@ CREATE TABLE owner_sale_costs (
 CREATE TABLE owner_stock_value (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER) STRICT;
 ";
 
-const PROJECTED: [&str; 20] = [
+const PROJECTED: [&str; 21] = [
+    "projected_credit_sales",
     "projected_product_labels",
     "projected_catalog_labels",
     "projection_raw_skeleton",

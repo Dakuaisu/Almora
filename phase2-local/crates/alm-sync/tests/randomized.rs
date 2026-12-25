@@ -385,6 +385,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         paid: Money::from_minor_units(paid),
                         rate: Money::from_minor_units(*rate),
                         components: components.clone(),
+                        mode: alm_core::confirmation::PaymentMode::Cash,
                     })
                 } else {
                     let line_refs: Vec<(u64, u32)> = lines.iter().map(|l| (l.0, l.1)).collect();

@@ -30,6 +30,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
         date: BillDate::new(2025, 4, 30).unwrap(),
         paid: Money::from_minor_units(2_000),
         prices: vec![Money::from_minor_units(12_050)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     });
     let text = sale.canonical();
     assert_eq!(
@@ -276,6 +277,7 @@ fn a_walk_in_sale_keeps_the_typed_customer_text_and_sends_no_customer_id() {
         date: BillDate::new(2025, 4, 30).unwrap(),
         paid: Money::from_minor_units(24_100),
         prices: vec![Money::from_minor_units(12_050)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     });
     let text = sale.canonical();
     assert_eq!(
@@ -380,6 +382,7 @@ fn sale_codec_keeps_older_lines_and_marks_piece_and_typed_lines() {
             Money::from_minor_units(5_000),
             Money::from_minor_units(0),
         ],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     });
     let text = sale.canonical();
     assert!(
@@ -399,5 +402,75 @@ fn sale_codec_keeps_older_lines_and_marks_piece_and_typed_lines() {
     for bad in ["1x4@1250:pcs", "1x4@1250:typed:pc", "1x4@1250:"] {
         let text = older.replace("1x2@12050", bad);
         assert_eq!(Intent::parse(&text), None, "{bad}");
+    }
+}
+
+/// DEC-040: a bill's Payment Mode is written only when it is not cash, so every request queued
+/// before it (all cash) replays byte for byte and sends the same terms.
+#[test]
+fn payment_mode_is_named_only_when_not_cash_and_earlier_requests_replay_as_cash() {
+    use alm_core::confirmation::PaymentMode;
+    let older = [
+        "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines=1x2@12050,2x1@5900 load=149",
+        "sale draft=9 customer=t:Local%20-%20Neighbor billdate=2025-04-30 date=2025-04-30 paid=24100 lines=1x2@12050",
+        "sale draft=4 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=500 lines=1x1@12050 crates=1,31000,076105109101;1,2,1",
+        "cratesale draft=3 template=1 qty=2 customer=c name=C date=2025-04-30 paid=20000 rate=31000 items=1:2:case",
+    ];
+    for text in older {
+        let parsed = Intent::parse(text).unwrap_or_else(|| panic!("{text}"));
+        let mode = match &parsed {
+            Intent::PostSale(sale) => sale.mode,
+            Intent::SellCrate(sale) => sale.mode,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(mode, PaymentMode::Cash, "{text}");
+        assert_eq!(parsed.canonical(), text, "replayed byte for byte");
+        let (_, terms) = crate::wire::command(&parsed);
+        assert!(terms.get("payment_mode").is_none(), "{terms}");
+    }
+    for (mode, word) in [
+        (PaymentMode::Online, "online"),
+        (PaymentMode::Credit, "credit"),
+    ] {
+        let Some(Intent::PostSale(mut sale)) = Intent::parse(older[0]) else {
+            panic!("a sale");
+        };
+        sale.mode = mode;
+        let intent = Intent::PostSale(sale);
+        let text = intent.canonical();
+        assert_eq!(text, format!("{} mode={word}", older[0]));
+        assert_eq!(Intent::parse(&text), Some(intent.clone()));
+        let (function, terms) = crate::wire::command(&intent);
+        assert_eq!(
+            (function, &terms["payment_mode"]),
+            ("post_sale", &serde_json::json!(word))
+        );
+        assert!(
+            intent
+                .supabase_terms()
+                .unwrap()
+                .ends_with(&format!(r#", "payment_mode": "{word}"}}"#))
+        );
+        let Some(Intent::SellCrate(mut crate_sale)) = Intent::parse(older[3]) else {
+            panic!("a crate sale");
+        };
+        crate_sale.mode = mode;
+        let intent = Intent::SellCrate(crate_sale);
+        let text = intent.canonical();
+        assert_eq!(text, format!("{} mode={word}", older[3]));
+        assert_eq!(Intent::parse(&text), Some(intent.clone()));
+        let (function, terms) = crate::wire::command(&intent);
+        assert_eq!(
+            (function, &terms["payment_mode"]),
+            ("sell_crate", &serde_json::json!(word))
+        );
+    }
+    // Cash is never written, so its spelled-out form is not a canonical request.
+    for bad in [
+        format!("{} mode=cash", older[0]),
+        format!("{} mode=Online", older[0]),
+        format!("{} mode=", older[3]),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
     }
 }

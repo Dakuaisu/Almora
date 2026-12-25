@@ -137,6 +137,7 @@ fn every_intent() -> Vec<Intent> {
             date: day(),
             paid: money(2_000),
             prices: vec![money(12_050)],
+            mode: alm_core::confirmation::PaymentMode::Cash,
         }),
         Intent::SellCrate(CrateSale {
             draft: DraftId::new(2),
@@ -147,6 +148,7 @@ fn every_intent() -> Vec<Intent> {
             paid: money(0),
             rate: money(1),
             components: vec![],
+            mode: alm_core::confirmation::PaymentMode::Cash,
         }),
         Intent::CancelSale {
             draft: DraftId::new(9),

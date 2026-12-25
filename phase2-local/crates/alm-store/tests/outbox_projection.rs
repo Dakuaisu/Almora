@@ -54,7 +54,7 @@ fn owner_snapshot() -> ProjectionSnapshot {
             packets: 3,
             total: money(30_350),
             paid: money(2_000),
-            online: false,
+            mode: alm_core::confirmation::PaymentMode::Cash,
             cancelled: false,
             balance: money(28_350),
         }],
@@ -412,4 +412,54 @@ fn a_projection_file_with_numeric_draft_ids_is_rebuilt_with_device_draft_ids() {
         .apply(&batch(Role::Owner, 6, Some(snapshot.clone())))
         .unwrap();
     assert_eq!(store.load().unwrap().unwrap().snapshot, snapshot);
+}
+
+/// DEC-040: a file from before the Payment Mode has no Credit table; it keeps its Sales rows
+/// (all cash or online), gains the table, and then stores and reads Credit, Online and Cash.
+#[test]
+fn a_projection_file_from_before_the_payment_mode_keeps_its_rows_and_then_stores_credit() {
+    use alm_core::confirmation::PaymentMode;
+    let root = Root::new("before-payment-mode");
+    let mut earlier = owner_snapshot();
+    let mut online = earlier.sales[0].clone();
+    online.draft_id = alm_core::DraftId::new(2);
+    online.invoice = 2;
+    online.mode = PaymentMode::Online;
+    earlier.sales.push(online);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    store
+        .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
+        .unwrap();
+    drop(store);
+    let file = std::fs::read_dir(root.0.join("projections"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
+        .unwrap();
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("DROP TABLE projected_credit_sales;")
+        .unwrap();
+    drop(conn);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let kept = store
+        .load()
+        .unwrap()
+        .expect("the rows are kept, not rebuilt");
+    assert_eq!(kept.snapshot, earlier);
+    let modes: Vec<_> = kept.snapshot.sales.iter().map(|s| s.mode).collect();
+    assert_eq!(modes, [PaymentMode::Cash, PaymentMode::Online]);
+
+    let mut later = earlier.clone();
+    let mut credit = later.sales[0].clone();
+    credit.draft_id = alm_core::DraftId::new(3);
+    credit.invoice = 3;
+    credit.mode = PaymentMode::Credit;
+    later.sales.insert(0, credit);
+    store
+        .apply(&batch(Role::Owner, 4, Some(later.clone())))
+        .unwrap();
+    let loaded = store.load().unwrap().unwrap().snapshot;
+    assert_eq!(loaded, later);
+    assert!(loaded.sales[0].is_credit() && !loaded.sales[1].is_credit());
+    assert_eq!(loaded.sales[2].mode, PaymentMode::Online);
 }

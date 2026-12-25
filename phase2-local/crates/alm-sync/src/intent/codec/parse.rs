@@ -195,6 +195,7 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             paid: f.money("paid")?,
             rate: f.money("rate")?,
             components: f.list("items", component)?,
+            mode: super::parse_mode(f.get("mode"))?,
         }),
         "customer" => {
             Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {

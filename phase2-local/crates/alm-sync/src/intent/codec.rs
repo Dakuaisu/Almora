@@ -1,6 +1,7 @@
 //! Canonical text for the catalog, purchasing, stock, opening, godown and GST intents.
 //! Values are escaped; lists join items with `,` and item parts with `:`; `~` is "none".
 use alm_core::Money;
+use alm_core::confirmation::PaymentMode;
 
 use super::Intent;
 
@@ -44,6 +45,22 @@ fn opt<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
 
 fn money(value: Money) -> String {
     value.minor_units().to_string()
+}
+
+/// DEC-040: ` mode=online` or ` mode=credit`, nothing for cash, so a cash request written
+/// before the Payment Mode keeps its text byte for byte.
+pub(super) fn mode_text(mode: PaymentMode) -> String {
+    crate::wire::payment_mode(mode).map_or_else(String::new, |mode| format!(" mode={mode}"))
+}
+
+/// Reads [`mode_text`]: absent is cash; `cash` itself is never written, so it is not read.
+pub(super) fn parse_mode(text: Option<&str>) -> Option<PaymentMode> {
+    match text {
+        None => Some(PaymentMode::Cash),
+        Some("online") => Some(PaymentMode::Online),
+        Some("credit") => Some(PaymentMode::Credit),
+        Some(_) => None,
+    }
 }
 
 fn list<T>(items: &[T], item: impl Fn(&T) -> Vec<String>) -> String {
@@ -146,7 +163,7 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             escape(&serde_json::to_string(d.as_ref()).unwrap_or_default())
         ),
         Intent::SellCrate(c) => format!(
-            "cratesale draft={} template={} qty={} customer={} name={} date={} paid={} rate={} items={}",
+            "cratesale draft={} template={} qty={} customer={} name={} date={} paid={} rate={} items={}{}",
             c.draft,
             c.template,
             c.quantity,
@@ -159,7 +176,8 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
                 p.to_string(),
                 q.to_string(),
                 if *piece { "piece" } else { "case" }.into(),
-            ])
+            ]),
+            mode_text(c.mode)
         ),
         Intent::SaveCustomer(c) => format!(
             "customer id={} name={} mobile={} addr1={} addr2={}",

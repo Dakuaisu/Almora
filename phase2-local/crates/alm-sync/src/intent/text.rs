@@ -74,13 +74,14 @@ impl Intent {
                     )
                 };
                 format!(
-                    "sale draft={} customer={customer} billdate={} date={} paid={} lines={lines}{load}{crates}",
+                    "sale draft={} customer={customer} billdate={} date={} paid={} lines={lines}{load}{crates}{}",
                     draft.id(),
                     draft
                         .bill_date()
                         .map_or_else(|| "-".into(), |d| d.to_string()),
                     sale.date,
-                    sale.paid.minor_units()
+                    sale.paid.minor_units(),
+                    codec::mode_text(sale.mode)
                 )
             }
             Self::CancelSale { draft } => format!("cancel draft={draft}"),
@@ -178,6 +179,7 @@ impl Intent {
                     date: date("date")?,
                     paid: Money::from_minor_units(get("paid")?.parse().ok()?),
                     prices,
+                    mode: codec::parse_mode(get("mode"))?,
                 })
             }
             "cancel" => Self::CancelSale {
@@ -272,8 +274,12 @@ impl Intent {
             0 => String::new(),
             rate => format!(r#", "loading_minor": {rate}"#),
         };
+        let mode = match crate::wire::payment_mode(sale.mode) {
+            Some(mode) => format!(r#", "payment_mode": "{mode}""#),
+            None => String::new(),
+        };
         Some(format!(
-            r#"{{"draft_id": "{}", "lines": [{lines}]{load}}}"#,
+            r#"{{"draft_id": "{}", "lines": [{lines}]{load}{mode}}}"#,
             sale.draft.id()
         ))
     }

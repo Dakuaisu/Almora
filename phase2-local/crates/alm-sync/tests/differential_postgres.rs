@@ -12,7 +12,7 @@ use alm_sync::{Intent, Outcome};
 use differential::Pair;
 use differential::script::{
     Bill, CUSTOMER, For, LIME, MARKET, SODA, cash_day, count, crate_sale, crate_terms, mixed_sale,
-    on_device, on_hand, product, product_pack, purchase, receipt, receive, sale,
+    on_device, on_hand, paid_in, product, product_pack, purchase, receipt, receive, sale,
 };
 
 fn created(outcome: Option<Outcome>) -> u64 {
@@ -254,8 +254,9 @@ fn batch2() {
             },
         ),
     );
+    // DEC-040: a listed customer may pay above the bill.
     p.owner(
-        "overpaid refused",
+        "paid above the bill",
         &sale(
             &core,
             &Bill {
@@ -557,9 +558,10 @@ fn l10_crate_fifo() {
         "crate sale stale",
         &crate_sale(7, template, 3, CUSTOMER, 0, 31_000, &twins),
     );
+    // DEC-040: paying above the total is accepted now; a negative amount is still refused.
     p.owner(
-        "crate sale paid above total",
-        &crate_sale(7, template, 1, CUSTOMER, 40_000, 30_000, &twins),
+        "crate sale paid below zero",
+        &crate_sale(7, template, 1, CUSTOMER, -1, 30_000, &twins),
     );
     p.owner(
         "crate sale typed customer",
@@ -592,7 +594,8 @@ fn l10_crate_fifo() {
     };
     assert!(p.owner("crate edit up", &edit(4, 31_000)).is_some());
     assert!(p.owner("crate edit down", &edit(2, 29_500)).is_some());
-    assert!(p.owner("crate edit below paid", &edit(1, 100)).is_none());
+    // DEC-040: the extra paid stays as the customer's advance.
+    assert!(p.owner("crate edit below paid", &edit(1, 100)).is_some());
     assert!(p.owner("crate edit shortage", &edit(500, 30_000)).is_none());
     p.owner(
         "crate edit two lines",
@@ -728,9 +731,10 @@ fn l10_mixed_bills() {
             &[lime_twins],
         ),
     );
+    // DEC-040: paying above the total is accepted now; a negative amount is still refused.
     p.owner(
-        "mixed paid above total",
-        &mixed_sale(&core, &bill(11, &[(LIME, 2)], 9_000_000, 0), &[lime_twins]),
+        "mixed paid below zero",
+        &mixed_sale(&core, &bill(11, &[(LIME, 2)], -1, 0), &[lime_twins]),
     );
     p.owner(
         "mixed shortage",
@@ -790,7 +794,8 @@ fn l10_mixed_bills() {
     };
     assert!(p.owner("mixed edit up", &edit(3, 4, 31_000)).is_some());
     assert!(p.owner("mixed edit down", &edit(1, 2, 29_500)).is_some());
-    assert!(p.owner("mixed edit below paid", &edit(1, 1, 100)).is_none());
+    // DEC-040: the extra paid stays as the customer's advance.
+    assert!(p.owner("mixed edit below paid", &edit(1, 1, 100)).is_some());
     assert!(
         p.owner("mixed edit shortage", &edit(1, 500, 30_000))
             .is_none()
@@ -1002,9 +1007,10 @@ fn crate_only_bills() {
         p.owner("crate rows edit down", &edit(1, 1, 29_000))
             .is_some()
     );
+    // DEC-040: the extra paid stays as the customer's advance.
     assert!(
         p.owner("crate rows edit below paid", &edit(1, 1, 0))
-            .is_none()
+            .is_some()
     );
     for (step, intent) in [
         (
@@ -1955,5 +1961,134 @@ fn loose_pieces_and_typed_rates() {
         Some(2),
         "30 pieces less 5, 1 packet, 2 and 3 pieces: 16, 2 + 4pc"
     );
+    p.finish();
+}
+
+/// DEC-040: online, Credit and above-the-bill payments by both roles; "Full + Old" and an
+/// advance, each cancelled and restored; an edit below the amount paid; walk-ins paid online,
+/// and refused part paid, above the bill or on Credit; a crate bill paid online; the day closed.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn payment_on_a_bill() {
+    use alm_core::confirmation::PaymentMode;
+    let Some(mut p) = Pair::new("payment_mode") else {
+        return;
+    };
+    let core = p.core();
+    let sell = |id: u64| {
+        core.products
+            .iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .sell
+            .minor_units()
+    };
+    let bill = |draft: u64, lines: &'static [(u64, u32)], paid: i64| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines,
+        date: "2025-06-04",
+        paid,
+        loading: 0,
+    };
+    let online = |intent| paid_in(intent, PaymentMode::Online);
+    p.owner(
+        "online part paid",
+        &online(sale(&core, &bill(1, &[(LIME, 2)], 2_000))),
+    );
+    p.run(
+        Role::Manager,
+        "manager credit",
+        &paid_in(
+            sale(&core, &bill(2, &[(SODA, 1)], 500)),
+            PaymentMode::Credit,
+        ),
+    );
+    let owed = p
+        .core()
+        .customers
+        .iter()
+        .find(|c| c.id == CUSTOMER.0)
+        .unwrap()
+        .balance
+        .minor_units();
+    p.owner(
+        "full + old",
+        &sale(&core, &bill(3, &[(LIME, 1)], sell(LIME) + owed)),
+    );
+    let bill_id = alm_core::DraftId::new;
+    p.run(
+        Role::Manager,
+        "cancel full + old",
+        &Intent::CancelSale { draft: bill_id(3) },
+    );
+    p.owner(
+        "restore full + old",
+        &Intent::RestoreSale { draft: bill_id(3) },
+    );
+    p.run(
+        Role::Manager,
+        "manager advance online",
+        &online(sale(&core, &bill(4, &[(SODA, 1)], sell(SODA) + 1_000))),
+    );
+    p.owner("cancel advance", &Intent::CancelSale { draft: bill_id(4) });
+    p.owner(
+        "restore advance",
+        &Intent::RestoreSale { draft: bill_id(4) },
+    );
+    p.owner(
+        "edit below paid",
+        &Intent::EditSale {
+            draft: bill_id(4),
+            lines: vec![(1, 100)],
+        },
+    );
+    let walk_in = |paid: i64, mode: PaymentMode| {
+        paid_in(
+            sale(
+                &core,
+                &Bill {
+                    draft: 5,
+                    to: For::Typed(alm_core::confirmation::WALK_IN),
+                    ..bill(5, &[(LIME, 1)], paid)
+                },
+            ),
+            mode,
+        )
+    };
+    p.owner(
+        "walk-in on credit refused",
+        &walk_in(sell(LIME), PaymentMode::Credit),
+    );
+    p.owner(
+        "walk-in part paid refused",
+        &walk_in(sell(LIME) - 1, PaymentMode::Online),
+    );
+    p.owner(
+        "walk-in above the bill refused",
+        &walk_in(sell(LIME) + 1, PaymentMode::Online),
+    );
+    p.run(
+        Role::Manager,
+        "manager walk-in online",
+        &walk_in(sell(LIME), PaymentMode::Online),
+    );
+    let template = created(p.owner(
+        "crate",
+        &crate_terms(None, "Pay Crate", 30_000, &[(LIME, 1, false)]),
+    ));
+    p.owner(
+        "crate bill paid above it online",
+        &online(crate_sale(
+            7,
+            template,
+            1,
+            CUSTOMER,
+            31_000,
+            30_000,
+            &[(LIME, 1, false)],
+        )),
+    );
+    p.owner("close", &cash_day(None, "2025-06-04", 0, 0, 0));
     p.finish();
 }

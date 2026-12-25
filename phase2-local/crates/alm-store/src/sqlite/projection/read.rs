@@ -31,7 +31,10 @@ pub(super) fn read_snapshot(
 ) -> Result<ProjectionSnapshot, DraftStorageError> {
     let sales = rows(
         conn,
-        "SELECT draft_id, invoice, date, customer, items, lines, packets, total, paid, online, cancelled, balance FROM projected_sales ORDER BY position",
+        "SELECT s.draft_id, s.invoice, s.date, s.customer, s.items, s.lines, s.packets, s.total,
+             s.paid, s.online, s.cancelled, s.balance, c.position IS NOT NULL
+         FROM projected_sales s LEFT JOIN projected_credit_sales c USING (position)
+         ORDER BY s.position",
         |r| {
             let items: String = r.get(4)?;
             Ok(ProjectedSale {
@@ -48,7 +51,11 @@ pub(super) fn read_snapshot(
                 packets: r.get(6)?,
                 total: money(r, 7)?,
                 paid: money(r, 8)?,
-                online: r.get(9)?,
+                mode: match (r.get::<_, bool>(12)?, r.get::<_, bool>(9)?) {
+                    (true, _) => alm_core::confirmation::PaymentMode::Credit,
+                    (false, true) => alm_core::confirmation::PaymentMode::Online,
+                    (false, false) => alm_core::confirmation::PaymentMode::Cash,
+                },
                 cancelled: r.get(10)?,
                 balance: money(r, 11)?,
             })

@@ -68,7 +68,23 @@ pub fn sale(core: &ProjectionSnapshot, bill: &Bill<'_>) -> Intent {
         date: day(bill.date),
         paid: rs(bill.paid),
         prices,
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
+}
+
+/// `intent` (a [`sale`] or [`crate_sale`]) paid in `mode` (DEC-040).
+pub fn paid_in(intent: Intent, mode: alm_core::confirmation::PaymentMode) -> Intent {
+    match intent {
+        Intent::PostSale(mut sale) => {
+            sale.mode = mode;
+            Intent::PostSale(sale)
+        }
+        Intent::SellCrate(mut sale) => {
+            sale.mode = mode;
+            Intent::SellCrate(sale)
+        }
+        other => panic!("a sale, got {other:?}"),
+    }
 }
 
 /// `intent` (a [`sale`]) as made on a device: its draft keeps its number and carries `origin`
@@ -258,6 +274,7 @@ pub fn crate_sale(
         paid: rs(paid),
         rate: rs(rate),
         components: components.to_vec(),
+        mode: alm_core::confirmation::PaymentMode::Cash,
     })
 }
 

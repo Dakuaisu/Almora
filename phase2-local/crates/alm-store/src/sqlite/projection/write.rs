@@ -1,6 +1,7 @@
 //! Writes a snapshot's rows, replacing every stored row.
 use rusqlite::Transaction;
 
+use alm_core::confirmation::PaymentMode;
 use alm_core::projection::ProjectionSnapshot;
 use alm_core::{Money, Role};
 
@@ -30,11 +31,17 @@ pub(super) fn write_snapshot(
                 r.packets,
                 m(r.total),
                 m(r.paid),
-                r.online,
+                r.mode == PaymentMode::Online,
                 r.cancelled,
                 m(r.balance)
             ],
         )?;
+        if r.mode == PaymentMode::Credit {
+            tx.execute(
+                "INSERT INTO projected_credit_sales VALUES (?1)",
+                [signed(i as u64)?],
+            )?;
+        }
     }
     for (i, r) in s.receipts.iter().enumerate() {
         tx.execute(

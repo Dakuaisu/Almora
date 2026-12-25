@@ -2,6 +2,7 @@
 //! outcome and error each call returns, and the per-screen projection rows of
 //! `pull_projection`. Every authority transport (dev Postgres, REST) and the local simulation
 //! read and write projections through this one format, so the device code is the same for all.
+use alm_core::confirmation::PaymentMode;
 use alm_core::{DraftCustomer, Money, Role};
 use serde_json::{Value, json};
 
@@ -19,6 +20,16 @@ fn number(value: &Value) -> u64 {
         .as_u64()
         .or_else(|| value.as_str().and_then(|t| t.parse().ok()))
         .unwrap_or(0)
+}
+
+/// The `payment_mode` of a bill's terms (DEC-040); none for cash, so earlier requests and
+/// their stored terms stay as they were.
+pub const fn payment_mode(mode: PaymentMode) -> Option<&'static str> {
+    match mode {
+        PaymentMode::Cash => None,
+        PaymentMode::Online => Some("online"),
+        PaymentMode::Credit => Some("credit"),
+    }
 }
 
 /// The SQL function and its JSON terms for an intent.
@@ -74,18 +85,24 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             }
             terms["date"] = day(sale.date);
             terms["paid_minor"] = json!(sale.paid.minor_units());
+            if let Some(mode) = payment_mode(sale.mode) {
+                terms["payment_mode"] = json!(mode);
+            }
             ("post_sale", terms)
         }
-        Intent::SellCrate(c) => (
-            "sell_crate",
-            json!({"draft_id": c.draft.to_string(), "template": c.template,
+        Intent::SellCrate(c) => {
+            let mut terms = json!({"draft_id": c.draft.to_string(), "template": c.template,
                 "quantity": c.quantity, "customer_id": c.customer.0, "customer": c.customer.1,
                 "date": day(c.date), "paid_minor": c.paid.minor_units(),
                 "rate_minor": c.rate.minor_units(),
                 "components": c.components.iter().map(|(p, q, piece)|
                     json!({"product_id": p, "quantity": q, "piece": piece}))
-                    .collect::<Vec<_>>()}),
-        ),
+                    .collect::<Vec<_>>()});
+            if let Some(mode) = payment_mode(c.mode) {
+                terms["payment_mode"] = json!(mode);
+            }
+            ("sell_crate", terms)
+        }
         Intent::CancelSale { draft } => (
             "set_sale_cancelled",
             json!({"draft_id": draft.to_string(), "cancel": true}),

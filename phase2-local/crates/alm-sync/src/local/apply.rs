@@ -59,6 +59,7 @@ pub(super) fn apply(
                 SaleTerms {
                     date: &sale.date.to_string(),
                     paid: &sale.paid.to_rupee_text(),
+                    mode: sale.mode,
                 },
             )
             .map_err(rejected)?;
@@ -104,6 +105,7 @@ pub(super) fn apply(
                     customer: &customer,
                     date: c.date,
                     paid: c.paid,
+                    mode: c.mode,
                 },
             )
             .map_err(|e| match e {
