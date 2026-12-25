@@ -470,6 +470,7 @@ fn new_bill_applies_the_default_loading_charge_through_review_posting_and_restar
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-30".into(),
             paid: "0".into(),
+            mode: String::new(),
         })
         .unwrap();
     let html = trial.render("review").unwrap();
@@ -679,15 +680,17 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
         stock(&mut trial),
         (44, 31, Money::from_minor_units(114_000), false)
     );
+    // DEC-040: a total below the amount paid is now the customer's advance; a refused edit
+    // still changes nothing.
     assert!(
         trial
             .sale_edit_save(map(&[
                 ("id", &trial.local_draft(1).to_string()),
-                ("qty_0", "1"),
+                ("qty_0", "0"),
                 ("rate_0", "1"),
             ]))
             .unwrap_err()
-            .contains("below the amount already paid")
+            .contains("whole quantity above zero")
     );
     trial
         .send(&alm_sync::Intent::CancelSale {
@@ -1098,6 +1101,7 @@ fn new_bill_mixes_item_lines_and_crate_rows_and_posts_them_as_one_sale() {
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-30".into(),
             paid: "500".into(),
+            mode: String::new(),
         })
         .unwrap();
     let review = trial.render("review").unwrap();

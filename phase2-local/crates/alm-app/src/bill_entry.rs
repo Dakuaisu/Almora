@@ -211,6 +211,7 @@ impl Trial {
             crates: &crates,
             catalog: catalog.as_deref(),
             posts_at,
+            payment: self.payment_view(),
             customer_note,
         }))
     }
@@ -231,6 +232,7 @@ impl Trial {
             crates: &crates,
             catalog: catalog.as_deref(),
             posts_at: None,
+            payment: self.payment_view(),
             customer_note: None,
         }))
     }

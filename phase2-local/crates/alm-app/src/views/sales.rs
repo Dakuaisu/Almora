@@ -170,7 +170,7 @@ fn sales_screen_inner(
                 },
             )
         } else {
-            // The core edits named bills only: a walk-in keeps its full cash payment.
+            // The core edits named bills only: a walk-in keeps its full payment.
             let walk_in = fixture
                 .and_then(|fixture| fixture.current_sale(role, id).ok())
                 .is_some_and(|(review, _)| {
@@ -191,13 +191,11 @@ fn sales_screen_inner(
                 ),
             )
         };
-        let (mode, mode_class) = if row.is_credit() {
-            ("Credit", "credit")
-        } else if row.online {
-            ("Online", "cash")
-        } else {
-            ("Cash", "cash")
-        };
+        // The bill's Payment Mode as the HTML tags it (L6131), whatever is still due.
+        let (mode, mode_class) = (
+            row.mode.label(),
+            if row.is_credit() { "credit" } else { "cash" },
+        );
         let (balance_class, balance) = match BalanceSide::of(row.balance)? {
             BalanceSide::Advance(amount) => ("pos", format!("{} adv", money_r(amount))),
             BalanceSide::Settled => ("", "—".into()),

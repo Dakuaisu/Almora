@@ -164,6 +164,7 @@ fn only_explicit_owner_confirmation_posts_the_selected_customer_and_product() {
     let terms = SaleTerms {
         date: "2025-05-01",
         paid: "20.00",
+        mode: alm_core::confirmation::PaymentMode::Cash,
     };
     posting
         .prepare(
@@ -330,6 +331,7 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
         crates: &[],
         catalog: None,
         posts_at: None,
+        payment: None,
         customer_note: Some(crate::views::BillCustomerNote {
             mobile: "90000 00002".into(),
             balance: Money::from_minor_units(0),

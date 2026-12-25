@@ -221,6 +221,7 @@ pub(crate) fn post_and_check(trial: &mut Trial) -> i64 {
             .sale_prepare(&crate::billing::Terms {
                 date: DATE.into(),
                 paid: "0".into(),
+                mode: String::new(),
             })
             .unwrap();
         let total = review_total(&trial.render("review").unwrap());

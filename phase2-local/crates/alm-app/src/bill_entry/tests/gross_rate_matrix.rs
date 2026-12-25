@@ -104,6 +104,7 @@ fn gross_rate_matrix_saves_and_posts_regular_bills_without_inventing_gst() {
                         .sale_prepare(&crate::billing::Terms {
                             date: DATE.into(),
                             paid: "0".into(),
+                            mode: String::new(),
                         })
                         .unwrap();
                     let serial = trial.posting.pending(role).unwrap().serial();

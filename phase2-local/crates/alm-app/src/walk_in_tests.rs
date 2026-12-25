@@ -43,6 +43,7 @@ fn terms(paid: &str) -> crate::billing::Terms {
     crate::billing::Terms {
         date: DATE.into(),
         paid: paid.into(),
+        mode: String::new(),
     }
 }
 
@@ -121,7 +122,9 @@ fn an_owner_walk_in_survives_restart_and_posts_paid_in_full_on_every_screen() {
         )),
         "the Paid field holds the bill total: {review}"
     );
-    assert!(review.contains("paid in full, no udhaar"));
+    assert!(review.contains(
+        "Local - Neighbor is a walk-in bill: paid in full, in cash or online, no udhaar."
+    ));
     let before = dues(&trial);
     for paid in [
         "0",

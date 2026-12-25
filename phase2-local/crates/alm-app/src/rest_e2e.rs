@@ -170,6 +170,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
     let terms = |paid: &str| crate::billing::Terms {
         date: "2025-04-30".into(),
         paid: paid.into(),
+        mode: String::new(),
     };
     assert!(trial.sale_prepare(&terms("20")).is_err());
 
@@ -808,6 +809,7 @@ fn loose_pieces_and_typed_rates_post_through_rest() {
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-30".into(),
             paid: "10".into(),
+            mode: String::new(),
         })
         .unwrap();
     let serial = trial.posting.pending(Role::Owner).unwrap().serial();
@@ -948,6 +950,7 @@ fn people_sign_in_with_their_own_accounts_and_the_role_comes_from_the_token() {
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-30".into(),
             paid: "20".into(),
+            mode: String::new(),
         })
         .unwrap();
     let serial = trial.posting.pending(Role::Owner).unwrap().serial();
@@ -1304,6 +1307,7 @@ fn walk_in_cash_sales_post_paid_in_full_through_rest() {
     let terms = |paid: &str| crate::billing::Terms {
         date: "2025-04-30".into(),
         paid: paid.into(),
+        mode: String::new(),
     };
 
     crate::walk_in_tests::walk_in_bill(&mut trial, 1);
@@ -1357,4 +1361,181 @@ fn walk_in_cash_sales_post_paid_in_full_through_rest() {
             "the same words over REST"
         );
     }
+}
+
+/// DEC-040 through REST: the Owner reviews "Full + Old" online, a Manager posts above the bill
+/// online (an advance) and a walk-in online, Credit and part-paid walk-ins are refused in the
+/// app's words, the online walk-in is cancelled and restored, and the Cash Book, Sales, Counter,
+/// the Sales CSV and both roles' pulls carry the mode, a Manager's with no cost.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn payment_on_a_bill_through_rest() {
+    use alm_core::confirmation::{PaymentMode, WALK_IN_CASH_OR_ONLINE, WALK_IN_PAID_IN_FULL};
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-payment-mode");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let bill = |trial: &mut Trial, packets: u32| {
+        trial.current = None;
+        trial.render("bill").unwrap();
+        trial
+            .bill_add(
+                alm_core::ProductId::new(1),
+                std::num::NonZeroU32::new(packets).unwrap(),
+            )
+            .unwrap();
+        trial
+            .bill_header(crate::bill_entry::Header::new(
+                "batch1-customer",
+                "2025-04-30",
+                None,
+                crate::bill_entry::HeaderIntent::Save,
+            ))
+            .unwrap();
+    };
+    let confirm = |trial: &mut Trial, paid: &str, mode: &str| {
+        trial
+            .sale_prepare(&crate::billing::Terms {
+                date: "2025-04-30".into(),
+                paid: paid.into(),
+                mode: mode.into(),
+            })
+            .unwrap();
+        let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+        trial.sale_confirm(serial).unwrap()
+    };
+    let owed = |trial: &mut Trial| {
+        trial
+            .projected()
+            .unwrap()
+            .snapshot
+            .customers
+            .iter()
+            .find(|c| c.id == "batch1-customer")
+            .unwrap()
+            .balance
+            .minor_units()
+    };
+    let system = |trial: &mut Trial| {
+        trial
+            .cash_entry(entry("", "2025-04-30", "0", "check"))
+            .unwrap();
+        let html = trial.render("expenses").unwrap();
+        trial.cash_form = None;
+        let start = html.find("System total for").unwrap();
+        html[start..].split(" — ").next().unwrap().to_owned()
+    };
+    let start = owed(&mut trial);
+
+    bill(&mut trial, 1);
+    let cash = confirm(&mut trial, "20", "Cash");
+    let old = owed(&mut trial);
+    assert_eq!(old, start + 10_050);
+    bill(&mut trial, 2);
+    let full = Money::from_minor_units(24_100 + old).to_rupee_text();
+    assert!(
+        trial
+            .render("review")
+            .unwrap()
+            .contains(&format!(r#"data-set="paid={full}">Full + Old</button>"#)),
+        "the Owner's Full + Old from the pulled balance"
+    );
+    let online = confirm(&mut trial, &full, "Online");
+    assert_eq!(owed(&mut trial), 0, "Full + Old cleared the old balance");
+
+    trial.set_owner(false).unwrap();
+    bill(&mut trial, 1);
+    trial.bill_post_in("200", PaymentMode::Online).unwrap();
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.payment_view().unwrap().total.to_rupee_text();
+    assert_eq!(
+        trial.bill_post_in(&total, PaymentMode::Credit),
+        Err(WALK_IN_CASH_OR_ONLINE.to_owned()),
+        "the authority refuses a walk-in on Credit in the app's words"
+    );
+    assert_eq!(
+        trial.bill_post_in("1", PaymentMode::Online),
+        Err(WALK_IN_PAID_IN_FULL.to_owned())
+    );
+    trial.bill_post_in(&total, PaymentMode::Online).unwrap();
+    let stored = trial.projected().unwrap().snapshot;
+    assert!(stored.owner.is_none(), "a Manager pulls no Owner book");
+    let book = stored.manager.unwrap().book;
+    assert!(
+        book.sales
+            .iter()
+            .all(|s| s.cost.is_none() && s.allocations.is_empty())
+    );
+    let modes: Vec<_> = book.sales.iter().map(|s| s.mode).collect();
+    assert_eq!(
+        modes[modes.len() - 4..],
+        [
+            PaymentMode::Cash,
+            PaymentMode::Online,
+            PaymentMode::Online,
+            PaymentMode::Online
+        ]
+    );
+
+    trial.set_owner(true).unwrap();
+    assert_eq!(
+        owed(&mut trial),
+        -7_950,
+        "the Manager's 200 on 120.50 is an advance"
+    );
+    let expected = format!(
+        "System total for 30-Apr-2025: Cash ₹20 · Online {}",
+        crate::views::money_r(Money::from_minor_units(24_100 + old + 20_000 + 12_050))
+    );
+    assert_eq!(system(&mut trial), expected);
+    let sales = trial.render("sales").unwrap();
+    for invoice in [cash, online] {
+        assert!(sales.contains(&format!("<b>#{invoice}</b>")), "{sales}");
+    }
+    assert!(
+        sales.contains(r#"<span class="tag cash">Online</span>"#),
+        "{sales}"
+    );
+    assert!(trial.render("counter").unwrap().contains(">Online</span>"));
+    let (_, csv) = trial.export(crate::outputs::Export::SalesCsv).unwrap();
+    assert!(
+        csv.contains(&format!("\n2025-04-30,{online},Synthetic Customer,Online,")),
+        "{csv}"
+    );
+
+    // The online walk-in, posted last, moves out of and back into the online drawer.
+    let walk_in = trial
+        .projected()
+        .unwrap()
+        .snapshot
+        .sales
+        .iter()
+        .find(|s| s.customer == alm_core::confirmation::WALK_IN)
+        .map(|s| s.draft_id)
+        .unwrap();
+    trial
+        .send(&alm_sync::Intent::CancelSale { draft: walk_in })
+        .unwrap();
+    assert_eq!(
+        system(&mut trial),
+        format!(
+            "System total for 30-Apr-2025: Cash ₹20 · Online {}",
+            crate::views::money_r(Money::from_minor_units(24_100 + old + 20_000))
+        )
+    );
+    trial
+        .send(&alm_sync::Intent::RestoreSale { draft: walk_in })
+        .unwrap();
+    assert_eq!(system(&mut trial), expected);
 }

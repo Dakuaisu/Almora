@@ -6,6 +6,7 @@
 pub(crate) const NO_ITEM: &str = "Add at least one item with quantity";
 /// The HTML's toast for a missing or invalid amount; also what a refused amount reads as.
 pub(crate) const ENTER_AMOUNT: &str = "Enter amount";
+pub(crate) const PAYMENT_MODE: &str = "Choose the Payment Mode: Cash, Online or Credit.";
 /// DEC-034: what a Manager reads for an Owner-only action.
 pub(crate) const OWNER_ONLY: &str = alm_core::permissions::OWNER_ONLY;
 pub(crate) const ENTER_LOOSE: &str = "Enter loose pieces (0 if none).";
@@ -75,6 +76,7 @@ fn wording(token: &str) -> Option<&'static str> {
         "NoReview" => "Review the sale before confirming.",
         "WalkInNotPaidInFull" => alm_core::confirmation::WALK_IN_PAID_IN_FULL,
         "WalkInWithCrates" => alm_core::confirmation::WALK_IN_ITEMS_ONLY,
+        "WalkInOnCredit" => alm_core::confirmation::WALK_IN_CASH_OR_ONLINE,
         "ReviewLimit" => "Too many reviews are open — confirm or clear one first.",
         "Unavailable" => "Sync failed — check URL & internet",
         "SignedOut" => "Signed out — sign in again.",
@@ -139,8 +141,15 @@ fn reason(text: &str) -> Option<&'static str> {
         alm_core::confirmation::PIECE_RATE_REQUIRED
     } else if text.contains("mrp must be an amount") {
         alm_core::confirmation::MRP_INVALID
-    } else if text.contains("walk-in cash bill") {
+    } else if text.contains("walk-in bill: enter the full")
+        // An authority from before DEC-040 words it as a cash bill.
+        || text.contains("walk-in cash bill")
+    {
         alm_core::confirmation::WALK_IN_PAID_IN_FULL
+    } else if text.contains("paid in cash or online") {
+        alm_core::confirmation::WALK_IN_CASH_OR_ONLINE
+    } else if text.contains("payment mode") {
+        PAYMENT_MODE
     } else if text.contains("holds items only") {
         alm_core::confirmation::WALK_IN_ITEMS_ONLY
     } else if text.contains("stock") {

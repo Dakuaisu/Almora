@@ -375,6 +375,7 @@ fn refused_commands_and_rendered_screens_show_no_type_names() {
                 .sale_prepare(&crate::billing::Terms {
                     date: "2025-04-30".into(),
                     paid: "abc".into(),
+                    mode: String::new(),
                 })
                 .unwrap_err(),
         );

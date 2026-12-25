@@ -44,6 +44,7 @@ fn prepare(trial: &mut Trial, paid: &str) -> u64 {
             SaleTerms {
                 date: BILL_DAY,
                 paid,
+                mode: alm_core::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();
@@ -124,7 +125,8 @@ fn edited_bill_conflicting_request_and_latest_estimate_balance_reconcile() {
         )
     );
     let sales = trial.render("sales").unwrap();
-    assert!(sales.contains(r#"<td class="muted">2 items · 5 pkt</td><td><span class="tag credit">Credit</span></td><td class="num">₹429</td><td class="num neg">₹378</td>"#), "{sales}");
+    // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
+    assert!(sales.contains(r#"<td class="muted">2 items · 5 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹429</td><td class="num neg">₹378</td>"#), "{sales}");
     let close = trial
         .authority
         .cashbook_day_close(Role::Owner, date(BILL_DAY))
@@ -268,7 +270,8 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
             .collect()
     };
     assert!(trial.sale_edit_save(terms("0", "120.50")).is_err());
-    assert!(trial.sale_edit_save(terms("1", "40")).is_err());
+    // DEC-040: ₹40 (below the ₹50.01 paid) would leave an advance; a negative rate is refused.
+    assert!(trial.sale_edit_save(terms("1", "-40")).is_err());
     assert_eq!(effects(&trial), posted);
     trial.sale_edit_save(terms("3", "118")).unwrap();
     let edited = effects(&trial);
@@ -283,7 +286,8 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
         )
     );
     let sales = trial.render("sales").unwrap();
-    assert!(sales.contains(r#"<td class="muted">1 items · 3 pkt</td><td><span class="tag credit">Credit</span></td><td class="num">₹354</td><td class="num neg">₹304</td>"#), "{sales}");
+    // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
+    assert!(sales.contains(r#"<td class="muted">1 items · 3 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹354</td><td class="num neg">₹304</td>"#), "{sales}");
     trial.customers.open = Some(CUSTOMER.into());
     let customers = trial.render("customers").unwrap();
     assert!(customers.contains("<td>Bill #1 (1 items)</td><td class=\"num\">₹354</td><td class=\"num pos\">₹50</td><td class=\"num neg\">₹304</td>"), "{customers}");

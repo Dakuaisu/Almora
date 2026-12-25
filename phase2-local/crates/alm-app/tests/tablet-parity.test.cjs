@@ -181,3 +181,59 @@ for (const [orientation, width, height] of [["portrait", 800, 1280], ["landscape
     assert.ok(result.select.client >= result.select.text + 16, `"Packet" does not fit its select: ${JSON.stringify(result.select)}`);
   });
 }
+
+// A bill's payment form as Owner review renders it (views/payment.rs, views/drafts.rs): date,
+// Payment Mode, Paid Now, Paid Full / Full + Old / On Credit, and the totals.
+const paymentFixture = `
+  <template id="screen-nav" data-title="Owner review" data-subtitle="Tablet test"></template>
+  <div class="card"><h3>Owner posting</h3>
+  <form id="pay-form" class="pay-form" data-action="sale_prepare" data-payload="terms" data-live="pay_live" data-target="pay-totals"><div class="row pay-block"><div id="pay-grid" class="pay-grid"><div><label for="pay-date">Bill date</label><input id="pay-date" class="inp" type="date" name="date" value="2025-04-30" required></div><div><label for="pay-mode">Payment Mode</label><select id="pay-mode" class="inp" name="mode"><option value="Cash" selected>Cash</option><option value="Online">Online</option><option value="Credit">Credit</option></select></div><div><label for="pay-paid">Paid Now ₹</label><input id="pay-paid" class="inp num" name="paid" inputmode="decimal" value="12,34,567.50" placeholder="0" required></div><div id="pay-quick" class="row pay-quick"><button class="pill" type="button" data-set="paid=241.00">Paid Full</button><button class="pill" type="button" data-set="paid=341.50">Full + Old</button><button class="pill" type="button" data-set="paid=0">On Credit</button></div></div><div id="pay-totals" class="bill-totals" aria-live="polite"><div class="row" style="justify-content:space-between;padding:5px 0;gap:12px;flex-wrap:nowrap"><span class="muted">Bill Amount</span><b>₹12,34,567</b></div><div class="row" style="justify-content:space-between;padding:5px 0;gap:12px;flex-wrap:nowrap"><span class="muted">Old Balance</span><b class="neg">₹-1,00,000</b></div><div class="row" style="justify-content:space-between;padding:5px 0;gap:12px;flex-wrap:nowrap"><span class="muted">Paid</span><b class="pos">₹12,34,568</b></div><hr class="sep" style="margin:7px 0"><div class="row" style="justify-content:space-between;padding:8px 11px;background:var(--bg2);border-radius:9px;margin-top:4px;flex-wrap:nowrap"><b>New Balance</b><b class="pos" style="font-size:18px">₹-1,00,001</b></div></div></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button id="pay-review" class="btn" type="submit">Review sale terms</button></div></form></div>
+`;
+
+const measurePayment = `
+  setTimeout(() => {
+    const box = (element) => {
+      const r = element.getBoundingClientRect();
+      return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height};
+    };
+    const view = document.getElementById("view");
+    const groups = ["pay-grid", "pay-quick", "pay-totals"].map((id) =>
+      [...document.getElementById(id).children].map((cell) => ({tag: cell.tagName, box: box(cell),
+        client: cell.clientWidth, content: cell.scrollWidth})));
+    document.getElementById("results").textContent = btoa(unescape(encodeURIComponent(JSON.stringify({
+      viewport: [innerWidth, innerHeight],
+      view: {client: view.clientWidth, content: view.scrollWidth, box: box(view)},
+      card: box(document.getElementById("pay-form").closest(".card")),
+      grid: box(document.getElementById("pay-grid")),
+      totals: box(document.getElementById("pay-totals")),
+      groups,
+      controls: [...document.querySelectorAll("#pay-form input, #pay-form select, #pay-form button")].map(box),
+      review: box(document.getElementById("pay-review")),
+    }))));
+  }, 100);
+`;
+
+for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape", 1280, 744]]) {
+  test(`tablet ${orientation}: a bill's payment form fits without cuts or overlaps`, { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+    const result = inspect(width, height, paymentFixture, measurePayment);
+    if (process.env.ALM_TABLET_MEASURE) console.log(`${orientation}: ${JSON.stringify(result)}`);
+    assert.equal(result.viewport[0], width);
+    assert.ok(result.view.content <= result.view.client, `the form widens the view: ${result.view.content} > ${result.view.client}`);
+    assert.ok(result.review.right <= result.card.right && result.review.left >= result.card.left, "Review sale terms is cut off");
+    result.groups.forEach((cells, group) => cells.forEach((cell, index) => {
+      assert.ok(cell.box.left >= result.card.left - 0.5 && cell.box.right <= result.card.right + 0.5, `group ${group} cell ${index} leaves its card`);
+      assert.ok(cell.content <= cell.client + 1, `group ${group} cell ${index} (${cell.tag}) clips its text`);
+      cells.slice(index + 1).forEach((other, offset) => {
+        const apart = cell.box.right <= other.box.left + 0.5 || other.box.right <= cell.box.left + 0.5
+          || cell.box.bottom <= other.box.top + 0.5 || other.box.bottom <= cell.box.top + 0.5;
+        assert.ok(apart, `group ${group}: cells ${index} and ${index + offset + 1} overlap`);
+      });
+    }));
+    const apart = result.grid.right <= result.totals.left || result.totals.bottom <= result.grid.top
+      || result.grid.bottom <= result.totals.top;
+    assert.ok(apart, "the fields and the totals overlap");
+    for (const control of result.controls) {
+      assert.ok(control.width >= 48 && control.height >= 48, `${control.width}x${control.height}`);
+    }
+  });
+}

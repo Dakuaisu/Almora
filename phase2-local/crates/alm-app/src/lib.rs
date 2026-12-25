@@ -23,6 +23,8 @@ mod credentials_tests;
 mod customers;
 #[cfg(test)]
 mod dec039_tests;
+#[cfg(test)]
+mod dec040_tests;
 mod dev_authority;
 mod device;
 mod device_log;
@@ -194,6 +196,7 @@ pub fn run() {
                 device::account::outbox_retry,
                 device::account::account_switch,
                 billing::bill_post,
+                billing::pay_live,
                 billing::sale_prepare,
                 billing::sale_confirm,
                 billing::sales_filter,

@@ -19,6 +19,7 @@ fn review(fixture: &mut ConfirmationFixture) -> OwnerPosting {
             SaleTerms {
                 date: DAY,
                 paid: "20.00",
+                mode: alm_core::confirmation::PaymentMode::Cash,
             },
         )
         .expect("review");
@@ -251,7 +252,8 @@ fn counter_lists_counts_and_recent_bills_without_amounts() {
     assert_eq!(core.attention.debtors, 1);
     assert!(html.contains("1 bill billed today · 30-Apr-2025"));
     assert!(html.contains("<b>1</b> customer to collect from"));
-    assert!(html.contains(r#"<div class="rnm">Synthetic Customer</div><div class="rsub">#1 · 30-Apr-2025</div></span><span class="tag credit">Credit</span>"#));
+    // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
+    assert!(html.contains(r#"<div class="rnm">Synthetic Customer</div><div class="rsub">#1 · 30-Apr-2025</div></span><span class="tag cash">Cash</span>"#));
     assert!(!html.contains('₹'), "Counter carries no amounts");
     // DEC-034: a Manager's Counter is the same (it carries no amounts or profit).
     let manager = views::counter_screen(&fixture, Role::Manager, day()).expect("counter");
@@ -271,7 +273,8 @@ fn sales_balance_column_shows_the_core_balance_side() {
         day(),
     )
     .unwrap();
-    assert!(html.contains(r#"<span class="tag credit">Credit</span></td><td class="num">₹121</td><td class="num neg">₹101</td>"#), "{html}");
+    // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
+    assert!(html.contains(r#"<span class="tag cash">Cash</span></td><td class="num">₹121</td><td class="num neg">₹101</td>"#), "{html}");
     crate::receipts::save(
         &mut fixture,
         &directory(),

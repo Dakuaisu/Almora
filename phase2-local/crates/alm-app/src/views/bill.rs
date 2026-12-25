@@ -32,6 +32,8 @@ pub struct BillView<'a> {
     pub catalog: Option<&'a [alm_core::projection::ProjectedProduct]>,
     /// A Manager's saved bill as the authority will price it (selling rates), for its Post form.
     pub posts_at: Option<Money>,
+    /// The saved bill's payment (its Post form's totals and balances), if it could be priced.
+    pub payment: Option<super::PaymentView>,
     /// Selected customer's contact and prior balance (`showCustBal`).
     pub customer_note: Option<BillCustomerNote>,
 }
@@ -51,7 +53,6 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     }
     html += "</div>";
     // DEC-034: a Manager posts its saved bill itself; the authority re-checks it.
-    let walk_in = alm_core::confirmation::is_walk_in(view.draft.customer());
     if let (Role::Manager, true, false, Some(total)) = (
         view.role,
         view.saved,
@@ -60,21 +61,30 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     ) {
         let _ = write!(
             html,
-            r#"<form class="row" style="justify-content:flex-end;gap:8px;margin-top:10px" data-action="bill_post" data-payload="terms"><span class="help">Posts at today's rates: <b>₹{}</b></span><label>Paid ₹ <input class="inp num" name="paid" inputmode="decimal" value="{paid}" aria-label="Amount paid" style="width:110px"></label>{note}<button class="btn primary" type="submit">Post bill</button></form>"#,
+            r#"<form class="card pay-form" style="margin-top:10px" data-action="bill_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><span class="help">Posts at today's rates: <b>₹{}</b></span><button class="btn primary" type="submit">Post bill</button></div></form>"#,
+            super::drafts::live_totals(view.payment.as_ref()),
+            post_payment(view, total),
             inr(total),
-            paid = if walk_in {
-                total.to_rupee_text()
-            } else {
-                "0".to_owned()
-            },
-            note = if walk_in {
-                super::drafts::WALK_IN_NOTE
-            } else {
-                ""
-            },
         );
     }
     html + "</div></div>"
+}
+
+/// A Post form's payment: unpaid in cash (`newDraft`), a walk-in paid in full.
+fn post_payment(view: &BillView<'_>, total: Money) -> String {
+    let walk_in = alm_core::confirmation::is_walk_in(view.draft.customer());
+    let paid = if walk_in {
+        total.to_rupee_text()
+    } else {
+        "0".to_owned()
+    };
+    super::drafts::payment_block(
+        "",
+        view.payment.as_ref(),
+        walk_in,
+        alm_core::confirmation::PaymentMode::Cash,
+        &paid,
+    )
 }
 
 /// A bill of one crate row and no items, posted through the crate-sale command.
@@ -224,9 +234,6 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     match amounts {
         Ok(amounts) => {
             html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">The crate sells as one line at its rate; stock reduces item by item. Loading is charged per packet of its contents.</div>"#);
-            if view.saved {
-                html.push_str(r#"<form class="row" style="gap:8px;margin-top:12px" data-action="bill_crate_post" data-payload="terms"><label>Paid ₹ <input class="inp num" name="paid" inputmode="decimal" value="0" aria-label="Amount paid" style="width:110px"></label><button class="btn primary" type="submit">Post crate bill</button></form>"#);
-            }
             html.push_str(r#"</div><div class="bill-totals">"#);
             let loading = (!amounts.loading.is_zero()).then_some(("Loading", amounts.loading));
             for (label, amount) in [
@@ -247,6 +254,14 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
                 );
             }
             html.push_str("</div></div></div>");
+            if view.saved {
+                let _ = write!(
+                    html,
+                    r#"<form class="card pay-form" data-action="bill_crate_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" type="submit">Post crate bill</button></div></form>"#,
+                    super::drafts::live_totals(view.payment.as_ref()),
+                    post_payment(view, amounts.total),
+                );
+            }
         }
         Err(error) => {
             let _ = write!(
@@ -288,9 +303,15 @@ fn header(html: &mut String, view: &BillView<'_>) {
         search_popup("bill-customer-list", "Customer"),
         customer_balance_note(view.customer_note.as_ref(), view.draft.customer()),
     );
+    // The Owner reviews a bill's payment; a Manager, and a bill of one crate, post it below.
+    let posting = if view.role == Role::Owner && !single_crate(view.draft) {
+        "Set during Owner review"
+    } else {
+        "Set below, when the bill is posted"
+    };
     let _ = write!(
         html,
-        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">Set during Owner review</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b><span class="tag">{status}</span><span class="help">Provisional · Not posted</span></div>"#
+        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b><span class="tag">{status}</span><span class="help">Provisional · Not posted</span></div>"#
     );
     if !view.saved_ids.is_empty() {
         html.push_str(r#"<div class="row" style="margin-top:8px;gap:6px"><span class="help">Saved drafts:</span>"#);

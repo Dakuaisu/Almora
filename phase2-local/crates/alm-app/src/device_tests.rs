@@ -21,6 +21,7 @@ fn review(trial: &mut Trial) -> u64 {
         .sale_prepare(&Terms {
             date: "2025-04-30".into(),
             paid: "20".into(),
+            mode: String::new(),
         })
         .unwrap();
     trial.posting.pending(Role::Owner).unwrap().serial()

@@ -65,6 +65,22 @@
 }
 .bill-totals { flex: 0 1 260px; }
 
+/* A bill's payment (Owner review, Post): its fields beside its totals, wrapping below them when
+   the screen is narrow. */
+.pay-block { align-items: flex-start; gap: 16px 24px; }
+.pay-grid {
+  flex: 1 1 340px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 12px;
+  align-items: end;
+}
+.pay-grid > .pay-quick, .pay-grid > .pay-note { grid-column: 1 / -1; }
+.pay-grid label { margin-bottom: 4px; }
+.pay-quick { gap: 6px; }
+.pay-block > .bill-totals { flex: 0 1 280px; min-width: 240px; }
+
 /* A portrait tablet has no room for eight cells in a row: the item name takes its own line, with
    the line's buttons at its end. */
 @media (max-width: 1000px) {

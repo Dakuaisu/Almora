@@ -565,3 +565,40 @@ for (const { field, name, live, search, refresh, input = false, close = false } 
     assert.equal(h.view.innerHTML, "<p>GST form</p>");
   });
 }
+
+test("a data-set button fills its form's field and sends that form's live update at once", async () => {
+  const target = { outerHTML: "old" };
+  const h = harness({ pay_live: '<div id="pay-totals">₹121</div>' });
+  h.document.getElementById = ((get) => (id) => (id === "pay-totals" ? target : get(id)))(
+    h.document.getElementById,
+  );
+  const form = {
+    values: { date: "2025-04-30", mode: "Online", paid: "0" },
+    dataset: { live: "pay_live", target: "pay-totals", payload: "terms" },
+  };
+  const paid = {
+    name: "paid",
+    get value() { return form.values.paid; },
+    set value(value) { form.values.paid = value; },
+  };
+  form.elements = { namedItem: (name) => (name === "paid" ? paid : null) };
+  const button = {
+    dataset: { set: "paid=120.50" },
+    closest: (s) => (s === "button[data-set]" ? button : s === "form" ? form : null),
+  };
+  await h.ids.app.listeners.click({ target: button });
+  assert.equal(form.values.paid, "120.50");
+  const live = h.calls.filter((c) => c.command === "pay_live");
+  assert.deepEqual(live.map((c) => c.args), [
+    { terms: { date: "2025-04-30", mode: "Online", paid: "120.50", _changed: "paid" } },
+  ]);
+  assert.equal(target.outerHTML, '<div id="pay-totals">₹121</div>');
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"), ["pay_live"]);
+
+  // Outside a live form it only fills the field.
+  delete form.dataset.live;
+  button.dataset.set = "paid=0";
+  await h.ids.app.listeners.click({ target: button });
+  assert.equal(form.values.paid, "0");
+  assert.equal(h.calls.filter((c) => c.command === "pay_live").length, 1);
+});

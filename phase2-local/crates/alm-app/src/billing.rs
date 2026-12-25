@@ -1,5 +1,6 @@
 use crate::ipc::State;
 use alm_core::Money;
+use alm_core::confirmation::PaymentMode;
 use alm_core::confirmation::owner_billing::{self, OwnerBillingError, SaleTerms};
 use alm_sync::{Intent, Outcome, SaleIntent};
 
@@ -10,6 +11,16 @@ use crate::{AppState, refusal, views, with};
 pub struct Terms {
     pub date: String,
     pub paid: String,
+    #[serde(default)]
+    pub mode: String,
+}
+
+/// The Payment Mode select's value; a form without one is a cash bill.
+pub(crate) fn payment_mode(text: &str) -> Result<PaymentMode, String> {
+    match text {
+        "" => Ok(PaymentMode::Cash),
+        text => PaymentMode::from_label(text).ok_or_else(|| crate::refusals::PAYMENT_MODE.into()),
+    }
 }
 
 fn posting_error(error: OwnerBillingError) -> String {
@@ -24,6 +35,7 @@ fn posting_error(error: OwnerBillingError) -> String {
             alm_core::confirmation::WALK_IN_PAID_IN_FULL.into()
         }
         OwnerBillingError::WalkInWithCrates => alm_core::confirmation::WALK_IN_ITEMS_ONLY.into(),
+        OwnerBillingError::WalkInOnCredit => alm_core::confirmation::WALK_IN_CASH_OR_ONLINE.into(),
         OwnerBillingError::Confirmation(error) => refusal(error),
         OwnerBillingError::Date(error) => refusal(error),
     }
@@ -35,6 +47,8 @@ impl crate::Trial {
     pub(crate) fn sale_prepare(&mut self, terms: &Terms) -> Result<(), String> {
         let role = self.require_owner()?;
         self.reviewed = None;
+        self.posting.invalidate();
+        let mode = payment_mode(&terms.mode)?;
         let saved = self
             .current
             .as_ref()
@@ -49,6 +63,7 @@ impl crate::Trial {
                 SaleTerms {
                     date: &terms.date,
                     paid: &terms.paid,
+                    mode,
                 },
             )
             .map_err(posting_error)?;
@@ -70,17 +85,56 @@ impl crate::Trial {
             paid: Money::parse_rupees(&terms.paid).map_err(refusal)?,
             draft,
             prices,
+            mode,
         });
         Ok(())
     }
 
     /// The saved walk-in bill's total at today's Owner prices, which it must be paid in full.
+    #[cfg(test)]
     pub(crate) fn walk_in_total(&self) -> Option<Money> {
+        self.payment_view()
+            .filter(|view| view.walk_in)
+            .map(|view| view.total)
+    }
+
+    /// The saved bill's payment as this role may see it: its total at the rates it will post at
+    /// (a crate bill's at its crate's), and the customer's balance before it (DEC-034: the Owner
+    /// and a Manager see balances; a Manager device without its book holds none).
+    pub(crate) fn payment_view(&self) -> Option<views::PaymentView> {
         let (draft, saved) = self.current.as_ref()?;
-        (*saved && alm_core::confirmation::is_walk_in(draft.customer()))
-            .then(|| owner_billing::priced_draft(&self.posted, self.role(), draft).ok())
-            .flatten()
-            .map(|priced| priced.total)
+        if !*saved {
+            return None;
+        }
+        let role = self.role();
+        let total = match (draft.crate_rows(), draft.lines().is_empty()) {
+            ([row], true) => self.drafting().crate_line_amounts(role, row).ok()?.total,
+            _ => {
+                owner_billing::priced_draft(&self.posted, role, draft)
+                    .ok()?
+                    .total
+            }
+        };
+        let old = match draft.customer() {
+            alm_core::DraftCustomer::Selected { id, .. } if self.manager_customers().is_none() => {
+                Some(self.customer_balance_for_picker(id.value()))
+            }
+            _ => None,
+        };
+        Some(views::PaymentView {
+            total,
+            old,
+            walk_in: alm_core::confirmation::is_walk_in(draft.customer()),
+        })
+    }
+
+    /// The payment totals for the amount being typed (`data-live`), changing nothing.
+    pub(crate) fn pay_live(&self, paid: &str) -> Result<String, String> {
+        self.require(alm_core::permissions::Capability::PostSale)?;
+        let view = self
+            .payment_view()
+            .ok_or("Save the bill as a draft first.")?;
+        Ok(views::payment_totals(&view, paid))
     }
 
     /// Sends the reviewed sale through the outbox; `serial` must be the review on screen.
@@ -111,6 +165,8 @@ impl crate::Trial {
 pub struct Post {
     #[serde(default)]
     pub paid: String,
+    #[serde(default)]
+    pub mode: String,
 }
 
 impl crate::Trial {
@@ -118,7 +174,12 @@ impl crate::Trial {
     /// `post_sale` path as the Owner's review: each line at the selling rate this device holds,
     /// each crate row at its copied rate. The authority re-checks prices, stock and terms; stale
     /// terms send the bill back for review. Only this explicit action posts a draft.
+    #[cfg(test)]
     pub(crate) fn bill_post(&mut self, paid: &str) -> Result<u64, String> {
+        self.bill_post_in(paid, PaymentMode::Cash)
+    }
+
+    pub(crate) fn bill_post_in(&mut self, paid: &str, mode: PaymentMode) -> Result<u64, String> {
         let role = self.require(alm_core::permissions::Capability::PostSale)?;
         let (draft, saved) = self.current.clone().ok_or("No draft is open.")?;
         if !saved {
@@ -141,6 +202,7 @@ impl crate::Trial {
             paid,
             draft,
             prices,
+            mode,
         };
         match self.send(&Intent::PostSale(sale)) {
             Ok(Outcome::Sale(receipt)) => {
@@ -165,8 +227,22 @@ impl crate::Trial {
 #[tauri::command(async)]
 pub fn bill_post(state: State<'_, AppState>, terms: Post) -> Result<String, String> {
     with(&state, "bill", |trial| {
-        trial.bill_post(&terms.paid).map(drop)
+        trial
+            .bill_post_in(&terms.paid, payment_mode(&terms.mode)?)
+            .map(drop)
     })
+}
+
+#[derive(serde::Deserialize)]
+pub struct PayLive {
+    #[serde(default)]
+    pub paid: String,
+}
+
+#[tauri::command(async)]
+pub fn pay_live(state: State<'_, AppState>, terms: PayLive) -> Result<String, String> {
+    let trial = state.lock()?;
+    trial.pay_live(&terms.paid)
 }
 
 #[tauri::command(async)]
@@ -257,15 +333,7 @@ impl crate::Trial {
             .iter()
             .map(|edit| (edit.quantity.get(), edit.price.minor_units()))
             .collect();
-        let outcome = self
-            .send(&Intent::EditSale { draft: id, lines })
-            .map_err(|error| {
-                if error == crate::refusals::ENTER_AMOUNT {
-                    "The new total is below the amount already paid.".to_owned()
-                } else {
-                    error
-                }
-            })?;
+        let outcome = self.send(&Intent::EditSale { draft: id, lines })?;
         self.sale_edit = None;
         if let Outcome::Sale(receipt) = outcome {
             self.message = format!("Bill #{} saved ✓", receipt.invoice);

@@ -1549,7 +1549,8 @@ fn structured_exports_follow_the_read_model_and_deny_the_manager() {
     );
     let row = lines.next().unwrap();
     assert!(
-        row.starts_with("2025-04-30,1,Synthetic Customer,Credit,Synthetic Lime,600 mlCrate,120.5"),
+        // DEC-040: the Mode column is the bill's Payment Mode, as the HTML exports it.
+        row.starts_with("2025-04-30,1,Synthetic Customer,Cash,Synthetic Lime,600 mlCrate,120.5"),
         "{row}"
     );
     let (name, xls) = trial.export(Export::Workbook).unwrap();

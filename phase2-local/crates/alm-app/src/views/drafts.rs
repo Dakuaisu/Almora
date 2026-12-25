@@ -129,15 +129,41 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
     html + "</div>"
 }
 
-/// The Paid field's note for the walk-in customer, who pays the whole bill in cash.
-pub(crate) const WALK_IN_NOTE: &str = r#"<span class="help">Local - Neighbor is a walk-in cash bill: paid in full, no udhaar.</span>"#;
+/// The Paid field's note for the walk-in customer, who pays the whole bill (DEC-040).
+pub(crate) const WALK_IN_NOTE: &str = r#"<span class="help pay-note">Local - Neighbor is a walk-in bill: paid in full, in cash or online, no udhaar.</span>"#;
+
+/// A payment form's live totals, when the bill could be priced.
+pub(crate) fn live_totals(payment: Option<&super::PaymentView>) -> String {
+    payment.map_or_else(String::new, |_| {
+        format!(
+            r#" data-live="pay_live" data-target="{}""#,
+            super::PAY_TOTALS
+        )
+    })
+}
+
+/// The payment fields, the walk-in note and the live totals of a payment form.
+pub(crate) fn payment_block(
+    leading: &str,
+    payment: Option<&super::PaymentView>,
+    walk_in: bool,
+    mode: alm_core::confirmation::PaymentMode,
+    paid: &str,
+) -> String {
+    format!(
+        r#"<div class="row pay-block"><div class="pay-grid">{leading}{}{}</div>{}</div>"#,
+        super::payment_fields(payment, walk_in, mode, paid),
+        if walk_in { WALK_IN_NOTE } else { "" },
+        payment.map_or_else(String::new, |view| super::payment_totals(view, paid)),
+    )
+}
 
 pub fn posting_review(
     today: alm_core::BillDate,
     authority: &str,
     posting: Option<&alm_core::confirmation::owner_billing::PostingReview>,
     saved: Option<&ProvisionalDraft>,
-    walk_in_total: Option<alm_core::Money>,
+    payment: Option<super::PaymentView>,
 ) -> String {
     let mut html = format!(
         r#"<div class="card"><h3>Owner posting</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to be posted {authority}; posted sales are shown from this device's projection.</p>"#,
@@ -145,7 +171,8 @@ pub fn posting_review(
     let Some(saved) = saved else {
         return html + "<p>Save or reopen the Manager draft first.</p></div>";
     };
-    // The terms last reviewed for this bill stay in the form; a bill starts unpaid (`paid: 0`).
+    // The terms last reviewed for this bill stay in the form; a bill starts unpaid (`paid: 0`)
+    // and in cash (`newDraft`); a walk-in starts paid in full.
     let reviewed = posting
         .map(alm_core::confirmation::owner_billing::PostingReview::review)
         .filter(|review| review.draft().id() == saved.id());
@@ -153,20 +180,27 @@ pub fn posting_review(
         .and_then(|review| review.draft().bill_date())
         .or_else(|| saved.bill_date())
         .unwrap_or(today);
-    let paid = walk_in_total.or_else(|| match reviewed?.payment() {
-        alm_core::confirmation::ProposedPayment::Named(paid)
-        | alm_core::confirmation::ProposedPayment::WalkInCash(paid) => Some(paid),
-        alm_core::confirmation::ProposedPayment::Legacy => None,
+    let walk_in = alm_core::confirmation::is_walk_in(saved.customer());
+    let paid = payment
+        .filter(|view| view.walk_in)
+        .map(|view| view.total)
+        .or_else(|| match reviewed?.payment() {
+            alm_core::confirmation::ProposedPayment::Named(paid)
+            | alm_core::confirmation::ProposedPayment::WalkIn(paid) => Some(paid),
+            alm_core::confirmation::ProposedPayment::Legacy => None,
+        });
+    let paid = paid.map_or_else(|| "0".to_owned(), alm_core::Money::to_rupee_text);
+    let mode = reviewed.map_or(alm_core::confirmation::PaymentMode::Cash, |review| {
+        review.mode()
     });
+    let date_field = format!(
+        r#"<div><label for="pay-date">Bill date</label><input id="pay-date" class="inp" type="date" name="date" value="{date}" required></div>"#
+    );
     let _ = write!(
         html,
-        r#"<form class="row" data-action="sale_prepare" data-payload="terms"><label>Bill date <input class="inp" type="date" name="date" value="{date}" required></label><label>Paid in cash (₹) <input class="inp" name="paid" inputmode="decimal" value="{paid}" required></label>{note}<button class="btn" type="submit">Review sale terms</button></form>"#,
-        paid = paid.map_or_else(|| "0".to_owned(), alm_core::Money::to_rupee_text),
-        note = if walk_in_total.is_some() {
-            WALK_IN_NOTE
-        } else {
-            ""
-        },
+        r#"<form class="pay-form" data-action="sale_prepare" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="submit">Review sale terms</button></div></form>"#,
+        live_totals(payment.as_ref()),
+        payment_block(&date_field, payment.as_ref(), walk_in, mode, &paid),
     );
     if let Some(posting) = posting {
         let review = posting.review();
@@ -174,7 +208,7 @@ pub fn posting_review(
             Ok(amounts),
             Some(date),
             alm_core::confirmation::ProposedPayment::Named(paid)
-            | alm_core::confirmation::ProposedPayment::WalkInCash(paid),
+            | alm_core::confirmation::ProposedPayment::WalkIn(paid),
         ) = (
             review.amounts(),
             review.draft().bill_date(),
@@ -182,11 +216,12 @@ pub fn posting_review(
         ) {
             let _ = write!(
                 html,
-                r#"<p>Draft #{} · {} · {} · Total <b>{}</b> · Paid (cash) <b>{}</b></p><button class="btn primary" data-action="sale_confirm" data-id="{}">Confirm sale</button>"#,
+                r#"<p>Draft #{} · {} · {} · Total <b>{}</b> · Paid ({}) <b>{}</b></p><button class="btn primary" data-action="sale_confirm" data-id="{}">Confirm sale</button>"#,
                 review.draft().id().value(),
                 esc(customer(review.draft())),
                 date.display(),
                 rupees(amounts.total),
+                review.mode().label(),
                 rupees(paid),
                 posting.serial()
             );

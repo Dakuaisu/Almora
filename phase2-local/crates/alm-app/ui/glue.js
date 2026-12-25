@@ -1,6 +1,7 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
-// Rust renders: <template id="screen-modal">, data-live forms, data-search inputs, data-copy.
+// Rust renders: <template id="screen-modal">, data-live forms, data-search inputs, data-copy,
+// data-set buttons.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -345,6 +346,25 @@ async function sendEdits(source) {
   }
 }
 
+// A data-set button fills named fields of its form with the values Rust rendered (a query
+// string) and sends that form's live update at once.
+function setFields(button) {
+  const form = button.closest("form");
+  if (!form) return;
+  let first = null;
+  for (const [name, value] of new URLSearchParams(button.dataset.set)) {
+    const box = form.elements.namedItem(name);
+    if (!box) continue;
+    box.value = value;
+    first = first || box;
+  }
+  if (!first || !form.dataset.live) return;
+  edits.set(form, (edits.get(form) || 0) + 1);
+  clearTimeout(timers.get(form)?.timer);
+  timers.delete(form);
+  return live(form, first);
+}
+
 function dismissOutside(target) {
   if (openSearch && !openSearch.box.contains(target)) collapseSearch();
 }
@@ -396,6 +416,8 @@ function onClick(event) {
     }
     return startSearch(input);
   }
+  const setter = event.target.closest("button[data-set]");
+  if (setter?.dataset.set !== undefined) return setFields(setter);
   const target = event.target.closest("button[data-action],button[data-copy]");
   if (target) return act(target);
 }

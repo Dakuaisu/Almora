@@ -76,6 +76,7 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
             SaleTerms {
                 date: BILL_DAY,
                 paid: "50.00",
+                mode: alm_core::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();

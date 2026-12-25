@@ -244,7 +244,7 @@ impl Trial {
                         self.current
                             .as_ref()
                             .and_then(|(draft, saved)| saved.then_some(draft)),
-                        self.walk_in_total(),
+                        self.payment_view(),
                     );
                 }
                 html += &self.freshness(&stored)?;

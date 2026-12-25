@@ -173,5 +173,6 @@ fn terms(paid: &str) -> crate::billing::Terms {
     crate::billing::Terms {
         date: "2025-04-30".into(),
         paid: paid.into(),
+        mode: String::new(),
     }
 }

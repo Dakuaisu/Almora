@@ -28,6 +28,8 @@ pub struct CrateQuantity {
 pub struct CratePost {
     #[serde(default)]
     paid: String,
+    #[serde(default)]
+    mode: String,
 }
 
 impl Trial {
@@ -91,7 +93,16 @@ impl Trial {
 
     /// Posts the saved crate bill: the crate row's template, crates, rate and contents as shown,
     /// the bill's customer and date, and the amount paid. The authority rechecks all of them.
+    #[cfg(test)]
     pub(crate) fn bill_crate_post(&mut self, paid: &str) -> Result<(), String> {
+        self.bill_crate_post_in(paid, alm_core::confirmation::PaymentMode::Cash)
+    }
+
+    pub(crate) fn bill_crate_post_in(
+        &mut self,
+        paid: &str,
+        mode: alm_core::confirmation::PaymentMode,
+    ) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::SellCrate)?;
         let (draft, saved) = self.current.clone().ok_or("No draft is open.")?;
         if !saved {
@@ -142,6 +153,7 @@ impl Trial {
                     )
                 })
                 .collect(),
+            mode,
         }))?;
         if let Outcome::Sale(receipt) = outcome {
             self.message = format!(
@@ -189,7 +201,10 @@ pub fn bill_crate_remove(
 
 #[tauri::command(async)]
 pub fn bill_crate_post(state: State<'_, AppState>, terms: CratePost) -> Result<String, String> {
-    with(&state, "bill", |trial| trial.bill_crate_post(&terms.paid))
+    with(&state, "bill", |trial| {
+        let mode = crate::billing::payment_mode(&terms.mode)?;
+        trial.bill_crate_post_in(&terms.paid, mode)
+    })
 }
 
 /// Sells `crates` of `template` to `customer` from a fresh New Bill: customer and date, the

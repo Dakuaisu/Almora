@@ -17,7 +17,7 @@ fn manager_sales_formats_whole_packet_reports_without_profit() {
             packets: 12_345,
             total: Money::from_minor_units(100),
             paid: Money::from_minor_units(100),
-            online: false,
+            mode: alm_core::confirmation::PaymentMode::Cash,
             cancelled: false,
             balance: Money::from_minor_units(0),
         }],

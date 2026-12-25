@@ -94,6 +94,7 @@ fn a_manager_posts_its_saved_bill_at_the_shop_loading_and_the_authority_rechecks
         paid: Money::from_minor_units(0),
         draft: stale_draft,
         prices: vec![Money::from_minor_units(12_050)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     };
     assert!(
         trial

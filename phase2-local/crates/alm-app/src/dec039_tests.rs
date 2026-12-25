@@ -261,6 +261,7 @@ fn four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_an
         .sale_prepare(&crate::billing::Terms {
             date: DATE.into(),
             paid: "10".into(),
+            mode: String::new(),
         })
         .unwrap();
     let review = trial.render("review").unwrap();
@@ -423,6 +424,7 @@ fn a_typed_rate_posts_as_typed_and_an_untouched_rate_follows_the_current_price()
         paid: Money::from_minor_units(1_000),
         draft: trial.current.clone().unwrap().0,
         prices: vec![Money::from_minor_units(6_500)],
+        mode: alm_core::confirmation::PaymentMode::Cash,
     };
     let refused = trial.send(&alm_sync::Intent::PostSale(stale)).unwrap_err();
     assert!(refused.contains("review again"), "{refused}");
@@ -576,6 +578,7 @@ fn owner_review_starts_unpaid_and_keeps_the_reviewed_date_and_amount() {
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-29".into(),
             paid: "35.50".into(),
+            mode: String::new(),
         })
         .unwrap();
     assert_eq!(
