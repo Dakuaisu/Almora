@@ -394,3 +394,11 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Loose pieces:** a New Bill line is sold by Packet or by Piece, as in the HTML. A piece line's rate starts at the MRP. With no MRP the rate must be typed; it is never silently zero. Stock stays exact in pieces and loading is charged per packet, rounded per bill (DEC-035).
 - **Typed rate:** the Owner and a Manager may type a different rate on a line while billing. A typed rate is what posts; an untouched rate still follows the authority's current price and its stale-price check. A refusal never reveals a cost to a Manager.
 - **Past bills:** a posted bill keeps the pack, unit, MRP and rate it was made with. Later product changes do not alter it.
+
+## DEC-040 Payment on a bill, and walk-ins paying online
+- Decided by: owner (2026-12-25: walk-ins may pay online, chosen as "Allow online"). The other rules follow the HTML and are recorded by the reviewer.
+- Status: OWNER DECISION
+
+- **Walk-in bills:** "Local - Neighbor" may be paid in cash or online, still in full. This changes DEC-038 on that point only; items only, no editing and no other unlisted names stay as they were.
+- **Payment mode:** every bill carries how it was paid, as in the HTML, so online money is not counted as cash in the Cash Book. Bills recorded before this are cash.
+- **Paid above the bill:** as in the HTML, a listed customer may pay more than the bill. The extra clears the old balance or becomes an advance. A walk-in may not.
