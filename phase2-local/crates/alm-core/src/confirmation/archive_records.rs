@@ -80,7 +80,7 @@ impl ConfirmationFixture {
                     sell_minor: row.sell.minor_units(),
                     purchased: 0,
                     sold: 0,
-                    on_hand: i64::from(row.on_hand),
+                    on_hand: row.on_hand,
                     inventory: self.product_stock_quantity(role, row.product).map(|qty| {
                         let moved = movements.get(&row.product.value());
                         crate::synthetic_read_model::ArchivedInventory {

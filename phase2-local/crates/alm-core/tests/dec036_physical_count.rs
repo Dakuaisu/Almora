@@ -32,7 +32,7 @@ fn fixture() -> ConfirmationFixture {
 fn input<'a>(
     counted: &'a str,
     loose: Option<&'a str>,
-    stock: Option<u32>,
+    stock: Option<i64>,
     pack: Option<u32>,
 ) -> PhysicalCountInput<'a> {
     PhysicalCountInput {
@@ -86,7 +86,10 @@ fn exact_count_and_loose_only_changes_use_piece_equality() {
         shop.submit_physical_count(role, input("3", Some("8"), Some(27), Some(6)))
             .unwrap();
         let exact = shop.open_physical_count(role, PRODUCT).unwrap();
-        assert_eq!((exact.on_hand, exact.on_hand_pieces % exact.pack), (4, 2));
+        assert_eq!(
+            (exact.on_hand, exact.on_hand_pieces % i64::from(exact.pack)),
+            (4, 2)
+        );
         let mut shop = fixture();
         let before = shop
             .owner_book(Role::Owner, &ManualCashBook::default())

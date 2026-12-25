@@ -17,8 +17,8 @@ pub struct StockLotRow {
 /// Read-only snapshot of stock on hand and active lot values for a product.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StockLots {
-    /// Catalog on-hand quantity, independent of valuation.
-    pub on_hand: u32,
+    /// Catalog on-hand whole packets, independent of valuation (below zero when short).
+    pub on_hand: i64,
     /// FIFO order: undated layers first, then oldest date first, with stored order on ties.
     pub rows: Vec<StockLotRow>,
     /// Sum of active lot values; `None` if any active cost is unknown. Empty stock is worth zero.
@@ -53,7 +53,7 @@ impl ConfirmationFixture {
             .filter_map(|index| {
                 let lot = &product.lots[index];
                 (lot.remaining > 0).then_some(super::StockQuantity {
-                    pieces: lot.remaining,
+                    pieces: i64::from(lot.remaining),
                     pack: lot.pack,
                 })
             })

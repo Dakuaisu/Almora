@@ -163,15 +163,16 @@ fn controlled_edit_creation_key_counter_readback() {
 #[test]
 fn failed_edit_does_not_assign_creation_key() {
     let (mut f, today, mut changes) = seeded();
-    changes.appended_line = DraftLine::new(ProductId::new(2), NonZeroU32::new(100).unwrap());
+    // DEC-041: stock no longer refuses an edit; a total too large still does.
+    changes.appended_price = Money::from_minor_units(i64::MAX);
     let edit = f.begin_edit(Role::Owner, DraftId::new(1), changes).unwrap();
     let before = f.clone();
     assert_eq!(
         f.save_edit_with_creation_key(Role::Owner, &edit, CreationKey::new(20)),
-        Err(ConfirmationError::InsufficientStock)
+        Err(ConfirmationError::Overflow)
     );
     assert_eq!(f, before);
-    readback(&f, today, "failed stock", 1, None, None, &[4, 3, 5, 2, 1]);
+    readback(&f, today, "failed save", 1, None, None, &[4, 3, 5, 2, 1]);
 }
 
 #[test]

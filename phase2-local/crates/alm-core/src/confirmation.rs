@@ -168,7 +168,6 @@ pub enum ConfirmationError {
     StaleReview,
     RequestConflict,
     DraftAlreadyPosted,
-    InsufficientStock,
     Overflow,
     /// DEC-039: a Piece line at its default rate whose product has no MRP (or a zero one).
     PieceRateRequired,

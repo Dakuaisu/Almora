@@ -246,7 +246,7 @@ impl ReadModel {
                     (
                         packet_quantity(exact.purchased_pieces, exact.pack),
                         packet_quantity(exact.sold_pieces, exact.pack),
-                        packet_quantity(Some(i64::from(exact.on_hand_pieces)), exact.pack),
+                        packet_quantity(Some(exact.on_hand_pieces), exact.pack),
                     )
                 } else {
                     let legacy = |qty| if qty == 0 { text("—") } else { number(qty) };

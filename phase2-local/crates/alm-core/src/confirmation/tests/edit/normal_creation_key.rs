@@ -86,16 +86,17 @@ fn normal_edit_denial_abandonment_and_failed_save_preserve_state() {
     assert_eq!(entry.preview(), None);
     println!("abandonment: key unchanged");
     check_counter(&f, today, &[4, 3, 5, 2, 1]);
-    changes.appended_line = DraftLine::new(ProductId::new(2), NonZeroU32::new(100).unwrap());
+    // DEC-041: stock no longer refuses an edit; a total too large still does.
+    changes.appended_price = Money::from_minor_units(i64::MAX);
     let edit = f.begin_edit(Role::Owner, DraftId::new(1), changes).unwrap();
     entry.open_edit(Role::Owner, edit).unwrap();
     assert_eq!(
         entry.save_edit(Role::Owner, &mut f),
-        Err(ConfirmationError::InsufficientStock)
+        Err(ConfirmationError::Overflow)
     );
     assert_eq!(f, before);
     assert_eq!(entry.preview(), None);
-    println!("stock shortage: key unchanged");
+    println!("failed save: key unchanged");
     check_counter(&f, today, &[4, 3, 5, 2, 1]);
 }
 

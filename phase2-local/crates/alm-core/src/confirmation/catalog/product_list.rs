@@ -16,7 +16,7 @@ pub struct ProductListRow {
     pub sell: Money,
     /// `((sell - buy) / buy * 100).toFixed(1) + "%"`, or `None` when buy is 0 (shown "—").
     pub margin_percent: Option<String>,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub stock: super::StockQuantity,
     pub status: StockStatus,
     /// Pack Size, Unit and MRP (DEC-039).
@@ -190,16 +190,11 @@ impl ConfirmationFixture {
                 sell: pricing.sell(),
                 margin_percent: margin_percent(pricing.buy(), pricing.sell()),
                 on_hand,
-                stock: super::StockQuantity {
-                    pieces: product.stock,
-                    pack: product.pack,
-                },
+                stock: product.quantity(),
                 label: details.label.clone(),
-                status: if product.stock == 0 {
+                status: if product.quantity().is_out() {
                     StockStatus::Out
-                } else if (u64::from(product.stock))
-                    <= u64::from(reorder) * u64::from(product.pack.get())
-                {
+                } else if product.quantity().is_low(reorder) {
                     StockStatus::Low
                 } else {
                     StockStatus::Ok

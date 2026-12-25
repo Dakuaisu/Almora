@@ -167,8 +167,18 @@ impl ConfirmationFixture {
                 .sale_packs(sale, count)
                 .map_err(|_| PieceMovementError::MissingSaleSnapshot)?;
             let keys = (sale, 0, 0, 0)..=(sale, usize::MAX, u64::MAX, usize::MAX);
-            for (&(_, _, product, _), &(pieces, _)) in self.catalog.allocations.records.range(keys)
-            {
+            let lots = self
+                .catalog
+                .allocations
+                .records
+                .range(keys)
+                .map(|(&(_, _, product, _), &(pieces, _))| (product, pieces));
+            let short = self
+                .catalog
+                .sale_shorts(sale)
+                .into_iter()
+                .map(|((_, _, product), short)| (product, short.pieces));
+            for (product, pieces) in lots.chain(short) {
                 record(
                     &mut totals,
                     range,
@@ -189,12 +199,7 @@ impl ConfirmationFixture {
                 record(
                     &mut totals,
                     range,
-                    (
-                        id,
-                        movement.date,
-                        Kind::Adjustment,
-                        i64::from(to) - i64::from(from),
-                    ),
+                    (id, movement.date, Kind::Adjustment, to - from),
                 )?;
             }
             let initial_pack = if product.seeded_opening == 0 {

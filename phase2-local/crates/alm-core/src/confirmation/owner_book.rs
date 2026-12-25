@@ -133,7 +133,7 @@ impl ConfirmationFixture {
                 .get(id)
                 .ok_or(ConfirmationError::InvalidDraft)?;
             let (cancelled, epoch) = self.lifecycle.get(id).copied().unwrap_or((false, 0));
-            let (cost, line_units, allocations) = self.catalog.book_sale_costs(*id)?;
+            let (cost, line_units, allocations, shorts) = self.catalog.book_sale_costs(*id)?;
             sales.push(BookSale {
                 draft: *id,
                 invoice: receipt.invoice,
@@ -224,6 +224,7 @@ impl ConfirmationFixture {
                 cost,
                 line_units,
                 allocations,
+                shorts,
             });
         }
         let ids: BTreeSet<&String> = self
@@ -256,6 +257,7 @@ impl ConfirmationFixture {
                 ledger: Money::from_minor_units(self.ledger),
                 received_ledger: Money::from_minor_units(self.received_ledger),
                 next_cash,
+                next_short: self.catalog.next_short(),
             },
             products: self.catalog.book_products(),
             checkout_terms: self
@@ -312,7 +314,7 @@ impl ConfirmationFixture {
             0,
             Money::from_minor_units(0),
         )?;
-        fixture.catalog = Catalog::from_book(&book.products, &book.sales)?;
+        fixture.catalog = Catalog::from_book(&book.products, &book.sales, s.next_short)?;
         fixture.product_reorder_default = s.reorder_default;
         fixture.loading_rate = s.loading_rate;
         fixture.crate_rate = s.crate_rate;

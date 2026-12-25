@@ -28,7 +28,7 @@ fn fixture(product: ProductId) -> ConfirmationFixture {
     f
 }
 
-fn row(on_hand: u32, last_sale: Option<BillDate>, value: i64) -> DeadStockRow {
+fn row(on_hand: i64, last_sale: Option<BillDate>, value: i64) -> DeadStockRow {
     DeadStockRow {
         product: LIVE,
         item: Some(LABEL.into()),

@@ -176,7 +176,7 @@ fn repeated_lines_allocate_oldest_lots_first() {
 }
 
 #[test]
-fn late_repeated_line_shortage_rolls_back_all_staged_effects() {
+fn late_repeated_line_beyond_the_lots_posts_the_rest_short() {
     let mut f = fixture(0);
     f.catalog
         .seed_lots(
@@ -195,21 +195,28 @@ fn late_repeated_line_shortage_rolls_back_all_staged_effects() {
             .collect(),
     );
     let review = f.reconnect_review(Role::Owner, draft).unwrap();
+    f.confirm(Role::Owner, RequestId::new(9), &review).unwrap();
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![0, 0]);
     assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(9), &review),
-        Err(ConfirmationError::InsufficientStock)
+        f.catalog.allocation_snapshot(),
+        vec![
+            (43, 0, 0, 2, Some(160)),
+            (43, 1, 0, 1, Some(80)),
+            (43, 1, 1, 4, Some(80))
+        ]
     );
-    assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![3, 4]);
-    assert!(f.catalog.allocation_snapshot().is_empty());
+    // The eighth piece is short: no buy price, so the newest lot's ₹0.20 (`fifoCostOf`).
+    assert_eq!(f.catalog.short_snapshot(), vec![(43, 1, 1, 1, 20, true)]);
     assert_eq!(
         (
             f.catalog.allocated_cost(DraftId::new(43)),
+            f.stock(),
             f.ledger,
             f.next_invoice,
             f.requests.len(),
             f.posted.len()
         ),
-        (None, 0, 1, 0, 0)
+        (Some(Some(340)), -1, 1000, 2, 1, 1)
     );
 }
 

@@ -197,7 +197,7 @@ fn with_six(shop: &mut ConfirmationFixture) {
     .unwrap();
 }
 
-fn pieces(shop: &ConfirmationFixture) -> u32 {
+fn pieces(shop: &ConfirmationFixture) -> i64 {
     shop.product_stock_quantity(OWNER, SIX).unwrap().pieces
 }
 

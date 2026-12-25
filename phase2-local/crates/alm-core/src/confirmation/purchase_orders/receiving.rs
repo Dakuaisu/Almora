@@ -109,9 +109,11 @@ impl ConfirmationFixture {
                     .ok_or(PurchaseError::InvalidReceipt)?
                     .pack;
                 inventory = ReceiptInventory::Applied(product.id, pack);
+                // `applyReceiptCost`: `Math.max(0, stockOf(item).onHand)` (DEC-041).
                 let before = catalog
                     .stock_pieces(product.id)
-                    .ok_or(PurchaseError::InvalidReceipt)?;
+                    .ok_or(PurchaseError::InvalidReceipt)?
+                    .max(0);
                 let added = quantity
                     .get()
                     .checked_mul(pack.get())

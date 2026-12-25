@@ -137,9 +137,18 @@ impl ConfirmationFixture {
             let sale = id;
             let keys = (sale, 0, 0, 0)..=(sale, usize::MAX, u64::MAX, usize::MAX);
             let mut lines = BTreeMap::<(usize, u64), u32>::new();
-            for (&(_, line, product, _), &(pieces, _)) in
-                self.catalog.allocations.records.range(keys)
-            {
+            let lots = self
+                .catalog
+                .allocations
+                .records
+                .range(keys)
+                .map(|(&(_, line, product, _), &(pieces, _))| (line, product, pieces));
+            let short = self
+                .catalog
+                .sale_shorts(sale)
+                .into_iter()
+                .map(|((_, line, product), short)| (line, product, short.pieces));
+            for (line, product, pieces) in lots.chain(short) {
                 let count = lines.entry((line, product)).or_default();
                 *count = count
                     .checked_add(pieces)

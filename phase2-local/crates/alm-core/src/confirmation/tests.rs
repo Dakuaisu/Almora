@@ -161,13 +161,11 @@ fn manager_is_denied_before_replay() {
 }
 
 #[test]
-fn insufficient_stock_does_not_mutate_any_effect() {
+fn a_bill_beyond_the_stock_posts_and_takes_stock_below_zero() {
+    // DEC-041: never refused for stock, as the HTML's saveBill.
     let mut f = fixture(1);
     let review = f.review(Role::Owner, DraftId::new(1)).unwrap();
-    assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(1), &review),
-        Err(ConfirmationError::InsufficientStock)
-    );
+    f.confirm(Role::Owner, RequestId::new(1), &review).unwrap();
     assert_eq!(
         (
             f.stock(),
@@ -176,22 +174,19 @@ fn insufficient_stock_does_not_mutate_any_effect() {
             f.requests.len(),
             f.posted.len()
         ),
-        (1, 0, 1, 0, 0)
+        (-1, 250, 2, 1, 1)
     );
 }
 
 #[test]
-fn two_reviewed_drafts_compete_for_the_same_stock() {
+fn two_reviewed_drafts_both_post_and_the_second_goes_below_zero() {
     let mut f = fixture(2);
     f.register_draft(draft(2, 2)).unwrap();
     let first = f.review(Role::Owner, DraftId::new(1)).unwrap();
     let second = f.review(Role::Owner, DraftId::new(2)).unwrap();
 
     f.confirm(Role::Owner, RequestId::new(1), &first).unwrap();
-    assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(2), &second),
-        Err(ConfirmationError::InsufficientStock)
-    );
+    f.confirm(Role::Owner, RequestId::new(2), &second).unwrap();
     assert_eq!(
         (
             f.stock(),
@@ -200,7 +195,7 @@ fn two_reviewed_drafts_compete_for_the_same_stock() {
             f.requests.len(),
             f.posted.len()
         ),
-        (0, 250, 2, 1, 1)
+        (-2, 500, 3, 2, 2)
     );
 }
 

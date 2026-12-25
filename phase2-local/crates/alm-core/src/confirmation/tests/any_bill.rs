@@ -126,15 +126,26 @@ fn holdings(f: &ConfirmationFixture) -> BTreeMap<u64, (u64, i128, u64)> {
     out
 }
 
-/// Stock is its lots; each active bill holds exactly its lines' pieces; the ledgers and every
-/// balance are the active bills'.
+/// Stock is its lots less what active bills and counts are short (DEC-041), and nothing is
+/// short while a lot holds pieces; each bill holds exactly its lines' pieces; the ledgers and
+/// every balance are the active bills'.
 fn consistent(f: &ConfirmationFixture) {
     let book = book(f);
     for p in &book.products {
-        assert_eq!(
-            p.piece_qty,
-            p.lots.iter().map(|l| l.piece_qty).sum::<u32>(),
-            "stock is its lots: product {}",
+        let lots = p.lots.iter().map(|l| i64::from(l.piece_qty)).sum::<i64>();
+        let short = book
+            .sales
+            .iter()
+            .filter(|s| !s.cancelled)
+            .flat_map(|s| &s.shorts)
+            .filter(|s| s.product == p.id)
+            .map(|s| i64::from(s.piece_qty))
+            .sum::<i64>()
+            + i64::from(p.count_short);
+        assert_eq!(p.piece_qty, lots - short, "stock: product {}", p.id);
+        assert!(
+            lots == 0 || short == 0,
+            "short beside lots: product {}",
             p.id
         );
     }
@@ -145,10 +156,14 @@ fn consistent(f: &ConfirmationFixture) {
         for a in &sale.allocations {
             *held.entry(a.line).or_default() += a.piece_qty;
         }
+        for s in &sale.shorts {
+            *held.entry(s.line).or_default() += s.piece_qty;
+        }
         let packs: BTreeMap<u64, u32> = sale
             .allocations
             .iter()
             .map(|a| (a.line, a.pack_size))
+            .chain(sale.shorts.iter().map(|s| (s.line, s.pack_size)))
             .collect();
         let mut demands = Vec::new();
         for line in &sale.lines {
@@ -323,17 +338,20 @@ fn a_restore_after_its_lots_sold_takes_the_rest_oldest_first_and_keeps_its_cost(
 }
 
 #[test]
-fn a_restore_is_refused_when_the_product_is_short_and_changes_nothing() {
+fn a_restore_after_its_stock_sold_takes_what_is_left_and_the_rest_short() {
     let mut f = shop();
     post(&mut f, 1, &[(1, 3), (2, 1)], 0);
+    let cost = f.catalog.allocated_cost(DraftId::new(1));
     f.cancel_sale(Role::Owner, DraftId::new(1)).unwrap();
     post(&mut f, 2, &[(1, 4)], 0);
-    let before = f.clone();
-    assert_eq!(
-        f.undo_cancel_sale(Role::Owner, DraftId::new(1)),
-        Err(ConfirmationError::InsufficientStock)
-    );
-    assert_eq!(f, before);
+    let held = holdings(&f);
+    f.undo_cancel_sale(Role::Owner, DraftId::new(1)).unwrap();
+    assert_eq!(f.product_stock_pieces(ProductId::new(1)), Some(-2));
+    assert_eq!(f.product_stock_pieces(ProductId::new(2)), Some(7));
+    assert_eq!(lots(&f, 1), vec![0, 0]);
+    assert_eq!(f.catalog.allocated_cost(DraftId::new(1)), cost);
+    assert_eq!(holdings(&f), held);
+    consistent(&f);
 }
 
 #[test]
@@ -493,7 +511,7 @@ fn an_edit_changes_lines_customer_date_mode_and_payment_and_keeps_the_bill() {
 }
 
 #[test]
-fn an_edit_refuses_walk_ins_unlisted_customers_cancelled_bills_and_short_stock() {
+fn an_edit_refuses_walk_ins_unlisted_customers_and_cancelled_bills_but_not_short_stock() {
     let mut f = shop();
     post(&mut f, 1, &[(1, 2)], 0);
     let edit = edit_of(&f, 1);
@@ -502,6 +520,12 @@ fn an_edit_refuses_walk_ins_unlisted_customers_cancelled_bills_and_short_stock()
     walk_in.customer = DraftCustomer::Typed(WALK_IN.into());
     let mut more = edit.clone();
     more.lines[0].line = DraftLine::new(ProductId::new(1), qty(9));
+    let mut beyond = f.clone();
+    beyond
+        .edit_bill(Role::Owner, DraftId::new(1), &more)
+        .unwrap();
+    assert_eq!(beyond.product_stock_pieces(ProductId::new(1)), Some(-4));
+    consistent(&beyond);
     let mut stale_price = edit.clone();
     stale_price.lines.push(EditedLine {
         keep: None,
@@ -512,7 +536,6 @@ fn an_edit_refuses_walk_ins_unlisted_customers_cancelled_bills_and_short_stock()
     changed_unit.lines[0].line = changed_unit.lines[0].line.with_unit(SaleUnit::Piece);
     for (bad, error) in [
         (walk_in, ConfirmationError::InvalidDraft),
-        (more, ConfirmationError::InsufficientStock),
         (stale_price, ConfirmationError::StaleReview),
         (changed_unit, ConfirmationError::InvalidDraft),
     ] {
@@ -529,8 +552,9 @@ fn an_edit_refuses_walk_ins_unlisted_customers_cancelled_bills_and_short_stock()
     assert_eq!(f, cancelled);
 }
 
-/// A seeded sequence of sales, cancels, restores, edits, receipts and counts: every refused
-/// step changes nothing, and every other leaves pieces, lot values and the ledgers consistent.
+/// A seeded sequence of sales, cancels, restores, edits, receipts and counts, below zero and
+/// above: every refused step changes nothing, and every other leaves pieces, lot values and the
+/// ledgers consistent.
 #[test]
 fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -606,7 +630,8 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
                         .receive_lot(
                             product,
                             BillDate::new(2024, 3, 1 + u8::try_from(next(20)).unwrap()).unwrap(),
-                            1 + u32::try_from(next(4)).unwrap(),
+                            // DEC-041: sales never fail now, so receipts keep up with them.
+                            1 + u32::try_from(next(40)).unwrap(),
                             rs(10 + i64::try_from(next(90)).unwrap()),
                         )
                         .unwrap();
@@ -627,6 +652,17 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
                         },
                     )
                     .unwrap();
+                }
+                let open = |f: &ConfirmationFixture| {
+                    f.catalog
+                        .short_snapshot()
+                        .iter()
+                        .filter(|short| short.5)
+                        .map(|short| u64::from(short.3))
+                        .sum::<u64>()
+                };
+                if open(&f) < open(&before) {
+                    *done.entry("cover a shortage").or_default() += 1;
                 }
                 consistent(&f);
                 continue;
@@ -649,6 +685,9 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
                 3 if f.catalog.allocation_snapshot() != before.catalog.allocation_snapshot() => {
                     "restore from other lots"
                 }
+                0 | 1 if f.catalog.short_snapshot() != before.catalog.short_snapshot() => {
+                    "post beyond stock"
+                }
                 0 | 1 => "post",
                 2 => "cancel",
                 3 => "restore",
@@ -660,10 +699,12 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
     }
     for label in [
         "post",
+        "post beyond stock",
         "cancel",
         "restore",
         "restore from other lots",
         "edit",
+        "cover a shortage",
     ] {
         assert!(
             done.get(label).copied().unwrap_or(0) >= 3,

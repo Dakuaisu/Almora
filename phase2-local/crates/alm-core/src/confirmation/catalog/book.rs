@@ -5,9 +5,11 @@ use crate::DraftId;
 
 use super::physical_count::PhysicalCountState;
 use super::product_entry::ProductDetails;
-use super::{AllocationState, Catalog, Lot, Product, ProductPricing};
+use super::{AllocationState, Catalog, Lot, Product, ProductPricing, Short};
 use crate::confirmation::{ConfirmationError, ProductTaxOverrides};
-use crate::projection::book::{BookAllocation, BookLot, BookProduct, BookProductDetails, BookSale};
+use crate::projection::book::{
+    BookAllocation, BookLot, BookProduct, BookProductDetails, BookSale, BookShort,
+};
 use crate::{Money, ProductId};
 
 fn money(value: Option<i64>) -> Option<Money> {
@@ -22,11 +24,12 @@ fn position(value: u64) -> Result<usize, ConfirmationError> {
     usize::try_from(value).map_err(|_| ConfirmationError::Overflow)
 }
 
-/// A sale's frozen cost, frozen line unit costs and lot allocations.
+/// A sale's frozen cost, frozen line unit costs, lot allocations and short entries.
 pub(in crate::confirmation) type SaleCosts = (
     Option<Money>,
     Vec<(u64, Option<Money>)>,
     Vec<BookAllocation>,
+    Vec<BookShort>,
 );
 
 impl Catalog {
@@ -72,8 +75,13 @@ impl Catalog {
                     .enumerate()
                     .map(|(index, _)| p.physical_count.piece_movement(index))
                     .collect(),
+                count_short: p.count_short,
             })
             .collect()
+    }
+
+    pub(in crate::confirmation) const fn next_short(&self) -> u64 {
+        self.allocations.next_short
     }
 
     pub(in crate::confirmation) fn book_sale_costs(
@@ -111,12 +119,28 @@ impl Catalog {
                 })
             })
             .collect::<Result<_, ConfirmationError>>()?;
-        Ok((cost, units, allocations))
+        let shorts = self
+            .sale_shorts(sale)
+            .into_iter()
+            .map(|((_, line, product), short)| {
+                Ok(BookShort {
+                    line: index(line)?,
+                    product,
+                    piece_qty: short.pieces,
+                    pack_size: self.line_pack(sale, line).get(),
+                    unit_cost: Money::from_minor_units(short.unit),
+                    seq: short.seq,
+                    cost_basis: a.line_bases.get(&(sale, line)).copied(),
+                })
+            })
+            .collect::<Result<_, ConfirmationError>>()?;
+        Ok((cost, units, allocations, shorts))
     }
 
     pub(in crate::confirmation) fn from_book(
         products: &[BookProduct],
         sales: &[BookSale],
+        next_short: u64,
     ) -> Result<Self, ConfirmationError> {
         let mut catalog = Self {
             products: BTreeMap::new(),
@@ -127,6 +151,8 @@ impl Catalog {
                 line_bases: BTreeMap::new(),
                 sale_costs: BTreeMap::new(),
                 line_units: BTreeMap::new(),
+                shorts: BTreeMap::new(),
+                next_short,
             },
         };
         for p in products {
@@ -174,11 +200,11 @@ impl Catalog {
                                 None => Ok((
                                     count
                                         .from
-                                        .checked_mul(p.pack_size)
+                                        .checked_mul(i64::from(p.pack_size))
                                         .ok_or(ConfirmationError::Overflow)?,
                                     count
                                         .to
-                                        .checked_mul(p.pack_size)
+                                        .checked_mul(i64::from(p.pack_size))
                                         .ok_or(ConfirmationError::Overflow)?,
                                     p.pack_size,
                                 )),
@@ -192,6 +218,7 @@ impl Catalog {
                         .map(|(index, _)| p.count_pieces.get(index).copied().flatten().is_some())
                         .collect(),
                 },
+                count_short: p.count_short,
             };
             if catalog.products.insert(p.id, product).is_some() {
                 return Err(ConfirmationError::InvalidDraft);
@@ -229,6 +256,41 @@ impl Catalog {
                     {
                         return Err(ConfirmationError::InvalidDraft);
                     }
+                }
+            }
+            for s in &sale.shorts {
+                let line = position(s.line)?;
+                let pack = std::num::NonZeroU32::new(s.pack_size)
+                    .ok_or(ConfirmationError::InvalidDraft)?;
+                if s.piece_qty == 0
+                    || s.seq >= next_short
+                    || a.packs
+                        .insert((sale.draft, line), pack)
+                        .is_some_and(|old| old != pack)
+                {
+                    return Err(ConfirmationError::InvalidDraft);
+                }
+                if let Some(basis) = s.cost_basis
+                    && (basis.0 < 0
+                        || basis.1 <= 0
+                        || basis.2 == 0
+                        || a.line_bases
+                            .insert((sale.draft, line), basis)
+                            .is_some_and(|old| old != basis))
+                {
+                    return Err(ConfirmationError::InvalidDraft);
+                }
+                let short = Short {
+                    pieces: s.piece_qty,
+                    unit: s.unit_cost.minor_units(),
+                    seq: s.seq,
+                    open: !sale.cancelled,
+                };
+                if a.shorts
+                    .insert((sale.draft, line, s.product), short)
+                    .is_some()
+                {
+                    return Err(ConfirmationError::InvalidDraft);
                 }
             }
         }

@@ -194,7 +194,7 @@ pub struct Product {
 #[serde(deny_unknown_fields)]
 pub struct ArchivedInventory {
     pub pack: std::num::NonZeroU32,
-    pub on_hand_pieces: u32,
+    pub on_hand_pieces: i64,
     pub purchased_pieces: Option<i64>,
     pub sold_pieces: Option<i64>,
 }

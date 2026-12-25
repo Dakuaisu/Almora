@@ -21,6 +21,7 @@ mod product_delete;
 mod product_entry;
 mod product_list;
 mod reorder;
+mod shortage;
 mod stock_list;
 mod stock_lots;
 
@@ -50,7 +51,9 @@ pub use stock_lots::{StockLotRow, StockLots, StockLotsError};
 #[cfg_attr(any(test, feature = "test-support"), derive(Debug, Eq, PartialEq))]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 struct Product {
-    stock: u32,
+    /// Pieces on hand: what the lots hold less what was sold or counted beyond them (DEC-041).
+    /// Below zero, the lots are empty; above zero, nothing is short.
+    stock: i64,
     #[cfg_attr(feature = "demo-fixture", serde(default = "default_pack"))]
     pack: NonZeroU32,
     seeded_opening: u32,
@@ -58,6 +61,10 @@ struct Product {
     details: Option<ProductDetails>,
     lots: Vec<Lot>,
     physical_count: PhysicalCountState,
+    /// Pieces a stock count found missing beyond the lots, owed by no bill; the next receipt
+    /// or count covers them first.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    count_short: u32,
 }
 
 impl Product {
@@ -67,7 +74,7 @@ impl Product {
 
     fn new(stock: u32, pricing: ProductPricing) -> Self {
         Self {
-            stock,
+            stock: i64::from(stock),
             pack: NonZeroU32::MIN,
             seeded_opening: stock,
             pricing,
@@ -79,6 +86,7 @@ impl Product {
                 date: None,
             }],
             physical_count: PhysicalCountState::default(),
+            count_short: 0,
         }
     }
 
@@ -127,25 +135,39 @@ struct AllocationState {
         serde(with = "crate::confirmation::serde_pairs::pairs")
     )]
     line_units: BTreeMap<(DraftId, usize), Option<i64>>,
+    /// The pieces each line took beyond the lots (DEC-041) that no receipt or count has covered.
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default, with = "crate::confirmation::serde_pairs::pairs")
+    )]
+    shorts: BTreeMap<(DraftId, usize, u64), Short>,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    next_short: u64,
+}
+
+/// Pieces a line took beyond the lots, costed per packet as `fifoCostOf` costs a shortfall.
+/// A cancelled bill keeps its entries closed, for its restore.
+#[derive(Clone, Copy)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Debug, Eq, PartialEq))]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+struct Short {
+    pieces: u32,
+    unit: i64,
+    /// Covered oldest first.
+    seq: u64,
+    open: bool,
 }
 
 type Allocation = (u32, Option<i64>);
 type LineCostBasis = (i128, i128, u32);
 type SaleLine = (DraftId, usize);
 
-/// The one rule a sale, an edit and a restore share: they never take more pieces than the
-/// product holds. The HTML has no such check (the owner is asked); change it here only.
-fn check_stock(product: &Product, pieces: u32) -> Result<u32, ConfirmationError> {
-    product
-        .stock
-        .checked_sub(pieces)
-        .ok_or(ConfirmationError::InsufficientStock)
-}
-
-/// A bill's checked stock and lot moves, applied by [`Catalog::commit_sale`].
+/// A bill's stock and lot moves, applied by [`Catalog::commit_sale`].
 pub(super) struct StagedSale {
     products: BTreeMap<u64, Product>,
     records: Vec<((DraftId, usize, u64, usize), Allocation)>,
+    shorts: Vec<((DraftId, usize, u64), Short)>,
+    next_short: u64,
     packs: Vec<((DraftId, usize), NonZeroU32)>,
     line_bases: Vec<(SaleLine, LineCostBasis)>,
     sale: DraftId,
@@ -173,10 +195,7 @@ impl Catalog {
             let product = self.products.get(&id.value())?;
             Some((
                 id,
-                StockQuantity {
-                    pieces: product.stock,
-                    pack: product.pack,
-                },
+                product.quantity(),
                 product.item_name(),
                 product.pricing.buy(),
             ))
@@ -196,6 +215,8 @@ impl Catalog {
                 line_bases: BTreeMap::new(),
                 sale_costs: BTreeMap::new(),
                 line_units: BTreeMap::new(),
+                shorts: BTreeMap::new(),
+                next_short: 0,
             },
         }
     }
@@ -227,7 +248,7 @@ impl Catalog {
             .apply(ProductPriceInput::Sell(price))
     }
 
-    pub(super) fn stock(&self, id: ProductId) -> Option<u32> {
+    pub(super) fn stock(&self, id: ProductId) -> Option<i64> {
         self.products.get(&id.value()).map(Product::packets)
     }
 
@@ -297,14 +318,17 @@ impl Catalog {
         }
     }
 
-    /// A bill's stock and lot moves, checked against a copy of the products only; the
-    /// allocation records are not copied (they grow with every bill), only added on commit.
+    /// A bill's stock and lot moves, made on a copy of the products only; the allocation records
+    /// are not copied (they grow with every bill), only added on commit. Pieces come from the
+    /// lots oldest first; the rest are short (DEC-041), never refused.
     pub(super) fn stage_sale(
         &self,
         review: &Review,
     ) -> Result<(StagedSale, u32, i64), ConfirmationError> {
         let mut products = self.products.clone();
         let mut records = Vec::new();
+        let mut shorts = Vec::new();
+        let mut next_short = self.allocations.next_short;
         let mut line_bases = Vec::new();
         let amounts = review.amounts()?;
         let mut sale_cost = 0_i64;
@@ -349,7 +373,10 @@ impl Catalog {
             let product = products
                 .get_mut(&line.product().value())
                 .ok_or(ConfirmationError::InvalidDraft)?;
-            product.stock = check_stock(product, line.pieces())?;
+            product.stock = product
+                .stock
+                .checked_sub(i64::from(line.pieces()))
+                .ok_or(ConfirmationError::Overflow)?;
             let mut remaining = line.pieces();
             for lot_index in product.fifo_lot_indices() {
                 let lot = &mut product.lots[lot_index];
@@ -390,7 +417,20 @@ impl Catalog {
                 }
             }
             if remaining != 0 {
-                return Err(ConfirmationError::InsufficientStock);
+                let unit = product.short_unit();
+                line_cost.add(unit, remaining, line.pack())?;
+                shorts.push((
+                    (review.draft.id(), line_index, line.product().value()),
+                    Short {
+                        pieces: remaining,
+                        unit,
+                        seq: next_short,
+                        open: true,
+                    },
+                ));
+                next_short = next_short
+                    .checked_add(1)
+                    .ok_or(ConfirmationError::Overflow)?;
             }
             if line_known {
                 sale_cost = sale_cost
@@ -406,6 +446,8 @@ impl Catalog {
             StagedSale {
                 products,
                 records,
+                shorts,
+                next_short,
                 line_bases,
                 packs: demands
                     .iter()
@@ -424,6 +466,8 @@ impl Catalog {
     pub(super) fn commit_sale(&mut self, staged: StagedSale) {
         self.products = staged.products;
         self.allocations.records.extend(staged.records);
+        self.allocations.shorts.extend(staged.shorts);
+        self.allocations.next_short = staged.next_short;
         self.allocations.packs.extend(staged.packs);
         self.allocations.line_bases.extend(staged.line_bases);
         self.allocations.sale_costs.insert(staged.sale, staged.cost);
@@ -470,9 +514,11 @@ impl Catalog {
             .products
             .get_mut(&id.value())
             .ok_or(ConfirmationError::InvalidDraft)?;
-        product.stock = stock
-            .checked_mul(pack.get())
-            .ok_or(ConfirmationError::Overflow)?;
+        product.stock = i64::from(
+            stock
+                .checked_mul(pack.get())
+                .ok_or(ConfirmationError::Overflow)?,
+        );
         product.seeded_opening = stock;
         product.lots = ordered;
         Ok(())
@@ -507,6 +553,39 @@ impl Catalog {
     #[cfg(any(test, feature = "test-support"))]
     pub fn allocated_cost(&self, id: super::DraftId) -> Option<Option<i64>> {
         self.allocations.sale_costs.get(&id).copied()
+    }
+
+    /// `(draft, line, product, pieces, unit cost per packet, open)` per short entry, by bill.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn short_snapshot(&self) -> Vec<(u64, usize, u64, u32, i64, bool)> {
+        self.allocations
+            .shorts
+            .iter()
+            .map(|(&(draft, line, product), short)| {
+                (
+                    draft.value(),
+                    line,
+                    product,
+                    short.pieces,
+                    short.unit,
+                    short.open,
+                )
+            })
+            .collect()
+    }
+
+    /// A product's lots' pieces and its count's own shortage.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn held_and_count_short(&self, id: ProductId) -> (u64, u32) {
+        let product = &self.products[&id.value()];
+        (
+            product
+                .lots
+                .iter()
+                .map(|lot| u64::from(lot.remaining))
+                .sum(),
+            product.count_short,
+        )
     }
 }
 

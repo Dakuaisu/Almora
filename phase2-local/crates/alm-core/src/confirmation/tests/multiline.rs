@@ -34,7 +34,7 @@ fn catalog(a: u32, b: u32) -> ConfirmationFixture {
     f
 }
 
-fn effects(f: &ConfirmationFixture) -> (u32, Option<u32>, i64, u64, usize, usize) {
+fn effects(f: &ConfirmationFixture) -> (i64, Option<i64>, i64, u64, usize, usize) {
     (
         f.stock(),
         f.product_stock(ProductId::new(2)),
@@ -94,25 +94,19 @@ fn ordered_mixed_sale_posts_once_and_replays_only_identical_review() {
 }
 
 #[test]
-fn later_product_shortage_leaves_every_effect_unchanged() {
+fn later_product_beyond_the_stock_posts_and_goes_below_zero() {
     let mut f = catalog(8, 2);
     let review = f.reconnect_review(Role::Owner, order(2, 3, 1)).unwrap();
-    assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(9), &review),
-        Err(ConfirmationError::InsufficientStock)
-    );
-    assert_eq!(effects(&f), (8, Some(2), 0, 1, 0, 0));
+    f.confirm(Role::Owner, RequestId::new(9), &review).unwrap();
+    assert_eq!(effects(&f), (5, Some(-1), 1005, 2, 1, 1));
 }
 
 #[test]
-fn repeated_product_cumulative_shortage_leaves_every_effect_unchanged() {
+fn repeated_product_beyond_the_stock_posts_and_goes_below_zero() {
     let mut f = catalog(2, 5);
     let review = f.reconnect_review(Role::Owner, order(2, 3, 1)).unwrap();
-    assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(9), &review),
-        Err(ConfirmationError::InsufficientStock)
-    );
-    assert_eq!(effects(&f), (2, Some(5), 0, 1, 0, 0));
+    f.confirm(Role::Owner, RequestId::new(9), &review).unwrap();
+    assert_eq!(effects(&f), (-1, Some(2), 1005, 2, 1, 1));
 }
 
 #[test]

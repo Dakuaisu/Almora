@@ -212,7 +212,7 @@ fn l10_repeated_product_dispatch_uses_dated_fifo_and_reports_allocated_cost() {
         assert_eq!(after.rows, [lot(12, remaining.0, 275, remaining.1)]);
         assert_eq!(
             (after.on_hand, after.total_value),
-            (remaining.0, Some(money(remaining.1)))
+            (i64::from(remaining.0), Some(money(remaining.1)))
         );
         fixture.set_product_price(PRODUCT, money(800)).unwrap();
         let months = fixture
@@ -243,7 +243,7 @@ fn l10_repeated_product_dispatch_uses_dated_fifo_and_reports_allocated_cost() {
 }
 
 #[test]
-fn l10_repeated_fractional_components_are_priced_and_shortage_is_refused() {
+fn l10_repeated_fractional_components_are_priced_and_a_crate_beyond_stock_posts() {
     let mut fractional = received_layers();
     let piece = component(1, SaleUnit::Piece);
     docket(&mut fractional, [piece, piece]);
@@ -267,16 +267,17 @@ fn l10_repeated_fractional_components_are_priced_and_shortage_is_refused() {
         .unwrap();
     assert_eq!((receipt.quantity, receipt.total), (1, money(1000)));
 
+    // DEC-041: twelve packets from the eight on hand post, four of them short.
     let mut fixture = received_layers();
     let case = component(3, SaleUnit::Case);
     docket(&mut fixture, [case, case]);
-    let lots = fixture.open_stock_lots(OWNER, PRODUCT).unwrap();
     let outcome = fixture
         .review_checkout(OWNER, SALE, &[], money(1000))
         .and_then(|review| fixture.confirm(OWNER, RequestId::new(1), &review));
-    assert_eq!(outcome, Err(ConfirmationError::InsufficientStock));
-    assert_eq!(fixture.open_stock_lots(OWNER, PRODUCT).unwrap(), lots);
-    assert_eq!(movement(&fixture, 13), (8, 0, 0, 0, 8));
-    assert_eq!((fixture.posted_count(), fixture.ledger()), (0, money(0)));
+    assert!(outcome.is_ok());
+    let lots = fixture.open_stock_lots(OWNER, PRODUCT).unwrap();
+    assert_eq!((lots.on_hand, lots.rows.len()), (-4, 0));
+    assert_eq!(movement(&fixture, 13), (8, 0, 12, 0, -4));
+    assert_eq!((fixture.posted_count(), fixture.ledger()), (1, money(1000)));
     source::assert_unrepresentable_inputs();
 }

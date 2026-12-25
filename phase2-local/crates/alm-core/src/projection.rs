@@ -82,7 +82,7 @@ pub struct ProjectedStock {
     pub product: u64,
     pub item: String,
     pub brand: String,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub reorder_level: u32,
 }
 
@@ -476,9 +476,9 @@ impl ProjectionSnapshot {
                 .and_then(|owner| owner.stock_value),
         };
         for row in &self.stock {
-            let status = if row.on_hand == 0 {
+            let status = if row.on_hand <= 0 {
                 StockStatus::Out
-            } else if row.on_hand <= row.reorder_level {
+            } else if row.on_hand <= i64::from(row.reorder_level) {
                 StockStatus::Low
             } else {
                 StockStatus::Ok
@@ -492,7 +492,7 @@ impl ProjectionSnapshot {
                 view.in_stock += 1;
             }
             if row.item.to_lowercase().contains(&needle)
-                && !(low_only && row.on_hand > row.reorder_level)
+                && !(low_only && row.on_hand > i64::from(row.reorder_level))
             {
                 view.rows.push((row, status));
             }
@@ -518,7 +518,7 @@ impl ProjectionSnapshot {
             if let Some(stock) =
                 fixture.product_stock_quantity(role, crate::ProductId::new(row.product))
             {
-                *status = if stock.pieces == 0 {
+                *status = if stock.is_out() {
                     StockStatus::Out
                 } else if stock.is_low(row.reorder_level) {
                     StockStatus::Low
@@ -537,17 +537,15 @@ impl ProjectionSnapshot {
             row.item.to_lowercase().contains(&needle) && (!low_only || *status != StockStatus::Ok)
         });
         view.rows.sort_by(|(a, _), (b, _)| {
-            let a = fixture
-                .product_stock_quantity(role, crate::ProductId::new(a.product))
-                .map_or((u64::from(a.on_hand), 1), |stock| {
-                    (u64::from(stock.pieces), u64::from(stock.pack.get()))
-                });
-            let b = fixture
-                .product_stock_quantity(role, crate::ProductId::new(b.product))
-                .map_or((u64::from(b.on_hand), 1), |stock| {
-                    (u64::from(stock.pieces), u64::from(stock.pack.get()))
-                });
-            (a.0 * b.1).cmp(&(b.0 * a.1))
+            let quantity = |row: &ProjectedStock| {
+                fixture
+                    .product_stock_quantity(role, crate::ProductId::new(row.product))
+                    .unwrap_or(crate::confirmation::StockQuantity {
+                        pieces: row.on_hand,
+                        pack: std::num::NonZeroU32::MIN,
+                    })
+            };
+            quantity(a).cmp_packets(quantity(b))
         });
         Ok(view)
     }

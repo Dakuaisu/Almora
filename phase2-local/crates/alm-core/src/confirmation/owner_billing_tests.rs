@@ -98,27 +98,24 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
         .review_named(role, id, Money::from_minor_units(0))
         .unwrap();
     let before = shop.clone();
+    let terms = |count: u32, paid: i64| CrateSaleTerms {
+        draft: id,
+        template,
+        quantity: NonZeroU32::new(count).unwrap(),
+        customer: &customer,
+        date,
+        paid: Money::from_minor_units(paid),
+        mode: crate::confirmation::PaymentMode::Cash,
+    };
     // DEC-040: 200.01 on this 200.00 crate is now an advance, so a negative amount is refused.
-    for (count, paid) in [(1, -1), (500, 0)] {
-        assert!(
-            sell_crate(
-                &mut shop,
-                &directory(),
-                role,
-                &CrateSaleTerms {
-                    draft: id,
-                    template,
-                    quantity: NonZeroU32::new(count).unwrap(),
-                    customer: &customer,
-                    date,
-                    paid: Money::from_minor_units(paid),
-                    mode: crate::confirmation::PaymentMode::Cash,
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(shop, before);
-    }
+    assert!(sell_crate(&mut shop, &directory(), role, &terms(1, -1)).is_err());
+    assert_eq!(shop, before);
+    // DEC-041: 500 crates beyond the stock post, taking stock below zero.
+    let mut beyond = shop.clone();
+    let stock = beyond.product_stock(ProductId::new(1)).unwrap();
+    assert!(sell_crate(&mut beyond, &directory(), role, &terms(500, 0)).is_ok());
+    assert_eq!(beyond.product_stock(ProductId::new(1)), Some(stock - 500));
+    assert!(stock - 500 < 0);
     assert!(shop.confirm(role, RequestId::new(1), &reviewed).is_ok());
 }
 

@@ -28,7 +28,7 @@ pub struct ReorderRow {
     pub product: ProductId,
     pub item: String,
     pub brand: String,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub stock: super::StockQuantity,
     pub reorder_level: u32,
     pub suggested_quantity: NonZeroU64,
@@ -51,7 +51,7 @@ struct Candidate<'a> {
     product: ProductId,
     item: &'a str,
     brand: &'a str,
-    on_hand: u32,
+    on_hand: i64,
     stock: super::StockQuantity,
     reorder_level: u32,
     suggested_quantity: NonZeroU64,
@@ -62,7 +62,7 @@ impl Catalog {
     pub(in crate::confirmation) fn order_planner_stock(
         &self,
         default_reorder: u32,
-    ) -> impl Iterator<Item = (ProductId, u32, u32)> + '_ {
+    ) -> impl Iterator<Item = (ProductId, i64, u32)> + '_ {
         self.product_order.iter().filter_map(move |&id| {
             let product = self.products.get(&id.value())?;
             let reorder_level = product
@@ -119,7 +119,7 @@ impl ConfirmationFixture {
                     best_supplier: quote.map(|(name, _)| name.to_owned()),
                     unit_rate,
                     estimated_cost: Money::from_minor_units(estimated_cost),
-                    status: if candidate.stock.pieces == 0 {
+                    status: if candidate.stock.is_out() {
                         super::ReorderStatus::Out
                     } else {
                         super::ReorderStatus::Low
@@ -168,15 +168,13 @@ impl ConfirmationFixture {
                 let details = product.details.as_ref()?;
                 let reorder_level = details.reorder_level;
                 let on_hand = product.packets();
-                let stock = super::StockQuantity {
-                    pieces: product.stock,
-                    pack: product.pack,
-                };
+                let stock = product.quantity();
                 if !stock.is_low(reorder_level) {
                     return None;
                 }
                 let (item, buy_rate) = self.supplier_price_product(id)?;
-                let refill = u64::from(reorder_level) * 3 - u64::from(on_hand);
+                // `suggestQty`: ceil(reorder × 3 − onHand) = reorder × 3 − floor(onHand).
+                let refill = i128::from(reorder_level) * 3 - i128::from(on_hand);
                 Some(Candidate {
                     product: id,
                     item,
@@ -184,15 +182,15 @@ impl ConfirmationFixture {
                     on_hand,
                     stock,
                     reorder_level,
-                    suggested_quantity: NonZeroU64::new(refill).unwrap_or(NonZeroU64::MIN),
+                    suggested_quantity: u64::try_from(refill)
+                        .ok()
+                        .and_then(NonZeroU64::new)
+                        .unwrap_or(NonZeroU64::MIN),
                     buy_rate,
                 })
             })
             .collect();
-        candidates.sort_by(|a, b| {
-            (u64::from(a.stock.pieces) * u64::from(b.stock.pack.get()))
-                .cmp(&(u64::from(b.stock.pieces) * u64::from(a.stock.pack.get())))
-        });
+        candidates.sort_by(|a, b| a.stock.cmp_packets(b.stock));
         candidates
     }
 }

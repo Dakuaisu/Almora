@@ -30,6 +30,8 @@ pub struct BookSettings {
     pub received_ledger: Money,
     /// The next Cash Book row number.
     pub next_cash: u64,
+    /// The order the next short entry takes (DEC-041); 0 in books from before.
+    pub next_short: u64,
 }
 
 impl Default for BookSettings {
@@ -45,6 +47,7 @@ impl Default for BookSettings {
             ledger: zero,
             received_ledger: zero,
             next_cash: 0,
+            next_short: 0,
         }
     }
 }
@@ -79,14 +82,17 @@ pub struct BookProduct {
     pub buy: Money,
     pub margin: Money,
     pub sell: Money,
-    pub stock: u32,
-    pub piece_qty: u32,
+    /// Whole packets, rounded down (below zero when bills sold beyond the lots, DEC-041).
+    pub stock: i64,
+    pub piece_qty: i64,
     pub pack_size: u32,
     pub seeded_opening: u32,
     pub fridge: u32,
     pub lots: Vec<BookLot>,
     pub counts: Vec<StockCountMovement>,
-    pub count_pieces: Vec<Option<(u32, u32, u32)>>,
+    pub count_pieces: Vec<Option<(i64, i64, u32)>>,
+    /// Pieces a stock count found missing beyond the lots, owed by no bill.
+    pub count_short: u32,
 }
 
 /// Authority checkout terms for a product: `(product, pack, piece price, case price)`.
@@ -125,6 +131,19 @@ pub struct BookAllocation {
     pub cost: Option<Money>,
     pub piece_qty: u32,
     pub pack_size: u32,
+    pub cost_basis: Option<(i128, i128, u32)>,
+}
+
+/// Pieces one sale line took beyond the lots and no receipt or count has covered (DEC-041),
+/// costed per packet as `fifoCostOf` costs a shortfall; `seq` orders the covering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BookShort {
+    pub line: u64,
+    pub product: u64,
+    pub piece_qty: u32,
+    pub pack_size: u32,
+    pub unit_cost: Money,
+    pub seq: u64,
     pub cost_basis: Option<(i128, i128, u32)>,
 }
 
@@ -186,6 +205,8 @@ pub struct BookSale {
     /// `(line, unit cost)` frozen by the first in-place edit.
     pub line_units: Vec<(u64, Option<Money>)>,
     pub allocations: Vec<BookAllocation>,
+    /// Kept while the bill is cancelled, for its restore; none in books from before.
+    pub shorts: Vec<BookShort>,
 }
 
 /// A separately dated customer receipt, in recording order.

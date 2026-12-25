@@ -30,7 +30,7 @@ fn read_invoice(
     }
 }
 
-fn ordinary_readback(fixture: &ConfirmationFixture) -> ([Option<u32>; 3], CustomerLedger) {
+fn ordinary_readback(fixture: &ConfirmationFixture) -> ([Option<i64>; 3], CustomerLedger) {
     let stock = [1, 2, 3].map(|id| fixture.product_stock(ProductId::new(id)));
     let ledger = fixture
         .customer_ledger(Role::Owner, &DraftCustomerId::new("customer".into()))

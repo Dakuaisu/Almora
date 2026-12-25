@@ -96,7 +96,7 @@ fn billing_fixture() -> ConfirmationFixture {
 
 #[derive(Debug, Eq, PartialEq)]
 struct BillingSnapshot {
-    on_hand: u32,
+    on_hand: i64,
     fridge: u32,
     register: [RegisterRow; 3],
     fifo: StockLots,

@@ -121,7 +121,7 @@ fn balance_overflow_after_fifo_staging_rolls_back() {
 }
 
 #[test]
-fn unpaid_sales_accumulate_by_customer_id_and_shortage_is_atomic() {
+fn unpaid_sales_accumulate_by_customer_id_and_a_sale_beyond_the_stock_posts() {
     let mut f = fixture(3);
     for (draft_id, customer_id, name, balance) in [
         (1, "a", "Same", 125),
@@ -183,13 +183,8 @@ fn unpaid_sales_accumulate_by_customer_id_and_shortage_is_atomic() {
     let allocations = f.catalog.allocation_snapshot();
     let lots = f.catalog.lot_snapshot(ProductId::new(1));
     let costs = [1, 2, 3].map(|id| f.catalog.allocated_cost(DraftId::new(id)));
-    let requests = f.requests.clone();
-    let posted = f.posted.clone();
-    let balances = f.customer_balances.clone();
-    assert_eq!(
-        f.confirm(Role::Owner, RequestId::new(4), &review),
-        Err(ConfirmationError::InsufficientStock)
-    );
+    // DEC-041: the fourth bill posts with every piece short.
+    f.confirm(Role::Owner, RequestId::new(4), &review).unwrap();
     assert_eq!(
         (
             f.customer_due("a").minor_units(),
@@ -199,7 +194,7 @@ fn unpaid_sales_accumulate_by_customer_id_and_shortage_is_atomic() {
             f.next_invoice,
             f.stock()
         ),
-        (250, 375, 0, 3, 4, 0)
+        (350, 500, 25, 4, 5, -1)
     );
     assert_eq!(f.catalog.allocation_snapshot(), allocations);
     assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), lots);
@@ -207,10 +202,10 @@ fn unpaid_sales_accumulate_by_customer_id_and_shortage_is_atomic() {
         [1, 2, 3].map(|id| f.catalog.allocated_cost(DraftId::new(id))),
         costs
     );
-    assert_eq!(f.catalog.allocated_cost(DraftId::new(4)), None);
-    assert_eq!(f.requests, requests);
-    assert_eq!(f.posted, posted);
-    assert_eq!(f.customer_balances, balances);
+    // No buy price and no lot of known cost: the short piece costs nothing (`fifoCostOf`).
+    assert_eq!(f.catalog.allocated_cost(DraftId::new(4)), Some(Some(0)));
+    assert_eq!((f.requests.len(), f.posted.len()), (4, 4));
+    assert_eq!(f.customer_balances.get("a"), Some(&350));
 }
 
 #[test]

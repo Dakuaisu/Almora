@@ -16,7 +16,16 @@ impl Catalog {
             .ok_or(ConfirmationError::InvalidDraft)?;
         let mut source = self.clone();
         source.allocations.line_bases.remove(&(id, 0));
+        let retained_shorts = source.sale_shorts(id);
+        for (key, _) in &retained_shorts {
+            source.allocations.shorts.remove(key);
+        }
         let (mut staged, _, _) = source.stage(review)?;
+        for (key, short) in staged.sale_shorts(id) {
+            staged.allocations.shorts.remove(&key);
+            staged.allocations.shorts.insert((id, 1, key.2), short);
+        }
+        staged.allocations.shorts.extend(retained_shorts);
         if let Some(appended_pack) = staged.allocations.packs.remove(&(id, 0)) {
             staged.allocations.packs.insert((id, 1), appended_pack);
         }

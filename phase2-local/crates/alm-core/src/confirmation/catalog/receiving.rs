@@ -30,7 +30,7 @@ impl Catalog {
             .ok_or(ConfirmationError::Overflow)?;
         product.stock = product
             .stock
-            .checked_add(pieces)
+            .checked_add(i64::from(pieces))
             .ok_or(ConfirmationError::Overflow)?;
         product.lots.push(Lot {
             remaining: pieces,
@@ -38,7 +38,7 @@ impl Catalog {
             unit_cost: Some(rate.minor_units()),
             date: Some(date),
         });
-        Ok(())
+        self.settle(id.value())
     }
 
     #[cfg(test)]

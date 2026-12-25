@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, Receipt, RequestId};
+use alm_core::confirmation::{ConfirmationFixture, Receipt, RequestId};
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
     ProvisionalDraft, Role,
@@ -36,7 +36,7 @@ fn draft(second_quantity: u32) -> ProvisionalDraft {
 }
 
 #[test]
-fn l11_01_local_posting_rejects_shortage_atomically() {
+fn l11_01_local_posting_beyond_stock_posts_and_takes_stock_below_zero() {
     // Given three available units, each line fits alone but their combined demand is four.
     // The local operational posting path is in memory; no SQLite or remote authority is used.
     let mut posting = ConfirmationFixture::new(PRODUCT, STOCK, SELL).expect("synthetic catalog");
@@ -50,11 +50,24 @@ fn l11_01_local_posting_rejects_shortage_atomically() {
     let demand = review.amounts().expect("reviewed amounts").packets;
     assert_eq!(demand, 4);
 
-    // When the Owner tries to post both lines.
-    let rejected = posting.confirm(OWNER, REQUEST, &review);
+    // When the Owner posts both lines (DEC-041: the HTML's saveBill has no stock check).
+    let receipt = posting
+        .confirm(OWNER, REQUEST, &review)
+        .expect("a bill beyond the stock posts");
 
-    // Then no stock, financial, posted sale, request, or draft state changes.
-    assert_eq!(rejected, Err(ConfirmationError::InsufficientStock));
+    // Then the sale, payment and ledgers post, and stock goes below zero.
+    assert_eq!(
+        receipt,
+        Receipt {
+            draft_id: DRAFT,
+            invoice: 1,
+            quantity: 4,
+            total: Money::from_minor_units(400),
+            received: Some(RECEIVED),
+            due: Some(Money::from_minor_units(275)),
+            customer_balance: Some(Money::from_minor_units(275)),
+        },
+    );
     let effects = (
         posting.stock(),
         posting.ledger().minor_units(),
@@ -62,54 +75,17 @@ fn l11_01_local_posting_rejects_shortage_atomically() {
         posting.customer_due(CUSTOMER).minor_units(),
         posting.posted_count(),
     );
-    assert_eq!(effects, (STOCK, 0, 0, 0, 0));
-    let posted_items = posting.posted_sale_items(OWNER, DRAFT);
-    assert_eq!(posted_items, Err(ConfirmationError::DraftNotFound));
-    let retained = posting
-        .review_named(OWNER, DRAFT, RECEIVED)
-        .expect("review the retained draft");
-    assert_eq!(retained, review);
-    let draft_unchanged = retained.draft() == &original;
-    assert!(draft_unchanged);
+    assert_eq!(effects, (-1, 400, 125, 275, 1));
     println!(
-        "l11_01 local rejection: demand={demand} result={rejected:?} \
-         (stock, sales ledger, received ledger, customer due, posted requests)={effects:?} \
-         posted_items={posted_items:?} draft_unchanged={draft_unchanged}"
+        "l11_01 local post beyond stock: demand={demand} receipt={receipt:?} \
+         (stock, sales ledger, received ledger, customer due, posted requests)={effects:?}"
     );
 
-    // Recovery: correct the same draft to exactly available stock and reuse the request.
-    posting
-        .register_draft(draft(STOCK - 1))
-        .expect("register corrected draft with the same ID");
-    let corrected = posting
-        .review_named(OWNER, DRAFT, RECEIVED)
-        .expect("review corrected draft");
-    let receipt = posting
-        .confirm(OWNER, REQUEST, &corrected)
-        .expect("post corrected draft with the same request ID");
-    assert_eq!(
-        receipt,
-        Receipt {
-            draft_id: DRAFT,
-            invoice: 1,
-            quantity: STOCK,
-            total: Money::from_minor_units(300),
-            received: Some(RECEIVED),
-            due: Some(Money::from_minor_units(175)),
-            customer_balance: Some(Money::from_minor_units(175)),
-        },
-    );
-    assert_eq!(posting.stock(), 0);
-    assert_eq!(posting.ledger(), receipt.total);
-    assert_eq!(posting.received_ledger(), RECEIVED);
-    assert_eq!(
-        Some(posting.customer_due(CUSTOMER)),
-        receipt.customer_balance
-    );
-    assert_eq!(posting.posted_count(), 1);
+    // A lost response replays the same receipt without a second effect.
+    assert_eq!(posting.confirm(OWNER, REQUEST, &review), Ok(receipt));
+    assert_eq!((posting.stock(), posting.posted_count()), (-1, 1));
     println!(
-        "l11_01 local recovery: reused request={REQUEST:?} receipt={receipt:?} stock={} posted={}",
-        posting.stock(),
-        posting.posted_count(),
+        "l11_01 local replay: request={REQUEST:?} stock={}",
+        posting.stock()
     );
 }

@@ -162,10 +162,10 @@ fn setup() -> (ConfirmationFixture, Review, Receipt, EditChanges) {
 }
 
 #[test]
-fn shortage_and_manager_denial_leave_sale_unchanged() {
+fn an_append_beyond_the_stock_saves_for_a_manager_and_goes_below_zero() {
     let (mut f, review, receipt, changes) = setup();
     let edit = f.begin_edit(Role::Owner, DraftId::new(1), changes).unwrap();
-    // DEC-034: a Manager opens and saves edits as the Owner does; the shortage refuses both.
+    // DEC-034: a Manager opens and saves edits as the Owner does; DEC-041: stock never refuses.
     assert_eq!(
         f.begin_edit(Role::Manager, DraftId::new(1), changes),
         Ok(edit.clone())
@@ -174,29 +174,28 @@ fn shortage_and_manager_denial_leave_sale_unchanged() {
         f.current_sale(Role::Manager, DraftId::new(1)),
         Ok((&review, &receipt))
     );
-    let before = f.catalog.allocation_snapshot();
-    assert_eq!(
-        f.save_edit(Role::Manager, &edit),
-        Err(ConfirmationError::InsufficientStock)
-    );
+    let saved = f.save_edit(Role::Manager, &edit).unwrap();
+    assert_eq!(saved.total.minor_units(), 570);
     assert_eq!(
         f.save_edit(Role::Owner, &edit),
-        Err(ConfirmationError::InsufficientStock)
+        Err(ConfirmationError::StaleReview)
     );
-    assert_eq!(
-        f.current_sale(Role::Owner, DraftId::new(1)),
-        Ok((&review, &receipt))
-    );
-    assert_eq!(f.catalog.allocation_snapshot(), before);
     assert_eq!(f.catalog.lot_snapshot(ProductId::new(1)), vec![2]);
-    assert_eq!(f.catalog.lot_snapshot(ProductId::new(2)), vec![2]);
+    assert_eq!(f.catalog.lot_snapshot(ProductId::new(2)), vec![0]);
+    assert_eq!(f.product_stock_pieces(ProductId::new(2)), Some(-1));
+    // Two at the lot's ₹0.30, the third short at the newest lot's rate (no buy price).
+    assert_eq!(
+        f.catalog.allocated_cost(DraftId::new(1)),
+        Some(Some(80 + 90))
+    );
+    assert_eq!(f.catalog.short_snapshot(), vec![(1, 1, 2, 1, 30, true)]);
     assert_eq!(
         (
             f.ledger().minor_units(),
             f.received_ledger().minor_units(),
             f.customer_due("customer").minor_units()
         ),
-        (250, 100, 150)
+        (570, 100, 470)
     );
 }
 

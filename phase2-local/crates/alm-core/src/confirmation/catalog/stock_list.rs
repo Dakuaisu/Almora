@@ -16,7 +16,7 @@ pub struct StockListRow {
     pub product: ProductId,
     pub item: String,
     pub brand: String,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub stock: super::StockQuantity,
     pub reorder_level: u32,
     pub status: StockStatus,
@@ -67,7 +67,7 @@ impl ConfirmationFixture {
             let quantity = self
                 .product_stock_quantity(role, product)
                 .ok_or(StockLotsError::ProductNotFound)?;
-            let status = if quantity.pieces == 0 {
+            let status = if quantity.is_out() {
                 StockStatus::Out
             } else if quantity.is_low(reorder_level) {
                 StockStatus::Low
@@ -80,7 +80,7 @@ impl ConfirmationFixture {
                 StockStatus::Low => list.low += 1,
                 StockStatus::Ok => {}
             }
-            if quantity.pieces > 0 {
+            if !quantity.is_out() {
                 list.in_stock += 1;
             }
             let lots = self.open_stock_lots(role, product)?;
@@ -119,10 +119,7 @@ impl ConfirmationFixture {
                 status,
             });
         }
-        list.rows.sort_by(|a, b| {
-            (u64::from(a.stock.pieces) * u64::from(b.stock.pack.get()))
-                .cmp(&(u64::from(b.stock.pieces) * u64::from(a.stock.pack.get())))
-        });
+        list.rows.sort_by(|a, b| a.stock.cmp_packets(b.stock));
         Ok(list)
     }
 }

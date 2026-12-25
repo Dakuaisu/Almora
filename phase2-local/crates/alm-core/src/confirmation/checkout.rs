@@ -185,15 +185,15 @@ impl ConfirmationFixture {
             .transpose()
     }
 
-    pub fn stock(&self) -> u32 {
+    pub fn stock(&self) -> i64 {
         self.catalog.stock(self.product).unwrap_or_default()
     }
 
-    pub fn product_stock(&self, product: ProductId) -> Option<u32> {
+    pub fn product_stock(&self, product: ProductId) -> Option<i64> {
         self.catalog.stock(product)
     }
 
-    pub fn product_stock_pieces(&self, product: ProductId) -> Option<u32> {
+    pub fn product_stock_pieces(&self, product: ProductId) -> Option<i64> {
         self.catalog.stock_pieces(product)
     }
 

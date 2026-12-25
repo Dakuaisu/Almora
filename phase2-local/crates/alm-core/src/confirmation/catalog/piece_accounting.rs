@@ -4,16 +4,39 @@ use super::{Catalog, ConfirmationError, DraftId, Product, ProductId};
 use crate::Role;
 use crate::confirmation::ConfirmationFixture;
 
-/// Current inventory in pieces, together with the product's current packet size.
+/// Current inventory in pieces, below zero when bills took more than the lots held (DEC-041),
+/// together with the product's current packet size.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StockQuantity {
-    pub pieces: u32,
+    pub pieces: i64,
     pub pack: NonZeroU32,
 }
 
 impl StockQuantity {
+    /// `onHand <= reorder`: stock below zero is low too.
     pub fn is_low(self, reorder_level: u32) -> bool {
-        u64::from(self.pieces) <= u64::from(reorder_level) * u64::from(self.pack.get())
+        i128::from(self.pieces) <= i128::from(reorder_level) * i128::from(self.pack.get())
+    }
+
+    /// `onHand <= 0`.
+    pub const fn is_out(self) -> bool {
+        self.pieces <= 0
+    }
+
+    /// Whole packets rounded down, as `stockLabel` (−15 pieces of a 6-pack: −3 and 3 pieces).
+    pub const fn packets(self) -> i64 {
+        self.pieces.div_euclid(self.pack.get() as i64)
+    }
+
+    /// The pieces beyond [`Self::packets`], 0 up to one less than the pack.
+    pub const fn loose(self) -> i64 {
+        self.pieces.rem_euclid(self.pack.get() as i64)
+    }
+
+    /// Compares by packets on hand, exactly (packs may differ).
+    pub fn cmp_packets(self, other: Self) -> std::cmp::Ordering {
+        (i128::from(self.pieces) * i128::from(other.pack.get()))
+            .cmp(&(i128::from(other.pieces) * i128::from(self.pack.get())))
     }
 }
 
@@ -26,10 +49,7 @@ impl ConfirmationFixture {
         self.catalog
             .products
             .get(&id.value())
-            .map(|product| StockQuantity {
-                pieces: product.stock,
-                pack: product.pack,
-            })
+            .map(Product::quantity)
     }
 }
 
@@ -129,8 +149,15 @@ pub(super) const fn default_pack() -> NonZeroU32 {
 }
 
 impl Product {
-    pub(super) fn packets(&self) -> u32 {
-        self.stock / self.pack.get()
+    pub(super) const fn quantity(&self) -> StockQuantity {
+        StockQuantity {
+            pieces: self.stock,
+            pack: self.pack,
+        }
+    }
+
+    pub(super) const fn packets(&self) -> i64 {
+        self.quantity().packets()
     }
 }
 
@@ -173,6 +200,10 @@ impl Catalog {
         if first {
             product.stock = product
                 .stock
+                .checked_mul(i64::from(pack.get()))
+                .ok_or(ConfirmationError::Overflow)?;
+            product.count_short = product
+                .count_short
                 .checked_mul(pack.get())
                 .ok_or(ConfirmationError::Overflow)?;
             for lot in &mut product.lots {
@@ -191,11 +222,11 @@ impl Catalog {
                         Ok((
                             movement
                                 .from
-                                .checked_mul(pack.get())
+                                .checked_mul(i64::from(pack.get()))
                                 .ok_or(ConfirmationError::Overflow)?,
                             movement
                                 .to
-                                .checked_mul(pack.get())
+                                .checked_mul(i64::from(pack.get()))
                                 .ok_or(ConfirmationError::Overflow)?,
                             pack.get(),
                         ))
@@ -204,10 +235,10 @@ impl Catalog {
             } else {
                 for (from, to, old_pack) in &mut product.physical_count.piece_movements {
                     *from = from
-                        .checked_mul(pack.get())
+                        .checked_mul(i64::from(pack.get()))
                         .ok_or(ConfirmationError::Overflow)?;
                     *to = to
-                        .checked_mul(pack.get())
+                        .checked_mul(i64::from(pack.get()))
                         .ok_or(ConfirmationError::Overflow)?;
                     *old_pack = pack.get();
                 }
@@ -220,6 +251,14 @@ impl Catalog {
                         .ok_or(ConfirmationError::Overflow)?;
                 }
             }
+            for (&(_, _, product_id), short) in &mut staged.allocations.shorts {
+                if product_id == id.value() {
+                    short.pieces = short
+                        .pieces
+                        .checked_mul(pack.get())
+                        .ok_or(ConfirmationError::Overflow)?;
+                }
+            }
             let affected: std::collections::BTreeSet<_> = staged
                 .allocations
                 .records
@@ -227,6 +266,15 @@ impl Catalog {
                 .filter_map(|&(sale, line, product, _)| {
                     (product == id.value()).then_some((sale, line))
                 })
+                .chain(
+                    staged
+                        .allocations
+                        .shorts
+                        .keys()
+                        .filter_map(|&(sale, line, product)| {
+                            (product == id.value()).then_some((sale, line))
+                        }),
+                )
                 .collect();
             for line in affected {
                 staged.allocations.packs.insert(line, pack);
@@ -242,7 +290,7 @@ impl Catalog {
         Ok(())
     }
 
-    pub(in crate::confirmation) fn stock_pieces(&self, id: ProductId) -> Option<u32> {
+    pub(in crate::confirmation) fn stock_pieces(&self, id: ProductId) -> Option<i64> {
         self.products.get(&id.value()).map(|product| product.stock)
     }
 }

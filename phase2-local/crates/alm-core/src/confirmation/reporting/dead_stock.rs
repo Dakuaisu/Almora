@@ -8,7 +8,7 @@ use crate::{BillDate, ProductId};
 pub struct DeadStockRow {
     pub product: ProductId,
     pub item: Option<String>,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub last_sale: Option<BillDate>,
     pub buy_rate: Money,
     pub locked_value: Money,
@@ -68,7 +68,8 @@ impl ConfirmationFixture {
         let mut rows = Vec::new();
         for (product, stock, item, buy_rate) in self.catalog.dead_stock_catalog() {
             let last_sale = dates.get(&product.value()).copied();
-            if stock.pieces == 0 || last_sale.is_some_and(|date| date.parts() >= cutoff.parts()) {
+            // `onHand > 0`: stock below zero is not dead stock.
+            if stock.is_out() || last_sale.is_some_and(|date| date.parts() >= cutoff.parts()) {
                 continue;
             }
             let numerator = i128::from(buy_rate.minor_units()) * i128::from(stock.pieces);
@@ -78,7 +79,7 @@ impl ConfirmationFixture {
             rows.push(DeadStockRow {
                 product,
                 item: item.map(str::to_owned),
-                on_hand: stock.pieces / stock.pack.get(),
+                on_hand: stock.packets(),
                 last_sale,
                 buy_rate,
                 locked_value: Money::from_minor_units(value),

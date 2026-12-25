@@ -1,8 +1,8 @@
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::{
-    ConfirmationError, ConfirmationFixture, PhysicalCount, PhysicalCountError, PhysicalCountInput,
-    RequestId, Review, StockCountMovement, StockCountReason, StockLots,
+    ConfirmationFixture, PhysicalCount, PhysicalCountError, PhysicalCountInput, RequestId, Review,
+    StockCountMovement, StockCountReason, StockLots,
 };
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
@@ -53,7 +53,7 @@ fn count(fixture: &ConfirmationFixture) -> PhysicalCount<'_> {
         .expect("Owner count view")
 }
 
-fn counts(fixture: &ConfirmationFixture) -> (u32, u32, usize) {
+fn counts(fixture: &ConfirmationFixture) -> (i64, u32, usize) {
     let actual = count(fixture);
     (actual.on_hand, actual.fridge, actual.movements.len())
 }
@@ -164,8 +164,17 @@ fn l11_02_equal_count_can_leave_everything_unchanged_or_update_only_fridge() {
 
 #[test]
 fn l11_02_rejects_invalid_quantity_without_partial_save() {
-    let invalid = [" \t ", "NaN", "Infinity", "-1", "1.5", "4294967296", "nope"];
-    for value in invalid {
+    // DEC-041: a count may be below zero, as the HTML's; the fridge figure may not.
+    let invalid = [
+        " \t ",
+        "NaN",
+        "Infinity",
+        "1.5",
+        "4294967296",
+        "-4294967296",
+        "nope",
+    ];
+    for value in invalid.into_iter().chain(["-1"]) {
         // Given the same stock and a proposed change to both fields.
         let mut fixture = fixture();
         let before = lots(&fixture);
@@ -175,10 +184,16 @@ fn l11_02_rejects_invalid_quantity_without_partial_save() {
         let fridge = fixture.submit_physical_count(OWNER, input("8", Some(value)));
 
         // Then neither field, the movement log, nor the lots changes.
-        assert_eq!(actual, Err(PhysicalCountError::InvalidCount));
+        if value != "-1" {
+            assert_eq!(actual, Err(PhysicalCountError::InvalidCount));
+        }
         assert_eq!(fridge, Err(PhysicalCountError::InvalidFridgeCount));
-        assert_eq!(counts(&fixture), (7, 11, 0));
-        assert_eq!(lots(&fixture), before);
+        if value == "-1" {
+            assert_eq!(counts(&fixture), (-1, 12, 1));
+        } else {
+            assert_eq!(counts(&fixture), (7, 11, 0));
+            assert_eq!(lots(&fixture), before);
+        }
     }
     println!("l11_02 invalid: {invalid:?} rejected in either field without changes");
 }
@@ -186,19 +201,24 @@ fn l11_02_rejects_invalid_quantity_without_partial_save() {
 #[test]
 fn l11_02_accepts_both_packet_range_endpoints() {
     // Given the same starting stock for each endpoint, when an Owner submits it.
-    for (text, expected) in [("0", 0), ("4294967295", u32::MAX)] {
+    for (text, expected) in [
+        ("0", 0),
+        ("4294967295", i64::from(u32::MAX)),
+        ("-4294967295", -i64::from(u32::MAX)),
+    ] {
         let mut fixture = fixture();
         let request = input(text, None);
         fixture.submit_physical_count(OWNER, request).unwrap();
 
-        // Then the full unsigned stock range and its signed delta are represented exactly.
+        // Then the full stock range and its signed delta are represented exactly; below zero,
+        // the lots are empty (DEC-041).
         let actual = count(&fixture);
         assert_eq!(actual.on_hand, expected);
         let delta = actual.movements[0].delta;
-        assert_eq!(delta, i64::from(expected) - 7);
+        assert_eq!(delta, expected - 7);
         let lots = lots(&fixture);
         let remaining = lots.rows.iter().map(|row| row.remaining.get()).sum::<u32>();
-        assert_eq!(remaining, expected);
+        assert_eq!(i64::from(remaining), expected.max(0));
         println!("l11_02 range: target={expected} delta={delta}");
     }
 }
@@ -233,21 +253,20 @@ fn l11_02_a_manager_counts_stock_as_the_owner_does() {
 }
 
 #[test]
-fn l11_02_fridge_does_not_cover_posting_shortage() {
+fn l11_02_fridge_does_not_cover_a_sale_beyond_on_hand() {
     // Given 7 on hand, 11 in fridge, and a sale requiring 8 packets.
     let mut fixture = fixture();
     let sale = review(&mut fixture, 8);
-    let before = lots(&fixture);
 
-    // When the Owner tries to post the sale.
+    // When the Owner posts the sale (DEC-041: never refused for stock).
     let result = fixture.confirm(OWNER, REQUEST, &sale);
 
-    // Then posting rejects atomically because only on-hand stock is available.
-    assert_eq!(result, Err(ConfirmationError::InsufficientStock));
-    assert_eq!(fixture.posted_count(), 0);
-    assert_eq!(fixture.ledger().minor_units(), 0);
-    assert_eq!(counts(&fixture), (7, 11, 0));
-    assert_eq!(lots(&fixture), before);
+    // Then on-hand goes below zero: the fridge figure stays display-only.
+    assert!(result.is_ok());
+    assert_eq!(fixture.posted_count(), 1);
+    assert_eq!(counts(&fixture), (-1, 11, 0));
+    assert!(lots(&fixture).rows.is_empty());
+    assert_eq!(lots(&fixture).on_hand, -1);
     println!("l11_02 posting: demand=8 on_hand=7 fridge=11 result={result:?}");
 }
 

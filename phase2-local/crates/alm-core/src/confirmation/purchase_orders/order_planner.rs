@@ -24,7 +24,7 @@ pub enum OrderPlannerError {
 pub struct OrderPlanRow {
     pub product: ProductId,
     pub item: String,
-    pub on_hand: u32,
+    pub on_hand: i64,
     pub stock: crate::confirmation::StockQuantity,
     pub reorder_level: u32,
     pub suggested_quantity: i64,
@@ -187,7 +187,7 @@ impl ConfirmationFixture {
                     on_hand,
                     stock: self.product_stock_quantity(role, product)?,
                     reorder_level,
-                    suggested_quantity: (i64::from(reorder_level) * 3 - i64::from(on_hand)).max(1),
+                    suggested_quantity: (i64::from(reorder_level) * 3 - on_hand).max(1),
                     unit_rate: quote.map_or(buy_rate, |(_, rate)| rate),
                     best_supplier: quote.map(|(name, _)| PurchaseSupplier {
                         name: name.to_owned(),

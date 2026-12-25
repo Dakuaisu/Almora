@@ -73,7 +73,7 @@ fn l09_01_catalog_create_and_edit_reject_duplicate_names() {
     );
 }
 
-fn product_readback(fixture: &ConfirmationFixture, id: ProductId) -> (String, u32, [i64; 5]) {
+fn product_readback(fixture: &ConfirmationFixture, id: ProductId) -> (String, i64, [i64; 5]) {
     let entry = fixture.open_product_entry(OWNER, id).unwrap();
     let prices = entry.pricing();
     let (average, registered_buy, quote) =

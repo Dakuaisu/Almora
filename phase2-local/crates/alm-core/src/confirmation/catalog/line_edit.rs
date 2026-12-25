@@ -32,7 +32,8 @@ impl Catalog {
             };
             staged.allocations.line_units.insert((sale, line), frozen);
             if to > from {
-                staged.take(sale, line, product, to - from)?;
+                let pack = self.line_pack(sale, line);
+                staged.take(sale, line, product, to - from, pack)?;
             } else if to < from {
                 staged.release(sale, line, product, from - to)?;
             }
@@ -50,7 +51,17 @@ impl Catalog {
             };
         }
         staged.allocations.sale_costs.insert(sale, total);
+        staged.settle_all(lines.iter().map(|&(product, _, _)| product))?;
         Ok(staged)
+    }
+
+    /// The pack a posted line was taken in (one piece when unknown, as the movement registers).
+    pub(super) fn line_pack(&self, sale: DraftId, line: usize) -> std::num::NonZeroU32 {
+        self.allocations
+            .packs
+            .get(&(sale, line))
+            .copied()
+            .unwrap_or(std::num::NonZeroU32::MIN)
     }
 
     /// The unit cost a line not yet frozen freezes at: its frozen cost (as posted) per piece, as
@@ -65,27 +76,41 @@ impl Catalog {
     }
 
     pub(super) fn line_cost(&self, sale: DraftId, line: usize) -> Option<i64> {
-        self.allocations
+        let lots = self
+            .allocations
             .records
             .range((sale, line, 0, 0)..)
             .take_while(|((s, l, _, _), _)| *s == sale && *l == line)
-            .try_fold(0_i64, |sum, (_, (_, cost))| sum.checked_add((*cost)?))
+            .try_fold(0_i64, |sum, (_, (_, cost))| sum.checked_add((*cost)?))?;
+        match self.line_short(sale, line) {
+            Some((pieces, unit)) => {
+                let short =
+                    super::piece_accounting::piece_cost(unit, pieces, self.line_pack(sale, line))
+                        .ok()?;
+                lots.checked_add(short)
+            }
+            None => Some(lots),
+        }
     }
 
-    /// Takes `pieces` for `line` oldest lot first; the exact cost of what it took, `None` when a
-    /// lot's cost is unknown.
+    /// Takes `pieces` for `line` oldest lot first, and the rest short (DEC-041); the exact cost
+    /// of what it took, `None` when a lot's cost is unknown.
     pub(super) fn take(
         &mut self,
         sale: DraftId,
         line: usize,
         product: u64,
         pieces: u32,
+        pack: std::num::NonZeroU32,
     ) -> Result<Option<super::piece_accounting::CostFraction>, ConfirmationError> {
         let item = self
             .products
             .get_mut(&product)
             .ok_or(ConfirmationError::InvalidDraft)?;
-        item.stock = super::check_stock(item, pieces)?;
+        item.stock = item
+            .stock
+            .checked_sub(i64::from(pieces))
+            .ok_or(ConfirmationError::Overflow)?;
         let mut cost = Some(super::piece_accounting::CostFraction::zero());
         let mut remaining = pieces;
         for lot_index in item.fifo_lot_indices() {
@@ -122,23 +147,45 @@ impl Catalog {
                 return Ok(cost);
             }
         }
-        Err(ConfirmationError::InsufficientStock)
+        let unit = item.short_unit();
+        if let Some(fraction) = cost.as_mut() {
+            fraction.add(unit, remaining, pack)?;
+        }
+        self.add_short((sale, line, product), remaining, unit)?;
+        Ok(cost)
     }
 
+    /// Gives back `pieces` of `line`, last taken first: its short pieces, then its newest lots.
+    /// The caller settles the product.
     pub(super) fn release(
         &mut self,
         sale: DraftId,
         line: usize,
         product: u64,
-        packets: u32,
+        pieces: u32,
     ) -> Result<(), ConfirmationError> {
         let item = self
             .products
             .get_mut(&product)
             .ok_or(ConfirmationError::InvalidDraft)?;
+        item.stock = item
+            .stock
+            .checked_add(i64::from(pieces))
+            .ok_or(ConfirmationError::Overflow)?;
+        let mut remaining = pieces;
+        if let Some(short) = self.allocations.shorts.get_mut(&(sale, line, product)) {
+            let back = remaining.min(short.pieces);
+            short.pieces -= back;
+            remaining -= back;
+            if short.pieces == 0 {
+                self.allocations.shorts.remove(&(sale, line, product));
+            }
+        }
+        if remaining == 0 {
+            return Ok(());
+        }
         let mut order = item.fifo_lot_indices();
         order.reverse();
-        let mut remaining = packets;
         for lot_index in order {
             let key = (sale, line, product, lot_index);
             let Some(&(held, cost)) = self.allocations.records.get(&key) else {
@@ -148,10 +195,6 @@ impl Catalog {
             let lot = &mut item.lots[lot_index];
             lot.remaining = lot
                 .remaining
-                .checked_add(back)
-                .ok_or(ConfirmationError::Overflow)?;
-            item.stock = item
-                .stock
                 .checked_add(back)
                 .ok_or(ConfirmationError::Overflow)?;
             remaining -= back;
