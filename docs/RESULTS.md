@@ -4503,6 +4503,10 @@ The screenshots were looked at, and a script measured them: nothing leaves the v
   - Docker stays off by the owner's decision. The planned before/after timing of a full pull was dropped, and the whole of `server_checks.sh` runs in CI instead.
   - The run's containers `alm-checks-43692-db`, `alm-checks-43692-rest` and `alm-checks-43692-auth` and its network `alm-checks-43692-net` could not be removed with Docker off and were left alone.
 - Before the app work, the same SQL passed on a disposable database with all 49 migrations: pgTAP 855/855, conformance on Postgres 49, differential 21, `dec035` 3, piece projection restore 1, permission matrix 4, `postgres_authority` 2 and `postgres_replay` 5.
+- CI on the side branch `verify/any-bill` at `bf4548d`, which was then pushed to main unchanged:
+  - Server checks (run 51843593818): passed. 25 pgTAP files 855/855 and the server Rust suites (154 tests, plus the seed runs), including 49 conformance cases on Postgres and 52 on REST, 21 differential scenarios, the randomized comparison on all three seeds (0x0badcafe agreed over 1,549 steps) and 11 REST end-to-end tests.
+  - App builds, Android and macOS (run 51843593941): passed on a second attempt. On the first, no hosted macOS runner took the job (GitHub's macOS arm64 capacity), so only that job was rerun.
+  - Windows build (run 51843593816): passed.
 
 **Not run:** Android (checks 20 to 26 in [ANDROID_PENDING](ANDROID_PENDING.md#cancelling-and-editing-any-bill)), the hosted project (the migration is not applied there) and the macOS app.
 
