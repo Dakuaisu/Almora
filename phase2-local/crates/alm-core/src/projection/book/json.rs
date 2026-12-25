@@ -6,7 +6,7 @@ use super::{
     BookOrderReceipt, BookPayment, BookProduct, BookProductDetails, BookPurchasing, BookReceipt,
     BookReceiptInventory, BookSale, BookSaleLine, BookSettings, OwnerBook,
 };
-use crate::confirmation::{GstBill, StockCountMovement, StockCountReason};
+use crate::confirmation::{GstBill, PaymentMode, StockCountMovement, StockCountReason};
 use crate::{BillDate, Money};
 use serde_json::{Value, json};
 
@@ -212,11 +212,15 @@ fn encode_sale(s: &BookSale) -> Value {
             json!({"kind": "selected", "id": id, "name": name})
         }
     };
-    let payment = match s.payment {
+    let mut payment = match s.payment {
         BookPayment::Legacy => json!({"kind": "legacy"}),
         BookPayment::Named(a) => json!({"kind": "named", "amount": m(a)}),
-        BookPayment::WalkInCash(a) => json!({"kind": "walk_in", "amount": m(a)}),
+        BookPayment::WalkIn(a) => json!({"kind": "walk_in", "amount": m(a)}),
     };
+    // Named only on a Credit bill, so the rows of every other bill are as before.
+    if s.mode == PaymentMode::Credit {
+        payment["credit"] = json!(true);
+    }
     json!({
         "draft": s.draft.to_json(), "invoice": s.invoice, "customer": customer, "date": od(s.date),
         "loading": m(s.loading_rate),
@@ -236,7 +240,8 @@ fn encode_sale(s: &BookSale) -> Value {
             "lines": c.lines.iter().map(|(piece, pack, pp, cp)| json!([piece, pack, m(*pp), m(*cp)]))
                 .collect::<Vec<_>>()})),
         "crate_packs": s.crate_packs,
-        "payment": payment, "online": s.online, "quantity": s.quantity, "total": m(s.total),
+        "payment": payment, "online": s.mode == PaymentMode::Online, "quantity": s.quantity,
+        "total": m(s.total),
         "received": om(s.received), "due": om(s.due),
         "customer_balance": om(s.customer_balance), "edits": s.edits,
         "cancelled": s.cancelled, "epoch": s.epoch, "creation_key": s.creation_key,
@@ -280,7 +285,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
     let payment = match p["kind"].as_str() {
         Some("legacy") => BookPayment::Legacy,
         Some("named") => BookPayment::Named(money(&p["amount"])),
-        Some("walk_in") => BookPayment::WalkInCash(money(&p["amount"])),
+        Some("walk_in") => BookPayment::WalkIn(money(&p["amount"])),
         _ => return Err(BookFormatError),
     };
     Ok(BookSale {
@@ -327,7 +332,12 @@ fn decode_sale(r: &Value) -> R<BookSale> {
             None
         },
         payment,
-        online: flag(&r["online"]),
+        mode: match (flag(&p["credit"]), flag(&r["online"])) {
+            (true, false) => PaymentMode::Credit,
+            (false, true) => PaymentMode::Online,
+            (false, false) => PaymentMode::Cash,
+            (true, true) => return Err(BookFormatError),
+        },
         quantity: small(&r["quantity"])?,
         total: money(&r["total"]),
         received: opt_money(&r["received"]),

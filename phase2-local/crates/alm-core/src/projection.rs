@@ -23,16 +23,17 @@ pub struct ProjectedSale {
     pub packets: u32,
     pub total: Money,
     pub paid: Money,
-    pub online: bool,
+    /// `online`, and `credit` on a Credit bill, in the rows; cash in rows from before them.
+    pub mode: crate::confirmation::PaymentMode,
     pub cancelled: bool,
     /// The customer's balance shown on the row (zero when cancelled).
     pub balance: Money,
 }
 
 impl ProjectedSale {
-    /// The legacy Credit tag: any unpaid remainder.
+    /// The HTML's Credit tag: the bill's Payment Mode is Credit (L6131), whatever is due.
     pub const fn is_credit(&self) -> bool {
-        self.total.minor_units() > self.paid.minor_units()
+        matches!(self.mode, crate::confirmation::PaymentMode::Credit)
     }
 }
 

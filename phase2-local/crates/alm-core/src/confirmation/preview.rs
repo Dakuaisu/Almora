@@ -91,7 +91,7 @@ impl ConfirmationFixture {
             (DraftCustomer::Selected { id, name }, ProposedPayment::Named(_)) => {
                 (name.clone(), Some(id.value()))
             }
-            (DraftCustomer::Typed(name), ProposedPayment::WalkInCash(_))
+            (DraftCustomer::Typed(name), ProposedPayment::WalkIn(_))
                 if name == "Local - Neighbor" =>
             {
                 (name.clone(), None)

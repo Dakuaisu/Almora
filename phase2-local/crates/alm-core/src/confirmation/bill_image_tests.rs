@@ -63,6 +63,7 @@ fn posted() -> crate::confirmation::ConfirmationFixture {
             SaleTerms {
                 date: "2025-04-30",
                 paid: "20",
+                mode: crate::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();

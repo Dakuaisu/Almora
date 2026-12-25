@@ -18,7 +18,7 @@ pub(super) fn require_received_regular(
     let named = matches!(review.draft.customer(), DraftCustomer::Selected { .. })
         && matches!(review.payment, ProposedPayment::Named(_));
     let walk_in = super::is_walk_in(review.draft.customer())
-        && matches!(review.payment, ProposedPayment::WalkInCash(_))
+        && matches!(review.payment, ProposedPayment::WalkIn(_))
         && review.checkout.is_none()
         && review.draft.crate_rows().is_empty()
         && due == 0;
@@ -26,7 +26,6 @@ pub(super) fn require_received_regular(
         || ((review.checkout.is_some() || !review.draft.crate_rows().is_empty())
             && !review.is_named_crate_sale())
         || received <= 0
-        || due < 0
     {
         return Err(ConfirmationError::InvalidDraft);
     }

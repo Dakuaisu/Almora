@@ -105,8 +105,8 @@ pub use manual_godown::{
     GodownCases, ManualGodownError, ManualGodownInput, ManualGodownList, ManualGodownRow,
 };
 pub use payment::{
-    ProposedPayment, WALK_IN, WALK_IN_ITEMS_ONLY, WALK_IN_NOT_EDITABLE, WALK_IN_PAID_IN_FULL,
-    is_walk_in,
+    PaymentMode, ProposedPayment, WALK_IN, WALK_IN_CASH_OR_ONLINE, WALK_IN_ITEMS_ONLY,
+    WALK_IN_NOT_EDITABLE, WALK_IN_PAID_IN_FULL, is_walk_in,
 };
 pub use pending::PendingError;
 pub use piece_demand::PieceDemand;
@@ -185,7 +185,7 @@ pub struct Review {
     terms_revision: u64,
     prices: Vec<Money>,
     payment: ProposedPayment,
-    payment_mode: ReceiptMode,
+    payment_mode: PaymentMode,
     checkout: Option<CheckoutTerms>,
     crate_packs: Option<Vec<NonZeroU32>>,
     /// Each ordinary line's pack, frozen at review, when any line is sold by Piece (DEC-039);
@@ -409,7 +409,7 @@ impl ConfirmationFixture {
             terms_revision: self.terms_revision,
             prices,
             payment: ProposedPayment::Legacy,
-            payment_mode: ReceiptMode::Cash,
+            payment_mode: PaymentMode::Cash,
             checkout: None,
             crate_packs,
             line_packs: self.line_packs(draft)?,

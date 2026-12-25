@@ -250,6 +250,17 @@ impl ConfirmationFixture {
         units: &[SaleUnit],
         received: Money,
     ) -> Result<Review, ConfirmationError> {
+        self.review_checkout_with_mode(role, id, units, received, super::PaymentMode::Cash)
+    }
+
+    pub fn review_checkout_with_mode(
+        &mut self,
+        role: Role,
+        id: DraftId,
+        units: &[SaleUnit],
+        received: Money,
+        mode: super::PaymentMode,
+    ) -> Result<Review, ConfirmationError> {
         if role != Role::Owner {
             return Err(ConfirmationError::AccessDenied);
         }
@@ -263,7 +274,7 @@ impl ConfirmationFixture {
                 return Err(ConfirmationError::InvalidDraft);
             }
             let review = self.build_crate_review(id, received)?;
-            return self.approve_checkout(review);
+            return self.approve_checkout(review.with_mode(mode));
         }
         let mut review = self.review(role, id)?;
         // Lines carrying their own unit or rate (DEC-039) post through the ordinary review.
@@ -290,7 +301,7 @@ impl ConfirmationFixture {
             loading_rate: self.loading_rate,
         });
         review.payment = ProposedPayment::Named(received);
-        self.approve_checkout(review)
+        self.approve_checkout(review.with_mode(mode))
     }
 
     fn approve_checkout(&mut self, review: Review) -> Result<Review, ConfirmationError> {
@@ -325,6 +336,7 @@ impl ConfirmationFixture {
             };
             return self
                 .build_crate_review(review.draft.id(), received)
+                .map(|current| current.with_mode(review.payment_mode))
                 .as_ref()
                 == Ok(review);
         }

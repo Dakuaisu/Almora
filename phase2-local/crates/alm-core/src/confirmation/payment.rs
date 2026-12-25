@@ -21,7 +21,13 @@ impl Review {
         self.payment
     }
 
+    /// Where the money paid on the bill counts: a Credit bill's payment counts as cash.
     pub const fn payment_mode(&self) -> ReceiptMode {
+        self.payment_mode.counted()
+    }
+
+    /// The bill's Payment Mode as chosen (Cash, Online or Credit).
+    pub const fn mode(&self) -> PaymentMode {
         self.payment_mode
     }
 
@@ -40,9 +46,57 @@ impl Review {
         if received != total {
             return Ok(None);
         }
-        self.payment = ProposedPayment::WalkInCash(received);
+        self.payment = ProposedPayment::WalkIn(received);
         walk_in_stage(&self.draft, received, total)?;
         Ok(Some(self))
+    }
+
+    pub(super) const fn with_mode(mut self, mode: PaymentMode) -> Self {
+        self.payment_mode = mode;
+        self
+    }
+}
+
+/// The HTML's Payment Mode (`newDraft` L3421, the select L3524-3533). Credit is a label: any
+/// amount paid on a Credit bill counts as cash (L3160, L3346-3348, L8588).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+pub enum PaymentMode {
+    #[default]
+    Cash,
+    Online,
+    Credit,
+}
+
+impl PaymentMode {
+    pub const ALL: [Self; 3] = [Self::Cash, Self::Online, Self::Credit];
+
+    pub const fn counted(self) -> ReceiptMode {
+        match self {
+            Self::Online => ReceiptMode::Online,
+            Self::Cash | Self::Credit => ReceiptMode::Cash,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cash => "Cash",
+            Self::Online => "Online",
+            Self::Credit => "Credit",
+        }
+    }
+
+    pub fn from_label(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.label() == text)
+    }
+}
+
+impl From<ReceiptMode> for PaymentMode {
+    fn from(mode: ReceiptMode) -> Self {
+        match mode {
+            ReceiptMode::Cash => Self::Cash,
+            ReceiptMode::Online => Self::Online,
+        }
     }
 }
 
@@ -50,7 +104,10 @@ impl Review {
 pub const WALK_IN: &str = "Local - Neighbor";
 
 pub const WALK_IN_PAID_IN_FULL: &str =
-    "Local - Neighbor is a walk-in cash bill: enter the full bill amount as paid.";
+    "Local - Neighbor is a walk-in bill: enter the full bill amount as paid.";
+
+pub const WALK_IN_CASH_OR_ONLINE: &str =
+    "A Local - Neighbor bill is paid in cash or online: choose Cash or Online.";
 
 pub const WALK_IN_ITEMS_ONLY: &str =
     "A Local - Neighbor bill holds items only: bill crates to a listed customer.";
@@ -68,7 +125,10 @@ pub fn is_walk_in(customer: &DraftCustomer) -> bool {
 pub enum ProposedPayment {
     Legacy,
     Named(Money),
-    WalkInCash(Money),
+    /// Paid in full in cash or online (the review's mode); the simulation's journal keeps the
+    /// name walk-ins were written under when they were cash only.
+    #[cfg_attr(feature = "demo-fixture", serde(rename = "WalkInCash"))]
+    WalkIn(Money),
 }
 
 pub(super) struct FinancialStage {
@@ -101,7 +161,7 @@ impl ConfirmationFixture {
         if !review.draft.crate_rows().is_empty() {
             return Err(ConfirmationError::InvalidDraft);
         }
-        review.payment_mode = mode;
+        review.payment_mode = mode.into();
         Ok(review)
     }
 
@@ -113,7 +173,7 @@ impl ConfirmationFixture {
     ) -> Result<Review, ConfirmationError> {
         walk_in_identity(self.bill_for_payment(role, id)?)?;
         let mut review = self.review(role, id)?;
-        review.payment = ProposedPayment::WalkInCash(review.amounts()?.total);
+        review.payment = ProposedPayment::WalkIn(review.amounts()?.total);
         Ok(review)
     }
 
@@ -176,7 +236,10 @@ pub(super) fn stage(
             });
         }
         ProposedPayment::Named(received) => received.minor_units(),
-        ProposedPayment::WalkInCash(received) => {
+        ProposedPayment::WalkIn(received) => {
+            if review.payment_mode == PaymentMode::Credit {
+                return Err(ConfirmationError::InvalidDraft);
+            }
             return walk_in_stage(&review.draft, received, Money::from_minor_units(total));
         }
     };
@@ -186,7 +249,9 @@ pub(super) fn stage(
     if id.value().trim().is_empty() || name.trim().is_empty() {
         return Err(ConfirmationError::InvalidDraft);
     }
-    if received < 0 || received > total {
+    // DEC-040: a listed customer may pay above the bill (the HTML's "Full + Old"); the extra
+    // clears the old balance or becomes an advance, so the bill's due is negative.
+    if received < 0 {
         return Err(ConfirmationError::InvalidAmount);
     }
     let due = total - received;

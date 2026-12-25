@@ -38,6 +38,7 @@ fn posted(packets: u32) -> ConfirmationFixture {
             SaleTerms {
                 date: "2025-04-30",
                 paid: "50",
+                mode: crate::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();
@@ -73,9 +74,15 @@ fn in_place_edit_moves_stock_lots_balance_and_keeps_the_frozen_unit_cost() {
         f.edit_posted_lines(Role::Owner, DraftId::new(1), &[edit(1, 12_050), edit(1, 1)]),
         Err(ConfirmationError::InvalidDraft)
     );
+    // DEC-040: a total below the amount paid leaves the extra as the customer's advance.
+    let mut below = f.clone();
+    let receipt = below
+        .edit_posted_lines(Role::Owner, DraftId::new(1), &[edit(1, 4_000)])
+        .unwrap();
+    assert_eq!(receipt.due, Some(Money::from_minor_units(-1_000)));
     assert_eq!(
-        f.edit_posted_lines(Role::Owner, DraftId::new(1), &[edit(1, 4_000)]),
-        Err(ConfirmationError::InvalidAmount)
+        below.customer_due(customer_id().value()).minor_units(),
+        -1_000
     );
     assert_eq!(f, before);
 

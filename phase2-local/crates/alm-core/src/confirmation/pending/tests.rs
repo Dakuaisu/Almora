@@ -56,7 +56,7 @@ fn snapshot_round_trips_customer_variants_and_ordered_lines() {
             terms_revision: 39,
             prices: vec![Money::from_minor_units(223), Money::from_minor_units(456)],
             payment: ProposedPayment::Legacy,
-            payment_mode: crate::confirmation::ReceiptMode::Cash,
+            payment_mode: crate::confirmation::PaymentMode::Cash,
             checkout: None,
             line_packs: None,
             crate_packs: None,
@@ -127,12 +127,18 @@ fn online_snapshot_rejects_undated_and_invalid_named_payments() {
     for invalid in [
         "8|3|43|2|3|125|2,61,62|1,1|100",
         "8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|-1",
-        "8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|126",
         "8|6|2024-02-29|3|43|2|3|125|2,,62|1,1|100",
         "8|6|2024-02-29|3|43|2|3|125|2,61,|1,1|100",
     ] {
         assert!(decode(invalid).is_err(), "accepted {invalid}");
     }
+    // DEC-040: a listed customer's payment above the bill is kept, the extra an advance.
+    assert_eq!(
+        decode("8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|126")
+            .unwrap()
+            .payment(),
+        ProposedPayment::Named(Money::from_minor_units(126))
+    );
 }
 
 #[test]
@@ -172,6 +178,42 @@ fn dec039_piece_and_typed_lines_round_trip_and_earlier_snapshots_stay_unchanged(
         format!("12|x:6:-;c:1:-|{named}"),
         format!("12|p:6:-;c:1:-1|{named}"),
         format!("12|p:6:-;c:1:-|12|p:6:-;c:1:-|{named}"),
+    ] {
+        assert!(decode(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn dec040_credit_and_online_walk_in_snapshots_round_trip_and_cash_ones_stay_unchanged() {
+    use crate::confirmation::PaymentMode;
+    let named = "6|2024-02-29|3|a:device-1|2|3|125|2,61,62|1,1|100";
+    let walk_in = "7|125|6|2024-02-29|2|a:device-2|2|3|125|1,,4C6F63616C202D204E65696768626F72|1,1";
+    // Earlier cash snapshots decode as cash and are written back byte for byte.
+    for cash in [named, walk_in] {
+        let review = decode(cash).unwrap();
+        assert_eq!(review.mode(), PaymentMode::Cash);
+        assert_eq!(encode(&review), cash);
+    }
+    let credit = decode(&format!("13|{named}")).unwrap();
+    assert_eq!(
+        (credit.mode(), credit.payment_mode()),
+        (PaymentMode::Credit, crate::confirmation::ReceiptMode::Cash)
+    );
+    assert_eq!(encode(&credit), format!("13|{named}"));
+    let online = decode(&format!("8|{walk_in}")).unwrap();
+    assert_eq!(online.mode(), PaymentMode::Online);
+    assert_eq!(
+        online.payment(),
+        ProposedPayment::WalkIn(Money::from_minor_units(125))
+    );
+    assert_eq!(encode(&online), format!("8|{walk_in}"));
+    let loaded = format!("9|50|8|{}", walk_in.replace("7|125|", "7|175|"));
+    assert_eq!(decode(&loaded).unwrap().mode(), PaymentMode::Online);
+    // A walk-in is never on Credit, nor part-paid online.
+    for bad in [
+        format!("13|{walk_in}"),
+        format!("8|{}", walk_in.replace("7|125|", "7|100|")),
+        format!("13|13|{named}"),
     ] {
         assert!(decode(&bad).is_err(), "{bad}");
     }

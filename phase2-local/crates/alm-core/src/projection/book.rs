@@ -102,7 +102,7 @@ pub enum BookCustomerRef {
 pub enum BookPayment {
     Legacy,
     Named(Money),
-    WalkInCash(Money),
+    WalkIn(Money),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,7 +159,8 @@ pub struct BookSale {
     /// Packs per crate component (crate rows in order), frozen at review.
     pub crate_packs: Option<Vec<u32>>,
     pub payment: BookPayment,
-    pub online: bool,
+    /// `online` (and the payment's `credit`) in the rows; cash in books from before them.
+    pub mode: crate::confirmation::PaymentMode,
     pub quantity: u32,
     pub total: Money,
     pub received: Option<Money>,

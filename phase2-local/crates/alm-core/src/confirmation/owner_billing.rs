@@ -93,7 +93,7 @@ pub fn priced_draft(
         terms_revision: 0,
         prices,
         payment: super::ProposedPayment::Legacy,
-        payment_mode: ReceiptMode::Cash,
+        payment_mode: super::PaymentMode::Cash,
         checkout: None,
         crate_packs,
         line_packs: authority.line_packs(draft)?,
@@ -126,6 +126,7 @@ pub enum OwnerBillingError {
     ReviewLimit,
     WalkInNotPaidInFull,
     WalkInWithCrates,
+    WalkInOnCredit,
 }
 
 impl From<ConfirmationError> for OwnerBillingError {
@@ -137,6 +138,7 @@ impl From<ConfirmationError> for OwnerBillingError {
 pub struct SaleTerms<'a> {
     pub date: &'a str,
     pub paid: &'a str,
+    pub mode: super::PaymentMode,
 }
 
 pub struct ReceiptTerms<'a> {
@@ -216,12 +218,16 @@ impl OwnerPosting {
         };
         let review = authority.review_draft(&selected, revision)?;
         let review = if walk_in {
+            if terms.mode == super::PaymentMode::Credit {
+                return Err(OwnerBillingError::WalkInOnCredit);
+            }
             review
                 .with_walk_in_payment(paid)?
                 .ok_or(OwnerBillingError::WalkInNotPaidInFull)?
         } else {
             review.with_named_payment(paid)?
-        };
+        }
+        .with_mode(terms.mode);
         if existing.is_none() {
             authority.register_draft(selected)?;
         }
@@ -379,6 +385,7 @@ pub struct CrateSaleTerms<'a> {
     pub customer: &'a crate::DraftCustomer,
     pub date: BillDate,
     pub paid: Money,
+    pub mode: super::PaymentMode,
 }
 
 /// Posts a crate sale (`dispatchCrate`): the template is copied as a bill of one crate row, each
@@ -412,7 +419,7 @@ pub fn sell_crate(
     let prior_revision = authority.draft_revision;
     authority.register_draft(draft)?;
     let result = authority
-        .review_checkout(role, id, &[], terms.paid)
+        .review_checkout_with_mode(role, id, &[], terms.paid, terms.mode)
         .and_then(|review| authority.confirm(role, RequestId::for_draft(id), &review));
     if result.is_err() {
         authority.draft_revision = prior_revision;

@@ -184,7 +184,7 @@ impl ConfirmationFixture {
             terms_revision: self.terms_revision,
             prices,
             payment: ProposedPayment::Named(received),
-            payment_mode: super::super::ReceiptMode::Cash,
+            payment_mode: super::super::PaymentMode::Cash,
             checkout: Some(CheckoutTerms {
                 lines: Vec::new(),
                 loading_rate: self.loading_rate,
@@ -216,7 +216,7 @@ impl ConfirmationFixture {
             terms_revision: self.terms_revision,
             prices,
             payment: ProposedPayment::Named(Money::from_minor_units(0)),
-            payment_mode: super::super::ReceiptMode::Cash,
+            payment_mode: super::super::PaymentMode::Cash,
             checkout: Some(CheckoutTerms {
                 lines: Vec::new(),
                 loading_rate: self.loading_rate,

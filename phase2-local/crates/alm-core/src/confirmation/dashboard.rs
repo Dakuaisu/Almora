@@ -170,7 +170,7 @@ impl ConfirmationFixture {
                     DashboardDetail {
                         source,
                         date,
-                        mode: review.payment_mode,
+                        mode: review.payment_mode.counted(),
                         amount: paid,
                     },
                 ));

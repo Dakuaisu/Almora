@@ -41,7 +41,11 @@ fn post(
         &directory(),
         Role::Owner,
         draft,
-        SaleTerms { date: DAY, paid },
+        SaleTerms {
+            date: DAY,
+            paid,
+            mode: crate::confirmation::PaymentMode::Cash,
+        },
     )
 }
 
@@ -85,7 +89,7 @@ fn a_walk_in_bill_posts_paid_in_full_as_cash_with_no_ledger_or_balance() {
     assert_eq!(shop.ledger(), total);
     assert_eq!(shop.received_ledger(), total);
     let (review, _) = shop.current_sale(Role::Owner, bill.id()).unwrap();
-    assert_eq!(review.payment(), ProposedPayment::WalkInCash(total));
+    assert_eq!(review.payment(), ProposedPayment::WalkIn(total));
     let day = shop
         .cashbook_day_close(Role::Owner, DAY.parse().unwrap())
         .unwrap();
@@ -170,6 +174,7 @@ fn a_listed_customer_named_like_the_walk_in_stays_a_named_credit_bill() {
             SaleTerms {
                 date: DAY,
                 paid: "0",
+                mode: crate::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();
@@ -194,7 +199,8 @@ fn a_manager_cannot_take_the_owner_review_of_a_walk_in() {
             Some(&bill),
             SaleTerms {
                 date: DAY,
-                paid: &paid
+                paid: &paid,
+                mode: crate::confirmation::PaymentMode::Cash,
             },
         ),
         Err(OwnerBillingError::Confirmation(

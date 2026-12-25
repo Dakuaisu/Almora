@@ -217,7 +217,8 @@ fn rejected_review_does_not_replace_valid_approval() {
             Role::Owner,
             DraftId::new(43),
             &[SaleUnit::Piece, SaleUnit::Case],
-            Money::from_minor_units(10_000)
+            // DEC-040: paying above the bill is no longer refused; a negative amount still is.
+            Money::from_minor_units(-1)
         ),
         Err(ConfirmationError::InvalidAmount)
     );

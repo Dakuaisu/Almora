@@ -87,6 +87,7 @@ fn post(shop: &mut ConfirmationFixture, draft: &ProvisionalDraft, paid: &str) ->
             SaleTerms {
                 date: "2025-02-07",
                 paid,
+                mode: crate::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();
@@ -232,19 +233,21 @@ fn a_mixed_bill_is_edited_cancelled_and_restored_in_place() {
     let (review, _) = shop.current_sale(Role::Owner, BILL).unwrap();
     assert_eq!(review.draft().crate_rows()[0].rate(), Some(rs(31_000)));
     assert_eq!(review.draft().crate_rows()[0].name(), Some("Lime Twins"));
-    // A count change and a total below the amount paid are refused before any effect.
+    // A count change is refused before any effect.
     assert_eq!(
         shop.edit_posted_lines(Role::Owner, BILL, &[edit(3, rates[0])]),
         Err(ConfirmationError::InvalidDraft)
     );
-    assert_eq!(
-        shop.edit_posted_lines(
+    // DEC-040: a total below the amount paid leaves the extra as the customer's advance.
+    let below = shop
+        .clone()
+        .edit_posted_lines(
             Role::Owner,
             BILL,
-            &[edit(1, rs(0)), edit(1, rs(0)), edit(1, rs(0))]
-        ),
-        Err(ConfirmationError::InvalidAmount)
-    );
+            &[edit(1, rs(0)), edit(1, rs(0)), edit(1, rs(0))],
+        )
+        .unwrap();
+    assert_eq!(below.due, Some(rs(150 * 4 - 20_000)));
     assert_eq!(
         shop.edit_crate_bill(Role::Owner, BILL, edit(1, rs(1))),
         Err(ConfirmationError::InvalidDraft),

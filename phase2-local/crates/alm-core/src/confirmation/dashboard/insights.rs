@@ -308,7 +308,7 @@ impl ConfirmationFixture {
                 Some(row) => row.1 = row.1.saturating_add(total),
                 None => out.customers.push((name, total)),
             }
-            let slot = usize::from(review.payment_mode == ReceiptMode::Online);
+            let slot = usize::from(review.payment_mode.counted() == ReceiptMode::Online);
             if paid > 0 {
                 out.mix[slot] = out.mix[slot].saturating_add(paid);
             }

@@ -109,7 +109,7 @@ impl ConfirmationFixture {
                 packets: row.bill.quantity,
                 total: row.bill.total,
                 paid: row.bill.received.unwrap_or(zero),
-                online: online(review.payment_mode),
+                mode: review.payment_mode,
                 cancelled: row.cancelled,
                 balance: row.balance,
             });

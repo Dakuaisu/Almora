@@ -35,6 +35,7 @@ fn projected_sales_customers_and_stock_match_the_authority_reads() {
             SaleTerms {
                 date: "2025-04-30",
                 paid: "20",
+                mode: alm_core::confirmation::PaymentMode::Cash,
             },
         )
         .unwrap();

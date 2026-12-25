@@ -233,12 +233,13 @@ fn encode_unloaded(review: &Review) -> String {
         None => payload,
     };
     let encoded = match review.payment {
-        ProposedPayment::WalkInCash(received) => format!("7|{}|{dated}", received.minor_units()),
+        ProposedPayment::WalkIn(received) => format!("7|{}|{dated}", received.minor_units()),
         ProposedPayment::Legacy | ProposedPayment::Named(_) => dated,
     };
     match review.payment_mode {
-        super::ReceiptMode::Cash => encoded,
-        super::ReceiptMode::Online => format!("8|{encoded}"),
+        super::PaymentMode::Cash => encoded,
+        super::PaymentMode::Online => format!("8|{encoded}"),
+        super::PaymentMode::Credit => format!("13|{encoded}"),
     }
 }
 
@@ -273,7 +274,7 @@ fn encode_undated(review: &Review) -> String {
         lines
     );
     let base = match review.payment {
-        ProposedPayment::Legacy | ProposedPayment::WalkInCash(_) => base,
+        ProposedPayment::Legacy | ProposedPayment::WalkIn(_) => base,
         ProposedPayment::Named(amount) => format!("3{}|{}", &base[1..], amount.minor_units()),
     };
     match &review.checkout {
@@ -317,7 +318,10 @@ fn parse_review(snapshot: &str) -> Result<Review, InvalidStoredText> {
         return Ok(review);
     }
     if let Some(payload) = snapshot.strip_prefix("8|") {
-        return online_snapshot::decode(payload);
+        return online_snapshot::decode(payload, super::PaymentMode::Online);
+    }
+    if let Some(payload) = snapshot.strip_prefix("13|") {
+        return online_snapshot::decode(payload, super::PaymentMode::Credit);
     }
     if let Some(cash) = snapshot.strip_prefix("7|") {
         return cash_snapshot::decode(cash);
@@ -412,7 +416,7 @@ fn decode_payload(snapshot: &str, crate_only: bool) -> Result<Review, InvalidSto
         terms_revision: terms_revision.parse().map_err(|_| invalid())?,
         prices,
         payment,
-        payment_mode: super::ReceiptMode::Cash,
+        payment_mode: super::PaymentMode::Cash,
         checkout: None,
         crate_packs: None,
         line_packs: None,

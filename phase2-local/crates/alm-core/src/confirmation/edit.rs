@@ -265,15 +265,16 @@ impl LineEdit {
 impl ConfirmationFixture {
     /// The HTML's Edit Bill on a named bill: replaces each existing line's quantity and rate in
     /// place, ordinary lines first and then each crate row (crates and rate; its contents stay),
-    /// keeping customer, date, invoice and the amount paid. Stock, lots, the customer's balance,
-    /// the ledger and the frozen sale cost follow (each crate component's packets follow its
-    /// crate count from or back to its lots, as a line edit); Cash Book (paid) does not change.
-    /// A bill of crate rows only keeps its posted loading charge per packet. A second edit is
-    /// allowed.
+    /// keeping customer, date, invoice, the amount paid and the Payment Mode. Stock, lots, the
+    /// customer's balance, the ledger and the frozen sale cost follow (each crate component's
+    /// packets follow its crate count from or back to its lots, as a line edit); Cash Book
+    /// (paid) does not change. A total below the amount paid leaves the extra as the customer's
+    /// advance (DEC-040). A bill of crate rows only keeps its posted loading charge per packet.
+    /// A second edit is allowed.
     ///
     /// # Errors
     /// Denies Managers; rejects missing, cancelled or checkout bills, a line count change,
-    /// negative rates, a total below the amount paid, and stock shortages, all before mutation.
+    /// negative rates and stock shortages, all before mutation.
     pub fn edit_posted_lines(
         &mut self,
         role: Role,
@@ -335,8 +336,7 @@ impl ConfirmationFixture {
             .total
             .minor_units()
             .checked_sub(received)
-            .filter(|value| *value >= 0)
-            .ok_or(ConfirmationError::InvalidAmount)?;
+            .ok_or(ConfirmationError::Overflow)?;
         let old_due = receipt
             .due
             .ok_or(ConfirmationError::InvalidDraft)?

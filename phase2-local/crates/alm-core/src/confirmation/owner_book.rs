@@ -50,7 +50,7 @@ const fn payment(value: ProposedPayment) -> BookPayment {
     match value {
         ProposedPayment::Legacy => BookPayment::Legacy,
         ProposedPayment::Named(m) => BookPayment::Named(m),
-        ProposedPayment::WalkInCash(m) => BookPayment::WalkInCash(m),
+        ProposedPayment::WalkIn(m) => BookPayment::WalkIn(m),
     }
 }
 
@@ -58,7 +58,7 @@ const fn proposed(value: BookPayment) -> ProposedPayment {
     match value {
         BookPayment::Legacy => ProposedPayment::Legacy,
         BookPayment::Named(m) => ProposedPayment::Named(m),
-        BookPayment::WalkInCash(m) => ProposedPayment::WalkInCash(m),
+        BookPayment::WalkIn(m) => ProposedPayment::WalkIn(m),
     }
 }
 
@@ -195,7 +195,7 @@ impl ConfirmationFixture {
                     .as_ref()
                     .map(|packs| packs.iter().map(|p| p.get()).collect()),
                 payment: payment(review.payment),
-                online: review.payment_mode == ReceiptMode::Online,
+                mode: review.payment_mode,
                 quantity: receipt.quantity,
                 total: receipt.total,
                 received: receipt.received,
@@ -355,11 +355,7 @@ impl ConfirmationFixture {
                 terms_revision: 0,
                 prices: sale.prices.clone(),
                 payment: proposed(sale.payment),
-                payment_mode: if sale.online {
-                    ReceiptMode::Online
-                } else {
-                    ReceiptMode::Cash
-                },
+                payment_mode: sale.mode,
                 checkout: sale.checkout.as_ref().map(checkout).transpose()?,
                 crate_packs: sale
                     .crate_packs

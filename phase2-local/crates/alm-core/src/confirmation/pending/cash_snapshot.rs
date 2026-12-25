@@ -11,6 +11,6 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
     let received = Money::from_minor_units(received.parse().map_err(|_| InvalidStoredText)?);
     let mut review = decode_undated(payload)?;
     review.draft = review.draft.with_bill_date(Some(date));
-    review.payment = ProposedPayment::WalkInCash(received);
+    review.payment = ProposedPayment::WalkIn(received);
     Ok(review)
 }

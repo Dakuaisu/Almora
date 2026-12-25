@@ -121,6 +121,7 @@ fn post(shop: &mut ConfirmationFixture, draft: &ProvisionalDraft) -> Result<Mone
         SaleTerms {
             date: "2025-04-30",
             paid: "0.10",
+            mode: alm_core::confirmation::PaymentMode::Cash,
         },
     )
     .map(|receipt| receipt.total)
@@ -246,6 +247,7 @@ fn a_typed_rate_posts_as_typed_and_an_untouched_rate_follows_the_current_price()
     let terms = || SaleTerms {
         date: "2025-04-30",
         paid: "0",
+        mode: alm_core::confirmation::PaymentMode::Cash,
     };
     posting
         .prepare(&mut shop, &directory(), OWNER, Some(&typed), terms())

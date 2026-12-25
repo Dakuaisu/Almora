@@ -69,9 +69,11 @@ fn customer_ageing_replays_openings_thresholds_and_identity() {
     receipt(&mut f, "b", 50);
     bill(&mut f, 11, "c", "2024-03-16", 101);
     receipt(&mut f, "c", 50);
+    // DEC-040: paying above the bill is reviewed; the extra would be an advance.
     assert_eq!(
-        f.review_named(Role::Owner, DraftId::new(11), money(102)),
-        Err(ConfirmationError::InvalidAmount)
+        f.review_named(Role::Owner, DraftId::new(11), money(102))
+            .map(|review| review.payment()),
+        Ok(ProposedPayment::Named(money(102)))
     );
     let history = (
         f.current_sales.clone(),

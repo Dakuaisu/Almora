@@ -21,7 +21,11 @@ fn draft(customer: DraftCustomer) -> ProvisionalDraft {
 }
 
 fn terms(paid: &str) -> SaleTerms<'_> {
-    SaleTerms { date: DAY, paid }
+    SaleTerms {
+        date: DAY,
+        paid,
+        mode: crate::confirmation::PaymentMode::Cash,
+    }
 }
 
 fn selected_customer() -> DraftCustomer {
@@ -94,7 +98,8 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
         .review_named(role, id, Money::from_minor_units(0))
         .unwrap();
     let before = shop.clone();
-    for (count, paid) in [(1, 20001), (500, 0)] {
+    // DEC-040: 200.01 on this 200.00 crate is now an advance, so a negative amount is refused.
+    for (count, paid) in [(1, -1), (500, 0)] {
         assert!(
             sell_crate(
                 &mut shop,
@@ -107,6 +112,7 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
                     customer: &customer,
                     date,
                     paid: Money::from_minor_units(paid),
+                    mode: crate::confirmation::PaymentMode::Cash,
                 }
             )
             .is_err()
@@ -274,13 +280,25 @@ fn manager_and_stale_serial_cannot_change_authority() {
     );
     assert_eq!(authority, before);
 
+    // DEC-040: a listed customer may pay above the bill; a refused review still clears it.
+    let mut above = OwnerPosting::default();
+    assert_eq!(
+        above.prepare(
+            &mut authority.clone(),
+            &directory(),
+            Role::Owner,
+            Some(&draft),
+            terms("120.51")
+        ),
+        Ok(())
+    );
     assert_eq!(
         posting.prepare(
             &mut authority,
             &directory(),
             Role::Owner,
             Some(&draft),
-            terms("120.51")
+            terms("-0.01")
         ),
         Err(OwnerBillingError::Confirmation(
             ConfirmationError::InvalidAmount

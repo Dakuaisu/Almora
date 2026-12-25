@@ -120,7 +120,6 @@ impl ConfirmationFixture {
                 .bill_date()
                 .ok_or(ConfirmationError::InvalidDraft)?;
             let paid = receipt.received.ok_or(ConfirmationError::InvalidDraft)?;
-            let credit = receipt.due.is_some_and(|due| due.minor_units() > 0);
             let mut lines = Vec::new();
             for (index, line) in review.draft.lines().iter().enumerate() {
                 let (quantity, price) = review.line_values(index)?;
@@ -185,12 +184,8 @@ impl ConfirmationFixture {
                 date,
                 number: receipt.invoice,
                 customer,
-                mode: if credit {
-                    "Credit"
-                } else {
-                    mode(review.payment_mode)
-                }
-                .into(),
+                // The bill's Payment Mode as chosen, as the HTML's Sales CSV writes it (L10069).
+                mode: review.payment_mode.label().into(),
                 lines,
                 total_minor: receipt.total.minor_units(),
                 paid_minor: paid.minor_units(),

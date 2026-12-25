@@ -173,7 +173,7 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
         terms_revision: terms_revision.parse().map_err(|_| invalid())?,
         prices: rates,
         payment: ProposedPayment::Named(amount(received)?),
-        payment_mode: crate::confirmation::ReceiptMode::Cash,
+        payment_mode: crate::confirmation::PaymentMode::Cash,
         checkout: Some(CheckoutTerms {
             lines: Vec::new(),
             loading_rate: amount(loading)?,

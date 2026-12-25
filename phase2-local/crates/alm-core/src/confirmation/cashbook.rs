@@ -63,7 +63,7 @@ impl ConfirmationFixture {
             }
             match (&review.payment, review.draft.customer()) {
                 (ProposedPayment::Named(_), DraftCustomer::Selected { .. }) => {}
-                (ProposedPayment::WalkInCash(_), DraftCustomer::Typed(name))
+                (ProposedPayment::WalkIn(_), DraftCustomer::Typed(name))
                     if name == "Local - Neighbor" => {}
                 _ => return Err(ConfirmationError::InvalidDraft),
             }
@@ -74,7 +74,7 @@ impl ConfirmationFixture {
                         draft_id: *id,
                         invoice: receipt.invoice,
                     },
-                    mode: review.payment_mode,
+                    mode: review.payment_mode.counted(),
                     amount: paid,
                 });
             }

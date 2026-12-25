@@ -5,7 +5,7 @@ use crate::provisional_preview::{ProvisionalBillPreview, ProvisionalPreviewError
 use crate::{Money, ProductId, ProvisionalDraft};
 use std::num::NonZeroU32;
 
-use super::super::{ConfirmationError, ConfirmationFixture, ProposedPayment, ReceiptMode, Review};
+use super::super::{ConfirmationError, ConfirmationFixture, ProposedPayment, Review};
 use super::BillingDirectory;
 
 /// One crate row as New Bill shows it: its rate and `rate × crates`.
@@ -168,7 +168,7 @@ impl BillingDirectory {
             terms_revision: 0,
             prices,
             payment: ProposedPayment::Legacy,
-            payment_mode: ReceiptMode::Cash,
+            payment_mode: super::super::PaymentMode::Cash,
             checkout: None,
             crate_packs: (!rates.is_empty()).then_some(packs),
             line_packs: draft

@@ -62,7 +62,7 @@ fn walk_in_cash_uses_checked_total_and_cannot_be_replayed_as_legacy() {
     let cash = authority.review_walk_in_cash(Role::Owner, id).unwrap();
     assert_eq!(
         cash.payment(),
-        ProposedPayment::WalkInCash(Money::from_minor_units(250))
+        ProposedPayment::WalkIn(Money::from_minor_units(250))
     );
     let request = RequestId::new(101);
     authority.confirm(Role::Owner, request, &cash).unwrap();

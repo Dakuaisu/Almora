@@ -39,7 +39,7 @@ pub struct CounterAttention {
     pub debtors: usize,
 }
 
-/// How a recent bill was settled: any unpaid remainder makes it Credit, as in the legacy tag.
+/// A recent bill's Payment Mode, as the HTML tags it (`s.paymentMode || "Cash"`, L2444).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CounterTag {
     Cash,
@@ -149,20 +149,17 @@ impl ConfirmationFixture {
             .recents
             .iter()
             .map(|bill| {
-                let (review, receipt) = self.current_sale(role, bill.draft_id)?;
+                let (review, _) = self.current_sale(role, bill.draft_id)?;
                 let customer = match review.draft().customer() {
                     DraftCustomer::Unassigned => None,
                     DraftCustomer::Typed(name) | DraftCustomer::Selected { name, .. } => {
                         Some(name.clone())
                     }
                 };
-                let tag = if receipt.due.is_some_and(|due| due.minor_units() > 0) {
-                    CounterTag::Credit
-                } else {
-                    match review.payment_mode() {
-                        super::ReceiptMode::Cash => CounterTag::Cash,
-                        super::ReceiptMode::Online => CounterTag::Online,
-                    }
+                let tag = match review.mode() {
+                    super::PaymentMode::Cash => CounterTag::Cash,
+                    super::PaymentMode::Online => CounterTag::Online,
+                    super::PaymentMode::Credit => CounterTag::Credit,
                 };
                 Ok(CounterRecent {
                     bill: *bill,

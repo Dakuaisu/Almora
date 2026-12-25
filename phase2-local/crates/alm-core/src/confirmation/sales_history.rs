@@ -251,7 +251,7 @@ impl ConfirmationFixture {
                     remainder,
                     balance,
                 },
-                review.payment_mode,
+                review.payment_mode.counted(),
             ));
         }
         ordered.sort_by_key(|(key, _, _)| Reverse(key.unwrap_or(CreationKey::new(0))));
