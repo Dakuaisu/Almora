@@ -310,3 +310,100 @@ fn owner_review_follows_a_rename_and_drops_the_review_of_the_old_name() {
         DraftCustomer::Selected { name, .. } if name == RENAMED
     ));
 }
+
+/// Review 3: the customer form says in plain words that the customer was renamed or is no longer
+/// on file when another device changed it since the form was opened, whether this device pulled
+/// that first or the authority refuses the save; Delete refused for a payment made elsewhere
+/// gives the HTML's balance words.
+#[test]
+fn the_customer_form_says_when_another_device_renamed_or_deleted_the_customer() {
+    const RENAMED_HERE: &str =
+        "This customer was renamed since the form was opened — open it again.";
+    const GONE_HERE: &str = "This customer is no longer on file — open the form again.";
+    let save = |trial: &mut Trial, id: &str, name: &str| {
+        trial.customer_save(crate::customers::Contact {
+            id: id.into(),
+            name: name.into(),
+            intent: "save".into(),
+            ..Default::default()
+        })
+    };
+    for pulled in [false, true] {
+        let root = Root::new(if pulled {
+            "form-renamed-pulled"
+        } else {
+            "form-renamed"
+        });
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        trial.customer_edit("batch1-customer").unwrap();
+        rename(&mut trial);
+        if pulled {
+            trial.refresh().unwrap();
+        }
+        assert_eq!(
+            save(&mut trial, "batch1-customer", "Synthetic Buyer"),
+            Err(RENAMED_HERE.into()),
+            "pulled first: {pulled}"
+        );
+
+        let root = Root::new(if pulled {
+            "form-gone-pulled"
+        } else {
+            "form-gone"
+        });
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        trial.customer_edit("batch1-market").unwrap();
+        let delete = Intent::DeleteCustomer {
+            id: "batch1-market".into(),
+        };
+        elsewhere(&mut trial, "other-delete", &delete);
+        if pulled {
+            trial.refresh().unwrap();
+        }
+        assert_eq!(
+            save(&mut trial, "batch1-market", "Synthetic Market"),
+            Err(GONE_HERE.into()),
+            "pulled first: {pulled}"
+        );
+    }
+
+    // The question was asked; then another device deletes the customer, or records a payment.
+    for (case, change) in [
+        (
+            "deleted",
+            Intent::DeleteCustomer {
+                id: "batch1-market".into(),
+            },
+        ),
+        (
+            "paid",
+            Intent::RecordReceipt {
+                customer: "batch1-market".into(),
+                date: day(),
+                amount: Money::from_minor_units(1_300),
+                online: false,
+                note: String::new(),
+            },
+        ),
+    ] {
+        let root = Root::new(&format!("form-delete-{case}"));
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        trial.customer_edit("batch1-market").unwrap();
+        trial
+            .customer_save(crate::customers::Contact {
+                id: "batch1-market".into(),
+                name: "Synthetic Market".into(),
+                intent: "delete".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        elsewhere(&mut trial, "other-change", &change);
+        let refused = trial.customer_delete("batch1-market").unwrap_err();
+        let want = if case == "deleted" {
+            GONE_HERE
+        } else {
+            "Synthetic Market has an advance of ₹13 — settle it first (Receive Payment or a bill), then delete"
+        };
+        assert_eq!(refused, want, "{case}");
+    }
+}

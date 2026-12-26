@@ -452,3 +452,22 @@ fn the_authoritys_sentences_reach_the_screen() {
         assert_eq!(user_message(refusal), super::RECEIVE, "{refusal}");
     }
 }
+
+/// Review 3: Delete's and a second customer's sentences read as written from the authority and
+/// from the simulation, whatever the customer's name begins with.
+#[test]
+fn a_customers_sentences_read_as_written_whatever_the_name() {
+    for sentence in [
+        "ravi still owes ₹13 — settle it first (Receive Payment or a bill), then delete",
+        "राम has an advance of ₹5 — settle it first (Receive Payment or a bill), then delete",
+        "Synthetic Customer still owes ₹1 — settle it first (Receive Payment or a bill), then delete",
+        "A customer called “ravi” already exists — add a surname or area to tell them apart",
+    ] {
+        for debug in [
+            format!(r#"Rejected("ALM05 invalid_terms: {sentence}")"#),
+            format!("{:?}", alm_sync::AuthorityError::Rejected(sentence.into())),
+        ] {
+            assert_eq!(user_message(&debug), sentence, "{debug}");
+        }
+    }
+}

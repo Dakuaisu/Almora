@@ -169,6 +169,18 @@ fn reason(text: &str) -> Option<&'static str> {
     })
 }
 
+/// The HTML's sentences for one customer (Delete's balance, L7273-7276; a second customer of the
+/// name, L7297): as written, whatever the name begins with, and before any rule on "customer".
+fn customer_sentence(text: &str) -> Option<String> {
+    let rest = text
+        .split_once("invalid_terms: ")
+        .map_or(text, |(_, rest)| rest)
+        .trim();
+    (rest.ends_with("— settle it first (Receive Payment or a bill), then delete")
+        || rest.ends_with("already exists — add a surname or area to tell them apart"))
+    .then(|| rest.to_owned())
+}
+
 /// The authority's own sentence for a person (`invalid_terms: Enter supplier`); a lower-case
 /// token ("line") is not one.
 fn authority_sentence(text: &str) -> Option<String> {
@@ -196,7 +208,9 @@ pub(crate) fn user_message(debug: &str) -> String {
                 let text = quoted.take().unwrap_or_default();
                 // An authority code with its bare token ("ALM05 invalid_terms") is no words.
                 let code = text.starts_with("ALM") && text.split_whitespace().count() == 2;
-                if let Some(message) = wording(&text).or_else(|| reason(&text)) {
+                if let Some(sentence) = customer_sentence(&text) {
+                    found = Some(sentence);
+                } else if let Some(message) = wording(&text).or_else(|| reason(&text)) {
                     found = Some(message.to_owned());
                 } else if let Some(sentence) = authority_sentence(&text) {
                     found = Some(sentence);

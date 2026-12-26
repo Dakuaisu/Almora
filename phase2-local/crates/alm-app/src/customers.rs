@@ -1,7 +1,7 @@
 use crate::ipc::State;
 use alm_core::Money;
 use alm_core::confirmation::OpeningBalance;
-use alm_core::confirmation::owner_billing::CustomerContact;
+use alm_core::confirmation::owner_billing::{CustomerContact, CustomerFormError};
 
 use crate::views::{CustomerForm, plain_rupees};
 use crate::{AppState, refusal, with};
@@ -106,6 +106,17 @@ pub fn customer_delete_close(state: State<'_, AppState>) -> Result<String, Strin
 }
 
 const OPENING: &str = "Enter an amount with up to two decimal places (negative for an advance).";
+/// The HTML has one device, so no words for a customer changed on another since the form opened.
+const RENAMED: &str = "This customer was renamed since the form was opened — open it again.";
+const GONE: &str = "This customer is no longer on file — open the form again.";
+
+fn form_refusal(error: CustomerFormError) -> String {
+    match error {
+        CustomerFormError::Stale => RENAMED.into(),
+        CustomerFormError::UnknownCustomer => GONE.into(),
+        other => other.warning().unwrap_or_else(|| refusal(other)),
+    }
+}
 
 impl crate::Trial {
     pub(crate) fn customer_edit(&mut self, id: &str) -> Result<(), String> {
@@ -213,20 +224,17 @@ impl crate::Trial {
         }
         if form.intent == "delete" {
             let role = self.require(alm_core::permissions::Capability::DeleteCustomer)?;
-            let (mut directory, mut scratch) =
-                (self.directory.clone(), self.posted.fixture.clone());
-            directory
-                .delete_customer(&mut scratch, role, &form.id)
-                .map_err(|error| error.warning().unwrap_or_else(|| refusal(error)))?;
+            self.delete_check(role, &form.id)?;
             self.customers.delete = Some(form.id);
             return Ok(());
         }
         let contact = self.customer_request(&form)?;
-        let (mut directory, mut scratch) = (self.directory.clone(), self.posted.fixture.clone());
-        directory
-            .save_customer(&mut scratch, role, &contact)
-            .map_err(|error| error.warning().unwrap_or_else(|| refusal(error)))?;
-        self.send(&alm_sync::Intent::SaveCustomer(contact))?;
+        self.save_check(role, &contact)?;
+        if let Err(error) = self.send(&alm_sync::Intent::SaveCustomer(contact.clone())) {
+            // The authority held a change this device had not pulled: once pulled, say what.
+            self.refresh()?;
+            return Err(self.save_check(role, &contact).err().unwrap_or(error));
+        }
         self.customers.form = None;
         self.message = "Customer saved ✓".into();
         Ok(())
@@ -234,15 +242,34 @@ impl crate::Trial {
 
     /// Deletes the customer the question asked about: its bills stay (DEC-042).
     pub(crate) fn customer_delete(&mut self, id: &str) -> Result<(), String> {
-        self.require(alm_core::permissions::Capability::DeleteCustomer)?;
+        let role = self.require(alm_core::permissions::Capability::DeleteCustomer)?;
         if self.customers.delete.as_deref() != Some(id) {
             return Err("Unknown customer.".into());
         }
-        self.send(&alm_sync::Intent::DeleteCustomer { id: id.to_owned() })?;
+        if let Err(error) = self.send(&alm_sync::Intent::DeleteCustomer { id: id.to_owned() }) {
+            self.refresh()?;
+            return Err(self.delete_check(role, id).err().unwrap_or(error));
+        }
         self.customers.delete = None;
         self.customers.form = None;
         self.customers.open = None;
         Ok(())
+    }
+
+    /// The form's save checked on a copy of what this device holds, as the authority checks it.
+    fn save_check(&self, role: alm_core::Role, contact: &CustomerContact) -> Result<(), String> {
+        let (mut directory, mut scratch) = (self.directory.clone(), self.posted.fixture.clone());
+        directory
+            .save_customer(&mut scratch, role, contact)
+            .map(drop)
+            .map_err(form_refusal)
+    }
+
+    fn delete_check(&self, role: alm_core::Role, id: &str) -> Result<(), String> {
+        let (mut directory, mut scratch) = (self.directory.clone(), self.posted.fixture.clone());
+        directory
+            .delete_customer(&mut scratch, role, id)
+            .map_err(form_refusal)
     }
 }
 
