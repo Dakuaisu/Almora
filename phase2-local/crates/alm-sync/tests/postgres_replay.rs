@@ -317,3 +317,138 @@ fn committed_retries_do_not_apply_follow_up_writes_during_another_commit() {
         );
     }
 }
+
+/// Review 3: every command takes the checkpoint row right after its request lock. A customer's
+/// delete or rename and a bill for that customer, both waiting behind a held checkpoint, run one
+/// after the other in either order once it is let go: neither fails with deadlock detected
+/// (40P01), a deleted customer never has the new bill, and the bill of a renamed customer never
+/// keeps the old name.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn customer_changes_and_bills_for_the_customer_queue_on_the_checkpoint() {
+    use postgres::error::SqlState;
+    let Some(mut setup) = client() else { return };
+    setup
+        .batch_execute(
+            "insert into public.products(id, item, sell_minor, stock)
+                values (912345700, 'Synthetic queue product', 125, 10);
+            insert into public.product_lots(product_id, remaining) values (912345700, 10);
+            insert into public.customers(id, name) select 'queue-' || c || '-' || n,
+                'Synthetic Queue ' || c || ' ' || n
+                from unnest(array['delete', 'rename']) c, generate_series(0, 1) n;
+            COMMIT",
+        )
+        .unwrap();
+    let waits = |watcher: &mut Client, pid: i32| {
+        (0..300).any(|_| {
+            let waiting: bool = watcher
+                .query_one(
+                    "select exists (select from pg_locks where pid = $1 and not granted)",
+                    &[&pid],
+                )
+                .unwrap()
+                .get(0);
+            if !waiting {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            waiting
+        })
+    };
+    for case in ["delete", "rename"] {
+        for (n, change_first) in [(0, true), (1, false)] {
+            let customer = format!("queue-{case}-{n}");
+            let name = format!("Synthetic Queue {case} {n}");
+            let renamed = format!("{name} renamed");
+            let draft = format!("test:queue-{case}-{n}");
+            let change = if case == "delete" {
+                ("delete_customer", json!({"id": customer}))
+            } else {
+                (
+                    "save_customer",
+                    json!({"id": customer, "name": renamed, "was": name,
+                        "mobile": "", "addr1": "", "addr2": ""}),
+                )
+            };
+            let bill = (
+                "post_sale",
+                json!({"draft_id": draft, "lines": [{"product_id": 912345700,
+                    "quantity": 1, "unit_price_minor": 125}],
+                    "customer_id": customer, "customer": name, "date": "2025-04-30"}),
+            );
+            let order = if change_first {
+                [change, bill]
+            } else {
+                [bill, change]
+            };
+            let mut holder = client().unwrap();
+            holder
+                .batch_execute("select 1 from public.authority_state where id = 1 for update")
+                .unwrap();
+            let runs: Vec<_> = order
+                .into_iter()
+                .enumerate()
+                .map(|(i, (command, terms))| {
+                    let mut connection = client().unwrap();
+                    let pid: i32 = connection
+                        .query_one("select pg_backend_pid()", &[])
+                        .unwrap()
+                        .get(0);
+                    let request = format!("queue-{case}-{n}-{i}");
+                    let run = std::thread::spawn(move || {
+                        let result = connection
+                            .query_one(
+                                &format!("select public.{command}($1, $2)"),
+                                &[&request, &terms],
+                            )
+                            .map(|row| row.get::<_, Value>(0));
+                        let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+                        connection.batch_execute(end).unwrap();
+                        (command, result.map_err(|error| error.code().cloned()))
+                    });
+                    assert!(
+                        waits(&mut holder, pid),
+                        "{case}: {command} waits for the checkpoint"
+                    );
+                    run
+                })
+                .collect();
+            holder.batch_execute("ROLLBACK").unwrap();
+            let results: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
+            for (command, result) in &results {
+                assert_ne!(
+                    result.as_ref().err(),
+                    Some(&Some(SqlState::T_R_DEADLOCK_DETECTED)),
+                    "{case}: {command} deadlocked"
+                );
+            }
+            let mut reader = client().unwrap();
+            let registered: bool = reader
+                .query_one(
+                    "select registered from public.customers where id = $1",
+                    &[&customer],
+                )
+                .unwrap()
+                .get(0);
+            let billed: Option<String> = reader
+                .query_opt(
+                    "select customer_name from public.sales where draft_id = $1",
+                    &[&draft],
+                )
+                .unwrap()
+                .map(|row| row.get(0));
+            if case == "delete" {
+                assert!(
+                    registered || billed.is_none(),
+                    "a deleted customer has the new bill: {results:?}"
+                );
+                assert_eq!(
+                    results.iter().filter(|(_, result)| result.is_ok()).count(),
+                    1,
+                    "the second is refused for what the first saved: {results:?}"
+                );
+            } else if let Some(billed) = billed {
+                assert_eq!(billed, renamed, "the bill keeps the old name: {results:?}");
+            }
+        }
+    }
+}
