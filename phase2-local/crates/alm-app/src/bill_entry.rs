@@ -213,7 +213,7 @@ impl Trial {
             posts_at,
             payment: self.payment_view(),
             customer_note,
-        }) + &self.crate_builder_modal()?)
+        }) + &self.crate_builder_modal(false)?)
     }
 
     /// Live row edit: applies the row like `bill_quantity` and returns `#bill-body`.

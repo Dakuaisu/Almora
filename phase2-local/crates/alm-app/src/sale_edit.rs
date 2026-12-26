@@ -379,9 +379,22 @@ impl Trial {
                 }
                 return Ok(());
             }
+            // The crate builder over Edit Bill (`✎ edit` on a crate row, "📦 Build a Crate").
+            Some(("edit_crate", index)) => {
+                let index: usize = index.parse().map_err(|_| "Unknown line.")?;
+                let row = copy
+                    .edit
+                    .crates
+                    .get(index)
+                    .ok_or("No such crate on this bill.")?
+                    .row
+                    .clone();
+                return self.sale_edit_crate_build(Some((index, row)));
+            }
             _ => {}
         }
         match intent.as_str() {
+            "build_crate" => self.sale_edit_crate_build(None),
             "add" => {
                 let product = field(&terms, "add_product")
                     .and_then(|id| id.trim().parse().ok())
@@ -463,6 +476,9 @@ impl Trial {
 
     /// The Sales screen's open dialog: Cancel Bill, Undo's question or Edit Bill.
     pub(crate) fn sales_modal(&mut self) -> Result<String, String> {
+        if self.crate_builder.as_ref().is_some_and(|b| b.edit) && self.sale_edit.is_some() {
+            return self.crate_builder_modal(true);
+        }
         if let Some(dialog) = &self.sale_cancel
             && let Ok(role) = self.require(Capability::CancelSale)
         {

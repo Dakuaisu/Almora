@@ -339,3 +339,115 @@ fn a_typed_price_sent_at_once_is_kept_and_a_typed_over_item_is_not_the_picked_on
         Err("Unknown item: Synthetic Lim".into())
     );
 }
+
+/// Item 13: Edit Bill is the same form as New Bill (`buildBillForm` L3603, L3765, L4179): it
+/// builds a crate, and a crate row's "✎ edit" opens it again. A crate changed only in price stays
+/// the posted crate; one with other contents goes as a new row (`keep: None`).
+#[test]
+fn edit_bill_builds_a_crate_and_changes_one() {
+    let root = Root::new("edit-crate-builder");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    new_bill(&mut trial);
+    trial
+        .bill_add(alm_core::ProductId::new(1), NonZeroU32::MIN)
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    let lime = |trial: &mut Trial| {
+        trial.refresh().unwrap();
+        trial
+            .posted
+            .product_stock_pieces(alm_core::ProductId::new(1))
+            .unwrap()
+    };
+    let posted = lime(&mut trial);
+    let save = |trial: &mut Trial, intent: &str| {
+        trial
+            .sale_edit_save(map(&[("id", &id.to_string()), ("intent", intent)]))
+            .unwrap();
+    };
+
+    trial.sale_edit_open(id).unwrap();
+    let html = trial.render("sales").unwrap();
+    assert!(html.contains(r#"<button class="btn sm" type="submit" name="intent" value="build_crate" aria-label="Build a crate" formnovalidate>📦 Add Crate</button>"#), "{html}");
+    save(&mut trial, "build_crate");
+    let html = trial.render("sales").unwrap();
+    assert!(html.contains(r#"aria-label="Build a Crate""#), "{html}");
+    assert!(html.contains(r#"<form data-action="sale_edit_crate_builder" data-payload="terms""#));
+    assert!(html.contains(r#"data-action="sale_edit_crate_close""#));
+    trial
+        .bill_crate_builder(map(&[
+            ("name", "Lunch Crate"),
+            ("product_q_0", "Synthetic Lime"),
+            ("product_0", "1"),
+            ("qty_0", "6"),
+            ("unit_0", "Piece"),
+            ("price", "90"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    assert!(trial.crate_builder.is_none());
+    let crates = trial.bill_edit.as_ref().unwrap().edit.crates.clone();
+    assert_eq!((crates.len(), crates[0].keep), (1, None));
+    let html = trial.render("sales").unwrap();
+    assert!(
+        html.contains(r#"value="edit_crate:0""#) && html.contains("6pc Synthetic Lime · ✎ edit"),
+        "{html}"
+    );
+    save(&mut trial, "save");
+    assert_eq!(lime(&mut trial), posted - 6);
+    let (review, _) = trial.posted.current_sale(Role::Owner, id).unwrap();
+    assert_eq!(
+        review.draft().crate_rows()[0].rate(),
+        Some(alm_core::Money::from_minor_units(9_000))
+    );
+
+    // Only the price: the posted crate is kept, and no stock moves.
+    trial.sale_edit_open(id).unwrap();
+    save(&mut trial, "edit_crate:0");
+    assert_eq!(
+        trial.crate_builder.as_ref().map(|b| (b.row, b.edit)),
+        Some((Some(0), true))
+    );
+    trial
+        .bill_crate_builder(map(&[("price", "95"), ("intent", "save")]))
+        .unwrap();
+    assert_eq!(
+        trial.bill_edit.as_ref().unwrap().edit.crates[0].keep,
+        Some(0)
+    );
+    save(&mut trial, "save");
+    assert_eq!(lime(&mut trial), posted - 6);
+    let (review, _) = trial.posted.current_sale(Role::Owner, id).unwrap();
+    assert_eq!(
+        review.draft().crate_rows()[0].rate(),
+        Some(alm_core::Money::from_minor_units(9_500))
+    );
+
+    // Other contents: a new crate row, and three pieces go back.
+    trial.sale_edit_open(id).unwrap();
+    save(&mut trial, "edit_crate:0");
+    trial
+        .bill_crate_builder(map(&[("qty_0", "3"), ("intent", "save")]))
+        .unwrap();
+    assert_eq!(trial.bill_edit.as_ref().unwrap().edit.crates[0].keep, None);
+    save(&mut trial, "save");
+    assert_eq!(lime(&mut trial), posted - 3);
+}

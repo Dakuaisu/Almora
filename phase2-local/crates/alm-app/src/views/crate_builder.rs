@@ -10,7 +10,15 @@ use super::widgets::search_popup;
 pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
     let b = view.builder;
     let mut html = String::from(
-        r#"<div id="crate-builder"><form data-action="bill_crate_builder" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" name="intent" value="save" hidden tabindex="-1" aria-hidden="true"></button>"#,
+        r#"<div id="crate-builder"><form data-action="{}" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" name="intent" value="save" hidden tabindex="-1" aria-hidden="true"></button>"#,
+    )
+    .replace(
+        "{}",
+        if b.edit {
+            "sale_edit_crate_builder"
+        } else {
+            "bill_crate_builder"
+        },
     );
     if !view.templates.is_empty() {
         html += r#"<div class="field"><label for="crate-template">Saved Templates</label><select id="crate-template" class="inp" name="template"><option value="">— Load a saved crate —</option>"#;
@@ -68,7 +76,11 @@ pub fn crate_builder(view: &BuilderView<'_>) -> String {
     super::guarded_modal(
         "📦",
         title,
-        "bill_crate_builder_close",
+        if view.builder.edit {
+            "sale_edit_crate_close"
+        } else {
+            "bill_crate_builder_close"
+        },
         true,
         &crate_builder_body(view),
         "crate_builder",

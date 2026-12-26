@@ -41,6 +41,8 @@ pub struct CrateBuilder {
     /// longer replaces it.
     pub touched: bool,
     pub save_template: bool,
+    /// Opened from Edit Bill (the HTML's one bill form, `buildBillForm`): saving changes its copy.
+    pub edit: bool,
 }
 
 /// What the dialog shows besides the fields: the saved crates and the suggested price.
@@ -102,15 +104,8 @@ impl Trial {
     /// Opens the builder: `None` for "📦 Add Crate", or the crate row to change (`✎ edit`).
     pub(crate) fn bill_crate_build(&mut self, line: Option<usize>) -> Result<(), String> {
         self.require(alm_core::permissions::Capability::NewBill)?;
-        let builder = match line {
-            None => CrateBuilder {
-                row: None,
-                name: "Mixed Crate".into(),
-                rows: vec![blank_row()],
-                price: String::new(),
-                touched: false,
-                save_template: false,
-            },
+        let row = match line {
+            None => None,
             Some(index) => {
                 let (draft, _) = self.current.as_ref().ok_or("No draft is open.")?;
                 let row = draft
@@ -118,18 +113,52 @@ impl Trial {
                     .get(index)
                     .ok_or("No such crate on this bill.")?
                     .clone();
-                CrateBuilder {
-                    row: Some(index),
-                    name: row.name().unwrap_or("Crate").to_owned(),
-                    rows: self.rows_of(row.components())?,
-                    price: row.rate().map_or_else(String::new, |r| r.to_rupee_text()),
-                    touched: row.rate().is_some(),
-                    save_template: false,
-                }
+                Some((index, row))
             }
+        };
+        self.open_builder(row, false)
+    }
+
+    /// The same dialog over Edit Bill, for its copy's crate row `row` or a new one.
+    pub(crate) fn sale_edit_crate_build(
+        &mut self,
+        row: Option<(usize, CrateRow)>,
+    ) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::EditSale)?;
+        self.open_builder(row, true)
+    }
+
+    fn open_builder(&mut self, row: Option<(usize, CrateRow)>, edit: bool) -> Result<(), String> {
+        let builder = match row {
+            None => CrateBuilder {
+                row: None,
+                name: "Mixed Crate".into(),
+                rows: vec![blank_row()],
+                price: String::new(),
+                touched: false,
+                save_template: false,
+                edit,
+            },
+            Some((index, row)) => CrateBuilder {
+                row: Some(index),
+                name: row.name().unwrap_or("Crate").to_owned(),
+                rows: self.rows_of(row.components())?,
+                price: row.rate().map_or_else(String::new, |r| r.to_rupee_text()),
+                touched: row.rate().is_some(),
+                save_template: false,
+                edit,
+            },
         };
         self.crate_builder = Some(builder);
         self.refresh_suggestion()
+    }
+
+    fn builder_capability(&self) -> alm_core::permissions::Capability {
+        if self.crate_builder.as_ref().is_some_and(|b| b.edit) {
+            alm_core::permissions::Capability::EditSale
+        } else {
+            alm_core::permissions::Capability::NewBill
+        }
     }
 
     /// The price box follows the suggestion until it is typed in (`updPrice`).
@@ -148,7 +177,7 @@ impl Trial {
 
     /// Reads the dialog's fields into the builder; `changed` is the box that was edited.
     fn read_builder(&mut self, terms: &mut HashMap<String, String>) -> Result<(), String> {
-        let role = self.require(alm_core::permissions::Capability::NewBill)?;
+        let role = self.require(self.builder_capability())?;
         let template = terms.remove("template").unwrap_or_default();
         let changed = terms.remove("_changed").unwrap_or_default();
         let products = self.builder_products()?;
@@ -254,7 +283,7 @@ impl Trial {
 
     /// "Add to Bill": the crate row from the dialog (and, when ticked, a saved template).
     fn add_built_crate(&mut self) -> Result<(), String> {
-        self.require(alm_core::permissions::Capability::NewBill)?;
+        self.require(self.builder_capability())?;
         let builder = self.crate_builder.clone().ok_or("No crate is open.")?;
         let mut components = Vec::new();
         for row in &builder.rows {
@@ -318,6 +347,30 @@ impl Trial {
             }))?;
         }
         let index = builder.row;
+        if builder.edit {
+            // Changed contents are a new crate row (`keep: None`); a crate changed only in name
+            // or price keeps the posted one it was.
+            let copy = self.sale_edit_copy()?;
+            match index.filter(|&i| i < copy.edit.crates.len()) {
+                Some(i) => {
+                    let old = &copy.edit.crates[i];
+                    let row = CrateRow::new(old.row.quantity(), components).with_price(name, rate);
+                    let keep = old
+                        .keep
+                        .filter(|_| old.row.components() == row.components());
+                    copy.edit.crates[i] = alm_core::confirmation::EditedCrate { keep, row };
+                }
+                None => copy.edit.crates.push(alm_core::confirmation::EditedCrate {
+                    keep: None,
+                    row: CrateRow::new(NonZeroU32::MIN, components).with_price(name, rate),
+                }),
+            }
+            self.crate_builder = None;
+            if builder.save_template {
+                self.message = "Crate template saved ✓".into();
+            }
+            return Ok(());
+        }
         self.edit_bill(|draft| {
             let crates = index
                 .and_then(|i| draft.crate_rows().get(i))
@@ -354,9 +407,9 @@ impl Trial {
         }))
     }
 
-    /// The dialog over New Bill, when open.
-    pub(crate) fn crate_builder_modal(&self) -> Result<String, String> {
-        let Some(builder) = &self.crate_builder else {
+    /// The dialog over New Bill (`edit` false) or Edit Bill, when open there.
+    pub(crate) fn crate_builder_modal(&self, edit: bool) -> Result<String, String> {
+        let Some(builder) = self.crate_builder.as_ref().filter(|b| b.edit == edit) else {
             return Ok(String::new());
         };
         let templates = self.bill_crates();
@@ -398,6 +451,22 @@ pub fn bill_crate_live(
 #[tauri::command(async)]
 pub fn bill_crate_builder_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "bill", |trial| {
+        trial.crate_builder = None;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn sale_edit_crate_builder(
+    state: State<'_, AppState>,
+    terms: HashMap<String, String>,
+) -> Result<String, String> {
+    with(&state, "sales", |trial| trial.bill_crate_builder(terms))
+}
+
+#[tauri::command(async)]
+pub fn sale_edit_crate_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", |trial| {
         trial.crate_builder = None;
         Ok(())
     })

@@ -187,7 +187,8 @@ pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
             .map_or_else(|| "—".to_owned(), |a| format!("<b>₹{}</b>", inr(*a)));
         let _ = write!(
             html,
-            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><div class="muted" style="font-size:11px">{}</div></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}"><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Crates of {}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
+            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="submit" name="intent" value="edit_crate:{row}" style="display:block;font-size:11px;text-align:left" aria-label="Edit crate {}" formnovalidate>{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}"><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Crates of {}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
+            esc(name),
             esc(name),
             esc(&view.fixture.crate_row_contents(&edited.row)),
             edited
@@ -205,6 +206,8 @@ pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
         r#"<div class="bill-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-item-list" id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off"><input type="hidden" name="add_product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity"><span class="num muted">—</span><span></span></div>"#,
         search_popup("edit-item-list", "Item")
     );
+    // The same form as New Bill (`buildBillForm`): a crate built here, as there.
+    html += r#"<div class="row" style="justify-content:flex-end;margin:4px 0"><button class="btn sm" type="submit" name="intent" value="build_crate" aria-label="Build a crate" formnovalidate>📦 Add Crate</button></div>"#;
     if !view.crates.is_empty() {
         let mut options = String::new();
         for (id, name) in view.crates {

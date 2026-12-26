@@ -55,6 +55,8 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "sale_edit_live"
         | "sale_edit_keep"
         | "sale_edit_customer_search"
+        | "sale_edit_crate_builder"
+        | "sale_edit_crate_close"
         | "sale_edit_item_search" => C::EditSale,
         "bill_image_share" | "open_url" | "link_paste" | "bill_whatsapp_url" | "bill_chat_url" => {
             C::ShareBill

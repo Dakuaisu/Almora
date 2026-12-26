@@ -227,6 +227,8 @@ pub fn run() {
                 bill_entry::crate_builder::bill_crate_builder,
                 bill_entry::crate_builder::bill_crate_live,
                 bill_entry::crate_builder::bill_crate_builder_close,
+                bill_entry::crate_builder::sale_edit_crate_builder,
+                bill_entry::crate_builder::sale_edit_crate_close,
                 bill_entry::crate_builder::bill_crate_item_search,
                 bill_entry::crate_row::bill_crate_quantity,
                 bill_entry::crate_row::bill_crate_remove,
