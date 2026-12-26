@@ -1,8 +1,10 @@
 //! Invoice fragments: line rows, HSN summary rows, the meta grid, header and tax rows.
 use alm_core::Money;
-use alm_core::confirmation::{GstBillInvoice, GstHsnSummary, GstInvoiceLine, GstUnit};
+use alm_core::confirmation::{
+    GstBillInvoice, GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstUnit,
+};
 
-use super::format::{esc, fmt_n, inr, percent};
+use super::format::{esc, fmt_n, half_percent, inr, percent};
 use super::{B, EDGE, Seller, TC};
 
 pub(super) fn row(index: usize, name: &str, line: &GstInvoiceLine) -> String {
@@ -54,7 +56,7 @@ pub(super) fn hsn_row(index: usize, row: &GstHsnSummary, interstate: bool) -> St
             cell("right", inr(row.integrated_tax)),
         )
     } else {
-        let half = format!("{}%", percent(row.gst_basis_points / 2));
+        let half = format!("{}%", half_percent(row.gst_basis_points));
         format!(
             "<tr style=\"{bg}\">{}{}{}{}{}{}{}</tr>",
             cell("center", esc(&row.hsn)),
@@ -83,9 +85,13 @@ fn meta_cell(l1: &str, v1: &str, l2: &str, v2: &str) -> String {
     )
 }
 
-pub(super) fn header(invoice: &GstBillInvoice, seller: &Seller<'_>) -> String {
+pub(super) fn header(
+    invoice: &GstBillInvoice,
+    seller: &Seller<'_>,
+    contact: Option<&GstCustomerContact>,
+) -> String {
     let bill = &invoice.record;
-    let party = invoice.party(None);
+    let party = invoice.party(contact);
     let mut pairs = vec![
         ("Invoice No.".to_owned(), esc(&invoice.invoice_number())),
         ("Dated".to_owned(), esc(&invoice.dated())),
@@ -127,11 +133,14 @@ pub(super) fn header(invoice: &GstBillInvoice, seller: &Seller<'_>) -> String {
     } else {
         esc(&bill.terms_delivery)
     };
+    let (state, code) = invoice.seller_state();
     format!(
-        "<div style=\"display:flex\"><div style=\"width:56%;border-right:1px solid #c2c8d2\"><div style=\"padding:6px;border-bottom:1px solid #c2c8d2\"><b style=\"font-size:13px\">{}</b><br>{}<br>{fssai}GSTIN/UIN: {}<br>State Name : Uttar Pradesh, Code : 09</div><div style=\"padding:6px\"><span style=\"font-size:8.5px;color:#555\">Buyer (Bill to)</span><br>{buyer}</div></div><div style=\"width:44%;display:flex;flex-direction:column\">{grid}<div style=\"flex:1;border-top:1px solid #c2c8d2;padding:3px 7px;min-height:30px\"><span style=\"font-size:8.5px;color:#555\">Terms of Delivery</span><br><b>{terms}</b></div></div></div>",
+        "<div style=\"display:flex\"><div style=\"width:56%;border-right:1px solid #c2c8d2\"><div style=\"padding:6px;border-bottom:1px solid #c2c8d2\"><b style=\"font-size:13px\">{}</b><br>{}<br>{fssai}GSTIN/UIN: {}<br>State Name : {}, Code : {}</div><div style=\"padding:6px\"><span style=\"font-size:8.5px;color:#555\">Buyer (Bill to)</span><br>{buyer}</div></div><div style=\"width:44%;display:flex;flex-direction:column\">{grid}<div style=\"flex:1;border-top:1px solid #c2c8d2;padding:3px 7px;min-height:30px\"><span style=\"font-size:8.5px;color:#555\">Terms of Delivery</span><br><b>{terms}</b></div></div></div>",
         esc(seller.name),
         esc(seller.address),
         esc(seller.gstin),
+        esc(state),
+        esc(code),
     )
 }
 
@@ -152,8 +161,16 @@ pub(super) fn tax_rows(invoice: &GstBillInvoice, interstate: bool) -> String {
             tax("SGST", totals.sgst)
         )
     };
+    let round_off = match totals.round_off.minor_units() {
+        0 => String::new(),
+        off => format!(
+            "<tr><td style=\"{TC};text-align:right\" colspan=\"7\">Round Off</td><td style=\"{TC};text-align:right\">{}{}</td></tr>",
+            if off < 0 { "(-) " } else { "(+) " },
+            inr(Money::from_minor_units(off.abs()))
+        ),
+    };
     format!(
-        "{rows}\n       <tr style=\"font-weight:800;background:#eef1f6\"><td style=\"padding:6px 7px;text-align:right;{EDGE}\" colspan=\"3\">Grand Total</td><td style=\"padding:6px 7px;text-align:right;{EDGE}\">{} CASE</td><td style=\"{EDGE}\" colspan=\"3\"></td><td style=\"padding:6px 7px;text-align:right;font-size:12px;{EDGE}\">&#8377; {}</td></tr>",
+        "{rows}\n       {round_off}\n       <tr style=\"font-weight:800;background:#eef1f6\"><td style=\"padding:6px 7px;text-align:right;{EDGE}\" colspan=\"3\">Grand Total</td><td style=\"padding:6px 7px;text-align:right;{EDGE}\">{} CASE</td><td style=\"{EDGE}\" colspan=\"3\"></td><td style=\"padding:6px 7px;text-align:right;font-size:12px;{EDGE}\">&#8377; {}</td></tr>",
         fmt_n(invoice.total_quantity()),
         inr(totals.total)
     )

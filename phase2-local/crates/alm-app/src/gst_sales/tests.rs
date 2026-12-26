@@ -38,9 +38,9 @@ fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_sa
         .find(|tag| tag.contains(r#"data-action="gst_submit""#))
         .expect("GST editor form");
     assert!(editor.contains(r#"data-live="gst_live""#));
-    assert!(editor.contains(r#"data-target="gst-lines""#));
+    assert!(editor.contains(r#"data-target="gst-body""#));
     assert!(editor.contains(r#"data-payload="terms""#));
-    assert!(html.contains(r#"<div id="gst-lines">"#));
+    assert!(html.contains(r#"<div id="gst-body">"#));
     let form_before = trial.gst_form.clone();
     let ledger_before = trial.authority.gst_bill_ledger(Role::Owner).unwrap();
     let state = Mutex::new(trial);
@@ -54,9 +54,11 @@ fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_sa
 
     let fragment = super::gst_live(State::for_test(&state, "gst_live").unwrap(), terms).unwrap();
 
-    assert!(fragment.starts_with(r#"<div id="gst-lines">"#));
-    assert!(fragment.contains(r#"<span class="num" id="gst-amount-0">₹236.00</span>"#));
-    assert!(fragment.contains(r#"<span class="muted">Total</span><b>₹236.00</b>"#));
+    assert!(fragment.starts_with(r#"<div id="gst-body">"#));
+    assert!(fragment.contains(
+        r#"<span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-0">₹236</span>"#
+    ));
+    assert!(fragment.contains(r#"<b>Invoice Total</b><b style="font-size:18px">₹236</b>"#));
     for (id, value) in [
         ("gst-qty-0", "2"),
         ("gst-rate-0", "118"),
@@ -75,4 +77,359 @@ fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_sa
         trial.authority.gst_bill_ledger(Role::Owner).unwrap(),
         ledger_before
     );
+}
+
+fn id(n: u64) -> crate::ipc::IpcId {
+    serde_json::from_value(serde_json::json!(n.to_string())).unwrap()
+}
+
+fn terms(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+fn soda(extra: &[(&str, &str)]) -> HashMap<String, String> {
+    let mut all = terms(&[
+        ("customer", "Synthetic GST Buyer B"),
+        ("date", "2025-04-30"),
+        ("pay_mode", "Cash"),
+        ("reverse_charge", "No"),
+        ("cust_state", "Uttar Pradesh"),
+        ("cust_state_code", "09"),
+        ("pos_state", "Uttar Pradesh"),
+        ("pos_code", "09"),
+        ("item_0", "Synthetic Soda"),
+        ("unit_0", "Case"),
+        ("qty_0", "2"),
+        ("rate_0", "62.50"),
+        ("gst_0", "18"),
+        ("pack_0", "1"),
+    ]);
+    all.extend(terms(extra));
+    all
+}
+
+fn input_tag<'a>(html: &'a str, id: &str) -> &'a str {
+    html.split("<input ")
+        .find(|tag| tag.contains(&format!(r#"id="{id}""#)))
+        .and_then(|tag| tag.split_once('>'))
+        .map(|(tag, _)| tag)
+        .unwrap_or_else(|| panic!("no {id}"))
+}
+
+/// The GSTIN is upper-cased; its first two digits set State, State Code and the Place of Supply
+/// and lock the first two, with `applyGstin`'s notes and the live 15-character warning
+/// (L5421-5455); an unknown code unlocks them (rows 70, 73).
+#[test]
+fn a_typed_gstin_sets_and_locks_the_buyer_state_with_the_htmls_notes() {
+    let root = Root::new("gst-state");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.gst_new_form().unwrap();
+    let form = trial.render("gstsales").unwrap();
+    assert!(form.contains("Tip: enter the GSTIN and the buyer state fills in automatically."));
+    assert!(input_tag(&form, "gst-gstin").contains("data-upper"));
+    assert!(input_tag(&form, "gst-gstin").contains(r#"placeholder="e.g. 09ABCDE1234F1Z5""#));
+    let state = Mutex::new(trial);
+    let live = |extra: &[(&str, &str)]| {
+        super::gst_live(State::for_test(&state, "gst_live").unwrap(), soda(extra)).unwrap()
+    };
+    let body = live(&[
+        ("gstin", "27aaapl1234c1z"),
+        ("gstin_seen", ""),
+        ("_changed", "gstin"),
+    ]);
+    assert!(input_tag(&body, "gst-gstin").contains(r#"value="27AAAPL1234C1Z""#));
+    for (id, value) in [("gst-state", "Maharashtra"), ("gst-state-code", "27")] {
+        let tag = input_tag(&body, id);
+        assert!(tag.contains(&format!(r#"value="{value}""#)), "{tag}");
+        assert!(tag.contains(" disabled"), "{tag}");
+    }
+    for (id, value) in [("gst-pos", "Maharashtra"), ("gst-pos-code", "27")] {
+        let tag = input_tag(&body, id);
+        assert!(tag.contains(&format!(r#"value="{value}""#)), "{tag}");
+        assert!(!tag.contains("disabled"), "{tag}");
+    }
+    assert!(body.contains(r#"<input type="hidden" name="cust_state_code" value="27">"#));
+    assert!(body.contains(
+        r#"🔒 Buyer state auto-set: <b>Maharashtra (27)</b>. <span style="color:var(--bad)">⚠ GSTIN must be 15 characters (currently 14).</span>"#
+    ));
+    assert!(body.contains(r#"name="typed" value="g""#));
+    // A Place of Supply typed after the GSTIN stays: the GSTIN did not change.
+    let body = live(&[
+        ("gstin", "27AAAPL1234C1ZV"),
+        ("gstin_seen", "27AAAPL1234C1ZV"),
+        ("typed", "g"),
+        ("cust_state", "Maharashtra"),
+        ("cust_state_code", "27"),
+        ("pos_state", "Goa"),
+        ("pos_code", "30"),
+        ("_changed", "pos_state"),
+    ]);
+    assert!(input_tag(&body, "gst-pos").contains(r#"value="Goa""#));
+    assert!(body.contains("🔒 Buyer state auto-set: <b>Maharashtra (27)</b>.</div>"));
+    let body = live(&[
+        ("gstin", "XX"),
+        ("gstin_seen", "27AAAPL1234C1ZV"),
+        ("_changed", "gstin"),
+    ]);
+    assert!(!input_tag(&body, "gst-state").contains("disabled"));
+    assert!(body.contains(
+        r#"State code not recognised — type the state manually below. <span style="color:var(--bad)">⚠ GSTIN must be 15 characters (currently 2).</span>"#
+    ));
+    let body = live(&[("gstin", ""), ("gstin_seen", "XX"), ("_changed", "gstin")]);
+    assert!(body.contains("Enter GSTIN to auto-set the buyer state."));
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .gst_form
+            .as_ref()
+            .unwrap()
+            .gstin
+            .is_empty()
+    );
+}
+
+/// Saving a GSTIN typed just before Save sets its state too; the saved invoice opens with the
+/// HTML's message (row 81), and opening the bill again shows the form's own note (L5575-5579).
+#[test]
+fn save_opens_the_invoice_and_a_bill_with_a_gstin_opens_locked() {
+    let root = Root::new("gst-save-view");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.gst_new_form().unwrap();
+    let saved = trial
+        .gst_submit(
+            soda(&[
+                ("gstin", "27aaapl1234c1zv"),
+                ("gstin_seen", ""),
+                ("intent", "save"),
+            ]),
+            7,
+        )
+        .unwrap()
+        .expect("saved");
+    assert_eq!(
+        trial.message,
+        "GST invoice saved ✓  (stock & dues unchanged)"
+    );
+    assert!(trial.gst_form.is_none());
+    assert_eq!(trial.gst_view, saved);
+    let view = trial.render("gst").unwrap();
+    assert!(
+        view.contains(r#"data-title="GST Tax Invoice — INV-2""#),
+        "{view}"
+    );
+    assert!(view.contains(
+        r#"<button class="btn" data-action="screen" data-tab="gstsales">Close</button>"#
+    ));
+    assert!(view.contains(r#"<button class="btn" data-action="share">Share</button>"#));
+    assert!(view.contains("Tally-style tax invoice — <b>GST 2.0 rates (Sept 2025)</b>"));
+    assert!(view.contains("Maharashtra (27)"), "the Place of Supply");
+    assert!(
+        view.contains(">IGST</td>"),
+        "a Maharashtra buyer of an Uttar Pradesh shop"
+    );
+    let role = trial.require_owner().unwrap();
+    trial.gst_form = Some(trial.posted.edit_gst_bill_fields(role, saved).unwrap());
+    let form = trial.render("gstsales").unwrap();
+    assert!(form.contains("🔒 Buyer state auto-set from GSTIN: <b>Maharashtra (27)</b>."));
+    assert!(input_tag(&form, "gst-state").contains(" disabled"));
+    assert!(form.contains(r#"data-title="GST Invoice" data-subtitle="ALM/25-26/2  ·  not linked to stock or dues""#), "{form}");
+    assert!(form.contains(r#"data-action="gst_back">← Back to list</button>"#));
+    assert!(!form.contains("＋ New GST Invoice</button>"));
+    assert!(form.contains("Save &amp; View Invoice</button>"));
+    assert!(form.contains(r#"value="add">＋ Add Item</button>"#));
+    assert!(form.contains(r#"<div class="num">Rate ₹</div>"#));
+    assert!(
+        form.contains(r#"<div class="num">Pack</div>"#),
+        "the Pack column stays"
+    );
+}
+
+/// The E-Way Bill box warns as it is typed in (row 77); a form opened with a bad number shows
+/// the shorter note (L5541).
+#[test]
+fn the_eway_number_warns_while_it_is_not_twelve_digits() {
+    let root = Root::new("gst-eway");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.gst_new_form().unwrap();
+    trial.gst_form.as_mut().unwrap().eway_number = "12345".into();
+    let form = trial.render("gstsales").unwrap();
+    assert!(
+        form.contains(r#"<span style="color:var(--bad)">⚠ E-Way Bill must be 12 digits.</span>"#)
+    );
+    let state = Mutex::new(trial);
+    let body = super::gst_live(
+        State::for_test(&state, "gst_live").unwrap(),
+        soda(&[
+            ("eway_number", "1234"),
+            ("eway_seen", "12345"),
+            ("_changed", "eway_number"),
+        ]),
+    )
+    .unwrap();
+    assert!(body.contains(
+        r#"<span style="color:var(--bad)">⚠ E-Way Bill must be 12 digits (currently 4).</span>"#
+    ));
+    let body = super::gst_live(
+        State::for_test(&state, "gst_live").unwrap(),
+        soda(&[
+            ("eway_number", "1234 5678 9012"),
+            ("eway_seen", "1234"),
+            ("typed", "e"),
+        ]),
+    )
+    .unwrap();
+    assert!(
+        body.contains(r#"<div class="help" id="gst-eway-note" style="margin-top:-2px"></div>"#)
+    );
+}
+
+/// Leaving the form drops it: GST Sales always shows the list (row 80, `VIEWS.gstsales`).
+#[test]
+fn going_to_gst_sales_drops_the_form() {
+    let root = Root::new("gst-leave");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.gst_new_form().unwrap();
+    let state = Mutex::new(trial);
+    let html =
+        crate::commands::screen(State::for_test(&state, "screen").unwrap(), "counter".into())
+            .unwrap();
+    assert!(!html.contains("Save &amp; View Invoice"));
+    assert!(
+        state.lock().unwrap().gst_form.is_some(),
+        "another screen keeps it"
+    );
+    let html = crate::commands::screen(
+        State::for_test(&state, "screen").unwrap(),
+        "gstsales".into(),
+    )
+    .unwrap();
+    assert!(state.lock().unwrap().gst_form.is_none());
+    assert!(html.contains(
+        "never changes stock, dues, or the dashboard. Day-to-day billing stays in New Bill / Sales."
+    ));
+}
+
+/// Cancel and Delete ask the HTML's questions (rows 85, 86); Cancel on the question keeps the
+/// bill and "Yes, continue" acts.
+#[test]
+fn cancel_and_delete_ask_first() {
+    use alm_core::confirmation::GstBillId;
+    let root = Root::new("gst-ask");
+    let trial = Trial::open(&root.0, Some(day())).unwrap();
+    let state = Mutex::new(trial);
+    let html =
+        super::gst_cancel_open(State::for_test(&state, "gst_cancel_open").unwrap(), id(1)).unwrap();
+    assert!(html.contains(r#"aria-label="Cancel this GST invoice?""#));
+    assert!(html.contains("It will be marked CANCELLED but kept in the list (the invoice number stays used, for a clean sequence). Stock and dues are not affected."));
+    assert!(html.contains(r#"<button class="btn danger" type="button" data-action="gst_cancel" data-id="1">Yes, continue</button>"#));
+    let html = super::gst_ask_close(State::for_test(&state, "gst_ask_close").unwrap()).unwrap();
+    assert!(!html.contains("screen-modal"));
+    let html =
+        super::gst_delete_open(State::for_test(&state, "gst_delete_open").unwrap(), id(1)).unwrap();
+    assert!(html.contains(r#"aria-label="Delete this GST invoice permanently?""#));
+    assert!(html.contains("This removes it completely from the list and cannot be undone. Use Cancel instead if you just want to void it but keep the record."));
+    let html = super::gst_cancel(State::for_test(&state, "gst_cancel").unwrap(), id(1)).unwrap();
+    assert!(!html.contains("screen-modal"));
+    let trial = state.lock().unwrap();
+    assert!(trial.gst_question.is_none());
+    let rows = trial.posted.gst_bill_list(Role::Owner).unwrap();
+    assert!(
+        rows.iter()
+            .find(|row| row.id == GstBillId(1))
+            .unwrap()
+            .cancelled
+    );
+    for command in ["gst_cancel_open", "gst_delete_open", "gst_ask_close"] {
+        assert_eq!(classify(command), Some(Access::Gate(Capability::GstSales)));
+    }
+}
+
+/// A total with paise saves; the invoice prints the Round Off row and the rounded total in
+/// figures and words (row 68); a Maharashtra shop taxes a Maharashtra buyer CGST and SGST and
+/// prints its own state (254); the bill's blank address and phone print the linked
+/// customer's (72); half of an odd rate prints exactly (84).
+#[test]
+fn the_invoice_rounds_off_follows_the_shops_state_and_the_linked_customer() {
+    let root = Root::new("gst-print-parity");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let form = crate::settings::Profile {
+        name: "Synthetic Mumbai Traders".into(),
+        gstin: "27AAAPL1234C1ZV".into(),
+        fssai: String::new(),
+        reorder: "5".into(),
+        ..Default::default()
+    };
+    trial.settings_profile(&form, 3).unwrap();
+    trial.gst_new_form().unwrap();
+    trial
+        .gst_submit(soda(&[("pick", "batch1-customer"), ("intent", "pick")]), 8)
+        .unwrap();
+    let picked = trial.gst_form.clone().unwrap();
+    assert_eq!(picked.customer_id, "batch1-customer");
+    let saved = trial
+        .gst_submit(
+            soda(&[
+                ("customer", picked.customer.as_str()),
+                ("cust_addr", ""),
+                ("cust_phone", ""),
+                ("gstin", "27BBBPL1234C1ZV"),
+                ("gstin_seen", ""),
+                ("rate_0", "62.75"),
+                ("gst_0", "0.25"),
+                ("intent", "save"),
+            ]),
+            9,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(trial.gst_view, saved);
+    let view = trial.render("gst").unwrap();
+    assert!(
+        view.contains("State Name : Maharashtra, Code : 27</div>"),
+        "{view}"
+    );
+    assert!(
+        view.contains(">CGST</td>"),
+        "a buyer in the shop's own state"
+    );
+    assert!(!view.contains(">IGST</td>"));
+    assert!(view.contains(">Round Off</td><td style=\"padding:3px 7px;border-bottom:1px solid #eaedf1;text-align:right\">(+) 0.50</td>"), "{view}");
+    assert!(view.contains("&#8377; 126.00</td>"));
+    assert!(view.contains("<b>INR One Hundred Twenty Six Only</b>"));
+    assert!(
+        view.contains("<br>12 Synthetic Lane, Kanpur<br>Ph: 90000 00001"),
+        "{view}"
+    );
+    assert!(view.contains(">0.125%</td>"), "{view}");
+    let list = trial.render("gstsales").unwrap();
+    assert!(
+        list.contains(r#"<td class="num">₹126</td>"#),
+        "the list rounds the total"
+    );
+    // A name typed over the picked customer drops the link: no one else's details print (74).
+    let role = trial.require_owner().unwrap();
+    trial.gst_form = Some(trial.posted.edit_gst_bill_fields(role, saved).unwrap());
+    trial
+        .gst_submit(
+            soda(&[
+                ("customer", "Someone Else"),
+                ("cust_addr", ""),
+                ("cust_phone", ""),
+                ("gstin", "27BBBPL1234C1ZV"),
+                ("gstin_seen", "27BBBPL1234C1ZV"),
+                ("cust_state", "Maharashtra"),
+                ("cust_state_code", "27"),
+                ("pos_state", "Maharashtra"),
+                ("pos_code", "27"),
+                ("intent", "save"),
+            ]),
+            10,
+        )
+        .unwrap();
+    let view = trial.render("gst").unwrap();
+    assert!(!view.contains("12 Synthetic Lane"), "{view}");
 }

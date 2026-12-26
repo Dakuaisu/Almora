@@ -3,26 +3,55 @@
 use std::fmt::Write as _;
 
 use alm_core::Role;
-use alm_core::confirmation::{ConfirmationFixture, GstBillError, GstBillFields};
+use alm_core::confirmation::{ConfirmationFixture, GstBillError, GstBillFields, gst_state_code_of};
 
-use crate::gst_print::{esc, inr};
+use crate::gst_print::{esc, fmt_rupees};
 use crate::views::widgets::search_popup;
-use crate::views::{CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT};
+use crate::views::{CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, money_r};
 
-fn input(label: &str, name: &str, value: &str, extra: &str) -> String {
+/// Which header notes read as the HTML writes them while typing (`applyGstin`, the E-Way box's
+/// `oninput`) rather than as drawn when the form opened (L5575-5579, L5541).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GstTyped {
+    pub gstin: bool,
+    pub eway: bool,
+}
+
+impl GstTyped {
+    /// The flags the form drew in its `typed` box, plus the boxes typed in since it drew
+    /// `gstin_seen` and `eway_seen`.
+    pub fn read(terms: &std::collections::HashMap<String, String>) -> Self {
+        let flags = terms.get("typed").map_or("", String::as_str);
+        let differs = |field: &str, seen: &str| {
+            terms
+                .get(seen)
+                .is_some_and(|seen| terms.get(field).is_some_and(|now| now != seen))
+        };
+        Self {
+            gstin: flags.contains('g') || differs("gstin", "gstin_seen"),
+            eway: flags.contains('e') || differs("eway_number", "eway_seen"),
+        }
+    }
+
+    fn flags(self) -> &'static str {
+        match (self.gstin, self.eway) {
+            (true, true) => "ge",
+            (true, false) => "g",
+            (false, true) => "e",
+            (false, false) => "",
+        }
+    }
+}
+
+fn input(label: &str, id: &str, name: &str, value: &str, extra: &str) -> String {
     format!(
-        r#"<div><label>{label} <input class="inp" name="{name}" value="{}"{extra}></label></div>"#,
+        r#"<div><label>{label} <input class="inp" id="{id}" name="{name}" value="{}"{extra}></label></div>"#,
         esc(value)
     )
 }
 
 fn select(label: &str, id: &str, name: &str, value: &str, options: &[&str]) -> String {
-    let id = if id.is_empty() {
-        String::new()
-    } else {
-        format!(r#" id="{id}""#)
-    };
-    let mut html = format!(r#"<div><label>{label} <select class="inp"{id} name="{name}">"#);
+    let mut html = format!(r#"<div><label>{label} <select class="inp" id="{id}" name="{name}">"#);
     for option in options {
         let selected = if *option == value { " selected" } else { "" };
         let text = if option.is_empty() {
@@ -38,98 +67,233 @@ fn select(label: &str, id: &str, name: &str, value: &str, options: &[&str]) -> S
     html + "</select></label></div>"
 }
 
+const RED: &str = r#"<span style="color:var(--bad)">"#;
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The note under the GSTIN: `applyGstin`'s while it is typed in, else the form's own.
+fn gstin_note(f: &GstBillFields, typed: bool) -> String {
+    if typed {
+        let g = f.gstin.trim();
+        let mut note = match gst_state_code_of(g) {
+            Some(code) => format!(
+                "🔒 Buyer state auto-set: <b>{} ({code})</b>.",
+                esc(&f.cust_state)
+            ),
+            None if g.is_empty() => "Enter GSTIN to auto-set the buyer state.".to_owned(),
+            None => "State code not recognised — type the state manually below.".to_owned(),
+        };
+        if !g.is_empty() && utf16_len(g) != 15 {
+            let _ = write!(
+                note,
+                " {RED}⚠ GSTIN must be 15 characters (currently {}).</span>",
+                utf16_len(g)
+            );
+        }
+        return note;
+    }
+    if !f.gstin.is_empty() && utf16_len(&f.gstin) != 15 {
+        format!(
+            "{RED}⚠ GSTIN must be 15 characters (currently {}).</span>",
+            utf16_len(&f.gstin)
+        )
+    } else if f.state_locked() {
+        format!(
+            "🔒 Buyer state auto-set from GSTIN: <b>{} ({})</b>.",
+            esc(&f.cust_state),
+            esc(&f.cust_state_code)
+        )
+    } else {
+        "Tip: enter the GSTIN and the buyer state fills in automatically.".to_owned()
+    }
+}
+
+/// The red E-Way Bill warning while the number is not 12 digits (L5535-5544).
+fn eway_note(f: &GstBillFields, typed: bool) -> String {
+    let digits = f.eway_number.bytes().filter(u8::is_ascii_digit).count();
+    if f.eway_number.is_empty() || digits == 12 {
+        String::new()
+    } else if typed {
+        format!("{RED}⚠ E-Way Bill must be 12 digits (currently {digits}).</span>")
+    } else {
+        format!("{RED}⚠ E-Way Bill must be 12 digits.</span>")
+    }
+}
+
+/// `"ALM/" + fyStr(d.date) + "/" + d.no`, for the header while the form is open.
+pub fn gst_form_number(f: &GstBillFields) -> String {
+    let fy = f.date.parse::<alm_core::BillDate>().map_or_else(
+        |_| "NaN-NaN".to_owned(),
+        |date| {
+            let (year, month, _) = date.parts();
+            let start = if month >= 4 { year } else { year - 1 };
+            format!("{:02}-{:02}", start % 100, (start + 1) % 100)
+        },
+    );
+    format!("ALM/{fy}/{}", f.number.0)
+}
+
 pub fn gst_form(
     fixture: &ConfirmationFixture,
     role: Role,
     f: &GstBillFields,
+    typed: GstTyped,
 ) -> Result<String, GstBillError> {
     let mut html = String::from(
-        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-lines"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><div class="card">"#,
+        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-body"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>"#,
     );
+    html += &gst_body(fixture, role, f, typed, "");
+    let save = crate::views::icons::icon("save", 15);
     let _ = write!(
         html,
-        r#"<div class="autobox field"><label>Pick customer (optional — fills the fields below) <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-customer-list" name="pick_q" data-search="gst_customer_search" placeholder="Search a saved customer to auto-fill…" autocomplete="off"></label><input type="hidden" name="pick" value="">{}</div><div class="f2">{}{}</div><div class="field">{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}<div><label>GST Invoice No <input class="inp" value="{}" readonly></label></div></div><div class="f2">{}{}</div><div class="field">{}</div><div class="f3">{}{}{}</div><div class="field">{}</div></div>"#,
+        r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" style="padding:11px 22px" type="submit" name="intent" value="save"><span class="bi">{save}</span>Save &amp; View Invoice</button></div></form></div>"#
+    );
+    Ok(html)
+}
+
+/// What the live update draws again: the header (its notes and the state the GSTIN sets),
+/// every line with its amount, and the totals. `pick_q` is the customer search as typed.
+pub(crate) fn gst_body(
+    fixture: &ConfirmationFixture,
+    role: Role,
+    f: &GstBillFields,
+    typed: GstTyped,
+    pick_q: &str,
+) -> String {
+    let locked = f.state_locked();
+    let (lock, carried) = if locked {
+        (
+            " disabled",
+            format!(
+                r#"<input type="hidden" name="cust_state" value="{}"><input type="hidden" name="cust_state_code" value="{}">"#,
+                esc(&f.cust_state),
+                esc(&f.cust_state_code)
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
+    let mut html = String::from(r#"<div id="gst-body"><div class="card">"#);
+    let _ = write!(
+        html,
+        r#"<input type="hidden" name="gstin_seen" value="{}"><input type="hidden" name="eway_seen" value="{}"><input type="hidden" name="typed" value="{}">{carried}<div class="autobox field"><label>Pick customer (optional — fills the fields below) <input class="inp" id="gst-pick" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-customer-list" name="pick_q" data-search="gst_customer_search" placeholder="Search a saved customer to auto-fill…" autocomplete="off" value="{}"></label><input type="hidden" name="pick" value="">{}</div><div class="f2">{}{}</div><div class="help" id="gst-gstin-note" style="margin:-2px 0 9px">{}</div><div class="field">{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="f2">{}<div><label>GST Invoice No <input class="inp" value="{}" readonly></label></div></div><div class="f2">{}{}</div><div class="field">{}<div class="help" id="gst-eway-note" style="margin-top:-2px">{}</div></div><div class="f3">{}{}{}</div><div class="field">{}</div></div>"#,
+        esc(&f.gstin),
+        esc(&f.eway_number),
+        typed.flags(),
+        esc(pick_q),
         search_popup("gst-customer-list", "Customer"),
-        input("Customer Name *", "customer", &f.customer, ""),
+        input(
+            "Customer Name *",
+            "gst-customer",
+            "customer",
+            &f.customer,
+            ""
+        ),
         input(
             "GSTIN",
+            "gst-gstin",
             "gstin",
             &f.gstin,
-            &format!(r#"{CODE_INPUT} placeholder="optional, 15 characters""#)
+            &format!(r#"{CODE_INPUT} data-upper placeholder="e.g. 09ABCDE1234F1Z5""#)
         ),
-        input("Address", "cust_addr", &f.cust_addr, ""),
-        input("Phone", "cust_phone", &f.cust_phone, ""),
-        input("Email", "cust_email", &f.cust_email, EMAIL_INPUT),
-        input("State", "cust_state", &f.cust_state, ""),
+        gstin_note(f, typed.gstin),
+        input("Address", "gst-addr", "cust_addr", &f.cust_addr, ""),
+        input("Phone", "gst-phone", "cust_phone", &f.cust_phone, ""),
+        input(
+            "Email",
+            "gst-email",
+            "cust_email",
+            &f.cust_email,
+            EMAIL_INPUT
+        ),
+        input("State", "gst-state", "cust_state", &f.cust_state, lock),
         input(
             "State Code",
+            "gst-state-code",
             "cust_state_code",
             &f.cust_state_code,
-            DIGITS_CODE_INPUT
+            &format!("{DIGITS_CODE_INPUT}{lock}")
         ),
-        input("Place of Supply (State)", "pos_state", &f.pos_state, ""),
+        input(
+            "Place of Supply (State)",
+            "gst-pos",
+            "pos_state",
+            &f.pos_state,
+            ""
+        ),
         input(
             "Place of Supply Code",
+            "gst-pos-code",
             "pos_code",
             &f.pos_code,
             DIGITS_CODE_INPUT
         ),
-        input("Date", "date", &f.date, r#" type="date""#),
+        input("Date", "gst-date", "date", &f.date, r#" type="date""#),
         f.number.0,
         select(
             "Payment Mode",
-            "",
+            "gst-pay-mode",
             "pay_mode",
             &f.pay_mode,
             &["Cash", "UPI", "Bank Transfer", "Credit"]
         ),
         select(
             "Reverse Charge",
-            "",
+            "gst-reverse",
             "reverse_charge",
             &f.reverse_charge,
             &["No", "Yes"]
         ),
         input(
             "E-Way Bill No.",
+            "gst-eway",
             "eway_number",
             &f.eway_number,
             &format!(r#"{DIGITS_CODE_INPUT} placeholder="12 digits (optional)""#)
         ),
+        eway_note(f, typed.eway),
         select(
             "Transporter",
-            "",
+            "gst-transporter",
             "transporter",
             &f.transporter,
             &["", "Self Delivery", "Customer Pickup"]
         ),
-        input("Vehicle No.", "vehicle_no", &f.vehicle_no, CODE_INPUT),
-        input("LR / GR No.", "lr_no", &f.lr_no, CODE_INPUT),
+        input(
+            "Vehicle No.",
+            "gst-vehicle",
+            "vehicle_no",
+            &f.vehicle_no,
+            CODE_INPUT
+        ),
+        input("LR / GR No.", "gst-lr", "lr_no", &f.lr_no, CODE_INPUT),
         input(
             "Terms of Delivery",
+            "gst-terms",
             "terms_delivery",
             &f.terms_delivery,
             r#" placeholder="optional — e.g. Door delivery""#
         ),
     );
     html += &gst_lines(fixture, role, f);
-    Ok(
-        html + r#"<div class="card"><div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save GST Invoice</button></div></div></form></div>"#
-    )
+    html + "</div>"
 }
 
-/// The fragment the live preview replaces: every line with its amount, and the totals.
-pub(crate) fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
+/// Every line with its amount, and the totals.
+fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
     const GRID: &str = "display:grid;grid-template-columns:2.1fr .9fr .7fr .7fr 1fr .8fr .7fr 1fr 26px;gap:8px;align-items:center";
-    let mut html = String::from(r#"<div id="gst-lines">"#);
+    let mut html = String::new();
     let _ = write!(
         html,
-        r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><span><button class="btn sm" type="submit" name="intent" value="add">＋ Add Line</button></span></div><div class="bill-items" style="margin-top:12px"><div style="{GRID};padding:0 2px 6px;font-size:11px;color:var(--mut2);text-transform:uppercase;letter-spacing:.4px;font-weight:700"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹ (incl.)</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>"#
+        r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button class="btn sm" type="submit" name="intent" value="add">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div style="{GRID};padding:0 2px 6px;font-size:11px;color:var(--mut2);text-transform:uppercase;letter-spacing:.4px;font-weight:700"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>"#
     );
     for (i, line) in f.lines.iter().enumerate() {
-        let amount = fixture
-            .gst_line_amount(role, line)
-            .map_or_else(|_| "—".to_owned(), |amount| format!("₹{}", inr(amount)));
+        let amount = fixture.gst_line_amount(role, line).map_or_else(
+            |_| "—".to_owned(),
+            |amount| format!("₹{}", fmt_rupees(amount)),
+        );
         let unit = select(
             "",
             &format!("gst-unit-{i}"),
@@ -139,7 +303,7 @@ pub(crate) fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFi
         );
         let _ = write!(
             html,
-            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" id="gst-hsn-{i}" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" id="gst-qty-{i}" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" id="gst-rate-{i}" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" id="gst-gst-{i}" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" id="gst-pack-{i}" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num" id="gst-amount-{i}">{amount}</span><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
+            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" id="gst-hsn-{i}" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" id="gst-qty-{i}" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" id="gst-rate-{i}" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" id="gst-gst-{i}" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" id="gst-pack-{i}" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-{i}">{amount}</span><button class="x" style="font-size:17px" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
             esc(&line.item),
             search_popup(&format!("gst-item-list-{i}"), &format!("Item {}", i + 1)),
             esc(&line.hsn),
@@ -151,8 +315,7 @@ pub(crate) fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFi
         );
     }
     html += "</div></div>";
-    html += &gst_totals(fixture, role, f);
-    html + "</div>"
+    html + &gst_totals(fixture, role, f)
 }
 
 fn gst_totals(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
@@ -173,14 +336,18 @@ fn gst_totals(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> S
                 ("Taxable Value", t.taxable),
                 ("CGST", t.cgst),
                 ("SGST", t.sgst),
-                ("Total", t.total),
             ] {
                 let _ = write!(
                     html,
-                    r#"<div class="row" style="justify-content:space-between"><span class="muted">{label}</span><b>₹{}</b></div>"#,
-                    inr(value)
+                    r#"<div class="row" style="justify-content:space-between;padding:5px 0"><span class="muted">{label}</span><b>₹{}</b></div>"#,
+                    fmt_rupees(value)
                 );
             }
+            let _ = write!(
+                html,
+                r#"<hr class="sep" style="margin:7px 0"><div class="row" style="justify-content:space-between;padding:8px 11px;background:var(--bg2);border-radius:9px"><b>Invoice Total</b><b style="font-size:18px">{}</b></div>"#,
+                money_r(t.total)
+            );
         }
         Err(error) => {
             let _ = write!(

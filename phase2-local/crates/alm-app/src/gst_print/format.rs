@@ -47,6 +47,13 @@ pub(super) fn percent(basis_points: u32) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+/// Half a rate in basis points, exactly, as the HTML prints `h.tot / 2`: `9`, `1.25`, `0.125`.
+pub(super) fn half_percent(basis_points: u32) -> String {
+    let thousandths = u64::from(basis_points) * 5;
+    let text = format!("{}.{:03}", thousandths / 1000, thousandths % 1000);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 /// `numToWords` (L4843-4862).
 fn words(mut n: u64) -> String {
     const A: [&str; 20] = [

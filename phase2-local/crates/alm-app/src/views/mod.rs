@@ -45,11 +45,11 @@ pub use dashboard::{DashDetail, dashboard_screen};
 pub use drafts::{ReviewView, posting_review, review_screen};
 pub use godown::godown_screen;
 pub use gst::{gst_screen, print_page};
-pub(crate) use gst_sales::gst_lines;
-pub use gst_sales::gst_sales_screen;
+pub(crate) use gst_sales::gst_body;
+pub use gst_sales::{GstQuestion, GstTyped, gst_form_number, gst_sales_screen};
 pub use invoice::{InvoiceView, invoice_screen};
 pub use legacy::{LegacyStage, legacy_card};
-pub use nav::{session_header, tabs};
+pub use nav::{Header, session_header, tabs, tabs_titled};
 pub use order::{OrderState, order_groups, order_groups_html, order_screen};
 pub use payment::{PAY_TOTALS, PaymentView, payment_fields, payment_totals};
 pub use products::{ProductExtra, ProductsState, product_form, products_screen};
@@ -70,6 +70,6 @@ pub use settings::{SettingsView, settings_screen};
 pub use stock::{StockState, stock_screen};
 pub use suppliers::{SuppliersState, suppliers_screen};
 pub use widgets::{
-    CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, PASSWORD_INPUT, SearchOption, URL_INPUT, denied,
-    guarded_modal, kpi, modal, money_r, notice, search_options,
+    CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, PASSWORD_INPUT, SearchOption, URL_INPUT,
+    confirm_dialog, denied, guarded_modal, kpi, modal, money_r, notice, search_options,
 };

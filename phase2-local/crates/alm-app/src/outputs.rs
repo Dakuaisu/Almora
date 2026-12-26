@@ -222,13 +222,8 @@ impl Trial {
         let role = self.require_owner()?;
         let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
         let seller = crate::gst_print::Seller::of(&profile);
-        let mut page = Err("GST bill missing".to_owned());
-        self.posted
-            .emit_gst_bill(role, id, &mut |invoice| {
-                page = crate::gst_print::invoice_html(invoice, &seller);
-            })
-            .map_err(refusal)?;
-        page
+        let invoice = self.gst_invoice(id, &seller)?;
+        crate::gst_print::invoice_html(&invoice, &seller, self.gst_contact(&invoice).as_ref())
     }
 
     pub(crate) fn save_output(

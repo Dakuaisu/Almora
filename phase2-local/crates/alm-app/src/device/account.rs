@@ -58,6 +58,8 @@ impl Trial {
         self.sale_restore = None;
         self.cash_form = None;
         self.gst_form = None;
+        self.gst_typed = crate::views::GstTyped::default();
+        self.gst_question = None;
         self.customers = crate::views::CustomersState::default();
         self.suppliers = crate::views::SuppliersState::default();
         self.cash_notes = Default::default();

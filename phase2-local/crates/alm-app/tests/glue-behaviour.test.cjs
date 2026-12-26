@@ -1001,7 +1001,7 @@ test("a name typed in the GST form, the crate builder or Edit Bill sends only it
   const editBody = element({ contains: () => true });
   h.document.getElementById = ((get) => (id) => (id === "edit-body" ? editBody : get(id)))(h.document.getElementById);
   for (const [search, name, dataset] of [
-    ["gst_customer_search", "pick_q", { live: "gst_live", target: "gst-lines" }],
+    ["gst_customer_search", "pick_q", { live: "gst_live", target: "gst-body" }],
     ["bill_crate_item_search", "product_q_0", { live: "bill_crate_live", target: "crate-builder" }],
     ["sale_edit_customer_search", "customer_q", { live: "sale_edit_live", target: "edit-body", flush: "" }],
   ]) {
@@ -1012,4 +1012,33 @@ test("a name typed in the GST form, the crate builder or Edit Bill sends only it
   }
   assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"),
     ["gst_customer_search", "bill_crate_item_search", "sale_edit_customer_search"]);
+});
+
+test("a data-upper box shows what is typed in capitals, keeping the caret, before the live update", async () => {
+  const target = { outerHTML: "old" };
+  const h = harness({ gst_live: '<div id="gst-body">new</div>' });
+  h.document.getElementById = ((get) => (id) => (id === "gst-body" ? target : get(id)))(
+    h.document.getElementById,
+  );
+  const form = { isConnected: true, values: {}, dataset: { live: "gst_live", target: "gst-body", payload: "terms" } };
+  const caret = [];
+  const input = {
+    name: "gstin",
+    value: "27aaap",
+    selectionStart: 3,
+    selectionEnd: 3,
+    dataset: { upper: "" },
+    setSelectionRange(start, end) { caret.push([start, end]); },
+    closest: (s) => (s === "form[data-live]" ? form : null),
+  };
+  form.values = { get gstin() { return input.value; } };
+  h.ids.view.listeners.input({ target: input });
+  assert.equal(input.value, "27AAAP");
+  assert.deepEqual(caret, [[3, 3]]);
+  await tick(320);
+  const live = h.calls.filter((c) => c.command === "gst_live");
+  assert.deepEqual(live[0].args, { terms: { gstin: "27AAAP", _changed: "gstin" } });
+  const plain = { name: "customer", value: "abc", dataset: {}, closest: () => null };
+  h.ids.view.listeners.input({ target: plain });
+  assert.equal(plain.value, "abc", "only a data-upper box");
 });

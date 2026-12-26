@@ -1,7 +1,7 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
 // Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
-// data-search inputs, data-copy, data-set buttons.
+// data-search inputs, data-copy, data-set buttons, data-upper boxes.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -442,9 +442,19 @@ function dropPick(input) {
   }
 }
 
+// A box Rust marks data-upper shows what is typed in capitals, as the HTML's GSTIN box does.
+function upper(input) {
+  const value = input.value.toUpperCase();
+  if (value === input.value) return;
+  const { selectionStart: start, selectionEnd: end } = input;
+  input.value = value;
+  if (start != null && input.setSelectionRange) input.setSelectionRange(start, end);
+}
+
 function onInput(event) {
   markGuarded(event);
   const input = event.target;
+  if (input.dataset?.upper !== undefined) upper(input);
   // A box outside its form tag (New Bill's loading charge) names its form.
   const form = input.form?.dataset.live !== undefined ? input.form : input.closest("form[data-live]");
   if (input.dataset.search) {

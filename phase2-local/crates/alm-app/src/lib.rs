@@ -143,6 +143,21 @@ fn with<T>(
     })
 }
 
+/// As [`with`], for a command whose outcome decides the screen drawn after it.
+fn with_screen(
+    state: &State<'_, AppState>,
+    change: impl FnOnce(&mut Trial) -> Result<&'static str, String>,
+) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut trial = state.lock()?;
+        let tab = change(&mut trial)?;
+        trial.render(tab)
+    }))
+    .unwrap_or_else(|_| {
+        Err("The command stopped unexpectedly. Check its status before retrying.".into())
+    })
+}
+
 /// As [`with`], for a command that posts a bill: the saved bill opens after it, or, while this
 /// device does not hold the bill yet, `previous` (the screen it was posted from).
 fn with_post(
@@ -322,6 +337,9 @@ pub fn run() {
                 gst_sales::gst_submit,
                 gst_sales::gst_live,
                 gst_sales::gst_back,
+                gst_sales::gst_cancel_open,
+                gst_sales::gst_delete_open,
+                gst_sales::gst_ask_close,
                 gst_sales::gst_cancel,
                 gst_sales::gst_delete,
                 gst_sales::gst_view,

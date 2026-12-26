@@ -103,6 +103,10 @@ pub(crate) struct Trial {
     pub(crate) godown_query: String,
     pub(crate) gst_db: GstBillDatabase,
     pub(crate) gst_form: Option<alm_core::confirmation::GstBillFields>,
+    /// Which of the open form's header notes read as typed in.
+    pub(crate) gst_typed: views::GstTyped,
+    /// The GST Sales list's open question, if any.
+    pub(crate) gst_question: Option<views::GstQuestion>,
     /// The bill shown on the invoice view.
     pub(crate) gst_view: GstBillId,
     pub(crate) products: views::ProductsState,
@@ -258,6 +262,8 @@ impl Trial {
             godown_query: String::new(),
             gst_db: gst,
             gst_form: None,
+            gst_typed: views::GstTyped::default(),
+            gst_question: None,
             gst_view: TRIAL_BILL,
             products: views::ProductsState::default(),
             order: views::OrderState::default(),

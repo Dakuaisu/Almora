@@ -41,6 +41,9 @@ pub fn icon(name: &str, size: u8) -> String {
         }
         "alert" => r#"<path d="M8 2.5 2 13.2h12L8 2.5Z"/><path d="M8 6.6v3.1M8 11.4v.05"/>"#,
         "check" => r#"<path d="M3.2 8.4 6.5 11.7 12.9 5.2"/>"#,
+        "save" => {
+            r#"<path d="M3.2 2.5h6.6L13.5 6.2v7.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"/><path d="M5.2 2.5v3.6h4.6V2.5"/><path d="M5.2 14.5v-4.3h5.6v4.3"/>"#
+        }
         "phone" => {
             r#"<rect x="5" y="1.9" width="6" height="12.2" rx="1.2"/><path d="M7.2 12.6h1.6"/>"#
         }

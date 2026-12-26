@@ -3,29 +3,53 @@
 use std::fmt::Write as _;
 
 use alm_core::Role;
-use alm_core::confirmation::{ConfirmationFixture, GstBillError, GstBillFields};
+use alm_core::confirmation::{ConfirmationFixture, GstBillError, GstBillFields, GstBillId};
 
 use super::{denied, money_r};
 use crate::gst_print::esc;
 
 mod form;
-pub(crate) use form::gst_lines;
+pub(crate) use form::gst_body;
+pub use form::{GstTyped, gst_form_number};
+
+/// The list's questions (`confirmDialog`, L5275-5297).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GstQuestion {
+    Cancel(GstBillId),
+    Delete(GstBillId),
+}
 
 pub fn gst_sales_screen(
     fixture: &ConfirmationFixture,
     role: Role,
-    form: Option<&GstBillFields>,
+    form: Option<(&GstBillFields, GstTyped)>,
+    question: Option<GstQuestion>,
 ) -> Result<String, GstBillError> {
     if role != Role::Owner {
         return Ok(denied("GST Sales"));
     }
-    if let Some(fields) = form {
-        return form::gst_form(fixture, role, fields);
+    if let Some((fields, typed)) = form {
+        return form::gst_form(fixture, role, fields, typed);
     }
     let rows = fixture.gst_bill_list(role)?;
     let mut html = String::from(
-        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:12px">Manual GST tax invoices for customers who need a GST bill (e.g. combining several estimates). These are SEPARATE from your normal Sales — creating one here never changes stock, customer balance (udhaar) or sales reports.</div>"#,
+        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:12px">Manual GST tax invoices for customers who need a GST bill (e.g. combining several estimates). These are SEPARATE from your normal Sales — creating one here never changes stock, dues, or the dashboard. Day-to-day billing stays in New Bill / Sales.</div>"#,
     );
+    html += &match question {
+        Some(GstQuestion::Cancel(id)) => super::confirm_dialog(
+            "Cancel this GST invoice?",
+            "It will be marked CANCELLED but kept in the list (the invoice number stays used, for a clean sequence). Stock and dues are not affected.",
+            "gst_ask_close",
+            &format!(r#"data-action="gst_cancel" data-id="{}""#, id.0),
+        ),
+        Some(GstQuestion::Delete(id)) => super::confirm_dialog(
+            "Delete this GST invoice permanently?",
+            "This removes it completely from the list and cannot be undone. Use Cancel instead if you just want to void it but keep the record.",
+            "gst_ask_close",
+            &format!(r#"data-action="gst_delete" data-id="{}""#, id.0),
+        ),
+        None => String::new(),
+    };
     if rows.is_empty() {
         return Ok(
             html + r#"<div class="card" style="text-align:center;color:var(--mut2);padding:42px">No GST invoices yet — click ＋ New GST Invoice to create one.</div></div>"#
@@ -45,13 +69,13 @@ pub fn gst_sales_screen(
                 "",
                 "",
                 format!(
-                    r#" <button class="btn sm" data-action="gst_edit" data-id="{id}">Edit</button> <details style="display:inline-block"><summary class="btn sm">Cancel</summary><button class="btn sm" data-action="gst_cancel" data-id="{id}">Cancel this GST invoice (number stays used)</button></details>"#
+                    r#" <button class="btn sm" data-action="gst_edit" data-id="{id}">Edit</button> <button class="btn sm" data-action="gst_cancel_open" data-id="{id}">Cancel</button>"#
                 ),
             )
         };
         let _ = write!(
             html,
-            r#"<tr style="{style}"><td>{}</td><td><b>{}</b>{tag}</td><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><button class="btn sm" data-action="gst_view" data-id="{id}">View</button>{edit} <details style="display:inline-block"><summary class="btn sm danger">Delete</summary><button class="btn sm danger" data-action="gst_delete" data-id="{id}">Delete permanently</button></details></td></tr>"#,
+            r#"<tr style="{style}"><td>{}</td><td><b>{}</b>{tag}</td><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><button class="btn sm" data-action="gst_view" data-id="{id}">View</button>{edit} <button class="btn sm danger" data-action="gst_delete_open" data-id="{id}">Delete</button></td></tr>"#,
             row.date.display(),
             esc(&row.number),
             esc(&row.customer),

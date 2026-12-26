@@ -69,15 +69,11 @@ pub fn suppliers_screen(
     } else if let Some(id) = state.delete
         && let Some(row) = book.iter().find(|row| row.id == id)
     {
-        html += &super::modal(
-            "⚠️",
+        html += &super::confirm_dialog(
             &format!("Delete {}?", row.name),
+            "Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison.",
             "supplier_close",
-            false,
-            &format!(
-                r#"<p class="help" style="line-height:1.6">Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison.</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="supplier_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="supplier_delete" data-id="{}">Yes, continue</button></div>"#,
-                id.index()
-            ),
+            &format!(r#"data-action="supplier_delete" data-id="{}""#, id.index()),
         );
     }
     let comparison = fixture

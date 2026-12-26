@@ -23,6 +23,21 @@ pub fn modal(icon: &str, title: &str, close: &str, large: bool, body: &str) -> S
     dialog(icon, title, close, large, body, "")
 }
 
+/// The HTML's `confirmDialog` (L7069): `title`, `message`, Cancel (the `close` command) and
+/// "Yes, continue", whose button carries the attributes `yes` (its command and id).
+pub fn confirm_dialog(title: &str, message: &str, close: &str, yes: &str) -> String {
+    modal(
+        "⚠️",
+        title,
+        close,
+        false,
+        &format!(
+            r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="{close}" data-dismiss>Cancel</button><button class="btn danger" type="button" {yes}>Yes, continue</button></div>"#,
+            esc(message)
+        ),
+    )
+}
+
 const DISCARD_QUESTION: &str = r#"<template data-discard><div class="modal" role="dialog" aria-modal="true" aria-label="Discard changes?" data-discard-question><h3>⚠️ Discard changes?</h3><div class="body"><p class="help" style="line-height:1.6">This form has changes that are not saved yet.</p><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-discard="no">Keep editing</button><button class="btn danger" type="button" data-discard="yes">Discard changes</button></div></div></div></template>"#;
 
 /// A form as the HTML's `modal(..., {guard: true})` (L1536, L1573-1593): once something is

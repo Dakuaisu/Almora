@@ -17,6 +17,7 @@ impl Trial {
         let blocked = crate::session_policy::screen(tab).filter(|capability| {
             tab != "review" && !alm_core::permissions::allows(self.role(), *capability)
         });
+        let mut header = None;
         let body = match tab {
             _ if self.revoked => format!(
                 r#"<div class="card" role="alert"><b>{}</b><div class="help">Choose another account:</div></div>{}"#,
@@ -79,8 +80,23 @@ impl Trial {
             "godown" => views::godown_screen(&self.posted, self.role(), &self.godown_query)
                 .map_err(refusal)?,
             "gstsales" => {
-                views::gst_sales_screen(&self.posted, self.role(), self.gst_form.as_ref())
-                    .map_err(refusal)?
+                if let Some(form) = &self.gst_form {
+                    header = Some(views::Header {
+                        title: "GST Invoice".into(),
+                        subtitle: format!(
+                            "{}  ·  not linked to stock or dues",
+                            views::gst_form_number(form)
+                        ),
+                        actions: r#"<button type="button" class="btn ghost" data-action="gst_back">← Back to list</button>"#,
+                    });
+                }
+                views::gst_sales_screen(
+                    &self.posted,
+                    self.role(),
+                    self.gst_form.as_ref().map(|form| (form, self.gst_typed)),
+                    self.gst_question,
+                )
+                .map_err(refusal)?
             }
             "products" => views::products_screen(&self.posted, self.role(), &self.products)
                 .map_err(refusal)?,
@@ -258,7 +274,7 @@ impl Trial {
                     .rate_list_html(role, &mut self.rates, (name, tagline, mobile), today)
                     .map_err(refusal)?
                     .ok_or("Tick at least one item first")?;
-                views::print_page(&html, "Rate List", "Rate list for the ticked items.", false)
+                views::print_page(&html, "Rate List", "Rate list for the ticked items.")
             }
             "gst" if !self.owner => views::denied("GST invoice"),
             "gst" => {
@@ -268,19 +284,22 @@ impl Trial {
                     .map_err(refusal)?
                     .clone();
                 let seller = gst_print::Seller::of(&profile);
-                let mut page = Err("GST bill missing".to_owned());
-                self.posted
-                    .emit_gst_bill(Role::Owner, self.gst_view, &mut |invoice| {
-                        // printHTML's title: "GST-Invoice-" + fyStr(date) + "-" + no.
-                        let number = invoice.invoice_number();
-                        let title = format!(
-                            "GST-Invoice-{}",
-                            number.trim_start_matches("ALM/").replace('/', "-")
-                        );
-                        page = gst_print::invoice_html(invoice, &seller).map(|html| (html, title));
-                    })
-                    .map_err(refusal)?;
-                let (html, title) = page?;
+                let invoice = self.gst_invoice(self.gst_view, &seller)?;
+                // printHTML's title: "GST-Invoice-" + fyStr(date) + "-" + no.
+                let title = format!(
+                    "GST-Invoice-{}",
+                    invoice
+                        .invoice_number()
+                        .trim_start_matches("ALM/")
+                        .replace('/', "-")
+                );
+                header = Some(views::Header {
+                    title: format!("GST Tax Invoice — INV-{}", invoice.record.number.0),
+                    subtitle: String::new(),
+                    actions: "",
+                });
+                let contact = self.gst_contact(&invoice);
+                let html = gst_print::invoice_html(&invoice, &seller, contact.as_ref())?;
                 views::gst_screen(&html, &title)
             }
             "estimate" => {
@@ -329,7 +348,6 @@ impl Trial {
                     &html,
                     &format!("PO-{number:03}"),
                     "Purchase order for the supplier.",
-                    false,
                 )
             }
             "bill" => self.render_bill()?,
@@ -342,7 +360,7 @@ impl Trial {
             .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
         Ok(format!(
             r#"{}{}{}<template id="screen-theme" data-theme="{}" data-privacy="{}"></template>{body}"#,
-            views::tabs(tab, self.role()),
+            views::tabs_titled(tab, self.role(), header.as_ref()),
             views::session_header(
                 Some((account, self.role())),
                 self.rest.as_ref().map(alm_sync::RestAuthority::base)

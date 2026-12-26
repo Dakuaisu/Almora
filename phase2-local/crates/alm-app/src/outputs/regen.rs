@@ -32,7 +32,10 @@ pub(crate) fn regenerate(
     let mut gst_html = Err("GST bill missing".to_owned());
     store
         .emit_standalone_gst(role, gst, &mut |invoice| {
-            gst_html = crate::gst_print::invoice_html(invoice, &seller);
+            gst_html = invoice
+                .sold_by(seller.gstin)
+                .map_err(refusal)
+                .and_then(|invoice| crate::gst_print::invoice_html(&invoice, &seller, None));
         })
         .map_err(refusal)?;
     let po = store

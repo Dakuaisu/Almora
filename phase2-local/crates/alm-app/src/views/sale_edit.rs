@@ -357,13 +357,10 @@ pub fn sale_restore_form(
     id: DraftId,
 ) -> Result<String, alm_core::confirmation::ConfirmationError> {
     let (invoice, ..) = fixture.sale_summary(role, id)?;
-    Ok(super::modal(
-        "⚠️",
+    Ok(super::confirm_dialog(
         &format!("Restore bill #{invoice}?"),
+        "Removes the CANCELLED mark — stock and balance count again.",
         "sale_restore_close",
-        false,
-        &format!(
-            r#"<p class="help" style="line-height:1.6">Removes the CANCELLED mark — stock and balance count again.</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="sale_restore_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="sale_restore" data-id="{id}">Yes, continue</button></div>"#
-        ),
+        &format!(r#"data-action="sale_restore" data-id="{id}""#),
     ))
 }

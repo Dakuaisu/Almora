@@ -1,6 +1,6 @@
 //! Port of the frozen HTML's `gstInvoiceHTML` (L4989-5134) over `GstBillInvoice` data.
 //! Markup and inline styles are copied; every number comes from `alm-core`.
-use alm_core::confirmation::{GstBillInvoice, GstJurisdiction};
+use alm_core::confirmation::{GstBillInvoice, GstCustomerContact, GstJurisdiction};
 
 mod format;
 mod parts;
@@ -86,8 +86,13 @@ fn below_table(
 }
 
 /// The printable invoice pages: 20 rows per page, with the summary on its own page when the
-/// last page holds more than 12 rows.
-pub fn invoice_html(invoice: &GstBillInvoice, seller: &Seller<'_>) -> Result<String, String> {
+/// last page holds more than 12 rows. `contact` is the bill's linked customer, whose address,
+/// phone and GSTIN print where the bill's own are blank (L5049-5056).
+pub fn invoice_html(
+    invoice: &GstBillInvoice,
+    seller: &Seller<'_>,
+    contact: Option<&GstCustomerContact>,
+) -> Result<String, String> {
     let interstate = invoice.jurisdiction() == GstJurisdiction::Inter;
     let lines = invoice.lines().map_err(crate::refusal)?;
     let rows: Vec<String> = lines
@@ -110,7 +115,7 @@ pub fn invoice_html(invoice: &GstBillInvoice, seller: &Seller<'_>) -> Result<Str
     } else {
         ""
     };
-    let head = header(invoice, seller);
+    let head = header(invoice, seller, contact);
     let below = below_table(invoice, seller, interstate)?;
     let tax = tax_rows(invoice, interstate);
     let count = pages.len();

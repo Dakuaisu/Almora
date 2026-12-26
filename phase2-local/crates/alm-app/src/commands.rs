@@ -10,6 +10,12 @@ pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String>
     with(&state, &tab, |trial| {
         // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal.
         trial.dash_detail = None;
+        trial.gst_question = None;
+        // `VIEWS.gstsales` drops the GST form: the list always shows (L5233).
+        if tab == "gstsales" {
+            trial.gst_form = None;
+            trial.gst_typed = crate::views::GstTyped::default();
+        }
         Ok(())
     })
 }

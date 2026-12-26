@@ -78,7 +78,7 @@ fn enter_in_the_cash_book_entry_and_the_gst_form_presses_nothing() {
     trial.gst_form = Some(alm_core::confirmation::GstBillFields::default());
     let html = trial.render("gstsales").unwrap();
     assert!(
-        html.contains(&format!(r#"data-target="gst-lines">{DEFAULT_SUBMIT}"#)),
+        html.contains(&format!(r#"data-target="gst-body">{DEFAULT_SUBMIT}"#)),
         "{html}"
     );
 }

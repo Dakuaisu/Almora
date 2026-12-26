@@ -43,7 +43,19 @@ const NAV: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// A screen's own header, where it depends on what the screen shows (the GST form's number, a
+/// GST invoice's): its title, subtitle and top actions.
+pub struct Header {
+    pub title: String,
+    pub subtitle: String,
+    pub actions: &'static str,
+}
+
 pub fn tabs(active: &str, role: alm_core::Role) -> String {
+    tabs_titled(active, role, None)
+}
+
+pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) -> String {
     let (title, subtitle) = match active {
         "counter" => ("Counter", "What to do next · counts only"),
         "customers" => ("Customers", "Contacts & credit ledger (udhaar)"),
@@ -78,7 +90,7 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
             "Receive Payment",
             "Record a separately dated customer receipt",
         ),
-        "gst" => ("GST invoice", "Standalone synthetic invoice"),
+        "gst" => ("GST Tax Invoice", ""),
         "rateprint" => ("Rate List", "Print or save as PDF"),
         "estimate" => ("Estimate", "The saved bill: print, save as PDF or send"),
         "poprint" => ("Purchase Order", "Print or save as PDF"),
@@ -88,8 +100,12 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
         ),
         _ => ("New Bill", "Provisional only; not posted"),
     };
+    let (title, subtitle) = header.map_or((title, subtitle), |header| {
+        (header.title.as_str(), header.subtitle.as_str())
+    });
     let mut html = format!(
-        r#"<template id="screen-nav" data-title="{title}" data-subtitle="{}" data-tab="{}">"#,
+        r#"<template id="screen-nav" data-title="{}" data-subtitle="{}" data-tab="{}">"#,
+        esc(title),
         esc(subtitle),
         esc(active)
     );
@@ -109,11 +125,18 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
         }
     }
     html += "</template>";
+    if let Some(header) = header {
+        if !header.actions.is_empty() {
+            let _ = write!(
+                html,
+                r#"<template id="screen-actions">{}</template>"#,
+                header.actions
+            );
+        }
+        return html;
+    }
     if active == "gstsales" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="gst_new">＋ New GST Invoice</button></template>"#;
-    }
-    if active == "gst" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn ghost" data-action="screen" data-tab="gstsales">← Back to list</button></template>"#;
     }
     if active == "expenses" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="cash_new">＋ Add Day Entry</button></template>"#;
