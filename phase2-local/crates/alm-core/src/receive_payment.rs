@@ -34,6 +34,8 @@ pub struct ReceivePayment<'a> {
     pub text: &'a str,
     pub suggestions: Vec<&'a Customer>,
     pub highlighted: Option<usize>,
+    /// "Note (optional)", saved with the payment.
+    pub note: &'a str,
     chosen: Option<&'a Customer>,
     clock: Option<Box<dyn Fn() -> Result<CreationKey, ConfirmationError> + 'a>>,
 }
@@ -111,6 +113,7 @@ impl<'a> ReceivePayment<'a> {
             mode,
         };
         let metadata = CustomerReceiptMetadata {
+            note: self.note.trim().to_owned(),
             selected_name: customer.name.clone(),
             creation_key: match &self.clock {
                 Some(clock) => clock(),

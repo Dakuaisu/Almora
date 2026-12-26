@@ -25,6 +25,9 @@ pub struct CustomerReceiptInput {
 pub struct CustomerReceiptMetadata {
     pub selected_name: String,
     pub creation_key: super::CreationKey,
+    /// Receive Payment's "Note (optional)" (`p.note`); blank without one.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +43,8 @@ pub struct CustomerLedgerEntry {
     pub debit: Money,
     pub credit: Money,
     pub balance: Money,
+    /// A payment's note (`"Payment (Cash) — " + p.note`); blank for every other entry.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -139,6 +144,7 @@ impl ConfirmationFixture {
                         debit: entry.debit,
                         credit: entry.credit,
                         balance: entry.balance,
+                        note: entry.note,
                     })
                 }
             })
@@ -198,6 +204,7 @@ impl ConfirmationFixture {
                     debit: receipt.total,
                     credit: paid,
                     balance: Money::from_minor_units(0),
+                    note: String::new(),
                 },
             ));
         }
@@ -226,18 +233,25 @@ impl ConfirmationFixture {
                     debit: Money::from_minor_units(0),
                     credit: payment.amount,
                     balance: Money::from_minor_units(0),
+                    note: payment
+                        .metadata
+                        .as_ref()
+                        .map(|metadata| metadata.note.clone())
+                        .unwrap_or_default(),
                 },
             ));
         }
+        // The Opening Balance row comes first (row 133), whatever date it was saved with.
         if let Some(opening) = self.customer_openings.get(customer_id.value()) {
             rows.push((
-                (opening.date.map(|date| date.parts()), 0, None, 0, 0),
+                (None, 0, None, 0, 0),
                 OpeningLedgerEntry {
                     date: opening.date,
                     kind: OpeningLedgerKind::Opening,
                     debit: opening.amount,
                     credit: Money::from_minor_units(0),
                     balance: Money::from_minor_units(0),
+                    note: String::new(),
                 },
             ));
         }

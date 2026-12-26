@@ -49,6 +49,7 @@ fn projected_sales_customers_and_stock_match_the_authority_reads() {
             date: "2025-05-01",
             amount: "10",
             mode: ReceiptMode::Online,
+            note: "",
         },
     )
     .unwrap();
@@ -165,6 +166,7 @@ fn customer_totals_only_due_and_sides_use_whole_rupees_for_both_roles() {
             date: "2025-05-01",
             amount: "0.49",
             mode: ReceiptMode::Cash,
+            note: "",
         },
     )
     .unwrap();

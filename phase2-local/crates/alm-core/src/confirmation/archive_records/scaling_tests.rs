@@ -67,6 +67,7 @@ fn history(size: usize) -> ConfirmationFixture {
                 metadata: (index % 8 == 0).then(|| CustomerReceiptMetadata {
                     selected_name: customer.into(),
                     creation_key: CreationKey::new(number * 2 + 1),
+                    note: String::new(),
                 }),
             });
         }

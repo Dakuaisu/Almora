@@ -64,6 +64,8 @@ pub struct ProjectedCustomer {
     pub mobile: String,
     pub addr1: String,
     pub addr2: String,
+    /// The Owner's rows only, and sent only when set (DEC-042).
+    pub gstin: String,
 }
 
 impl ProjectedCustomer {

@@ -160,6 +160,7 @@ fn persisted_quantity_edit_invalidates_retained_owner_review_on_reconnect() {
                 debit: TOTAL,
                 credit: RECEIVED,
                 balance: DUE,
+                note: String::new(),
             }],
             closing: DUE,
         }

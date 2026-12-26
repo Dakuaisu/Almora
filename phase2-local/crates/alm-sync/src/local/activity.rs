@@ -94,6 +94,16 @@ fn entry(
                 if *online { "Online" } else { "Cash" }.to_owned(),
             )
         }
+        // `logAct("cust-delete", c.name)` (L7280).
+        (Intent::DeleteCustomer { id }, _) => {
+            let name = directory
+                .customers
+                .iter()
+                .find(|c| c.id == *id)?
+                .name
+                .clone();
+            ("cust-delete", name, None, none())
+        }
         (Intent::ReceivePurchaseOrder { po, .. } | Intent::ReceiveGoods { po, .. }, _) => {
             let after = book(after)?;
             let order = after.purchasing.orders.iter().find(|o| o.id == *po)?;

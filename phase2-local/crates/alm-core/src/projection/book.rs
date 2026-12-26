@@ -220,6 +220,8 @@ pub struct BookReceipt {
     pub online: Option<bool>,
     /// `(selected name, creation key)` when recorded through Receive Payment.
     pub selected: Option<(String, u64)>,
+    /// The payment's note; written `note` only when set.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

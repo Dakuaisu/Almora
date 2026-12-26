@@ -63,6 +63,7 @@ fn post_for(
                 mobile: String::new(),
                 addr1: String::new(),
                 addr2: String::new(),
+                gstin: String::new(),
             })
             .collect(),
         products: Vec::new(),

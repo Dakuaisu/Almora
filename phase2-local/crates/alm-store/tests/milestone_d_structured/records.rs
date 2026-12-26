@@ -128,6 +128,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
             mobile: "".into(),
             address: "".into(),
             balance_minor: 0,
+            gstin: String::new(),
         }],
         sales: vec![cancelled, active],
         receipts: vec![Receipt {
@@ -136,6 +137,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
             mode: mode.into(),
             customer: "Synthetic Buyer".into(),
             amount_minor: receipt_entry.credit.minor_units(),
+            note: String::new(),
         }],
     };
     (records, tax)

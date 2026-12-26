@@ -9,6 +9,7 @@ fn receipt(amount: &str) -> ReceiptTerms<'_> {
         date: "2025-05-01",
         amount,
         mode: ReceiptMode::Cash,
+        note: "",
     }
 }
 

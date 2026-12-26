@@ -48,6 +48,7 @@ fn standalone_receipts_settle_opening_without_a_sale() {
             debit: money(0),
             credit: money(amount),
             balance: money(closing),
+            note: String::new(),
         });
         let ledger = f.customer_ledger(Role::Owner, &target).unwrap();
         let with_opening = f

@@ -28,8 +28,14 @@ fn encode_rows(s: &ProjectionSnapshot) -> Value {
             .collect::<Vec<_>>(),
         "customer_names": s.customer_names.iter().map(|r| json!({"id": r.id, "name": r.name}))
             .collect::<Vec<_>>(),
-        "customers": s.customers.iter().map(|r| json!({"id": r.id, "name": r.name,
-            "balance": m(r.balance), "mobile": r.mobile, "addr1": r.addr1, "addr2": r.addr2}))
+        "customers": s.customers.iter().map(|r| {
+            let mut row = json!({"id": r.id, "name": r.name,
+            "balance": m(r.balance), "mobile": r.mobile, "addr1": r.addr1, "addr2": r.addr2});
+            if !r.gstin.is_empty() {
+                row["gstin"] = json!(r.gstin);
+            }
+            row
+        })
             .collect::<Vec<_>>(),
         "sales": s.sales.iter().map(|r| {
             let mut row = json!({"draft_id": r.draft_id.to_json(), "invoice": r.invoice,

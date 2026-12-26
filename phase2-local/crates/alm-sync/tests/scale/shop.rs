@@ -62,6 +62,7 @@ pub fn shop() -> (ConfirmationFixture, BillingDirectory) {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            gstin: String::new(),
         });
     }
     (shop, book)

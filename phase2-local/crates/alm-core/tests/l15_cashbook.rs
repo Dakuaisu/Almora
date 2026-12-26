@@ -101,6 +101,7 @@ fn expected_ledger([feb, mar]: [BillDate; 2]) -> CustomerLedger {
         debit: money(0),
         credit: money(credit),
         balance: money(balance),
+        note: String::new(),
     };
     CustomerLedger {
         entries: vec![
@@ -113,6 +114,7 @@ fn expected_ledger([feb, mar]: [BillDate; 2]) -> CustomerLedger {
                 debit: money(23_600),
                 credit: money(10_051),
                 balance: money(13_549),
+                note: String::new(),
             },
             receipt(ReceiptMode::Online, 5_050, 8_499),
             receipt(ReceiptMode::Cash, 2_149, 6_350),

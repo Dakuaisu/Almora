@@ -219,17 +219,11 @@ fn l14_actual_opening_replay_preserves_document_and_posting_orders() {
         };
         let feb9 = Some(FEB9.parse().unwrap());
         let feb10 = Some(FEB10.parse().unwrap());
-        let prefix = if opening_date.is_some() {
-            vec![
-                (feb9, cash.clone(), -1_000),
-                (feb10, OpeningLedgerKind::Opening, 1_000),
-            ]
-        } else {
-            vec![
-                (None, OpeningLedgerKind::Opening, 2_000),
-                (feb9, cash.clone(), 1_000),
-            ]
-        };
+        // The Opening Balance row comes first whatever date it was saved with (row 133).
+        let prefix = vec![
+            (opening_date, OpeningLedgerKind::Opening, 2_000),
+            (feb9, cash.clone(), 1_000),
+        ];
         assert_eq!(
             rows,
             [

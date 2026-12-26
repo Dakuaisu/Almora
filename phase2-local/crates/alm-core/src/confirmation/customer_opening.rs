@@ -43,6 +43,8 @@ pub struct OpeningLedgerEntry {
     pub debit: Money,
     pub credit: Money,
     pub balance: Money,
+    /// A payment's note; blank for every other entry.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -70,6 +72,53 @@ impl ConfirmationFixture {
         self.registered_customers
             .insert(customer_id.value().to_owned());
         Ok(())
+    }
+
+    /// The opening balance the Customers form saves: the amount, keeping a date already stored
+    /// (the HTML's opening has none).
+    ///
+    /// # Errors
+    /// As [`Self::save_customer_opening`].
+    pub fn set_customer_opening(
+        &mut self,
+        customer_id: &str,
+        amount: Money,
+    ) -> Result<(), ConfirmationError> {
+        let date = self
+            .customer_openings
+            .get(customer_id)
+            .and_then(|opening| opening.date);
+        self.save_customer_opening(
+            Role::Owner,
+            &DraftCustomerId::new(customer_id.to_owned()),
+            OpeningBalance {
+                amount: Some(amount),
+                date,
+            },
+        )
+    }
+
+    /// `syncCustomerName` (L776): the customer's bills and payments take the new name; their
+    /// edit counts do not change.
+    pub fn rename_customer(&mut self, customer_id: &str, name: &str) {
+        for (review, _, _) in self.current_sales.values_mut() {
+            if let DraftCustomer::Selected { id, .. } = review.draft.customer()
+                && id.value() == customer_id
+            {
+                let renamed = DraftCustomer::Selected {
+                    id: id.clone(),
+                    name: name.to_owned(),
+                };
+                review.draft = review.draft.clone().with_customer(renamed);
+            }
+        }
+        for payment in &mut self.preview_payments {
+            if payment.customer_id == customer_id
+                && let Some(metadata) = payment.metadata.as_mut()
+            {
+                metadata.selected_name = name.to_owned();
+            }
+        }
     }
 
     /// Replaces a known customer's opening without changing posted transaction facts.

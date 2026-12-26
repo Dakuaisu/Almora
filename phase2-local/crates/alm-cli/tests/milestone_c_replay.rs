@@ -62,6 +62,8 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
 
     // When: an explicit Owner confirmation posts the part-paid named bill (L03-02).
     let buyer = DraftCustomerId::new(BUYER_ID.into());
+    // A customer on file: the Latest estimate needs one (`invLiveOk`, L4222-4224).
+    fixture.register_customer(OWNER, &buyer).unwrap();
     let (review, posted, draft_guard) = start::post_sale(&mut fixture, &buyer);
     assert_eq!(posted, saved_receipt(2, 23_600, (13_600, 13_600)));
     assert_eq!(fixture.current_sale(OWNER, SALE), Ok((&review, &posted)));
@@ -92,6 +94,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
     let metadata = CustomerReceiptMetadata {
         selected_name: BUYER.into(),
         creation_key: RECEIPT_CREATION_KEY,
+        note: String::new(),
     };
     // DEC-034: a Manager records the payment as the Owner does (on a copy).
     let mut manager = fixture.clone();

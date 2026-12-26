@@ -44,6 +44,7 @@ fn registered_empty_accounts_preserve_exact_opening_and_ageing_readbacks() {
                 debit: money(amount),
                 credit: money(0),
                 balance: money(amount),
+                note: String::new(),
             }]
         );
         assert_eq!(ledger.closing, money(amount));

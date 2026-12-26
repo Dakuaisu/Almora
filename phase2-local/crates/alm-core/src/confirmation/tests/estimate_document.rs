@@ -21,6 +21,8 @@ fn estimate_fixture() -> ConfirmationFixture {
 pub(super) fn estimate_fixture_with_costs(lots: &[(u32, Money)]) -> ConfirmationFixture {
     let mut f = receipt_preview::preview_fixture(5);
     f.catalog.seed_lots(ProductId::new(1), lots).unwrap();
+    f.register_customer(Role::Owner, &DraftCustomerId::new("a".into()))
+        .unwrap();
     f.register_draft(draft(1, 2).with_customer(DraftCustomer::Selected {
         id: DraftCustomerId::new("a".into()),
         name: CUSTOMER.into(),

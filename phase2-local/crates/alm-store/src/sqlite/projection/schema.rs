@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS projected_cash_notes (
 ) STRICT;
 ";
 
+/// Customers' GSTINs (DEC-042), by position, for the customers that have one. Owner only;
+/// created on older Owner files, which had none.
+pub(super) const CUSTOMER_GSTIN_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS owner_customer_gstins (
+    position INTEGER PRIMARY KEY, gstin TEXT NOT NULL
+) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -179,7 +187,8 @@ const PROJECTED: [&str; 23] = [
     "projected_manager_loading",
 ];
 
-const OWNER_PROJECTED: [&str; 8] = [
+const OWNER_PROJECTED: [&str; 9] = [
+    "owner_customer_gstins",
     "owner_supplier_contacts",
     "owner_sale_costs",
     "owner_stock_value",

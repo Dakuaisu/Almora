@@ -52,8 +52,12 @@ pub(super) fn assert_accounts(
     }
 
     let (ledger, cashbook, balance) = match checkpoint {
+        // The buyer is on file before any bill: an empty ledger.
         AccountCheckpoint::BeforePosting => (
-            Err(ConfirmationError::InvalidDraft),
+            Ok(CustomerLedger {
+                entries: Vec::new(),
+                closing: money(0),
+            }),
             [EMPTY_DAY, EMPTY_DAY],
             0,
         ),
@@ -119,6 +123,7 @@ fn bill_entry(debit: i64, balance: i64) -> CustomerLedgerEntry {
         debit: money(debit),
         credit: money(10_000),
         balance: money(balance),
+        note: String::new(),
     }
 }
 
@@ -131,6 +136,7 @@ fn online_entry(balance: i64) -> CustomerLedgerEntry {
         debit: money(0),
         credit: money(5_000),
         balance: money(balance),
+        note: String::new(),
     }
 }
 

@@ -38,6 +38,9 @@ fn rust_fixture() -> (ConfirmationFixture, DraftCustomerId, DraftId, DraftId) {
     let b1 = DraftId::new(20);
     let b2 = DraftId::new(10); // Inverted draft IDs distinguish key order from invoice order.
     let mut fixture = ConfirmationFixture::new(product, 3, money(10_000)).unwrap();
+    fixture
+        .register_customer(Role::Owner, &customer_id)
+        .unwrap();
     let receipt = |date, amount, mode| CustomerReceiptInput {
         customer_id: customer_id.clone(),
         date,

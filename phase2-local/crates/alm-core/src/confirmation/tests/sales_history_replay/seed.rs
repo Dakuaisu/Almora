@@ -43,6 +43,11 @@ pub(in crate::confirmation::tests) fn history_fixture() -> ConfirmationFixture {
         fixture.save_product_entry(OWNER, &form).unwrap();
     }
 
+    for party in [GROVE, ORCHARD] {
+        fixture
+            .register_customer(OWNER, &DraftCustomerId::new(party.id.into()))
+            .unwrap();
+    }
     // Posting takes place in this sequence, independently of document date or draft ID.
     for (id, document, party, product, quantity, paid) in [
         (41, "2025-03-25", Some(GROVE), SODA, 2, 149),

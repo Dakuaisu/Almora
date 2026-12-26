@@ -57,6 +57,7 @@ fn customer_accounts_receipt_survives_bill_cancellation() {
 fn account_fixture() -> (ConfirmationFixture, DraftCustomerId, BillDate) {
     let mut f = fixture(8);
     let customer = DraftCustomerId::new("a".into());
+    f.register_customer(Role::Owner, &customer).unwrap();
     let date = BillDate::new(2025, 2, 21).unwrap();
     f.register_draft(draft(1, 1).with_bill_date(Some(date)).with_customer(
         DraftCustomer::Selected {

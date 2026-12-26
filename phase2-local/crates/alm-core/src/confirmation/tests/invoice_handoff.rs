@@ -16,6 +16,9 @@ fn fixture() -> ConfirmationFixture {
         .set_unit_price(Money::from_minor_units(12_345_670))
         .unwrap();
     fixture
+        .register_customer(Role::Owner, &DraftCustomerId::new(MOBILE.0.into()))
+        .unwrap();
+    fixture
         .register_draft(draft(42, 1).with_customer(DraftCustomer::Selected {
             id: DraftCustomerId::new(MOBILE.0.into()),
             name: "Buyer + मित्र".into(),

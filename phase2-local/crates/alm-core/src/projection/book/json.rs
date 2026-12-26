@@ -557,10 +557,16 @@ pub fn to_json(b: &OwnerBook) -> Value {
         "checkout_terms": b.checkout_terms.iter().map(|(p, pack, piece, case)|
             json!([p, pack, m(*piece), m(*case)])).collect::<Vec<_>>(),
         "sales": b.sales.iter().map(encode_sale).collect::<Vec<_>>(),
-        "receipts": b.receipts.iter().map(|r| json!({"customer": r.customer,
+        "receipts": b.receipts.iter().map(|r| {
+            let mut row = json!({"customer": r.customer,
             "amount": m(r.amount), "date": r.date.to_string(), "after_invoice": r.after_invoice,
             "online": r.online, "selected_name": r.selected.as_ref().map(|s| &s.0),
-            "creation_key": r.selected.as_ref().map(|s| s.1)})).collect::<Vec<_>>(),
+            "creation_key": r.selected.as_ref().map(|s| s.1)});
+            if !r.note.is_empty() {
+                row["note"] = json!(r.note);
+            }
+            row
+        }).collect::<Vec<_>>(),
         "customers": b.customers.iter().map(|c| json!({"id": c.id, "registered": c.registered,
             "balance": om(c.balance), "has_opening": c.opening.is_some(),
             "opening": c.opening.map(|o| m(o.0)), "opening_date": od(c.opening.and_then(|o| o.1))}))
@@ -675,6 +681,7 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
                     (Some(name), Some(key)) => Some((name.to_owned(), key)),
                     _ => None,
                 },
+                note: text(&r["note"]),
             })
         })?,
         customers: rows(&b["customers"], |r| {

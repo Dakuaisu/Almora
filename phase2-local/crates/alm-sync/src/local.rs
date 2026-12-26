@@ -360,25 +360,43 @@ impl LocalAuthority {
                 Err(AuthorityError::Conflict)
             };
         }
-        let outcome = if let Intent::SaveCustomer(contact) = intent {
+        let outcome = if let Intent::SaveCustomer(_) | Intent::DeleteCustomer { .. } = intent {
+            use alm_core::confirmation::owner_billing::CustomerFormError;
             // The directory lives beside the state: both change together or not at all.
-            let (mut directory, mut fixture) = (self.directory.clone(), self.state.fixture.clone());
-            let created = directory
-                .save_customer(&mut fixture, alm_core::Role::Owner, contact)
-                .map_err(|error| {
-                    error.warning().map_or_else(
-                        || {
-                            if error == alm_core::confirmation::owner_billing::CustomerFormError::UnknownCustomer {
-                                AuthorityError::Rejected("not_found: customer".into())
-                            } else {
-                                rejected(&error)
-                            }
-                        },
-                        AuthorityError::Rejected,
-                    )
-                })?;
+            let (mut directory, mut next) = (self.directory.clone(), self.state.clone());
+            let changed = match intent {
+                Intent::SaveCustomer(contact) => {
+                    directory.save_customer(&mut next.fixture, alm_core::Role::Owner, contact)
+                }
+                Intent::DeleteCustomer { id } => directory
+                    .delete_customer(&mut next.fixture, alm_core::Role::Owner, id)
+                    .map(|()| None),
+                _ => return Err(AuthorityError::Invalid),
+            };
+            let created = changed.map_err(|error| {
+                error.warning().map_or_else(
+                    || match error {
+                        CustomerFormError::UnknownCustomer => {
+                            AuthorityError::Rejected("not_found: customer".into())
+                        }
+                        CustomerFormError::Stale => AuthorityError::StaleReview,
+                        other => rejected(&other),
+                    },
+                    AuthorityError::Rejected,
+                )
+            })?;
+            if let Some(row) = activity::record(
+                &self.state,
+                &next,
+                &self.directory,
+                intent,
+                &Outcome::Done,
+                (stamp, &self.caller.0, &self.caller.1),
+            ) {
+                next.activity.push(row);
+            }
             self.directory = directory;
-            self.state.fixture = fixture;
+            self.state = next;
             created.map_or(Outcome::Done, Outcome::Created)
         } else if matches!(intent, Intent::PostSale(_)) {
             // A sale is checked before anything changes (core `post_saved_sale`), so it applies

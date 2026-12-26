@@ -76,12 +76,20 @@ pub(super) fn read_snapshot(
             })
         },
     )?;
+    // A Manager file has no GSTIN table (DEC-042).
+    let gstin = if role == Role::Owner {
+        "coalesce((SELECT g.gstin FROM owner_customer_gstins g WHERE g.position = c.position), '')"
+    } else {
+        "''"
+    };
     let customers = rows(
         conn,
-        "SELECT c.id, c.name, c.balance, coalesce(k.mobile, ''), coalesce(k.addr1, ''),
-             coalesce(k.addr2, '')
+        &format!(
+            "SELECT c.id, c.name, c.balance, coalesce(k.mobile, ''), coalesce(k.addr1, ''),
+             coalesce(k.addr2, ''), {gstin}
          FROM projected_customers c LEFT JOIN projected_customer_contacts k USING (position)
-         ORDER BY c.position",
+         ORDER BY c.position"
+        ),
         |r| {
             Ok(ProjectedCustomer {
                 id: r.get(0)?,
@@ -90,6 +98,7 @@ pub(super) fn read_snapshot(
                 mobile: r.get(3)?,
                 addr1: r.get(4)?,
                 addr2: r.get(5)?,
+                gstin: r.get(6)?,
             })
         },
     )?;

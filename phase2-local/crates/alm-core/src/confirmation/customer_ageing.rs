@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use super::{
     ConfirmationError, ConfirmationFixture, CustomerLedgerKind, Money, OpeningLedgerKind, Role,
 };
-use crate::{BillDate, DraftCustomer, DraftCustomerId, DraftId};
+use crate::{BillDate, DraftCustomerId, DraftId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgeingBucket {
@@ -69,15 +69,7 @@ impl ConfirmationFixture {
             d60: Money::from_minor_units(0),
             old: Money::from_minor_units(0),
         };
-        let customers: BTreeSet<_> = self
-            .current_sales
-            .values()
-            .filter_map(|(review, _, _)| match review.draft.customer() {
-                DraftCustomer::Selected { id, .. } => Some(id.value().to_owned()),
-                DraftCustomer::Typed(_) | DraftCustomer::Unassigned => None,
-            })
-            .chain(self.registered_customers.iter().cloned())
-            .collect();
+        let customers: BTreeSet<_> = self.registered_customers.iter().cloned().collect();
         for key in customers {
             let customer_id = DraftCustomerId::new(key);
             let ledger = self.customer_ledger_with_opening(role, &customer_id)?;

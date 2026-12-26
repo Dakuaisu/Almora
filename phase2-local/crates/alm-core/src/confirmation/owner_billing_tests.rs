@@ -40,6 +40,7 @@ fn receipt_terms(amount: &str) -> ReceiptTerms<'_> {
         date: DAY,
         amount,
         mode: ReceiptMode::Cash,
+        note: "",
     }
 }
 
@@ -163,18 +164,33 @@ fn selected_identity_is_not_rebound_by_its_label() {
     let mut authority = fixture().unwrap();
     let before = authority.clone();
     let mut posting = OwnerPosting::default();
-    for customer in [
-        DraftCustomer::Selected {
-            id: DraftCustomerId::new("other".into()),
-            name: CUSTOMER.into(),
-        },
-        DraftCustomer::Selected {
-            id: customer_id(),
-            name: "Other".into(),
-        },
-        DraftCustomer::Typed(CUSTOMER.into()),
-        DraftCustomer::Typed("Other".into()),
-        DraftCustomer::Unassigned,
+    // The customer's own ID under another name was renamed since the draft named it: a stale
+    // review, so the device pulls and draws the current name before anything is posted.
+    let stale = OwnerBillingError::Confirmation(ConfirmationError::StaleReview);
+    for (customer, refused) in [
+        (
+            DraftCustomer::Selected {
+                id: DraftCustomerId::new("other".into()),
+                name: CUSTOMER.into(),
+            },
+            OwnerBillingError::Customer,
+        ),
+        (
+            DraftCustomer::Selected {
+                id: customer_id(),
+                name: "Other".into(),
+            },
+            stale,
+        ),
+        (
+            DraftCustomer::Typed(CUSTOMER.into()),
+            OwnerBillingError::Customer,
+        ),
+        (
+            DraftCustomer::Typed("Other".into()),
+            OwnerBillingError::Customer,
+        ),
+        (DraftCustomer::Unassigned, OwnerBillingError::Customer),
     ] {
         let draft = draft(customer);
         assert_eq!(
@@ -185,7 +201,7 @@ fn selected_identity_is_not_rebound_by_its_label() {
                 Some(&draft),
                 terms("0")
             ),
-            Err(OwnerBillingError::Customer)
+            Err(refused)
         );
         assert_eq!(authority, before);
     }

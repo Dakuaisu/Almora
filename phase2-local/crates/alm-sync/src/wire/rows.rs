@@ -107,7 +107,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
             .collect();
         // DEC-034: the customers with balances and contacts, and the book without costs,
         // whatever else the object held.
-        s.customers = customers(&d["customers"]);
+        s.customers = customers(&d["customers"], role);
         let manager = &d["manager"];
         if manager.is_object() {
             s.manager = Some(alm_core::projection::ManagerValues {
@@ -145,7 +145,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
             })
         })
         .collect::<Result<_, AuthorityError>>()?;
-    s.customers = customers(&d["customers"]);
+    s.customers = customers(&d["customers"], role);
     s.sales = list(&d["sales"])
         .iter()
         .map(|r| {
@@ -255,7 +255,8 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
     Ok(s)
 }
 
-fn customers(rows: &Value) -> Vec<ProjectedCustomer> {
+/// The customer rows; a GSTIN is the Owner's (DEC-042), whatever a Manager was sent.
+fn customers(rows: &Value, role: Role) -> Vec<ProjectedCustomer> {
     list(rows)
         .iter()
         .map(|r| ProjectedCustomer {
@@ -265,6 +266,10 @@ fn customers(rows: &Value) -> Vec<ProjectedCustomer> {
             mobile: text(&r["mobile"]),
             addr1: text(&r["addr1"]),
             addr2: text(&r["addr2"]),
+            gstin: match role {
+                Role::Owner => text(&r["gstin"]),
+                Role::Manager => String::new(),
+            },
         })
         .collect()
 }

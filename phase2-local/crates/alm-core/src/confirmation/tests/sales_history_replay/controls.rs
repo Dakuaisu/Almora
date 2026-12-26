@@ -22,6 +22,7 @@ fn sales_details_mix_known_keys_and_legacy_anchors_without_mutation() {
     let metadata = CustomerReceiptMetadata {
         selected_name: "Different label".into(),
         creation_key: CreationKey::new(20),
+        note: String::new(),
     };
     let before = fixture.clone();
     // DEC-034: a Manager records it as the Owner does (on a copy).

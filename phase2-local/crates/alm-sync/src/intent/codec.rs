@@ -213,13 +213,25 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             mode_text(c.mode)
         ),
         Intent::SaveCustomer(c) => format!(
-            "customer id={} name={} mobile={} addr1={} addr2={}",
+            "customer id={} name={} mobile={} addr1={} addr2={}{}{}{}",
             escape(c.id.as_deref().unwrap_or("")),
             escape(&c.name),
             escape(&c.mobile),
             escape(&c.addr1),
-            escape(&c.addr2)
+            escape(&c.addr2),
+            // Each written only when the form changed it, so earlier requests keep their text.
+            c.was
+                .as_deref()
+                .map_or_else(String::new, |was| format!(" was={}", escape(was))),
+            c.gstin
+                .as_deref()
+                .map_or_else(String::new, |gstin| format!(" gstin={}", escape(gstin))),
+            c.opening.map_or_else(String::new, |opening| format!(
+                " opening={}",
+                money(opening)
+            ))
         ),
+        Intent::DeleteCustomer { id } => format!("customerdel id={}", escape(id)),
         Intent::SaveOpening {
             customer,
             amount,

@@ -67,6 +67,7 @@ fn owner_snapshot() -> ProjectionSnapshot {
             mobile: "90000 00001".into(),
             addr1: "12 Synthetic Lane".into(),
             addr2: "Kanpur".into(),
+            gstin: String::new(),
         }],
         customer_names: Vec::new(),
         stock: vec![ProjectedStock {

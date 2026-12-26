@@ -55,6 +55,7 @@ pub(super) fn marked_records() -> Records {
             mobile: "".into(),
             address: "".into(),
             balance_minor: 70,
+            gstin: String::new(),
         }],
         sales: vec![Sale {
             id: "marked sale".into(),
@@ -77,6 +78,7 @@ pub(super) fn marked_records() -> Records {
             mode: "cash".into(),
             customer: "marked customer".into(),
             amount_minor: 10,
+            note: String::new(),
         }],
     }
 }

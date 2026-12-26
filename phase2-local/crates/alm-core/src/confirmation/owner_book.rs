@@ -279,6 +279,11 @@ impl ConfirmationFixture {
                         .metadata
                         .as_ref()
                         .map(|m| (m.selected_name.clone(), m.creation_key.value())),
+                    note: p
+                        .metadata
+                        .as_ref()
+                        .map(|m| m.note.clone())
+                        .unwrap_or_default(),
                 })
                 .collect(),
             customers,
@@ -444,6 +449,7 @@ impl ConfirmationFixture {
                     .map(|(name, key)| CustomerReceiptMetadata {
                         selected_name: name.clone(),
                         creation_key: CreationKey::new(*key),
+                        note: r.note.clone(),
                     }),
             })
             .collect();

@@ -50,6 +50,7 @@ fn missing_zero_and_one_ledger_keys_tie_in_source_order_but_preview_uses_zero() 
                     CustomerReceiptMetadata {
                         selected_name: "Tie".into(),
                         creation_key: CreationKey::new(key),
+                        note: String::new(),
                     },
                 )
                 .unwrap();

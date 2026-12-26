@@ -7,6 +7,7 @@ fn keyed_target_uses_zero_for_missing_peers_and_unkeyed_target_uses_anchor() {
     let product = ProductId::new(1);
     let date: BillDate = FEB10.parse().unwrap();
     let mut fixture = ConfirmationFixture::new(product, 4, money(10_000)).unwrap();
+    fixture.register_customer(Role::Owner, &customer).unwrap();
     let post = |fixture: &mut ConfirmationFixture, number, key| {
         let id = DraftId::new(number);
         let draft = ProvisionalDraft::new(id, vec![DraftLine::new(product, NonZeroU32::MIN)])
@@ -43,6 +44,7 @@ fn keyed_target_uses_zero_for_missing_peers_and_unkeyed_target_uses_anchor() {
             alm_core::confirmation::CustomerReceiptMetadata {
                 selected_name: "Fallback".into(),
                 creation_key: CreationKey::new(5),
+                note: String::new(),
             },
         )
         .unwrap();

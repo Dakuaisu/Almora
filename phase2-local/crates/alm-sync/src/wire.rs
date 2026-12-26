@@ -125,11 +125,15 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             date,
             amount,
             online,
-        } => (
-            "record_receipt",
-            json!({"customer_id": customer, "date": day(*date),
-                "amount_minor": amount.minor_units(), "online": online}),
-        ),
+            note,
+        } => {
+            let mut terms = json!({"customer_id": customer, "date": day(*date),
+                "amount_minor": amount.minor_units(), "online": online});
+            if !note.is_empty() {
+                terms["note"] = json!(note);
+            }
+            ("record_receipt", terms)
+        }
         Intent::SaveCashDay {
             id,
             date,
@@ -265,11 +269,21 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             json!({"customer_id": customer, "amount_minor": amount.map(Money::minor_units),
                 "date": date.map(day)}),
         ),
-        Intent::SaveCustomer(c) => (
-            "save_customer",
-            json!({"id": c.id, "name": c.name, "mobile": c.mobile, "addr1": c.addr1,
-                "addr2": c.addr2}),
-        ),
+        Intent::SaveCustomer(c) => {
+            let mut terms = json!({"id": c.id, "name": c.name, "mobile": c.mobile,
+                "addr1": c.addr1, "addr2": c.addr2});
+            if let Some(was) = &c.was {
+                terms["was"] = json!(was);
+            }
+            if let Some(gstin) = &c.gstin {
+                terms["gstin"] = json!(gstin);
+            }
+            if let Some(opening) = c.opening {
+                terms["opening_minor"] = json!(opening.minor_units());
+            }
+            ("save_customer", terms)
+        }
+        Intent::DeleteCustomer { id } => ("delete_customer", json!({"id": id})),
         Intent::SaveGodown { item, cases, note } => (
             "save_godown",
             json!({"item": item, "cases": cases, "note": note}),

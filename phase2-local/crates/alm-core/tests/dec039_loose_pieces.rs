@@ -41,6 +41,7 @@ fn directory() -> BillingDirectory {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            gstin: String::new(),
         }],
         products: vec![],
     }

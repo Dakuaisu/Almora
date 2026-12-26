@@ -100,8 +100,9 @@ fn keyed_ledger_and_estimate_replay_conflicting_orders() {
     assert_eq!(
         rows,
         vec![
-            (Some(day9), payment(ReceiptMode::Online), 0, 1_001, -1_001),
-            (Some(day10), OpeningLedgerKind::Opening, 2_000, 0, 999),
+            // The Opening Balance row first, whatever its date (row 133).
+            (Some(day10), OpeningLedgerKind::Opening, 2_000, 0, 2_000),
+            (Some(day9), payment(ReceiptMode::Online), 0, 1_001, 999),
             (Some(day10), bill(unkeyed, 3), 10_000, 0, 10_999),
             (Some(day10), payment(ReceiptMode::Cash), 0, 444, 10_555),
             (Some(day10), bill(target, 1), 10_000, 1_000, 19_555),

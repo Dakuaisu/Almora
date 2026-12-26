@@ -5,13 +5,15 @@ use crate::{DraftCustomer, DraftCustomerId, DraftLine, Money, ProductId, Provisi
 
 use super::{ConfirmationFixture, OwnerBillingError};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DirectoryCustomer {
     pub id: String,
     pub name: String,
     pub mobile: String,
     pub addr1: String,
     pub addr2: String,
+    /// GSTIN (optional), shown on GST invoices; the Owner's (DEC-042).
+    pub gstin: String,
 }
 
 impl DirectoryCustomer {
@@ -49,15 +51,22 @@ impl DirectoryProduct {
     }
 }
 
-/// The Customers form (`editCustomer`): no ID adds a customer; an ID changes that customer's
-/// mobile and address. The opening balance is the Owner's `save_opening` (DEC-034).
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The Customers form (`editCustomer`) as one request: no ID adds a customer; an ID changes
+/// that customer's mobile and address, and, the Owner's (DEC-042), its name (`was`), GSTIN and
+/// opening balance, each present only when the form changed it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CustomerContact {
     pub id: Option<String>,
     pub name: String,
     pub mobile: String,
     pub addr1: String,
     pub addr2: String,
+    /// The name the form opened with, sent when the name was changed: a stored name that is
+    /// neither this nor `name` is a stale review. Without it an edit never renames.
+    pub was: Option<String>,
+    pub gstin: Option<String>,
+    /// The opening balance (negative for an advance); a date already stored is kept.
+    pub opening: Option<Money>,
 }
 
 /// Why the Customers form was refused.
@@ -68,6 +77,10 @@ pub enum CustomerFormError {
     NameRequired,
     /// Another customer has this name (as it is saved).
     Duplicate(String),
+    /// The customer was renamed since the form opened.
+    Stale,
+    /// Delete is refused while the whole-rupee balance is not zero: the name and the balance.
+    Balance(String, i64),
     Overflow,
 }
 
@@ -79,7 +92,22 @@ impl CustomerFormError {
             Self::Duplicate(name) => Some(format!(
                 "A customer called “{name}” already exists — add a surname or area to tell them apart"
             )),
-            Self::AccessDenied | Self::UnknownCustomer | Self::Overflow => None,
+            // L7273-7276.
+            Self::Balance(name, rupees) => {
+                let money = |r: i64| format!("₹{}", crate::projection::book::indian_number(r));
+                Some(if *rupees > 0 {
+                    format!(
+                        "{name} still owes {} — settle it first (Receive Payment or a bill), then delete",
+                        money(*rupees)
+                    )
+                } else {
+                    format!(
+                        "{name} has an advance of {} — settle it first (Receive Payment or a bill), then delete",
+                        money(-*rupees)
+                    )
+                })
+            }
+            Self::AccessDenied | Self::UnknownCustomer | Self::Stale | Self::Overflow => None,
         }
     }
 }
@@ -112,13 +140,14 @@ impl BillingDirectory {
             .filter_map(|id| authority.catalog.item_name(id).map(|name| (id, name)))
     }
 
-    /// Adds a customer or changes a customer's mobile and address (DEC-034: the Owner and a
-    /// Manager), as the HTML's `editCustomer` saves them: fields trimmed, a name required and
-    /// not another customer's (case-insensitive). The authority numbers a new customer
-    /// `cust-<n>` and registers it; the number is returned.
+    /// Adds a customer or changes one, as the HTML's `editCustomer` saves it: fields trimmed, a
+    /// name required and not another customer's (case-insensitive). The authority numbers a new
+    /// customer `cust-<n>` and registers it; the number is returned. A rename follows
+    /// `syncCustomerName` (L776): the customer's bills and payments take the new name. A
+    /// Manager adds customers and changes mobile and address only (DEC-034, DEC-042).
     ///
     /// # Errors
-    /// See [`CustomerFormError`].
+    /// See [`CustomerFormError`]; nothing changes on any of them.
     pub fn save_customer(
         &mut self,
         authority: &mut ConfirmationFixture,
@@ -127,20 +156,55 @@ impl BillingDirectory {
     ) -> Result<Option<u64>, CustomerFormError> {
         crate::permissions::require(role, crate::permissions::Capability::SaveCustomer)
             .map_err(|_| CustomerFormError::AccessDenied)?;
+        if contact.was.is_some() || contact.gstin.is_some() || contact.opening.is_some() {
+            crate::permissions::require(role, crate::permissions::Capability::EditCustomer)
+                .map_err(|_| CustomerFormError::AccessDenied)?;
+        }
         let name = contact.name.trim();
         let (mobile, addr1, addr2) = (
             contact.mobile.trim().to_owned(),
             contact.addr1.trim().to_owned(),
             contact.addr2.trim().to_owned(),
         );
+        let gstin = contact.gstin.as_deref().map(|g| g.trim().to_owned());
         if let Some(id) = &contact.id {
             let index = self
                 .customers
                 .iter()
                 .position(|c| c.id == *id && authority.registered_customers.contains(id))
                 .ok_or(CustomerFormError::UnknownCustomer)?;
+            let rename = match &contact.was {
+                Some(was) => {
+                    let stored = self.customers[index].name.as_str();
+                    if stored != was.trim() && stored != name {
+                        return Err(CustomerFormError::Stale);
+                    }
+                    if name.is_empty() {
+                        return Err(CustomerFormError::NameRequired);
+                    }
+                    if let Some(twin) = self.customers(authority).find(|c| {
+                        c.id != *id && c.name.trim().to_lowercase() == name.to_lowercase()
+                    }) {
+                        return Err(CustomerFormError::Duplicate(twin.name));
+                    }
+                    (stored != name).then(|| name.to_owned())
+                }
+                None => None,
+            };
+            if let Some(amount) = contact.opening {
+                authority
+                    .set_customer_opening(id, amount)
+                    .map_err(|_| CustomerFormError::Overflow)?;
+            }
             let customer = &mut self.customers[index];
             (customer.mobile, customer.addr1, customer.addr2) = (mobile, addr1, addr2);
+            if let Some(gstin) = gstin {
+                customer.gstin = gstin;
+            }
+            if let Some(name) = rename {
+                customer.name.clone_from(&name);
+                authority.rename_customer(id, &name);
+            }
             return Ok(None);
         }
         if name.is_empty() {
@@ -154,16 +218,63 @@ impl BillingDirectory {
         }
         let number = authority.next_customer.max(1);
         let id = format!("cust-{number}");
-        authority.next_customer = number.checked_add(1).ok_or(CustomerFormError::Overflow)?;
+        let next = number.checked_add(1).ok_or(CustomerFormError::Overflow)?;
         authority.registered_customers.insert(id.clone());
+        if let Some(amount) = contact.opening
+            && authority.set_customer_opening(&id, amount).is_err()
+        {
+            authority.registered_customers.remove(&id);
+            return Err(CustomerFormError::Overflow);
+        }
+        authority.next_customer = next;
         self.customers.push(DirectoryCustomer {
             id,
             name: name.to_owned(),
             mobile,
             addr1,
             addr2,
+            gstin: gstin.unwrap_or_default(),
         });
         Ok(Some(number))
+    }
+
+    /// Deletes a customer (`editCustomer`'s Delete, L7269-7286; the Owner's, DEC-042): refused
+    /// while the whole-rupee balance is not zero. The customer is no longer registered and its
+    /// mobile, address and GSTIN are cleared; its bills stay, read as someone not on file.
+    ///
+    /// # Errors
+    /// `AccessDenied` for a Manager, `UnknownCustomer`, or `Balance` while one is owed.
+    pub fn delete_customer(
+        &mut self,
+        authority: &mut ConfirmationFixture,
+        role: crate::Role,
+        id: &str,
+    ) -> Result<(), CustomerFormError> {
+        crate::permissions::require(role, crate::permissions::Capability::DeleteCustomer)
+            .map_err(|_| CustomerFormError::AccessDenied)?;
+        let index = self
+            .customers
+            .iter()
+            .position(|c| c.id == id && authority.registered_customers.contains(id))
+            .ok_or(CustomerFormError::UnknownCustomer)?;
+        let balance = authority
+            .customer_ledger(crate::Role::Owner, &DraftCustomerId::new(id.to_owned()))
+            .map_err(|_| CustomerFormError::Overflow)?
+            .closing
+            .rounded_rupees();
+        if balance != 0 {
+            return Err(CustomerFormError::Balance(
+                self.customers[index].name.clone(),
+                balance,
+            ));
+        }
+        authority.registered_customers.remove(id);
+        let customer = &mut self.customers[index];
+        customer.mobile.clear();
+        customer.addr1.clear();
+        customer.addr2.clear();
+        customer.gstin.clear();
+        Ok(())
     }
 
     /// The autocomplete list: names containing `query` (case-insensitive), by name, at most 40.
@@ -209,7 +320,7 @@ impl BillingDirectory {
         let customer = self.customer(authority, choice)?;
         fields.customer_id.clone_from(&customer.id);
         fields.customer = customer.name.to_owned();
-        fields.gstin = String::new();
+        fields.gstin.clone_from(&customer.gstin);
         fields.cust_addr = customer.address();
         fields.cust_phone = customer.mobile.to_owned();
         fields.apply_gstin();
@@ -238,21 +349,24 @@ impl BillingDirectory {
         })
     }
 
-    /// A selected identity must still match its directory label; typed names never bind.
+    /// A selected identity must still match its directory label; typed names never bind. A
+    /// listed customer under another name was renamed since the bill was read: a stale review.
     pub(super) fn check_customer(
         &self,
         authority: &ConfirmationFixture,
         choice: &DraftCustomer,
     ) -> Result<(), OwnerBillingError> {
         match choice {
-            DraftCustomer::Selected { id, .. }
-                if &self.select_customer(authority, id.value())? == choice =>
-            {
-                Ok(())
+            DraftCustomer::Selected { id, .. } => {
+                if &self.select_customer(authority, id.value())? == choice {
+                    Ok(())
+                } else {
+                    Err(OwnerBillingError::Confirmation(
+                        crate::confirmation::ConfirmationError::StaleReview,
+                    ))
+                }
             }
-            DraftCustomer::Selected { .. }
-            | DraftCustomer::Typed(_)
-            | DraftCustomer::Unassigned => Err(OwnerBillingError::Customer),
+            DraftCustomer::Typed(_) | DraftCustomer::Unassigned => Err(OwnerBillingError::Customer),
         }
     }
 

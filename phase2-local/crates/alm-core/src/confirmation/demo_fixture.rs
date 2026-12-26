@@ -78,6 +78,7 @@ pub fn directory() -> BillingDirectory {
                 mobile: (*mobile).into(),
                 addr1: (*addr1).into(),
                 addr2: (*addr2).into(),
+                gstin: String::new(),
             })
             .collect(),
         products: PRODUCTS.iter().map(|seed| seed.product).collect(),

@@ -15,6 +15,7 @@ fn customer(value: &str) -> DraftCustomerId {
 }
 
 fn bill(f: &mut ConfirmationFixture, id: u64, who: &str, when: &str, total: i64) {
+    f.register_customer(Role::Owner, &customer(who)).unwrap();
     f.set_unit_price(money(total)).unwrap();
     f.register_draft(draft(id, 1).with_bill_date(Some(date(when))).with_customer(
         DraftCustomer::Selected {

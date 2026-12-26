@@ -36,6 +36,9 @@ fn l14_opening_balance_api_seams_print_exact_observations() {
     let acct_a = DraftCustomerId::new("acct-a".into());
     let acct_b = DraftCustomerId::new("acct-b".into());
     let mut fixture = ConfirmationFixture::new(PRODUCT, 10, money(10_000)).unwrap();
+    for account in [&acct_a, &acct_b] {
+        fixture.register_customer(OWNER, account).unwrap();
+    }
 
     fixture.register_draft(named_draft(1, &acct_a, 10)).unwrap();
     let bill_review = fixture

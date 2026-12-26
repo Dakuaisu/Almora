@@ -9,6 +9,8 @@ pub(super) fn preview_fixture(stock: u32) -> ConfirmationFixture {
 }
 
 fn named(f: &mut ConfirmationFixture, draft_id: u64, customer: &str, date: BillDate) {
+    f.register_customer(Role::Owner, &DraftCustomerId::new(customer.into()))
+        .unwrap();
     f.register_draft(draft(draft_id, 2).with_bill_date(Some(date)).with_customer(
         DraftCustomer::Selected {
             id: DraftCustomerId::new(customer.into()),

@@ -218,6 +218,9 @@ pub struct Customer {
     pub mobile: String,
     pub address: String,
     pub balance_minor: i64,
+    /// GSTIN (DEC-042); absent in older archives and when blank.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gstin: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -317,6 +320,9 @@ pub struct Receipt {
     pub mode: String,
     pub customer: String,
     pub amount_minor: i64,
+    /// Receive Payment's note (`p.note`); absent from archives of payments without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[cfg(test)]

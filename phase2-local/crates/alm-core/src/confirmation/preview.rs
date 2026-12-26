@@ -88,9 +88,11 @@ impl ConfirmationFixture {
             return Err(ConfirmationError::InvalidDraft);
         }
         let (customer, customer_id) = match (review.draft.customer(), review.payment) {
-            (DraftCustomer::Selected { id, name }, ProposedPayment::Named(_)) => {
-                (name.clone(), Some(id.value()))
-            }
+            // Someone no longer on file has no earlier balance and no Latest due (L4222-4249).
+            (DraftCustomer::Selected { id, name }, ProposedPayment::Named(_)) => (
+                name.clone(),
+                Some(id.value()).filter(|id| self.registered_customers.contains(*id)),
+            ),
             (DraftCustomer::Typed(name), ProposedPayment::WalkIn(_))
                 if name == "Local - Neighbor" =>
             {

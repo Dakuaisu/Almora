@@ -114,6 +114,7 @@ impl ConfirmationFixture {
                 name: customer.name,
                 mobile: customer.mobile,
                 balance_minor: ledger.closing.minor_units(),
+                gstin: customer.gstin,
             });
         }
         let mut sales = Vec::new();
@@ -233,6 +234,11 @@ impl ConfirmationFixture {
                 mode: payment.mode.map_or("Cash", mode).into(),
                 customer,
                 amount_minor: payment.amount.minor_units(),
+                note: payment
+                    .metadata
+                    .as_ref()
+                    .map(|metadata| metadata.note.clone())
+                    .unwrap_or_default(),
             });
         }
         Ok(Records {
@@ -430,6 +436,7 @@ mod tests {
                 date: "2025-05-01",
                 amount: "30.50",
                 mode: ReceiptMode::Online,
+                note: "",
             },
         )
         .unwrap();
@@ -468,6 +475,34 @@ mod tests {
             f.archive_records(Role::Manager, &directory()),
             Err(ConfirmationError::AccessDenied)
         );
+    }
+
+    /// A payment's note is backed up with it; a payment without one is written as before.
+    #[test]
+    fn a_payment_note_is_archived_only_when_set() {
+        let mut f = fixture().unwrap();
+        for note in ["UPI ref 42", ""] {
+            save_receipt(
+                &mut f,
+                &directory(),
+                Role::Owner,
+                "batch1-market",
+                ReceiptTerms {
+                    date: "2025-05-01",
+                    amount: "10",
+                    mode: ReceiptMode::Cash,
+                    note,
+                },
+            )
+            .unwrap();
+        }
+        let records = f.archive_records(Role::Owner, &directory()).unwrap();
+        assert_eq!(records.receipts[0].note, "UPI ref 42");
+        let json = |i: usize| serde_json::to_value(&records.receipts[i]).unwrap();
+        assert_eq!(json(0)["note"], "UPI ref 42");
+        assert!(json(1).get("note").is_none());
+        let back: crate::synthetic_read_model::Receipt = serde_json::from_value(json(1)).unwrap();
+        assert_eq!(back, records.receipts[1]);
     }
 
     #[test]

@@ -56,6 +56,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             date: BillDate::new(2025, 5, 1).unwrap(),
             amount: Money::from_minor_units(3_050),
             online: true,
+            note: String::new(),
         },
         Intent::SaveCashDay {
             id: None,

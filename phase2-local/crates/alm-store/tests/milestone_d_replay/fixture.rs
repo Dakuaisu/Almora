@@ -86,6 +86,8 @@ pub(super) fn cancelled_fixture() -> ConfirmationFixture {
     assert_stock(&fixture, StockCheckpoint::Received);
 
     let buyer = DraftCustomerId::new(BUYER_ID.into());
+    // A customer on file, as Milestone C's (`invLiveOk`, L4222-4224).
+    fixture.register_customer(OWNER, &buyer).unwrap();
     let bill = ProvisionalDraft::new(SALE, vec![DraftLine::new(A, qty(2))])
         .with_bill_date(Some(feb(21)))
         .with_customer(DraftCustomer::Selected {

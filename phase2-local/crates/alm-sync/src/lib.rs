@@ -256,6 +256,7 @@ pub trait SalesAuthority {
             date,
             amount,
             online,
+            note: String::new(),
         };
         self.submit(role, request, &intent).map(drop)
     }

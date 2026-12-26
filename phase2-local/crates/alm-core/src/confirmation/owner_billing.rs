@@ -145,6 +145,8 @@ pub struct ReceiptTerms<'a> {
     pub date: &'a str,
     pub amount: &'a str,
     pub mode: ReceiptMode,
+    /// "Note (optional)"; blank for none.
+    pub note: &'a str,
 }
 
 #[derive(Default)]
@@ -242,13 +244,30 @@ impl OwnerPosting {
         role: Role,
         serial: u64,
     ) -> Result<Receipt, OwnerBillingError> {
+        self.confirm_at(authority, role, serial, None)
+    }
+
+    /// [`Self::confirm`] recording when the bill was first posted (milliseconds), its ledger
+    /// order (SQL's `posted_at`).
+    pub fn confirm_at(
+        &self,
+        authority: &mut ConfirmationFixture,
+        role: Role,
+        serial: u64,
+        creation_key: Option<u64>,
+    ) -> Result<Receipt, OwnerBillingError> {
         require_owner(role)?;
         let pending = self.pending.as_ref().ok_or(OwnerBillingError::NoReview)?;
         if serial != pending.serial {
             return Err(ConfirmationError::StaleReview.into());
         }
         let review = pending.review();
-        Ok(authority.confirm(role, RequestId::for_draft(review.draft().id()), review)?)
+        Ok(authority.confirm_with_creation_key(
+            role,
+            RequestId::for_draft(review.draft().id()),
+            review,
+            creation_key.map(super::CreationKey::new),
+        )?)
     }
 }
 
@@ -264,6 +283,22 @@ pub fn post_saved_sale(
     draft: &ProvisionalDraft,
     terms: SaleTerms<'_>,
 ) -> Result<Receipt, OwnerBillingError> {
+    post_saved_sale_at(authority, directory, role, draft, terms, None)
+}
+
+/// [`post_saved_sale`] stamped with the authority's time (milliseconds) as the bill's ledger
+/// order, as SQL sends `posted_at` and a journaled authority replays it.
+///
+/// # Errors
+/// As [`post_saved_sale`].
+pub fn post_saved_sale_at(
+    authority: &mut ConfirmationFixture,
+    directory: &BillingDirectory,
+    role: Role,
+    draft: &ProvisionalDraft,
+    terms: SaleTerms<'_>,
+    creation_key: Option<u64>,
+) -> Result<Receipt, OwnerBillingError> {
     let id = draft.id();
     let before = (authority.drafts.get(&id).cloned(), authority.draft_revision);
     let mut posting = OwnerPosting::default();
@@ -274,7 +309,7 @@ pub fn post_saved_sale(
                 .pending(role)
                 .map(PostingReview::serial)
                 .ok_or(OwnerBillingError::NoReview)?;
-            posting.confirm(authority, role, serial)
+            posting.confirm_at(authority, role, serial, creation_key)
         });
     if result.is_err() {
         match before.0 {
@@ -362,6 +397,7 @@ fn save_receipt_with(
         None => ReceivePayment::default(),
     };
     payment.input(&chosen.name, &customers);
+    payment.note = terms.note;
     payment
         .save(role, authority, date, amount, terms.mode)
         .map_err(|error| match error {
@@ -418,6 +454,20 @@ pub fn sell_crate(
     role: Role,
     terms: &CrateSaleTerms<'_>,
 ) -> Result<Receipt, OwnerBillingError> {
+    sell_crate_at(authority, directory, role, terms, None)
+}
+
+/// [`sell_crate`] stamped with the authority's time (milliseconds) as the bill's ledger order.
+///
+/// # Errors
+/// As [`sell_crate`].
+pub fn sell_crate_at(
+    authority: &mut ConfirmationFixture,
+    directory: &BillingDirectory,
+    role: Role,
+    terms: &CrateSaleTerms<'_>,
+    creation_key: Option<u64>,
+) -> Result<Receipt, OwnerBillingError> {
     require_owner(role)?;
     if authority.current_sale(role, terms.draft).is_ok() {
         return Err(ConfirmationError::DraftAlreadyPosted.into());
@@ -436,7 +486,14 @@ pub fn sell_crate(
     authority.register_draft(draft)?;
     let result = authority
         .review_checkout_with_mode(role, id, &[], terms.paid, terms.mode)
-        .and_then(|review| authority.confirm(role, RequestId::for_draft(id), &review));
+        .and_then(|review| {
+            authority.confirm_with_creation_key(
+                role,
+                RequestId::for_draft(id),
+                &review,
+                creation_key.map(super::CreationKey::new),
+            )
+        });
     if result.is_err() {
         authority.draft_revision = prior_revision;
         if let Some(prior) = prior_draft {

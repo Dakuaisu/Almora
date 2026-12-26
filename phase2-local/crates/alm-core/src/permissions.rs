@@ -40,6 +40,9 @@ pub enum Capability {
     RestoreSale,
     RecordReceipt,
     SaveCustomer,
+    /// Renaming a customer, its GSTIN and its opening balance in the Customers form (DEC-042).
+    EditCustomer,
+    DeleteCustomer,
     SaveOpening,
     CloseCashDay,
     EditCashDay,
@@ -142,6 +145,8 @@ pub const MATRIX: &[Row] = &[
     row(C::RestoreSale, O, Limit::None, &["set_sale_cancelled"]),
     row(C::RecordReceipt, B, Limit::None, &["record_receipt"]),
     row(C::SaveCustomer, B, Limit::ContactOnly, &["save_customer"]),
+    row(C::EditCustomer, O, Limit::None, &["save_customer"]),
+    row(C::DeleteCustomer, O, Limit::None, &["delete_customer"]),
     row(C::SaveOpening, O, Limit::None, &["save_opening"]),
     row(C::CloseCashDay, B, Limit::TodayOnly, &["save_cash_day"]),
     row(C::EditCashDay, O, Limit::None, &["save_cash_day"]),

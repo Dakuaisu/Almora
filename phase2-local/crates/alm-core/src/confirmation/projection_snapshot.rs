@@ -53,7 +53,7 @@ impl ConfirmationFixture {
             return Ok(ProjectionSnapshot {
                 catalog,
                 customer_names,
-                customers: self.projected_customers(directory)?,
+                customers: self.projected_customers(directory, Role::Manager)?,
                 manager: Some(crate::projection::ManagerValues {
                     book,
                     loading: self.bill_loading,
@@ -140,7 +140,7 @@ impl ConfirmationFixture {
                 })
             })
             .collect::<Result<_, ConfirmationError>>()?;
-        let customers = self.projected_customers(directory)?;
+        let customers = self.projected_customers(directory, Role::Owner)?;
         let list = self
             .stock_list(role, "", false)
             .map_err(|_| ConfirmationError::InvalidDraft)?;
@@ -189,10 +189,11 @@ impl ConfirmationFixture {
     }
 
     /// The Customers list with balances, mobiles and addresses (DEC-034: the Owner's and a
-    /// Manager's).
+    /// Manager's), and each GSTIN for the Owner only (DEC-042).
     fn projected_customers(
         &self,
         directory: &BillingDirectory,
+        role: Role,
     ) -> Result<Vec<ProjectedCustomer>, ConfirmationError> {
         Ok(directory
             .customer_book(self, Role::Owner, &CustomerFilter::All)?
@@ -205,6 +206,10 @@ impl ConfirmationFixture {
                 mobile: row.customer.mobile,
                 addr1: row.customer.addr1,
                 addr2: row.customer.addr2,
+                gstin: match role {
+                    Role::Owner => row.customer.gstin,
+                    Role::Manager => String::new(),
+                },
             })
             .collect())
     }
@@ -348,6 +353,10 @@ impl ConfirmationFixture {
                 cancelled: bill.cancelled,
             });
         }
+        // By number, as SQL sends them (20261203000000 L93-96); a bill's ID is the device's.
+        snapshot
+            .gst_bills
+            .sort_by_key(|bill| (bill.number, bill.id));
         Ok(())
     }
 }

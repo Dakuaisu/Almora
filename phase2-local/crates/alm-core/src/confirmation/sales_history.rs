@@ -237,10 +237,13 @@ impl ConfirmationFixture {
                 .0;
             let paid = bill.received.unwrap_or(zero);
             let remainder = subtract(bill.total, paid)?;
+            // A customer no longer on file reads as the HTML's unlisted name: the bill's own.
             let balance = if cancelled {
                 zero
             } else {
-                customer.map_or(remainder, |id| self.customer_due(id.value()))
+                customer
+                    .filter(|id| self.registered_customers.contains(id.value()))
+                    .map_or(remainder, |id| self.customer_due(id.value()))
             };
             ordered.push((
                 *key,

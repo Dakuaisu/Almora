@@ -108,6 +108,7 @@ pub fn opening() -> Result<Opening, String> {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            gstin: String::new(),
         }],
         products: vec![DirectoryProduct {
             id: PRODUCT,

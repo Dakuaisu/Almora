@@ -167,6 +167,7 @@ fn main() {
             date: day(),
             amount: money(700),
             online: false,
+            note: String::new(),
         },
     );
     let after_receipt = snapshot(&a, "after receipt");

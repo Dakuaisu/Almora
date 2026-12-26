@@ -52,6 +52,8 @@ pub enum Intent {
         date: BillDate,
         amount: Money,
         online: bool,
+        /// Receive Payment's "Note (optional)"; blank in requests from before it.
+        note: String,
     },
     /// Saves a Cash Book day (`id` edits an existing row).
     SaveCashDay {
@@ -140,8 +142,13 @@ pub enum Intent {
         amount: Option<Money>,
         date: Option<BillDate>,
     },
-    /// Adds a customer (no ID) or changes a customer's mobile and address (DEC-034).
+    /// Adds a customer (no ID) or changes a customer's mobile and address (DEC-034), and, the
+    /// Owner's (DEC-042), its name, GSTIN and opening balance, each only when the form changed it.
     SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact),
+    /// The Customers form's Delete (DEC-042): refused while a balance remains.
+    DeleteCustomer {
+        id: String,
+    },
     /// A manual godown row as typed (cases are validated by the authority).
     SaveGodown {
         item: String,
@@ -215,7 +222,13 @@ impl Intent {
             Self::ImportLegacy(_) => C::ImportLegacy,
             Self::ResolveLegacyQuarantine(_) => C::ResolveLegacyQuarantine,
             Self::SaveOpening { .. } => C::SaveOpening,
+            Self::SaveCustomer(c)
+                if c.was.is_some() || c.gstin.is_some() || c.opening.is_some() =>
+            {
+                C::EditCustomer
+            }
             Self::SaveCustomer(_) => C::SaveCustomer,
+            Self::DeleteCustomer { .. } => C::DeleteCustomer,
             Self::SaveGodown { .. } => C::SaveGodown,
             Self::CountStock { .. } => C::CountStock,
             Self::SaveGstBill { .. } | Self::SaveReviewedGstBill { .. } => C::SaveGstBill,

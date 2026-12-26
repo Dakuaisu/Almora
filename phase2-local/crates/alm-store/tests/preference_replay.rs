@@ -50,6 +50,7 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
             mobile: String::new(),
             address: String::new(),
             balance_minor: 12345,
+            gstin: String::new(),
         }],
         sales: vec![],
         receipts: vec![],
@@ -108,6 +109,8 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
         Money::from_minor_units(12500),
     )
     .unwrap();
+    // A customer on file, as the Latest estimate needs (`invLiveOk`, L4222-4224).
+    fixture.register_customer(Role::Owner, &buyer).unwrap();
     fixture.register_draft(draft.clone()).unwrap();
     let review = fixture
         .review_named(Role::Owner, sale, Money::from_minor_units(10000))

@@ -31,6 +31,7 @@ fn same_name_receipts_use_saved_names_and_keys_without_merging_accounts() {
                 CustomerReceiptMetadata {
                     selected_name: "Shared Name".into(),
                     creation_key: CreationKey::new(key),
+                    note: String::new(),
                 },
             )
             .unwrap();

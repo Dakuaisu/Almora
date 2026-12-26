@@ -147,6 +147,7 @@ pub fn receipt(customer: &str, date: &str, paise: i64, online: bool) -> Intent {
         date: day(date),
         amount: rs(paise),
         online,
+        note: String::new(),
     }
 }
 

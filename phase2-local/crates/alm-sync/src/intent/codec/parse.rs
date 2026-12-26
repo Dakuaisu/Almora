@@ -249,8 +249,21 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
                 mobile: f.text("mobile")?,
                 addr1: f.text("addr1")?,
                 addr2: f.text("addr2")?,
+                was: match f.get("was") {
+                    Some(was) => Some(unescape(was)?),
+                    None => None,
+                },
+                gstin: match f.get("gstin") {
+                    Some(gstin) => Some(unescape(gstin)?),
+                    None => None,
+                },
+                opening: match f.get("opening") {
+                    Some(opening) => Some(parse_money(opening)?),
+                    None => None,
+                },
             })
         }
+        "customerdel" => Intent::DeleteCustomer { id: f.text("id")? },
         "opening" => Intent::SaveOpening {
             customer: f.text("customer")?,
             amount: f.opt("amount", parse_money)?,

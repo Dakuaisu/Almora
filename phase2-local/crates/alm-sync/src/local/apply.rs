@@ -3,8 +3,22 @@ use alm_core::Role;
 use alm_core::confirmation::manual_cashbook::{CashBookDeletion, ManualCashBookDraft};
 use alm_core::confirmation::owner_billing::{
     BillingDirectory, CrateSaleTerms, OwnerBillingError, ReceiptTerms, SaleTerms, edit_saved_bill,
-    post_saved_sale, priced_draft, save_receipt_at, sell_crate,
+    post_saved_sale_at, priced_draft, save_receipt_at, sell_crate_at,
 };
+
+/// The core's refusal as SQL raises it: a bill whose customer was renamed since it was read is
+/// a stale review, a Piece line without a rate the authority's own words.
+fn bill_refusal(error: OwnerBillingError) -> AuthorityError {
+    match error {
+        OwnerBillingError::Confirmation(ConfirmationError::StaleReview) => {
+            AuthorityError::StaleReview
+        }
+        OwnerBillingError::Confirmation(ConfirmationError::PieceRateRequired) => {
+            AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
+        }
+        other => rejected(other),
+    }
+}
 use alm_core::confirmation::{ConfirmationError, LineEdit, ReceiptMode};
 
 use super::{State, commands, rejected};
@@ -51,7 +65,7 @@ pub(super) fn apply(
                 return Err(AuthorityError::StaleReview);
             }
             // Atomic in the core: refused, it leaves no effect (see `commit`'s in-place path).
-            let receipt = post_saved_sale(
+            let receipt = post_saved_sale_at(
                 fixture,
                 directory,
                 role,
@@ -61,8 +75,9 @@ pub(super) fn apply(
                     paid: &sale.paid.to_rupee_text(),
                     mode: sale.mode,
                 },
+                Some(stamp),
             )
-            .map_err(rejected)?;
+            .map_err(bill_refusal)?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: id,
                 invoice: receipt.invoice,
@@ -93,7 +108,7 @@ pub(super) fn apply(
                 id: alm_core::DraftCustomerId::new(c.customer.0.clone()),
                 name: c.customer.1.clone(),
             };
-            let receipt = sell_crate(
+            let receipt = sell_crate_at(
                 fixture,
                 directory,
                 role,
@@ -107,12 +122,13 @@ pub(super) fn apply(
                     paid: c.paid,
                     mode: c.mode,
                 },
+                Some(stamp),
             )
             .map_err(|e| match e {
-                alm_core::confirmation::owner_billing::OwnerBillingError::Confirmation(
-                    alm_core::confirmation::ConfirmationError::DraftAlreadyPosted,
-                ) => AuthorityError::AlreadyPosted,
-                other => rejected(other),
+                OwnerBillingError::Confirmation(ConfirmationError::DraftAlreadyPosted) => {
+                    AuthorityError::AlreadyPosted
+                }
+                other => bill_refusal(other),
             })?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: c.draft,
@@ -126,18 +142,8 @@ pub(super) fn apply(
             .map(|()| Outcome::Done)
             .map_err(rejected),
         Intent::EditBill { draft, edit } => {
-            let receipt = edit_saved_bill(fixture, directory, role, *draft, edit).map_err(
-                |error| match error {
-                    // As SQL raises them: a stale copy, and the Piece rate refusal's own words.
-                    OwnerBillingError::Confirmation(ConfirmationError::StaleReview) => {
-                        AuthorityError::StaleReview
-                    }
-                    OwnerBillingError::Confirmation(ConfirmationError::PieceRateRequired) => {
-                        AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
-                    }
-                    other => rejected(other),
-                },
-            )?;
+            let receipt =
+                edit_saved_bill(fixture, directory, role, *draft, edit).map_err(bill_refusal)?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: *draft,
                 invoice: receipt.invoice,
@@ -176,6 +182,7 @@ pub(super) fn apply(
             date,
             amount,
             online,
+            note,
         } => save_receipt_at(
             fixture,
             directory,
@@ -189,6 +196,7 @@ pub(super) fn apply(
                 } else {
                     ReceiptMode::Cash
                 },
+                note,
             },
             stamp,
         )
@@ -219,6 +227,10 @@ pub(super) fn apply(
                 .delete(role, CashBookDeletion::Confirm(row.id))
                 .map_err(rejected)?;
             Ok(Outcome::Done)
+        }
+        // An opening is for a customer on file, as SQL's save_opening takes it (DEC-042).
+        Intent::SaveOpening { customer, .. } if directory.customer(fixture, customer).is_err() => {
+            Err(AuthorityError::Rejected("not_found: customer".into()))
         }
         other => commands::apply(state, other),
     }

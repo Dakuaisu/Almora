@@ -261,11 +261,18 @@ impl Intent {
                 date,
                 amount,
                 online,
+                note,
             } => format!(
-                "receipt customer={} date={date} amount={} mode={}",
+                "receipt customer={} date={date} amount={} mode={}{}",
                 escape(customer),
                 amount.minor_units(),
-                if *online { "online" } else { "cash" }
+                if *online { "online" } else { "cash" },
+                // Absent from a request from before the note, so it keeps its text.
+                if note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" note={}", escape(note))
+                }
             ),
             Self::SaveCashDay {
                 id,
@@ -387,6 +394,10 @@ impl Intent {
                     "online" => true,
                     "cash" => false,
                     _ => return None,
+                },
+                note: match get("note") {
+                    Some(note) => unescape(note)?,
+                    None => String::new(),
                 },
             },
             "cashday" => {
