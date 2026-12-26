@@ -342,6 +342,7 @@ pub fn run() {
                 order::order_mode,
                 order::order_search,
                 order::order_search_live,
+                order::order_typed,
                 order::order_checkout,
                 order::order_po,
                 order::order_discard,

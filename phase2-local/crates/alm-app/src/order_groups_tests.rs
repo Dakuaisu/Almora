@@ -177,7 +177,7 @@ fn rows_sort_by_packets_and_add_all_takes_the_typed_quantities() {
         r#"<button class="btn sm" type="submit" name="add" value="group:Synthetic Wholesale">➕ Add all</button>"#
     ));
     assert!(
-        html.contains(r#"<input class="inp num" name="qty_1" placeholder=""#),
+        html.contains(r#"<input id="order-qty-1" class="inp num" name="qty_1" placeholder=""#),
         "{html}"
     );
 
@@ -276,4 +276,41 @@ fn the_order_and_rate_searches_filter_as_they_are_typed() {
         list.contains("Synthetic Soda") && !list.contains("Synthetic Lime"),
         "{list}"
     );
+}
+
+/// Item 11: a quantity typed in a row is kept as it is typed (`ORDERQ`, L10747), so the list
+/// drawn again by the search or by By Brand / By Supplier and Low / Out / All still shows it.
+#[test]
+fn a_typed_quantity_survives_the_list_drawn_again() {
+    let root = Root::new("order-typed-live");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.order.low_only = false;
+    let html = trial.render("order").unwrap();
+    assert!(html.contains(r#"<form data-action="order_add" data-payload="terms" data-live="order_typed" data-target="order-typed" data-flush>"#), "{html}");
+    assert!(html.contains(r#"<input id="order-qty-1" class="inp num" name="qty_1""#));
+    let state = std::sync::Mutex::new(trial);
+    let typed = crate::order::order_typed(
+        crate::ipc::State::for_test(&state, "order_typed").unwrap(),
+        std::collections::HashMap::from([
+            ("qty_1".to_owned(), "7".to_owned()),
+            ("_changed".to_owned(), "qty_1".to_owned()),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(typed, r#"<span id="order-typed" hidden></span>"#);
+    let shown = r#"name="qty_1" placeholder="1" value="7""#;
+    for q in ["lim", ""] {
+        let list = crate::order::order_search_live(
+            crate::ipc::State::for_test(&state, "order_search_live").unwrap(),
+            serde_json::from_str(&format!(r#"{{"q": "{q}"}}"#)).unwrap(),
+        )
+        .unwrap();
+        assert!(list.contains(shown), "{q:?}: {list}");
+    }
+    let mut trial = state.into_inner().unwrap();
+    trial.order.by_supplier = true;
+    assert!(trial.render("order").unwrap().contains(shown));
+    trial.order.low_only = true;
+    trial.order.low_only = false;
+    assert!(trial.render("order").unwrap().contains(shown));
 }

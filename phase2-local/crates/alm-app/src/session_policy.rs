@@ -108,6 +108,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "order_mode"
         | "order_search"
         | "order_search_live"
+        | "order_typed"
         | "order_checkout"
         | "order_discard"
         | "order_supplier_search" => C::OrderPlanner,

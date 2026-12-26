@@ -245,6 +245,9 @@ async function live(form, input) {
   const edit = edits.get(form);
   const current = () => (command !== "gst_live" || form.isConnected) && edits.get(form) === edit;
   if (!current()) return;
+  // Typing still pending in another form goes first: this reply may draw that form again.
+  if (timers.size) await sendEdits(form);
+  if (!current()) return;
   const values = fields(form);
   values._changed = input.name || "";
   const args = form.dataset.payload ? { [form.dataset.payload]: values } : values;

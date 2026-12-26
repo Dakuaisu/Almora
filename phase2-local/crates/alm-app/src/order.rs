@@ -57,14 +57,7 @@ impl Trial {
     /// (`qty_<product>`), kept for the list drawn again; blank or 0 is the suggestion
     /// (`+ORDERQ[item] || suggestQty`).
     pub(crate) fn order_add(&mut self, terms: &HashMap<String, String>) -> Result<(), String> {
-        self.require_owner()?;
-        let mut typed = std::collections::BTreeMap::new();
-        for (name, text) in terms {
-            if let Some(id) = name.strip_prefix("qty_") {
-                typed.insert(product(id)?.value(), text.trim().to_owned());
-            }
-        }
-        self.order.typed.extend(typed);
+        self.order_keep_typed(terms)?;
         let add = terms.get("add").map_or("", String::as_str);
         if let Some(group) = add.strip_prefix("group:") {
             return self.order_add_all(group);
@@ -74,6 +67,18 @@ impl Trial {
         if !self.planner()?.add_item(id, qty) {
             return Err("Item is already in the cart.".into());
         }
+        Ok(())
+    }
+
+    fn order_keep_typed(&mut self, terms: &HashMap<String, String>) -> Result<(), String> {
+        self.require_owner()?;
+        let mut typed = std::collections::BTreeMap::new();
+        for (name, text) in terms {
+            if let Some(id) = name.strip_prefix("qty_") {
+                typed.insert(product(id)?.value(), text.trim().to_owned());
+            }
+        }
+        self.order.typed.extend(typed);
         Ok(())
     }
 
@@ -227,6 +232,17 @@ pub fn order_search(state: State<'_, AppState>, terms: Search) -> Result<String,
         trial.order.query = terms.q;
         Ok(())
     })
+}
+
+/// Each row's Order Qty as it is typed (`ORDERQ[item] = +e.target.value`): kept, and nothing is
+/// drawn again.
+#[tauri::command(async)]
+pub fn order_typed(
+    state: State<'_, AppState>,
+    terms: HashMap<String, String>,
+) -> Result<String, String> {
+    state.lock()?.order_keep_typed(&terms)?;
+    Ok(r#"<span id="order-typed" hidden></span>"#.to_owned())
 }
 
 /// The search as it is typed: only the list is drawn again (`renderGroups`).

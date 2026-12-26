@@ -206,7 +206,8 @@ fn draft_card(draft: &PurchaseDraft, warnings: &[String]) -> String {
 }
 
 /// The planner's list (`#order-groups`), replaced alone as the search is typed (`renderGroups`).
-/// One form holds every row, so ＋ Add and ➕ Add all send the quantities typed in them.
+/// One form holds every row: each Order Qty reaches Rust as it is typed (`order_typed`), and
+/// ＋ Add and ➕ Add all send them too.
 pub fn order_groups_html(
     fixture: &ConfirmationFixture,
     planner: &OrderPlanner,
@@ -215,7 +216,7 @@ pub fn order_groups_html(
     let cart = planner.cart();
     let groups = order_groups(fixture, planner, state);
     let mut html = String::from(
-        r#"<div id="order-groups"><form data-action="order_add" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>"#,
+        r#"<div id="order-groups"><form data-action="order_add" data-payload="terms" data-live="order_typed" data-target="order-typed" data-flush><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><span id="order-typed" hidden></span>"#,
     );
     if groups.is_empty() {
         let _ = write!(
@@ -250,7 +251,7 @@ pub fn order_groups_html(
                 r#"<span class="tag ok">in cart</span>"#.to_owned()
             } else {
                 format!(
-                    r#"<span class="row" style="justify-content:flex-end"><input class="inp num" name="qty_{0}" placeholder="{1}" value="{2}" inputmode="numeric" aria-label="Order quantity {3}" style="width:80px"><button class="btn sm" type="submit" name="add" value="{0}">＋ Add</button></span>"#,
+                    r#"<span class="row" style="justify-content:flex-end"><input id="order-qty-{0}" class="inp num" name="qty_{0}" placeholder="{1}" value="{2}" inputmode="numeric" aria-label="Order quantity {3}" style="width:80px"><button class="btn sm" type="submit" name="add" value="{0}">＋ Add</button></span>"#,
                     row.product,
                     row.suggested_quantity,
                     esc(state

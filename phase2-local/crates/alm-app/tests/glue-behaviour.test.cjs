@@ -770,6 +770,31 @@ test("a data-flush form sends its pending live edit before an action outside it"
   assert.deepEqual(commands(), ["sale_edit_close", "sale_edit_live"]);
 });
 
+// Item 11: the Order Planner keeps each row's Order Qty as it is typed (`ORDERQ`, L10747). A
+// search typed after it sends the quantity first, so the list drawn again still shows it.
+test("a live search first sends the quantity typed in another flush form", async () => {
+  const h = harness({ order_typed: '<span id="order-typed" hidden></span>', order_search_live: '<div id="order-groups"></div>' });
+  await tick(0);
+  const plan = element({
+    tagName: "FORM", isConnected: true, values: { qty_1: "7" },
+    dataset: { live: "order_typed", target: "order-typed", payload: "terms", action: "order_add", flush: "" },
+  });
+  const search = element({
+    tagName: "FORM", isConnected: true, values: { q: "lim" },
+    dataset: { live: "order_search_live", target: "order-groups", payload: "terms", action: "order_search", flush: "" },
+  });
+  const qty = { name: "qty_1", dataset: {}, closest: () => plan };
+  const box = { name: "q", dataset: {}, closest: () => search };
+  const commands = () => h.calls.map((c) => c.command).filter((c) => c !== "start");
+  // The search was typed first and the quantity after it: the search's pause ends first.
+  h.view.listeners.input({ target: box });
+  await tick(100);
+  h.view.listeners.input({ target: qty });
+  await tick(400);
+  assert.deepEqual(commands(), ["order_typed", "order_search_live"]);
+  assert.equal(h.calls[1].args.terms.qty_1, "7");
+});
+
 test("an error while a dialog is open shows inside the dialog, else at the top of the screen", async () => {
   const refusal = "Each line needs a whole quantity above zero and a rate in rupees.";
   const h = harness({ sale_edit_save: () => { throw refusal; } });
