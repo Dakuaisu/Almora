@@ -62,7 +62,7 @@ function searchWidget(h, fields, fills = ["product=1"], form) {
   const click = (target = opener) => h.ids.app.listeners.click({ target });
   const key = (key, target = input) => {
     const event = { target, key, preventDefault() { this.prevented = true; } };
-    const done = h.ids.app.listeners.keydown(event);
+    const done = h.document.listeners.keydown(event);
     return { event, done };
   };
   return { input, opener, list, rows, buttons, click, key };
@@ -86,6 +86,8 @@ function harness(responses, windowExtra = {}) {
   const clipboard = [];
   const document = {
     activeElement: null,
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
     getElementById: (id) => ids[id],
     createElement: () => element({ remove() {}, setAttribute() {} }),
     body: element({ append() {} }),
@@ -619,7 +621,7 @@ test("Esc and the backdrop press a dialog's data-dismiss control, after an open 
   assert.equal(list.classList.contains("show"), false, "the list closes first");
   assert.deepEqual(pressed, []);
   const composing = { key: "Escape", isComposing: true, target: element(), preventDefault() { this.prevented = true; } };
-  h.ids.app.listeners.keydown(composing);
+  h.document.listeners.keydown(composing);
   assert.equal(composing.prevented, undefined, "an Esc that ends an IME composition is the box's");
   assert.deepEqual(pressed, []);
   assert.equal(key("Escape").event.prevented, true);
@@ -639,7 +641,7 @@ test("without data-dismiss, Esc and the backdrop press the dialog's close", asyn
   h.ids.overlay.querySelector = (selector) => (selector === ".modal .x[data-action]" ? close : null);
   h.ids.overlay.classList.add("show");
   const esc = { key: "Escape", target: element(), preventDefault() { this.prevented = true; } };
-  h.ids.app.listeners.keydown(esc);
+  h.document.listeners.keydown(esc);
   await tick(0);
   assert.equal(esc.prevented, true);
   assert.deepEqual(h.calls.slice(1).map((c) => c.command), ["sale_restore_close"]);
@@ -679,7 +681,7 @@ function guardedDialog(h, key = "supplier") {
   const open = async () => { await h.ids.app.listeners.click({ target: opener }); await tick(0); };
   const esc = async () => {
     const event = { key: "Escape", target: element(), preventDefault() { this.prevented = true; } };
-    h.ids.app.listeners.keydown(event);
+    h.document.listeners.keydown(event);
     await tick(0);
     return event;
   };

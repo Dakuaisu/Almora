@@ -22,7 +22,8 @@ cargo tauri android build --debug --apk --target aarch64 -- --locked --offline
 `data-target` fragment; `input[data-search]` lists Rust options whose `data-fill` query
 string fills the form (`data-submit` submits an intent); `button[data-copy]` writes the
 command's text to the clipboard. The [UI check script](../../scripts/ui_checks.sh) selects the
-browser-free Node tests. `tablet-parity.test.cjs` needs a separately configured Chrome run.
+browser-free Node tests. `tablet-parity.test.cjs` and `esc-parity.test.cjs` need a separately
+configured Chrome run.
 
 ## DEC-035 packet display
 

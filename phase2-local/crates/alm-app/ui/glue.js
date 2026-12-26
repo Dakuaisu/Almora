@@ -520,7 +520,9 @@ app.addEventListener("mousedown", (event) => {
   if (event.target.closest("button[data-fill],button[data-search-open]")) event.preventDefault();
 });
 app.addEventListener("focusout", onFocusOut);
-app.addEventListener("keydown", onKey);
+// On document, as the HTML (L1599): opening a dialog removes the button that was pressed, and
+// the focus falls to the body.
+document.addEventListener("keydown", onKey);
 for (const root of [view, overlay]) {
   if (!root) continue;
   root.addEventListener("submit", onSubmit);

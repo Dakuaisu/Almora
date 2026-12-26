@@ -40,6 +40,7 @@ function harness(invoke, { session = null } = {}) {
     syncdot: { className: "unchanged dot" },
   };
   const document = {
+    addEventListener() {},
     getElementById: (id) => elements[id] ?? null,
     createElement: (tag) => {
       assert.equal(tag, "div");

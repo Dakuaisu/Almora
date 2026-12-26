@@ -29,6 +29,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     tsub: {},
   };
   const document = {
+    addEventListener() {},
     getElementById: (id) => elements[id] ?? null,
     createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
   };
