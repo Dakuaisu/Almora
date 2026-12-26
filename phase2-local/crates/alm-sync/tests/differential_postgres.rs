@@ -685,12 +685,16 @@ fn l10_crate_fifo() {
     assert!(matches!(sold, Some(Outcome::Sale(_))), "{sold:?}");
     let core = p.core();
     assert_eq!(core.sales_unsupported, None);
-    assert_eq!(
+    let twins = |cancelled: bool| {
         core.sales
             .iter()
-            .filter(|s| s.items == ["Lime Twins"])
-            .count(),
-        2
+            .filter(|s| s.items == ["Lime Twins"] && s.cancelled == cancelled)
+            .count()
+    };
+    assert_eq!(
+        (twins(false), twins(true)),
+        (2, 1),
+        "bills 7 and 8, and 701 cancelled"
     );
     p.finish();
 }
