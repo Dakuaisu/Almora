@@ -79,9 +79,28 @@ Not run on Android: the emulator is not to be started on this Mac. Use a fresh i
 | 33 | A Manager sees no cost | Owner review > Manager: Stock, Reorder, Counter | The same stock figures, with no Stock Value and no Lots. Reorder has no Best Supplier or Est. Cost | `stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost`; screenshots |
 | 34 | Reopening the app | After 27 to 33, force-stop and reopen | Every figure is as before | `a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_are` |
 
+## Features the first audit missed
+
+Not run on Android: the emulator is not to be started on this Mac. Use a fresh install of an APK built from the commit that records [Features the first audit missed](RESULTS.md#features-the-first-audit-missed). The offline trial's seeded shop is enough. Check landscape, then portrait, each with the on-screen keyboard open while typing.
+
+| # | Check | Steps | Expected | Covered without Android by |
+| --- | --- | --- | --- | --- |
+| 35 | Back closes a dialog | Suppliers: ＋ Add Supplier, press Back. Again, type a name, press Back, then Back on the question, then Discard changes. Repeat on Customers (＋ Add Customer), the Cash Book entry, Stock's Adjust and New Bill's 📦 Add Crate | With nothing typed Back closes the form. With a name typed "Discard changes?" appears; Back on it keeps editing with the name still there; Discard changes closes. Also with no box focused | `glue-behaviour.test.cjs` (Back), `esc-parity.test.cjs` (Chrome, nothing focused) |
+| 36 | Back goes back a screen | Counter, Sales, open a bill (View), Close, then Back, Back | Close shows Sales; the first Back shows Counter (not the bill again); the next moves the app to the background. Reopen it from Recents: it is where it was | The Back test's walks |
+| 37 | Back keeps the order cart | Order Planner: ➕ on two items. Back until the app goes to the background, then reopen | The two items are still in the cart | `glue-behaviour.test.cjs`; `MainActivity.kt` only asks the page and moves the app to the background |
+| 38 | Back after another sign-in | Owner: Sales, Reports. Owner review > Manager. Press Back | The app moves to the background: the Owner's screens are not walked through | The Back test's account walk |
+| 39 | A bill on WhatsApp | Sales: 💬 WA on a bill of Synthetic Customer with a mobile | The share sheet opens with the bill's picture. Where only saving works, the customer's chat opens to attach it | `glue-share.test.cjs`, `whatsapp_tests` |
+| 40 | The crate builder in Edit Bill | Sales: Edit on a bill, 📦 Add Crate, build 6 Synthetic Lime pieces at ₹90, Add to Bill, Save Changes. Edit again, "✎ edit" on the crate, price 95, Add to Bill, Save | The crate is on the bill at ₹90, then ₹95; stock moves 6 pieces once only | `edit_bill_builds_a_crate_and_changes_one` |
+| 41 | Order Planner typing | All products, By Supplier: type 7 in a row's Order Qty, then type in the search, clear it, switch to By Brand | The 7 stays in its row throughout; the list follows each letter typed; the box keeps the keyboard | `a_typed_quantity_survives_the_list_drawn_again`, glue live-search test |
+| 42 | The top actions in portrait | Rate List in portrait | 📋 Copy, 🖨️ Print, 📄 Save PDF and 💬 WhatsApp are all visible, on two lines if needed, each with its whole text | `tablet-parity.test.cjs` (top actions) |
+| 43 | A first Pcs/Packet after a Piece sale | Products: add an item with no Pcs/Packet. New Bill: Synthetic Customer, the item, Piece, rate 10, 2 pieces, loading 2. Save, Owner review, Confirm. Products: Pcs/Packet 6. Sales: open the bill, then Edit, change only the date, Save Changes | The bill reads ₹24.00 before and after, with the same picture and WhatsApp text. Stock is unchanged by the date edit | `a_bill_sold_before_the_first_pcs_per_packet_keeps_its_pack` (and its REST twin) |
+| 44 | Reopening the app | After 35 to 43, force-stop and reopen | No dialog is open; every bill, crate, quantity and figure is as before | The restart tests |
+
+Fixed since the 2026-12-24 run: Android's Back key no longer leaves the app from any screen (checks 35 to 38).
+
 ## Noticed on the device, not changed
 
-- **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards.
+- **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards. Changed since: see checks 35 to 38.
 
 Fixed since, and to be seen on Android with checks 2 and 3: Owner review's Paid box starts at 0 and keeps the reviewed date and amount, and Set and × sit side by side (in portrait, on the item name's line).
 

@@ -4598,3 +4598,550 @@ Otherwise the test changes widen stock figures from `u32` to `i64`. No test was 
 2. Should Reports' movement tables write figures below zero as Stock does ("-4 + 2pc") rather than as minus and magnitude ("−3 + 4pc")?
 
 **Hosted (2026-12-26):** `20261227000000_selling_more_than_stock` was applied in one transaction with its ledger row. `hosted_check.sh` matched 50/50. pgTAP passed 896/896 across 26 files, each rolled back, with row counts identical before and after.
+
+## Features the first audit missed
+
+The first HTML audit missed these features. This round (branch `verify/features`) adds them, then the fixes from four reviews, the Android Back key (J), three leftovers (J2) and a second comparison with the HTML (K, [next section](#html-comparison-second-pass)). Synthetic development data only.
+
+**Added, with the HTML they follow:**
+- **Suppliers** (`VIEWS.suppliers` L10362, `editSupplier` L10433-10518): Mobile, Note / Area, Edit with rename (orders and quotes follow the new name), and Delete. A deleted supplier is kept: adding the name again, or a purchase order naming it, brings it back. Supplier names on orders are matched ignoring case. Owner only. `94c179d`, `e871eb3`.
+- **WhatsApp** (`waReminder` L5846, `waInvoice` L4768, `waPO` L6806): the bill shares its picture where files can be shared; where it can only be saved, the customer's chat opens to attach it; with no picture the bill goes as text. Reminders and the udhaar list use whole-rupee balances. On Windows a link too long to open whole opens its chat after the message is copied; if it cannot be copied, nothing opens and the app says so. `bb46c7a`, `7560614`, `2ed5d2d`, `8cdf03c`.
+- **The saved bill** (`showInvoice` L4360): opens after posting, and once this device holds it when the connection dropped; opens from Sales, the customer ledger, the Counter and the Dashboard, and Close returns there; Edit Bill's Save Changes opens it, but not while the device still holds the bill as it was before the edit. `bb46c7a`, `7560614`, `fac162b`.
+- **Products** (`editProduct` L7657-7684, L7805-7814): GST %, Cess % and HSN / SAC (blank = automatic), Avg Cost and Opening Stock Cost. Owner only. A bill keeps the cost it was sold at, also when the opening cost changes and when Pcs/Packet is first declared. `b2bc1fb`, `e9b923e`, `190b170`.
+- **Crate builder** (`openCrateBuilder` L10115-10352) on New Bill and on Edit Bill, with "✎ edit" on a crate row. A crate changed only in price or name stays the posted crate; one with other contents is a new row. `99ab284`, `d736fd3`, `4abde38`.
+- **Adjust Log** (`showAdjustLog` L8266-8303), the Owner's, with ±Pkt and Change in packets (`fmtN`: 15 pieces of a 6-pack are -2.5). `7fd3295`, `c6017ef`.
+- **Order Planner** (`VIEWS.order` L10577-10816): By Brand and By Supplier groups, Low / Out only first, the search filters as typed, ➕ and ➕ Add all take the quantity typed in each row and keep it while the list is drawn again, rows by packets on hand, "— no supplier price —" first. `8b75f6c`, `3d04902`, `6b41505`.
+- **Rate List** (`VIEWS.ratelist` L11295-11420): brand chips, ticks by brand, Select / Clear shown, the search filters as typed. `74ad785`, `3d04902`.
+- **Cash Book notes** (`goodsDesc`, `miscDesc`): the notes beside Goods Purchase and Misc Expense. `e0b45fa`.
+- **Dialogs** (`modal(..., {guard: true})` L1536, `dismissModal` L1573-1593): the supplier form, crate builder, customer form, Cash Book entry and Stock Adjust ask "Discard changes?" before Esc, the backdrop or Back throws away what was typed; any other dialog closes. Esc is heard with nothing focused (the HTML listens on `document`, L1599). `d16143e`, `ee7faf3`.
+- **J, Android's Back key:** the page decides (`window.almBack` in `ui/glue.js`): an open list or dialog closes as Esc closes it, else the screen before comes back; on the first screen the app moves to the background, keeping an unsaved order cart. A screen drawn by a list's own Close is going back, and a new sign-in, account or role starts with no screens behind it (DEC-034). `MainActivity.kt` only asks the page. `ec0ab47`, `96edad7`.
+- **J2:** (1) a bill keeps the pack each line was sold with through a first Pcs/Packet declaration, and an edit counts a kept line's pieces from what the bill holds now (`cb5a3a2`, `c28c6ea`); (2) Reports write a figure below zero as Stock and the HTML do, "-4 + 2pc" (`f059f2d`); (3) the top actions keep their text inside them: they wrap and the header grows, and on a phone the bar scrolls (`cf75669`, `944233b`).
+- **Whole rupees** (`custBalanceMap` L1125, `custBalance` L1172): Total Receivable, Advances, the Dashboard's Receivables, Only Due, the Balance column, a listed customer's balance on Sales, "Old balance", the Old Balance line and "due ₹X" in the customer lists, for the Owner and a Manager. Stored balances stay exact; Full + Old and New Balance stay exact so that paying them clears the balance. `2ed5d2d`, `63959df`, `bd7324a`.
+- **Account switch** resets this round's screen state (supplier form, dashboard list, saved-bill state, crate builder, Cash Book notes, Adjust Log, order quantities). `5f88ea2`.
+
+**Data:** four migrations, only on this branch: `20261228000000_supplier_contacts`, `20261229000000_product_tax_and_costs` (with `sale_line_lots.cost_minor`, so a sold piece keeps its cost), `20261230000000_cash_book_notes` and `20261231000000_as_sold_packs` (`sale_lines.sold_pack`, set when a first declaration converts a line; the book reports each line's pack as sold; `kept_pieces` in every edit). No earlier migration changed. New stored fields go through the core, `LocalAuthority`, request text, wire, SQL, both roles' pulls, the device projection and backups; earlier device files and requests load unchanged.
+
+**Tests added:** core `supplier_contacts`, `product_tax_and_costs`, `as_sold_packs` (2), the customer book and projection in whole rupees, a bill's cost through a first declaration and edits after it, the contact by id, a GST pick filling its own line; pgTAP `supplier_contacts`, `product_tax_and_costs`, `cash_book_notes`, `as_sold_packs` (10); conformance (suppliers, a one-off crate alone on a bill); differential `suppliers`, `product_tax_and_costs` (a sale, an opening cost change, a Piece line, then the first declaration, cancel, restore and edit), `one_off_crate_bills`, `cash_day_notes` and `first_pack_after_sales` (loading ₹2 a packet; date-only edits move nothing, 2 pieces to 3 take 6, a crate of loose pieces doubled, cancel and Undo); app `supplier_tests`, `whatsapp_tests`, `product_tax_tests`, `crate_builder_tests`, `adjust_log_tests`, `order_groups_tests`, `rate_select_tests`, `cash_notes_tests`, `second_audit_tests` and cases in `device_tests`, `refusals/tests.rs`, `outputs/platform/tests.rs`; REST end to end for suppliers and for a bill sold before the first declaration; glue tests for the WhatsApp order of copy and open, the guarded dialogs, live searches, typed quantities, retyping a picked name and Back; Chrome tests for Esc and Back with nothing focused and for the top actions.
+
+**Changed expectations, with reasons:**
+1. Customers, core `customer_book_tests` and `projection_models`, app `screen_tests`, `batch1.rs`, `dec040_tests`, and core `dec040_payment_on_a_bill`: totals, Only Due and each side are whole rupees (`custBalanceMap` L1125): receivable 25,050 → 25,100 paise, a ₹0.49 advance → none, ₹0.40 due no longer in Only Due (test renamed `only_due_uses_whole_rupees_as_the_debtor_count_does`), ₹30.50 adv → "₹30 adv", ₹179.50 adv → "₹179 adv" (`Math.round(-179.5)` is -179), also on Sales.
+2. `billing_tests`: Receive Payment's list says "₹70 due", the HTML's words (L5881), not "balance ₹70".
+3. `screen_tests`: the Receivables card is a button with "· tap for the list"; the Collected sub-line's amounts are masked; Products' Buy cell shows "avg ₹70"; Suppliers rows have Mobile and Note / Area cells; the Order Planner opens on Low / Out only and shows "best: … @ ₹69" under the item; the Rate List rows are the HTML's picker rows; a ledger bill is a link that opens the saved bill (`data-from="customers"`).
+4. `batch1_edit.rs`: the same ledger bill link.
+5. `dec039_tests`, `dec041_tests`: the Rate List and Order Planner row markup as above; Reports' closing "−3" is "-3" (J2 (2)).
+6. `order_groups_tests`: rows by packets (`a.st.onHand - b.st.onHand`), not pieces; the quantity box has an id so a redraw keeps its focus.
+7. `device_tests`: the Order Planner's default is Low / Out only.
+8. Glue: `glue-share.test.cjs` expects `link_paste` before `open_url`; `glue-behaviour.test.cjs`: Esc now closes a dialog with nothing typed (it was left open), and the key listener is the document's.
+9. Signatures only: `order_add` takes the plan form (tests call `order_add_line`), `crate_item_options` takes a submit intent, `bill_image_details` takes the customer's id, and the conformance, differential and pg seed lists name the new supplier and cash-note commands.
+
+No test was deleted or ignored.
+
+**Looked at:** the saved bill and New Bill with 30 lines, the crate builder over New Bill, Edit Bill, the Dashboard and its Receivables list, Sales, Customers and a ledger, Suppliers and its form, the "Discard changes?" question, Stock and the Adjust Log, the Order Planner, the Rate List, the Cash Book entry, Products and its form, Reports, and the Manager's Sales and Customers, rendered from the app's real HTML with its shell, CSS and glue in headless Chrome at 1280×744 and 800×1224. Nothing overlaps. In portrait, wide tables (Order Planner, Products) scroll inside their own frames, as the HTML's `tableWrap` does. Two things were changed after looking: the top actions now wrap instead of hiding WhatsApp off the bar, and the Order Planner's row button is the HTML's "➕".
+
+**Gates (offline cargo, from `phase2-local`):** `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed. `cargo test --workspace`: 1,149 passed, 0 failed, 173 ignored (before the last two app commits; their alm-app suite: 268 passed). Glue tests 69 passed; with Chrome, `tablet-parity` 8 and `esc-parity` 1 passed. `server_checks.sh` runs in CI only (Docker stays off on this Mac).
+
+**CI** on `verify/features`: all three workflows passed at `c28c6ea` (server checks run 51967584760, app builds 51967584773, Windows 51967584759), with `first_pack_after_sales`, pgTAP `as_sold_packs` 10/10 and the REST test of a bill sold before the first declaration. Earlier: `21d9690` failed `product_tax_and_costs` as intended, showing the two differences that `190b170` fixed; `cb5a3a2` failed `first_pack_after_sales` on a crate's packs, fixed in `c28c6ea`; `4abde38`'s server job hit the image registry's "Data limit exceeded" and its macOS job got no runner.
+
+**Not run:** Android (see [ANDROID_PENDING](ANDROID_PENDING.md#features-the-first-audit-missed)), the macOS app, and the hosted project, which stays at 49 migrations without this round's four.
+
+**Left as is:** a crate line converted by a first declaration before `20261231000000` and edited after it reports today's pack instead of the one it was sold with; the hosted project has no such rows. The legacy single-line edit still refuses a bill whose lines carry frozen packs.
+
+**Owner questions:** the "Owner?" column of the [second pass](#html-comparison-second-pass) lists them. Among them: in the Cash Book table an amount with no note shows an empty cell though it counts in the month's expenses (HTML L8467, kept); Full + Old and New Balance are exact where the HTML uses the rounded old balance (L3829); the Dashboard counts Piece sales in packets where the HTML leaves them out (L3036-3041).
+
+## HTML comparison, second pass
+
+The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function by function, every `VIEWS.*` and every dialog, beside the Rust that draws the same screen and the core behind each figure, in six areas. A seventh pass listed every refusal the core, the app and SQL can return. Each row below was read on both sides; a row is not marked equal unless both sides were read. The rows marked **Fixed** were changed in this round with a test each (`bebbd64`, `6b41505`); the others are recorded as read and were not reproduced in the running app. Synthetic development data only.
+
+**Fixed in this round from this pass:** typing over a picked customer no longer keeps the earlier pick's id, so a payment or bill never goes to the customer picked before (Receive Payment, New Bill, Edit Bill); Enter in the Cash Book entry no longer runs "Use system figures" over the typed Cash, Paytm and PhonePe, and in the GST form it no longer adds a line; the rate list and purchase order print pages lost a Share button that shared a GST invoice; the rate list (print, copy, WhatsApp), the purchase order print and the GST invoice take the shop's name, tagline, address, mobile, FSSAI and GSTIN from Settings' Business Profile; Confirm sale leaves New Bill fresh behind the saved bill; the saved bill and purchase order pages have their own titles; Purchases no longer counts deleted suppliers; the Collected card's amounts are masked with privacy on; the ledger's Opening Balance box shows the saved opening, so saving it unchanged no longer clears it; a picked GST item fills only its own line; the saved bill's customer contact is the bill's listed customer by id, never a namesake; and the refusals below no longer show "ALM05 invalid_terms" or "ALM08 invalid_state", "Pick the order date" is no longer shown as "Pick the bill date", and the authority's own sentences ("Enter supplier", "Type an item name") reach the screen.
+
+**Sizes:** small = a few lines in one view; large = a new feature or a stored field. **Owner?** says whether the owner needs to decide, and why.
+
+#### Counter and Dashboard
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Counter: header subtitle | L2320 | Shop name · today's date | Fixed "What to do next · counts only" (`alm-app/src/views/nav.rs:48`) | small | No: straight port |
+| 2 | Counter: greeting | L2310, 2331 | h3 is "Good morning" (<12h), "Good afternoon" (<17h) or "Good evening" | h3 is "Counter" (`counter.rs:58`) | small | No |
+| 3 | Counter: Rate List action | L2356 | Third big button, "Rate List / Send today's prices" | Missing; only New Bill and Receive Payment (`counter.rs:58-73`) | small | No: the screen exists in the app |
+| 4 | Counter: tiles | L2361-2364 | Four tiles: Sales, Stock, Purchase Orders, Customers | Only Sales and Customers (`counter.rs:74-75`) | small | No: both screens exist |
+| 5 | Counter: New Bill | L2354, 3368-3400 | Unsaved draft with work: asks "Unsaved bill" (Cancel, or discard and start fresh). No work: starts a fresh draft | Opens the Bill screen with whatever draft is current, without asking; fresh only if none (`counter.rs:65`, `alm-app/src/bill_entry.rs:167-169`). The Bill screen has "＋ Fresh Bill" | small | Yes: keeping the draft is safer but differs from the label "Start a fresh estimate" |
+| 6 | Counter: Receive Payment | L2355, 5860 | Opens a modal over the Counter | Goes to the Receive Payment screen (`counter.rs:72`) | small | No |
+| 7 | Counter: low-stock flag | L2390 | Button; opens Reorder | Plain `div`, not clickable (`counter.rs:79-94`) | small | No |
+| 8 | Counter: open-PO flag | L2391 | Button; opens Purchase Orders | Plain `div`, not clickable (`counter.rs:95-105`) | small | No |
+| 9 | Counter: recent bill "when" | L2424-2427 | Bill dated today with a `created` stamp shows the time (hh:mm, en-IN); else the date | Always the date (`counter.rs:131-133`; `CounterRecent` carries no time, `alm-core/src/confirmation/counter.rs:52-57`) | large (needs a creation time through core) | No |
+| 10 | Counter: recent bill with no name | L2435, 2440 | Name "—", avatar "?" (empty string is treated as no name) | Unassigned: name "—", avatar "—". An empty typed name would show blank (`counter.rs:130,144`). Whether such a bill can be posted: not determined | small | No |
+| 11 | Dashboard: top buttons (KNOWN) | L2692-2699 | New Bill and Receive Payment in the header | None (`alm-app/src/views/nav.rs:110-153` has no dashboard actions) | small | No |
+| 12 | Dashboard: header subtitle | L2691 | Shop name · period label | Fixed "Sales, collections and udhaar" (`alm-app/src/views/nav.rs:51`) | small | No |
+| 13 | Dashboard: no data | L2702-2721 | If no products, sales and customers: one card "This device has no data yet" with Open Settings; nothing else | No such branch; draws the full dashboard with zeros (`dashboard.rs:79-104`) | small | Yes: the HTML text mentions Cloud Sync (removed, DEC-038), so wording is needed |
+| 14 | Dashboard: unsupported records | L2725-2726 | Totals any record, with missing values as 0 | A non-cancelled sale with no bill date or `Legacy` payment, or (in window) no received amount or receipt mode, fails the whole screen (`alm-core/src/confirmation/dashboard.rs:145-186`). Whether real data can reach this: not determined | small | No |
+| 15 | Dashboard: hero date line | L2747-2766 | No date range shown | Extra line "start to end" (`dashboard.rs:119,126-127`) | small | Yes: keep or remove the addition |
+| 16 | Profit card: tap, and Profit Breakdown dialog (KNOWN) | L2790-2791, 3042-3114 | Card opens per-item Qty / Revenue / Cost / Profit, sorted by profit, with totals | Card is not tappable, no dialog (`dashboard.rs:129-137`) | large | No |
+| 17 | Profit card: sub-line | L2790 | "N% margin · tap for breakdown" | "N% margin · estimated from FIFO cost" (`dashboard.rs:133`) | small | No: restore with the dialog |
+| 18 | Profit card: unknown cost | L3008-3027 | Always shows a figure: line with no `costAtSale` uses the product's buy rate | If any bill in the current or previous window has no frozen cost (or history errors), shows "Unavailable", no delta or margin (`insights.rs:210-233`; `alm-core/src/confirmation/sales_history/profit.rs:30-32`) | small | Yes: fallback cost vs "Unavailable"; an unknown cost in the previous window also hides the current figure |
+| 19 | Collected card: tap, and Collected list (KNOWN) | L2792-2797, 3151-3250 | Card opens dated rows (bill paid and receipts) with Source, Customer, Mode, Note; Cash / Online / Total footer; bill link | Card is not tappable, no dialog (`dashboard.rs:138-148`); core already returns `collected_detail` | large | No |
+| 20 | Collected card: sub-line | L2792 | "N% of what you billed · tap for detail" | "N% of what you billed · bills ₹X · receipts ₹Y" (`dashboard.rs:141-146`) | small | No: restore with the dialog |
+| 21 | Collected sub-line in privacy mode | L2792 | Sub-line has no money | The two ₹ amounts in the sub-line have no `priv` class, so stay readable with privacy on (`dashboard.rs:74-75,141-146`) | small | **Fixed (bebbd64)** |
+| 22 | Collected %: negative collections | L2786 | Shows a negative % (negative receipts are accepted) | Negative rate becomes 0% (`insights.rs:204-208`) | small | No |
+| 23 | Packets Sold, hero "pkt", Top products | L3036-3041, 3138-3147 | Whole Packet lines and Packet crate components only; Piece lines and Piece components excluded | Counts every line and component as pieces ÷ pack, so Piece sales add fractional packets and add their ₹ to Top products; products sold only by piece can appear; the delta changes too (`insights.rs:318-375`; `dashboard.rs:123,156-161,176-184`). DEC-035 does not mention excluding or including them | small | **Yes**: the HTML comment records an owner rule to exclude piece lines |
+| 24 | Packets Sold: sub-line | L2799 | "whole cases billed · {period}" | "packets billed · {period}" (`dashboard.rs:159`) | small | No (follows the row above) |
+| 25 | Payment mix card | L2816-2826, 2977-2982 | Donut and legend with %, nothing else | Also two rows "Cash ₹" / "Online ₹" that include receipts, so they do not match the donut (bills only); shown even with "No sales in this period" (`dashboard.rs:168,170-171`) | small | Yes: keep or remove the addition |
+| 26 | Trend chart in privacy mode | L2972, 1669-1745 | Canvas; axis amounts are not blurred | Y-axis labels carry `priv` and blur (`alm-app/src/views/dashboard/charts.rs:23`) | small | No |
+| 27 | Privacy peek (all cards) | L1505-1512 | Tapping a blurred figure reveals that figure and does not open its card | CSS for `.reveal` exists (`alm-app/ui/alm.css:306`) but no script sets it; a tap on a blurred figure inside a card opens the card (`alm-app/ui/glue.js`) | small | No. Global, not only Dashboard |
+| 28 | Top debtors: name tap | L2883 | Opens the ledger modal over the Dashboard | Switches to Customers and opens the ledger there (`dashboard.rs:194`; `alm-app/src/customers.rs:34-45`) | small | No |
+| 29 | Top customers: name tap | L2958 | Same: ledger over the Dashboard | Same switch to Customers (`dashboard.rs:242`) | small | No |
+| 30 | How old is the udhaar: bars (KNOWN) | L2928-2931 | Coloured proportional bar in each band | No bar (`dashboard.rs:211-222`) | small | No |
+| 31 | How old is the udhaar: help line (KNOWN) | L2935-2938 | "Tap a band to see exactly who owes it…" | Missing (`dashboard.rs:201-225`) | small | No |
+| 32 | Name order and ties (KNOWN: name sort) | L2876, 3261, 2584, 2669, 3148 | Equal values keep stored order (customers as added; sales newest first). Name sorts use `localeCompare` | Names sort by bytes (`alm-core/src/confirmation/owner_billing/customer_book.rs:144`). Ties: Top debtors by exact paise, then name (`customer_book.rs:75`); Receivables by name (`dashboard.rs:290`); age rows by customer id (`alm-core/src/confirmation/customer_ageing.rs:72-81`); top products and customers by draft-id order (`insights.rs:235,256,286`) | small | No |
+| 33 | Receivables and age dialogs: empty table | L3314-3316, 2646 (tableWrap 2270) | Empty row has a 📭 icon above the text | Text only (`dashboard.rs:295,374`) | small | No |
+
+#### New Bill, Edit Bill and the saved bill
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 34 | New Bill: starting a new bill (KNOWN) | L3373-3410 | A started, unsaved bill gets "Unsaved bill": Cancel / Discard it & start new / Continue that bill. An untouched one is replaced by a fresh one. | No question. "Open #n" drops unsaved work (alm-app/src/bill_entry.rs:365-373). Counter and Sales "New Bill" just show the current draft, even an untouched one with an old date (views/counter.rs:60-66, views/sales.rs:262). | small | no: parity |
+| 35 | New Bill: entry points | L2694, L7353, L11646 | "New Bill" on Dashboard; "New Bill" on a customer profile with the customer pre-filled; Alt+N anywhere. | None of the three (no match in views/dashboard.rs or views/customers.rs; ui/glue.js has no Alt handler). | small | no |
+| 36 | New Bill: header | L3442-3445, L3949 | Shows "Estimate #N" (next number) while billing. | "Draft #n / Provisional · Not posted" (views/bill.rs:318). The number is assigned at posting. | small | yes: follows from draft/post |
+| 37 | Save Bill | L3978-3984, L4022-4132 | One press saves the bill: number, stock, balance; then the invoice opens. | "Save Bill as Draft" posts nothing (views/bill.rs:50). Owner: Save, Owner review, Review sale terms, Confirm sale (views/drafts.rs:161-229). Manager: Save, then Post bill (views/bill.rs:54-66). | large | yes: the design is documented (README, DEC-008); confirm the owner accepts the extra steps online |
+| 38 | New Bill: saved drafts list | L3414-3427 | No such list; one in-memory draft. | "Saved drafts: Open #n" lists every draft ever saved, including posted ones; drafts are never deleted (views/bill.rs:320-330, alm-app/src/trial.rs:294-302; no delete in alm-store). | small | no: posted drafts should not be listed |
+| 39 | After Owner "Confirm sale" | L3980 | `DRAFT=null`: a fresh form sits behind the invoice. | `current` is not cleared (alm-app/src/billing.rs:157-165; compare :267), so Close on the saved bill returns to the already-posted draft's form. | small | **Fixed (bebbd64)** |
+| 40 | Saved bill: page header | L4430 | Titled "Estimate #N". | The "estimate" tab has no title, so it falls back to "New Bill / Provisional only; not posted", also for posted bills (views/nav.rs:87). | small | **Fixed (bebbd64)** |
+| 41 | New and Edit Bill: typed customer name | L3499-3504 | Typing changes the bill's customer at once; an exact name binds that customer. | Only a pick sets the hidden id. Typing over a picked name keeps the OLD id, so Save silently uses the previous customer; typing an exact name binds nothing (views/bill.rs:304; alm-app/src/bill_entry.rs:286-298; alm-app/src/sale_edit.rs:196-215). Refusing unlisted names is settled. | small | **Fixed in part (bebbd64): typing over a pick drops its id; an exact typed name still needs a pick** |
+| 42 | New Bill: date and loading rate | L3516-3522, L3846-3852 | Apply at once; totals follow the loading rate. | Apply only on "Set customer and date" (extra button), a customer pick, or Save. Add/remove/Set on a line redraws and drops the typed date and loading; a live row update reverts loading (views/bill.rs:318, 423-431; ui/glue.js `sendEdits`). | small | no: bug |
+| 43 | New Bill: payment and balances | L3524-3533, L3854-3943 | Payment Mode, Paid Now, Paid Full / Full + Old / On Credit, Old Balance, Paid, New Balance are all on the form while billing. | Owner: none on New Bill ("Set during Owner review", views/bill.rs:311-319). Manager: only after Save, in the Post card (views/bill.rs:54-66). | large | yes: tied to draft/post |
+| 44 | New Bill, Edit Bill, saved bill: Note | L3834-3839, L4115, L4314 | "Note (optional)" is saved with the bill and printed. | No note field anywhere (views/bill.rs, views/sale_edit.rs, alm-core bill_edit.rs:33-43, invoice_image.rs). | large | no: plain gap |
+| 45 | Autocompletes: opening | L1646 | List opens on focus. | Opens only on typing, arrow keys or the Browse button (ui/glue.js `onInput`, `onSearchKey`, `onClick`). | small | no |
+| 46 | Customer list order (KNOWN) | L3486 | `localeCompare`. | Byte order (alm-core owner_billing/directory.rs:180, :324). | small | no |
+| 47 | New Bill: "＋ Add Item" / "📦 Add Crate" | L3553-3592 | Add Item appends a blank row (the lower one also focuses and scrolls to it). Both buttons appear above and below the list. | Add Item submits the picker row; with nothing picked it refuses "Add at least one item with quantity". Top pair only (views/bill.rs:108, 281-286). | small | no |
+| 48 | New and Edit Bill: item suggestions | L3663-3670 | Each row shows "company · stock N". | Name only (alm-app/src/bill_entry/search.rs:102-108; alm-app/src/sale_edit.rs:626-631). | small | no |
+| 49 | New and Edit Bill: unlisted or retyped item | L3679-3688, L4098-4099 | An item box is editable on every row; a typed name with no product is billed as typed. | Catalog products only; a row's name is fixed text (views/bill.rs:403; views/sale_edit.rs:167). | large | yes: does the shop bill items not in Products? |
+| 50 | New Bill: focus after picking | L3672-3677 | Focus goes to that row's Qty. | Screen is redrawn; focus is not restored (ui/glue.js `show`). | small | no |
+| 51 | Rate and Qty boxes: focus | L3718, L3729, L3784, L3794 | Focus selects the whole value, so typing replaces it. | No select on focus (ui/glue.js). | small | no |
+| 52 | Lines: Pcs/Pkt | L3695-3698 | "—" when the product has no pieces per packet. | Shows 1 (alm-core owner_billing/new_bill.rs pack `unwrap_or(MIN)`; views/sale_edit.rs:96). | small | no |
+| 53 | Lines: quantity | L3724-3739, L4010-4012, L4093, L4106 | Any number, including decimals (0.5 crate) and negatives; rows with 0 or blank are dropped at save. | Positive whole numbers only; 0 or blank is refused (alm-app/src/bill_entry.rs:377-381; alm-app/src/sale_edit.rs:76-78, 233-242). | large | yes: does the shop bill fractions or negative (return) lines? |
+| 54 | Lines: blank rate | L4092, L4105 | A blank rate saves as ₹0. | A blank rate goes back to the default price (alm-app/src/bill_entry.rs:146-154; alm-app/src/sale_edit.rs:266-271). | small | no: the app is safer; keep or match |
+| 55 | Paid Now: odd input | L3863, L4114 | Blank or non-numeric counts as 0; negative is accepted. | Negative and non-numeric are refused; blank is refused on Owner review (views/payment.rs:78 `required`; alm-app/src/billing.rs:85). | small | no |
+| 56 | New Bill: crate row | L3780-3803 | Rate and Qty are editable and update totals live. | Rate is read-only (change it via ✎ edit); Qty needs "Set" (views/bill.rs:193-216). Edit Bill matches the HTML. | small | no |
+| 57 | New Bill: totals card and money format | L394-401, L3900-3915 | "Items total (N pkt)", "Loading/Delivery", "Bill Amount" in whole rupees; amounts without trailing ".00". | No packet count; "Loading"; extra Taxable/CGST/SGST rows when GST splits exactly; Bill Amount with paise; amounts always 2 decimals (views/bill.rs:378, 415-455). Edit Bill also shows 2 decimals. | small | yes: keep the GST rows on an estimate? |
+| 58 | Full + Old, New Balance (KNOWN) | L3829, L3887, L3930 | Use the rounded old balance. | Exact, on purpose: the exact amount clears the balance (views/payment.rs:26-30, 111-121; views/sale_edit.rs:291-301). An advance larger than the bill gives 0, not a negative Paid. | small | no: kept on purpose |
+| 59 | Save refusals | L4027-4038 | Order: items, then "Choose a customer (or 'Local - Neighbor')", then "Pick the bill date". | Customer first ("Select a connected customer."), also for "Set customer and date", so date/loading cannot be set before a customer; then date, loading, "Add at least one item before saving." (alm-app/src/bill_entry.rs:292-327). | small | no |
+| 60 | Edit Bill: customer note | L3506-3515 | Phone, Old balance/Advance, duplicate-name warning. | Balance only; no phone, no duplicate-name warning (views/sale_edit.rs:242-252). | small | no |
+| 61 | Saved bill on screen, Print, Save PDF | L4235-4320, L4436-4457 | Full estimate: shop name, tagline, address, mobile, ESTIMATE, customer mobile and address, # / Item / Pack / MRP / Pcs/Pkt / Rate / Pkt / Amount, crate contents, loading "(N pkt × ₹r/pkt)", running-total note, Note, footer (slogan, E& OE, Proprietor); `fmtN` money. | Bare four-column table (Item, Quantity, Rate, Amount) with FSSAI/GSTIN lines only. No shop name, address or mobile, none of the other items above; money is "₹1234.00" with no grouping (alm-core estimate.rs:179-273; views/invoice.rs:50-52). Print and PDF print this page. | large | no: DEC-038 covers only the PNG, not print |
+| 62 | Print / PDF file name | L4442, L4453 | Window title "Estimate-N-Customer" names the PDF. | Android passes that title; desktop `print_page` does not set it (alm-app/src/commands.rs:189-198; ui/glue.js `print`). Resulting desktop file name not verified. | small | no |
+| 63 | Saved bill: customer contact | L4237, L4769-4770 | Mobile and address by customer id. | Looked up by NAME, first match (alm-core bill_image_details.rs:38-42; alm-app/src/outputs.rs:77-79, 130-132). With duplicate names, WhatsApp can open the wrong person's chat. | small | **Fixed (bebbd64)** |
+| 64 | Image and WhatsApp: blank shop details | L4282-4286, L4462 | Uses `DB.meta`; blank stays blank. | Blank name or address falls back to the synthetic trial seller (alm-app/src/outputs.rs:226-243). | small | no |
+| 65 | WhatsApp share of the image | L4775-4802 | Shares with title and text "Shop — Estimate #N"; file "Estimate-N.png". | No title or text; file "Bill-N.png" (ui/glue.js `share_file`; alm-app/src/outputs.rs:93). | small | no |
+| 66 | Saved bill: buttons | L4404-4429 | Modal: Close, Print, Save PDF, WhatsApp, Next Bill. | A full screen with the same buttons plus "🖼 Image" (views/invoice.rs:45-52). | small | no |
+
+#### GST invoices, Sales, Receive Payment, Cancel and Undo
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 67 | Receive Payment: retyping the customer | L5887-5891 | Typing in the box drops the earlier pick; only a unique exact name re-selects. | The hidden `customer` id keeps the earlier pick while the visible text is edited. Save uses the id only (`customer_q` is ignored), so **the payment goes to the previously picked customer** (app/views/receipt.rs:21; app/receipts.rs:16-22; ui/glue.js:415 does not clear it). | small | **Fixed (bebbd64)** |
+| 68 | GST form: bill total with paise | L5038-5039, L5086, L5746 | Grand total is rounded to the rupee; invoice prints a "Round Off" row. | Any total that is not a whole rupee is refused: "Totals unavailable: check the amounts", and Save says "This amount can't be split into exact GST." (core/gst_standalone_totals.rs:104-106; app/refusals.rs:65). No Round Off row (app/gst_print/parts.rs:138-159). Recorded as tested behaviour in docs/RESULTS.md:216; no DEC found. | small-medium (core + print) | no, HTML is clear (DEC-035 covers ordinary bills only) |
+| 69 | GST form: picking an item | L5220-5231, L5661-5664 | Fills only the picked line. | Refills **every** named line: HSN, GST %, pack and product are reset, rate if 0. Manual HSN/GST overrides on other lines are lost (core/gst_standalone/form.rs:234-260; app/gst_sales.rs:107). | small | **Fixed (bebbd64)** |
+| 70 | GST form: GSTIN drives state | L5385-5391, L5421-5455, L5575-5579 | GSTIN is uppercased; its first two digits set State, State Code and Place of Supply, and lock State/Code. Notes show "auto-set", "not recognised" and the live 15-character warning. | None of it. State stays UP/09 unless typed, so an out-of-state buyer is taxed CGST+SGST instead of IGST. No uppercasing (app/views/gst_sales/form.rs:54-77; app/gst_sales.rs:217-226 refreshes lines only). | medium (state table + live header) | no |
+| 71 | GST invoice: seller block | L4990, L4999, L5076, L5097 | Name, address, FSSAI, GSTIN and seller state code come from the business profile (`DB.meta`). | Hard-coded synthetic `SELLER`; editing the profile in Settings does not change the invoice (app/render.rs:279; app/trial.rs:22-27; app/outputs.rs:207; app/outputs/regen.rs:33). Seller code is fixed "09". | small | **Fixed in part (bebbd64): name, address, FSSAI and GSTIN from the profile; the seller state code is still 09** |
+| 72 | GST invoice: buyer fallback | L5049-5056 | Blank address/GSTIN/phone on the bill are taken from the linked customer. | `party(None)`: no fallback (app/gst_print/parts.rs:88). | small | no |
+| 73 | GST form: pick customer | L5371-5393 | Fills GSTIN from the customer and derives state; suggestion sub-line is GSTIN or mobile. | GSTIN is always cleared (the directory holds none); sub-line is mobile only; no state derivation (core/owner_billing/directory.rs:203-216; app/gst_sales.rs:35). | medium (needs customer GSTIN) | no |
+| 74 | GST form: typed customer name | L5459-5463 | Editing the name keeps `customerId`. | Changing the name clears `customer_id` (app/gst_sales.rs:50-55). No visible effect today because of the missing fallback above. | small | no |
+| 75 | GST form: invoice number | L5501-5505 | Editable free text; Owner can set the number. | Read-only; the authority allocates it (app/views/gst_sales/form.rs:51,78; app/gst_sales.rs:123-131). | medium (authority) | yes, manual numbering against server allocation |
+| 76 | GST form: quantity and rate input | L5683-5700, L5773 | Decimal quantity (e.g. 2.5 cases); negative qty/rate are accepted. | Quantity and pack are whole numbers only; negative rate refused; rate over 2 decimals refused (core/gst_standalone/form.rs:83-92, 270-274). | medium | yes, are fractional or negative GST lines used? |
+| 77 | GST form: E-Way warning | L5535-5544 | Live red warning while the number is not 12 digits. | Only refused on Save (app/views/gst_sales/form.rs:93-98). | small | no |
+| 78 | GST form: Enter key | L5457-5575 | Enter in a field does nothing (no form). | Implicit submit presses the first submit button, "＋ Add Line", adding a blank line (app/views/gst_sales/form.rs:47,127). | small | **Fixed (bebbd64)** |
+| 79 | GST form: header and topbar | L5346-5350 | Title "GST Invoice", sub "ALM/yy-yy/N · not linked to stock or dues", "← Back to list". | Title stays "GST Sales"; "＋ New GST Invoice" stays on the form (resets it); no Back button in the topbar (app/views/nav.rs:83-86, 110-111). | small | no |
+| 80 | GST Sales: leaving the form | L5233 | Returning to GST Sales always shows the list; the draft is dropped. | `gst_form` survives navigation; the form reappears, holding only what was last submitted (app/commands.rs screen handler; app/render.rs:81-83). | small | no |
+| 81 | GST form: after Save | L5618-5619, L5841-5843 | Button "Save & View Invoice"; toast "GST invoice saved ✓ (stock & dues unchanged)"; opens the invoice. | Button "Save GST Invoice"; returns to the list with "GST invoice X saved ✓"; invoice not opened (app/views/gst_sales/form.rs:117; app/gst_sales.rs:138-139). | small | no |
+| 82 | GST form: items grid and totals | L5593-5597, L5629-5637, L5714-5766 | "＋ Add Item"; no Pack column; money as `fmtN` (₹1,250); "Invoice Total" rounded to rupee. | "＋ Add Line"; extra "Pack" column; "Rate ₹ (incl.)"; always 2 decimals; label "Total" (app/views/gst_sales/form.rs:127-150, 172-181). | small | yes, keep the Pack column? |
+| 83 | GST view dialog | L5135-5163 | Modal "GST Tax Invoice — INV-N" with GST 2.0 rates help text; Close, Print, Save PDF. | Full screen "GST invoice" / "Standalone synthetic invoice"; other help text; extra "Share" (plain-text summary) (app/views/gst.rs:4-11; app/views/nav.rs:81,113-114; app/commands.rs:202-218). | small | no |
+| 84 | GST invoice: odd-basis-point rate | L5042, L5046 | CGST/SGST rate column shows exact half (0.25% gives 0.125%). | Integer halving shows 0.12% (app/gst_print/parts.rs:57). Label only. | small | no |
+| 85 | GST list: Cancel | L5275-5287 | Confirm dialog explaining number stays used, stock/dues unaffected; Cancel / Yes, continue. | Inline `<details>` with one confirm button; explanation shortened (app/views/gst_sales.rs:48). | small | no |
+| 86 | GST list: Delete | L5289-5297 | Confirm dialog "Delete this GST invoice permanently?… Use Cancel instead…". | Inline `<details>` "Delete permanently"; no warning text (app/views/gst_sales.rs:54). | small | no |
+| 87 | GST list: help text | L5250 | "…never changes stock, dues, or the dashboard. Day-to-day billing stays in New Bill / Sales." | "…never changes stock, customer balance (udhaar) or sales reports." (app/views/gst_sales.rs:27). | small | no |
+| 88 | Sales: Export (known) | L5981-5984 | "⬇ Export" on Sales. | None on Sales (app/views/sales.rs:262); "⬇ Sales CSV" only on Reports (app/views/nav.rs:131-132). | small | no |
+| 89 | Sales: Profit breakdown (known) | L6097-6100, L3042 | Est. Profit KPI is tappable, "tap for breakdown ▸". | Not tappable, blank sub-line (app/views/sales.rs:143). Dashboard's one also missing. | large | no |
+| 90 | Sales: Collected list (known) | L6101-6109, L3151 | Collected KPI opens every bill and payment behind it. | Not tappable, no "▸" (app/views/sales.rs:137-141). Dashboard's one also missing. | large | no |
+| 91 | Sales: live search (known) | L6003-6007 | Filters as you type (also Customers/Products/Stock). | Needs Enter or "Filter" (app/views/sales.rs:264-268). | medium | no |
+| 92 | Sales: date filters | L6014-6027 | Changing From/To re-filters at once. | Needs "Filter" (extra button) (app/views/sales.rs:266-268). | small | no |
+| 93 | Sales: New Bill | L5979, L3373-3410 | Starts a fresh bill; if one has unsaved work, asks Cancel / Discard it & start new / Continue that bill. | Opens the New Bill tab with whatever is there; no question (app/views/sales.rs:262). Button sits in the page body, not the topbar. | medium | no |
+| 94 | Sales: extra elements | L5976-6069 | None. | "Owner review" button and "Synthetic development records · posted data…" line (app/views/sales.rs:262-263). | small | yes, keep them in production? |
+| 95 | Sales: KPI icons | L6097-6110 | Each KPI has an emoji icon. | No icons (app/views/sales.rs:151). | small | no |
+| 96 | Sales: Balance tooltip | L6138 | Title says customer's current balance or this bill's balance. | No tooltip (app/views/sales.rs:234). | small | no |
+| 97 | Sales: Balance of an unlisted typed name (known) | L6112-6115 | Shows the bill's own balance. | Same rendering, but such a bill cannot be made in the app (DEC-038) (app/views/sales.rs:214-226). | n/a | no |
+| 98 | Sales: row actions | L6142-6161 | View, ✎ Edit, WA, 🚫 Cancel. | View, 🖼 Image (extra), WA, "Edit" (no ✎), 🚫 Cancel (app/views/sales.rs:196-203). | small | no |
+| 99 | Receive Payment: Note | L5921-5927, L5950 | Optional Note saved on the payment. | No field; not stored (app/views/receipt.rs:19-25; app/receipts.rs:17-22). | medium (intent, store, SQL) | no |
+| 100 | Receive Payment: preselected customer | L5870-5871, L7360 | Opened from a customer's ledger with that customer filled and balance shown. | Ledger button opens a blank screen (app/views/customers.rs:203). | small | no |
+| 101 | Receive Payment: balance line | L5893-5898 | "Current balance: ₹X" under the chosen customer. | None; "₹X due" appears only in the suggestion list (app/views/receipt.rs). | small-medium | no |
+| 102 | Receive Payment: exact typed name | L5887-5891 | A unique exact name selects the customer without picking. | Must pick from the list, else "Choose a customer." (app/receipts.rs:50). | small | no |
+| 103 | Receive Payment: entry points | L2695-2699, L7096-7099 | Topbar button on Dashboard and Customers; opens over the current screen. | Sidebar tab, Counter and ledger only; no Dashboard or Customers topbar button (app/views/nav.rs:119-121). | small | no |
+| 104 | Receive Payment: dialog | L5928-5964 | Modal with × and "Discard changes?" guard; after save closes and refreshes the screen underneath. | Full screen, no guard; stays on the blank form (app/render.rs:203-206; app/receipts.rs:75-76). | medium | no |
+| 105 | Receive Payment: amount rules | L5935 | Refuses only zero/blank/non-number. Negative (a correction) and any decimals accepted. | Refuses negative and more than 2 decimals (app/receipts.rs:63-64; core receive_payment.rs:104). | small (SQL already allows negative) | yes, are negative receipts used as corrections? |
+| 106 | Receive Payment: messages | L5932-5955 | "Pick a customer", "Enter amount", "Payment of ₹X recorded ✓". | "Choose a customer.", "Enter a positive amount with up to two decimal places.", "Standalone payment recorded <authority>." (no amount) (app/receipts.rs:48-50,69). Extra "Local simulation only" line even on a REST authority (app/views/receipt.rs:20). | small | no |
+| 107 | Customer suggestions order (known) | L5371, L5877 | `localeCompare` order. | Byte order, so capitals sort before lowercase (core/owner_billing/directory.rs:180). | small | no |
+
+#### Purchase orders and Customers
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 108 | Print screen: Share button | L6903-6906 | PO dialog offers only Close, Save PDF/Print, WhatsApp | The PO print reuses the GST screen, so it has a Share button that calls `share_text`, which shares a **GST invoice summary** (or errors "GST bill missing"), not the PO (alm-app/src/views/gst.rs:4-10; alm-app/src/commands.rs:202-219; alm-app/src/render.rs:320-332) | small | **Fixed (bebbd64)** |
+| 109 | Printed PO: shop details | L6778-6790 | Shop name, address and mobile from Settings (`DB.meta`) | Always the synthetic `SELLER` name and address with a blank mobile; the saved business profile is ignored (alm-app/src/outputs/purchase.rs:85-91). WhatsApp text does use the profile name | small | **Fixed (bebbd64)** |
+| 110 | List: Suppliers KPI | L6316 | Counts suppliers on file; deleted ones are gone | `suppliers.len()` includes soft-deleted suppliers (core/purchase_orders/order_list.rs:88; core/purchase_orders/supplier_prices/contacts.rs:131) | small | **Fixed (bebbd64)** |
+| 111 | Receive: blank Rate ₹ | L7031-7043 | Blank or 0: receipt logged at 0; PO line rate, buy price, margin and supplier price untouched | Blank means "use the PO line rate", which then **overwrites** buy price, margin and supplier quote. Typed 0 matches HTML (core/purchase_orders/receive_form.rs, `line_from_text`; core/purchase_orders/receiving.rs) | small | yes: which should a cleared box mean |
+| 112 | Receive: quantity and rate input | L6981-6984, 7027 | `+value\|\|0`: fractions allowed (2.5 cases); junk or negative silently skipped; keyboard `decimal` | Whole digits only; anything else refuses the whole save with "Enter at least one quantity to receive". Keyboard `numeric`. A junk rate also refuses (core/purchase_orders/receive_form.rs `line_from_text`; vP receive_form) | small | yes: are fractional cases received |
+| 113 | New / Edit PO (known) | L6301, 6340, 8058, 8325; form 6521-6776 | ＋ New Purchase Order; Edit while Pending; also started from Stock and Reorder. Form: PO number, supplier autocomplete, date, item lines with "buy ₹ · stock" hints and rate prefill, add/remove line, guard, refusals "Enter supplier / Add at least one item with an order quantity / Pick the order date", new supplier auto-added | No New or Edit button in Purchases (vP:80-101). Only the Order Planner creates a PO (alm-app/src/order.rs `order_po`) | large | no |
+| 114 | List: empty text | L6322 | "…click ＋ New Purchase Order to place one…" | "…plan one in the Order Planner…" (vP:67) | small | no; goes with the row above |
+| 115 | List: View dialog (`showPO`) | L6332, 6848-6922 | Header (PO no, supplier, date, status); table Item, Pack, MRP, Ordered, Received, Cancelled, Remaining; Print, WhatsApp, Receive Goods | No View. Completed and Cancelled orders' lines cannot be seen on screen (print shows ordered only); Cancelled quantity is shown nowhere (vP:75-116) | large (new dialog) | no |
+| 116 | List: ✕ Delete PO | L6342-6356 | Confirm, with a stock-goes-back-down warning if anything was received; removes PO, reverses receipts, logs `po-delete` | No delete button or command (core has `legacy_delete.rs`, not wired). Note: the app's PO number is list position (order_list.rs:56), so a delete would renumber later POs; HTML keeps `po.no` (6244-6249) | large | yes: allow deleting received POs |
+| 117 | List: Recv / Ordered cell | L6364 | "4 / 10 · 6 left" | "4 / 10", no "left" (vP:110-116) | small | no |
+| 118 | List: Value column | L6369-6383 | No value column | Extra "Value" column for the Owner (vP:71, 102-106) | small | yes: keep or drop |
+| 119 | List: status badge colours | L6285-6296 | Pending amber, Partially Received blue, Completed green, Cancelled red | Pending **red** (`low`), Partially amber (`credit`), Completed green, Cancelled red (vP:14-21) | small | no |
+| 120 | List: Print / WhatsApp placement | L6897-6910 | Inside the View dialog | On every list row (vP:78-83) | small | no; follows View |
+| 121 | WhatsApp PO | L6811-6837 | Renders the order as a PNG: native share, else download it and open the supplier's chat. Text only if the image fails | Text message only, never an image (alm-app/src/reminders.rs:62-128) | large | yes: supplier gets text without pack/MRP/note |
+| 122 | Print: how it opens | L6905 | Popup titled `Order-PO-001-<supplier>` (the PDF name) | In-app tab with no Close/Back; print title is `PO-001`; the page header reads "New Bill / Provisional only; not posted" because `poprint` has no title entry (alm-app/src/render.rs:320-332; alm-app/src/views/nav.rs:87) | small | no |
+| 123 | Receive: container | L6935-7065 | Guarded modal (asks before discarding typed values) | Inline card above the list; no discard question; leaving the screen loses typed values and the card is still open on return (vP:120-183; cP:75-90) | small | no |
+| 124 | Receive: heading and help | L6936-6955, 7061 | Title "Receive Goods — PO-001"; help explains stock and rate write-back and names PO and supplier; date hint "backdate if the truck came earlier — keeps FIFO order right" | "Receive goods — <supplier>"; **no PO number**, no help, no hint (vP:136) | small | no |
+| 125 | Receive: columns and buttons | L6956-7006, 7059 | Item, Ord, Recvd, Remaining (red if >0), Rate ₹, Receive now; "Close", "Receive Goods" | Adds Pack and MRP; Rate after Receive now; no red; "Cancel", "Save receipt" (vP:136, 182) | small | no |
+| 126 | Receive: cleared date | L7040 | Blank date saves as today | Field is `required`, so save is blocked (vP:136) | small | no |
+| 127 | Receive: success toast | L7054 | "Goods received ✓ stock & supplier rates updated" | "Goods received ✓ — stock and lots updated" (cP:70) | small | no |
+| 128 | Close Remaining | L7007-7021, 7069-7088 | Button in the Receive dialog; confirm "Close remaining quantity? … marked Cancelled … PO becomes Completed. Stock is not changed."; toast "Remaining closed — PO completed"; closes dialog | A disclosure on the list row, "Close N unreceived (no stock change)"; no confirm text, no success message; an open receive card for that PO stays open (vP:93-99; cP:100-119) | small | no |
+| 129 | Supplier "bought" value (`liBought`) | L6257-6261 | A receipt with rate 0 is valued at the line rate | Valued at 0 (core/purchase_orders/supplier_book.rs:40-62) | small | no |
+| 130 | Ledger: Opening form wipes the balance | L7241-7245, 7306 | Edit shows the current opening balance prefilled | "Save opening" has an empty amount and date; pressing it blank **saves 0** and clears the date. Current value is not shown in the form (vC:216; cC:128-152; core/customer_opening.rs) | small | **Fixed (bebbd64)** |
+| 131 | Ledger: same-day order | L7395 | Date, then creation time (oldest first) | Once a customer has any receipt, same-day bills (no creation key) all sort before receipts and in **reverse invoice order**; without receipts, ascending. Running balances differ mid-day (core/customer_accounts.rs:244-262) | small | no, bug |
+| 132 | Ledger: bill item count | L7379 | "(X items)" counts crate lines too | `draft().lines().len()` leaves out crate rows; a crate-only bill would read "0 items" (vC:228). By code reading only | small | no |
+| 133 | Ledger: Opening row | L7369-7375 | Always present, dated the customer's creation date | Only if an opening was saved; date is whatever was typed (blank allowed). A new customer's ledger is an empty table with no "No transactions" (core/customer_accounts.rs:232; vC:218-250) | small | yes: default opening date |
+| 134 | Add / Edit: Opening Balance | L7241-7265, 7306 | In the form, with help text; can be set while adding | Not in the form; add first, then set it on the Ledger (Owner only) (vC:168-183, 216) | small | yes: move back into the form |
+| 135 | Add / Edit: rename (known) | L7308, 776-783 | Name editable; old bills and payments follow | Name is read-only (vC:169-171) | large | no |
+| 136 | Add / Edit: GSTIN (known) | L7246-7262, 7307 | Optional GSTIN, shown on GST invoices | No field (vC:171) | large (new stored field) | no |
+| 137 | Edit: Delete (known) | L7269-7286 | Delete with confirm; refused while a balance or advance remains | No delete (vC:171) | large | no |
+| 138 | Top: Receive Payment (known) | L7096-7099 | Button opens the payment dialog | Only ＋ Add Customer (alm-app/src/views/nav.rs:119-121) | small | no |
+| 139 | Search (known) | L7129-7132 | Filters as you type | Needs Search or Enter (vC:84) | small | no |
+| 140 | Search: spaces | L7155 | No trimming; name or mobile contains the text | Name is trimmed, mobile is not; all-spaces shows everyone (vC:30; alm-core/src/projection.rs:420-450) | small | no |
+| 141 | Only Due: search box | L7136-7140 | Box keeps its typed text | Box is cleared (cC:25-30) | small | no |
+| 142 | Sort (known) | L7156 | `localeCompare` | Byte order (projection.rs:455) | small | no |
+| 143 | Ledger: New Bill (known) | L7349-7355 | Opens New Bill for this customer | Missing (vC:203) | small | no |
+| 144 | Ledger: Receive Payment (known) | L7356-7362 | Closes ledger; payment dialog with this customer chosen | Goes to Receive Payment with no customer; the ledger reopens on returning to Customers (vC:203; `customers.open` is not cleared) | small | no |
+| 145 | Ledger: payment note (known) | L7389 | "Payment (Cash) — note" | No note (vC:230-233) | large (new stored field) | no |
+| 146 | Ledger opened from Dashboard | L7325-7437 | Modal over the current screen | Switches to Customers and opens the ledger there; closing leaves you on Customers (cC:34-45) | small | no |
+
+#### Products, Crates, Stock, Reorder and the Cash Book
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 147 | Stock: Stock Value and Lots after a count raises stock | L8071-8077, 1308-1337, 8233-8248 | An adjustment is not a lot (it only changes how much of the lots is consumed). Stock Value and lot values are always numbers. | An upward count adds a lot with no cost (catalog/physical_count.rs:270-280; SQL 20261227000000 count_stock). Stock Value becomes "Unknown" (catalog/stock_list.rs:86-94; SQL 20261207030000:127-133), and Lots shows "—" and "Remaining value Unknown" (catalog/stock_lots.rs:98-113). Opening Stock Cost cannot fill it (it touches undated lots only, catalog/product_costs.rs:115-124). | large | Yes: what cost counted-in stock carries. No DEC found. |
+| 148 | Cash Book: Enter key in Add/Edit Entry | L8535-8661 | No form; Enter does nothing. | "Use system figures" is the form's first submit button (views/cashbook.rs:174-177, 241), so by HTML form rules Enter in any box runs it and overwrites Cash, Paytm and PhonePe. Not run. | small | **Fixed (bebbd64)** |
+| 149 | Products compare: first quote for a product | L7738-7765, 7864 | A quote can be typed in the product form, or in the per-product compare (row ⚖), which lists the product even with no quotes. | Compare lists only products that already have a quote (catalog: purchase_orders/supplier_prices.rs:278-287), and the product form has no quote boxes. A first quote can only arrive by receiving goods. | large | No |
+| 150 | Products: Supplier Buy Prices in form (known) | L7715-7765 | Per-supplier price boxes and "＋ Supplier". | Missing (views/products.rs:121-165). | large | No |
+| 151 | Products: "⚖️ Compare Suppliers" and row "⚖" | L7464-7467, 7558-7561 | Top button and per-row button open the compare dialog. | Neither exists (views/nav.rs:128-130; views/products.rs:84). Compare is an inline card on Suppliers (views/suppliers.rs:83-130). | large | No |
+| 152 | Price compare: saving | L7845, 7906-7913 | Saves on each cell change; "Edit any supplier's buy rate — saved automatically. Green = cheapest." | Per-row "Save" button (views/suppliers.rs:86, 125). | small | No |
+| 153 | Price compare: figures, supplier add, empty state | L7846-7863, 7899, 7888-7890, 7926 | Our Buy "—" when 0; Best "name ₹38.5" (exact); "＋ Supplier" in dialog; empty text "No supplier price data — …". | Our Buy "₹0"; Best "name @ ₹39" (rounded to rupees); no "＋ Supplier" here; no empty row (views/suppliers.rs:91-130). | small | No |
+| 154 | Products and Stock: duplicate-names banner | L7447-7461, 7474-7475, 8062-8063 | Red card listing duplicate product names. | No equivalent. New duplicates are refused (catalog/product_entry.rs:375-383; SQL 20261124000000:686). Whether any path can still create them was not determined. | small | No |
+| 155 | Products and Stock: search (known) | L7491-7494, 8093-8096 | Filters as you type. | Needs Enter (Stock also has a "Search" button) (views/products.rs:58; views/stock.rs:137). | small | No |
+| 156 | Products: Enter in search with a brand chip on | L7491-7510 | Search and brand filter are independent. | "All" is the first submit button and sends brand="" (views/products.rs:58), so Enter clears the selected brand. Not run. | small | No |
+| 157 | Products: "All" chip highlight | L7497-7503 | "All" is a pill, lit when no brand is chosen. | Plain button, never lit (views/products.rs:58). | small | No |
+| 158 | Products: name sort (known) | L7476 | Listed as localeCompare vs bytes. In L7447-8718 there is no localeCompare call; brand chips use plain `.sort()`, which matches the app's byte order. | catalog/product_list.rs:164-206. The localeCompare sites are outside this area. | small | No |
+| 159 | Products list: Margin colour | L7545-7547 | Green when above 0. | No colour (views/products.rs:84). | small | No |
+| 160 | Products list: Stock cell | L7524, 7550-7555 | Stock text is red when low; no unit suffix. | Not red; adds " pkt" (views/products.rs:84). "low" tag is equal. | small | No |
+| 161 | Add/Edit Product: container | L7829-7832 | Guarded modal titled "Add Product" / "Edit Product"; Esc or backdrop asks to discard. | Inline card titled "🥤 Product"; no Esc, backdrop or discard question (views/products.rs:151). Enter saves. | small | No |
+| 162 | Add Product: defaults | L7610-7618, 7637-7668 | Reorder Level prefilled with the default (5); number boxes show "0". | Reorder Level blank (catalog/product_entry/supplier_prices.rs:29; saving still applies the default). Money boxes show "0.00". | small | No |
+| 163 | Add/Edit Product: Opening Stock Cost blank or 0 | L7661-7665, 7806, 1234 | Blank clears it (auto = avg cost); 0 also means auto. | Blank leaves the old lot cost (catalog/product_costs.rs:80-82; SQL 20261229000000:138). 0 sets the opening lots' cost to ₹0. | small | No |
+| 164 | Add/Edit Product: bad number input | L7792-7812 | Junk becomes 0 (Pcs/Packet 1); negatives accepted; negative reorder becomes 0; decimals allowed. | Refused with a message (catalog/product_list.rs:125-151; products.rs:49-60, 98-134). | small | Yes: strict refusal vs silent 0. |
+| 165 | Product delete: extra refusals and wording | L7773-7779 | Always deletes after confirm. | Also refuses a product with pending PO quantity or in a crate template (catalog/product_delete.rs:26-39; SQL 20261209040000:21-28). DEC-038 records only the posted-bill case. The local message for all three is "This product is on posted bills." (alm-app/src/refusals.rs:58). REST wording not determined. | small | Yes: keep the two extra refusals? Wording needs fixing either way. |
+| 166 | Product delete: confirmation | L7773 | Modal "Delete X?". | Inline "Delete X? Yes, delete" (views/products.rs:141-149). | small | No |
+| 167 | Product rename: Godown rows | L7814, 748-750 | Renames the matching Godown rows (and legacy name-linked crate parts). | Godown rows keyed by name are not renamed (catalog/product_entry.rs:361-481; no SQL update of godown_rows). Crates and stock are id-linked. | small | No |
+| 168 | Crates: New/Edit container | L7957-7959, 10352-10356 | Large guarded modal "New Crate" / "Edit Crate". | Inline card "📦 Crate template", no discard guard (views/crates.rs:92-119). | small | No |
+| 169 | Crate: blank name on a real server | L10316 | Blank saves as "Crate". | App sends the blank (crates.rs:103). Simulation defaults "Crate", but SQL refuses (20261124000000:988-991), shown as "Add at least one item to the crate". New Crate also starts blank, where HTML prefills "Mixed Crate" (10119). Not run. | small | No |
+| 170 | Crate builder: price | L10180-10209, 10278-10283, 10312 | Price auto-follows the contents until typed; shows "Suggested price (sum of contents)" and "Pieces sell near MRP…"; blank or 0 saves the suggestion. | No suggestion or help; blank refused "Enter the crate price in rupees."; 0 saves as ₹0 (crates.rs:94-95; views/crates.rs:93). | large | No |
+| 171 | Crate builder: new row defaults | L10107-10113, 10248-10251 | Piece, qty 6; options Piece, Case. | Case, qty 1; options Case, Piece (crates.rs:10-12; views/crates.rs:113). | small | No |
+| 172 | Crate builder: rows | L10172-10179, 10265-10272, 10301 | "×" removes a row; blank or 0-qty rows are dropped; decimal qty allowed. | No "×" (clear the item box instead); 0 or blank qty on a chosen item refused; whole qty only (crates.rs:84-93; views/crates.rs:106). | small | No |
+| 173 | Crate builder: typed item not picked | L10236-10239, 10306-10309 | Exact typed name is linked by name. | Refused "Unknown item." unless picked from the list (crates.rs:53-59). | small | No |
+| 174 | Crate builder: Saved Templates dropdown | L10133-10158 | Load a saved crate into the form (template mode too). | None (views/crates.rs:70-120). | small | No |
+| 175 | Crate builder: Enter key | L10159-10188 | Does nothing. | Adds a component row ("＋ Component" is the first submit) (views/crates.rs:119). Not run. | small | No |
+| 176 | Crates list: Contents value with a piece item lacking MRP | L7969-7973 | Counts it as 0 and shows the sum. | Shows "—" for the whole crate (alm-core confirmation/crate_templates.rs:104-115; views/crates.rs:62). | small | No |
+| 177 | Crates list: delete confirm and empty text | L8008-8016, 8035 | Modal "Delete crate 'X'?" + "Only removes the template — old bills that used it are not affected."; empty "No crates yet — press New Crate above…". | Disclosure "✕ → Delete template", no explanation; empty "No crate templates yet" (views/crates.rs:43, 50). | small | No |
+| 178 | Stock and Reorder: "＋ New Purchase Order" | L8056-8059, 8323-8326 | Top button opens the PO form. | Missing on both (views/nav.rs:140-150). | small | No |
+| 179 | Stock table: columns | L8125-8131, 8153-8175 | Purchased, Sold, Fridge, On Hand, Reorder, Status, Actions. | Purchased, Sold and Fridge missing (views/stock.rs:140, 222-228). | large | No |
+| 180 | Lots dialog | L1344-1395 | Large; columns Received, From, Bought, Left, Rate, Value; FIFO example text; footer "On hand N pkt · FIFO value ₹"; empty "No unsold lots". | Small; no From or Bought; shorter help; "Remaining value"; no empty row (views/stock.rs:167-201). | large (From/Bought need data) | No |
+| 181 | Adjust: In Fridge blank or non-whole | L8251 | Blank saves 0; any number accepted. | Blank keeps the old figure; non-whole or negative refused (stock.rs:99-106). | small | No |
+| 182 | Adjust Log: order within a day | L8267 | Reverse save order, newest first. | Sorted by date, then each product's own count index, not save time (views/stock.rs:42-54). | small | No |
+| 183 | Adjust Log: renamed or deleted product | L8268, 8281 | Keeps the name at the time; entries are permanent, as the help text says. | Shows the current name (views/stock.rs:44-48). Deleting a product removes its entries (SQL 20261124000000:148 `on delete cascade`; catalog/product_delete.rs:47). | small (large to keep history) | Yes: history is described as permanent. |
+| 184 | Reorder: supplier and buy rates | L8370-8372 | `fmtN`: "@ ₹480", "buy ₹38". | Always two decimals: "@ ₹480.00" (views/reorder.rs:52, 54). | small | No |
+| 185 | Cash Book: note cell (known) | L8465-8470 | Amount with no note shows an empty cell but counts in month expenses. | Same as HTML (views/cashbook.rs:26-33). | small | Yes: keep or show the amount. |
+| 186 | Cash Book: entry amounts | L8535-8572, 8690-8698 | Boxes show "0"; junk becomes 0; negatives accepted. | Boxes show "0.00"; junk and negatives refused (views/cashbook.rs:179-184; cashbook.rs:29-32). | small | Yes: are negative entries (corrections) needed? |
+| 187 | Cash Book: delete confirm | L8666-8676 | Modal "Delete this entry?". | Disclosure "Delete → Delete this entry" (views/cashbook.rs:200). | small | No |
+| 188 | Toast wording | L7824, 10326 | "Product saved ✓", "Crate saved ✓"; no toast on product delete. | "{item} saved ✓", "Crate template saved ✓", "{item} deleted ✓" (products.rs:164, 308; crates.rs:116). | small | No |
+
+#### Reports, Settings, Suppliers, the crate builder, Order Planner, Godown and Rate List
+
+| # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 189 | Rate List header (print, PDF, copy, WhatsApp) | L11507-11508, 11556 | Uses saved business name, tagline, mobile | Hardcoded `SELLER`: "ALM Enterprises (synthetic)", the SELLER **address** in the tagline slot, mobile "". Ignores Settings > Business Profile (`alm-app/src/render.rs:253-260`, `render.rs:107`, `copy.rs:35`, `copy.rs:204`, `trial.rs:22-27`) | small | **Fixed (bebbd64)** |
+| 190 | Rate List print page, "Share" button | L11524-11542 | No Share button | `gst_screen` adds Share with no `data-command`, so it calls `share_text`: shares a **GST invoice** summary (or "GST bill missing"; refused for Manager) (`views/gst.rs:4-11`, `ui/glue.js` action `share`, `commands.rs:202-219`) | small | **Fixed (bebbd64)** |
+| 191 | Excel export, Products sheet "Stock" | L10090 | On-hand including fraction (4.33) | Whole packets rounded down, loose pieces lost (4; negative rounds further down) (`alm-core/src/confirmation/archive_records.rs:~90` `on_hand: row.on_hand`, `synthetic_read_model/export.rs:177`) | small | no |
+| 192 | Sales vs Profit chart | L8730-8739, 8947-8958 | 6-month bar chart, Sales and Gross profit | Missing (`alm-app/src/views/reports.rs:29-78`) | large | yes: still wanted? |
+| 193 | Top Customers (all time) | L8806-8824 | Top 8 by total | Missing; `customer_ranking` exists in core but no view calls it (`alm-core/.../reporting/monthly.rs:160`) | small | no |
+| 194 | Top Products (all time) | L8825-8844 | Top 8 by packets with value | Missing (Dashboard has a different top 6 by period) | large | no |
+| 195 | Outstanding Customers | L8853-8878 | Total receivable, count, top 12 dues; "All clear 🎉" | Missing from Reports | small | no |
+| 196 | Supplier-wise Purchases | L8879-8903 | Every supplier's total bought, descending | Missing from Reports (the Suppliers screen has the totals, sorted by name) | small | no |
+| 197 | P&L month order | L8756, 8961-8968 | Oldest month first | Newest first (`views/reports.rs:32` `.rev()`) | small | no |
+| 198 | P&L / whole overview when a bill has no frozen cost | L8759, 3008-3027 | Falls back to current buy rate | `UnknownFrozenCost`: the whole overview, dead stock included, becomes "This bill can't be shown here." (`reporting/monthly.rs:128-132`, `views/report_movement.rs:40-49`). Not determined whether any real record can lack a cost | small | yes, if imported bills can lack cost |
+| 199 | Dead stock "In Stock" | L8938 | "4" or "4 + 18pc" | Appends " pkt"; also adds "Last sold before <date>." (`views/reports.rs:56,65`) | small | no |
+| 200 | Save Profile: Default Loading | L9091 | Non-number becomes 0; negative accepted | Refused: "Default Loading must be a non-negative amount." (`alm-app/src/settings.rs:72`) | small | no: stricter is reasonable |
+| 201 | Save Profile: Default Reorder Level | L9092 | Non-number or negative becomes 0; decimal kept | Refused: "must be a whole number." (`settings.rs:54-55`) | small | no |
+| 202 | Appearance help, "Match device" | L9010 | "Your device is currently set to dark/light." | "Following this device's light or dark setting." (`views/settings.rs:112-118`) | small | no |
+| 203 | Sales CSV / Excel file names | L10070, 10100 | `ALM_sales_<date>.csv`, `ALM_export_<date>.xls`; toasts "Sales CSV downloaded ✓", "Excel exported ✓" | `ALM-sales-<date>.csv`, `ALM-<date>.xls`; note "Saved <path>" (`outputs/export.rs:30-38`) | small | no |
+| 204 | Sales CSV, names starting `= + - @` | L10060-10063 | Written as is | Prefixed with `'` (formula guard) (`synthetic_read_model/export.rs:28-36`) | small | no: safety addition |
+| 205 | Excel Customers "Balance" | L10091 | Rounded to whole rupee | Unrounded paise (`export.rs:196`) | small | no |
+| 206 | Excel Stock sheet | L10095-10098 | Numbers; no movement = 0 | "4 + 2pc" text; products with no movement rows show "—" (`export.rs:241-257`) | small | no |
+| 207 | Settings extras (app only) | n/a | n/a | "Estimate balance" and "Privacy" cards, profile version line (`views/settings.rs:129-151,70`) | small | no |
+| 208 | Component quantity | L10255, 10301, 10310 | Decimal (and negative) quantities accepted | Whole numbers above zero only (`bill_entry/crate_builder.rs:293-305`, `views/crate_builder.rs:55`) | large | yes: are fractional components (e.g. 0.5 case) used? |
+| 209 | Typed item that is not a product | L10236-10239, 10306-10308 | Kept by name (no id, no cost) | Refused "Unknown item: X" (`bill_entry/crate_builder.rs:297-301`) | small | no: stock needs a product |
+| 210 | Crate price: bad text / negative | L10312 | Bad text falls back to suggestion; negative accepted | "Enter the crate price in rupees." (`bill_entry/crate_builder.rs:311-318`) | small | no |
+| 211 | New template (Crates tab): defaults | L10117-10122, 10107-10113 | Name "Mixed Crate", Piece × 6 | Name blank, **Case × 1**; unit list Case first (`alm-app/src/crates.rs:9-11,190-195`, `views/crates.rs:145`) | small | no |
+| 212 | New/Edit template: suggested price | L10193-10209, 10312 | Live "Suggested price: ₹X", fills price until typed; blank saves the suggestion | No suggestion, no help text; blank price refused (`views/crates.rs:123-152`, `crates.rs:~150`) | small | no |
+| 213 | New/Edit template: remove a component | L10265-10271 | × on each row | No × (only by clearing the item box) (`views/crates.rs:124-150`) | small | no |
+| 214 | New/Edit template: load a saved crate | L10133-10158 | "Saved Templates" dropdown here too | Absent (`views/crates.rs:123`) | small | no |
+| 215 | New/Edit template: typed exact item name | L10308 | Resolved by name | "Unknown item." unless picked from the list (`crates.rs:76-83`); the bill builder does resolve it | small | no |
+| 216 | New/Edit template: zero quantity row | L10301 | Dropped silently | Refused (`crates.rs:122-134`) | small | no |
+| 217 | New/Edit template: dialog | L10351-10356, 10326 | Modal "New Crate"/"Edit Crate", asks before discarding; toast "Crate saved ✓" | Inline card "📦 Crate template", Cancel discards at once; "Crate template saved ✓" (`views/crates.rs:123-152`) | small | no |
+| 218 | Compare Prices | L10364-10367, 7835-7929 | Header button opens a modal | No button; comparison is a card under the list (`views/nav.rs:122-124`, `views/suppliers.rs:83-130`) | small | no |
+| 219 | Comparison: saving | L7904-7911 | Saves on each cell change | Per-row "Save" button (`views/suppliers.rs:123-128`) | small | yes: an unsaved edit is lost silently |
+| 220 | Comparison: "Best" and "Our Buy" | L7884-7897 | Best "Name ₹68.5" (decimals); Our Buy "—" when 0 | `money_r` rounds (₹69); shows ₹0 (`views/suppliers.rs:97,115-121`) | small | no |
+| 221 | Comparison: ＋ Supplier, empty text | L7845-7865, 7925 | "＋ Supplier" button; "No supplier price data — add prices via a product's edit screen" | Neither (use Add Supplier); empty table body (`views/suppliers.rs:86-130`) | small | no |
+| 222 | Comparison: negative quote | L7905 | Stored (never cheapest) | Refused (`alm-app/src/suppliers.rs:150-155`) | small | no |
+| 223 | Add/Edit: duplicate name | L10485-10500 | Allowed | Refused "Enter a new supplier name." (`suppliers.rs:27`) | small | no |
+| 224 | Delete: Cancel | L10470 | Returns to Edit Supplier | Edit form already closed; Cancel returns to the list (`suppliers.rs:103-108`) | small | no |
+| 225 | Purchases / Total Bought | L10375-10385 | Legacy `DB.purchases` plus POs | POs only (`alm-core/.../purchase_orders/supplier_book.rs:41-73`); matters only for imported old data | small | yes: should imported purchases count? |
+| 226 | Name sort (known) | L10374 | `localeCompare` | Byte order (`supplier_book.rs:~83` `a.name.cmp`) | small | no |
+| 227 | Copy Plan (known) | L10579-10582, 10821-10843 | Header button copies the plan | Missing; `copy_order_plan` exists in core, not wired (`alm-core/.../order_planner/copy.rs`) | small | no |
+| 228 | 🗑 Clear cart | L10601-10607 | Empties the cart | Missing (`views/order.rs:138-143`) | small | no |
+| 229 | → Create Purchase | L10546-10576 | Opens the full PO form on Purchases: PO number, edit item/rate/qty, add/remove lines, paste | Inline "New Purchase Order" card on the planner; lines read-only, no PO number; only supplier/date/note/paste (`views/order.rs:179-206`) | large | yes: must quantities/rates be editable before saving? (today: change the cart and press Create again) |
+| 230 | In-cart row | L10740-10771 | Qty box stays and updates the cart live; ✓ button toggles the item out | "in cart" tag only; edit/remove in an extra "Cart" table with Set and × (`views/order.rs:147-164,250-263`) | large | yes: keep the separate cart table? |
+| 231 | Order Qty values | L10744, 10747, 10671 | Decimals allowed; box pre-filled with the suggestion | Whole numbers only ("Quantity must be a whole number."); box blank with suggestion as placeholder (`alm-app/src/order.rs:30-38`, `views/order.rs:254`) | small | yes: are part-packet orders needed? |
+| 232 | "best: X @ ₹" rate | L10776 | Decimals (₹68.5) | Rounded (₹69) (`views/order.rs:246`) | small | no |
+| 233 | Typed quantities kept (known) | L10735, 10747 | Kept while the list redraws | Fixed this round: same (`order.rs:73-83,239-246`) | none | **Fixed (6b41505)** |
+| 234 | Name sort (known) | L10707 | `localeCompare` | Groups use an approximation, not bytes (`views/order.rs:48-64`) | small | no |
+| 235 | Remove a row (✕) | L11080-11087 | Confirm "Remove X from the godown list?" then delete | **No way to delete a row**; no intent exists (`views/godown.rs:27-44`, `alm-app/src/godown.rs`) | large (core, sync, SQL) | no |
+| 236 | Edit a row (✎) | L11071-11079 | Fills the form with item, qty, note | Missing; retype the name (`views/godown.rs:35-43`) | small | no |
+| 237 | "Updated" column | L11062-11067 | Date of last change | Missing; not stored (`manual_godown.rs:~22`) | large (stored field) | yes: needed? |
+| 238 | Qty (cases) | L10975, 10985-10993 | Decimals ≥ 0 | Digits only (`manual_godown.rs:~165`, `views/godown.rs:22`) | large | yes: are half cases recorded? |
+| 239 | Save toast | L11000, 11009 | "X updated → N cases" / "X added ✓" | "X saved ✓" (`godown.rs:25`) | small | no |
+| 240 | Search | L11036-11041 | Filters on each keystroke | Needs the Search button or Enter (`views/godown.rs:27`) | small | no |
+| 241 | Item suggestions | L10965 | Matches item name only | Matches item or brand (`copy.rs:~55-85`) | small | no |
+| 242 | Empty list text | L11113 | "Nothing recorded yet — add items above" | "Nothing in the godown list yet" (`views/godown.rs:33`) | small | no |
+| 243 | Copy List, empty | L11122-11124 | "Godown list is empty" | "Copy failed: Godown list is empty" (`ui/glue.js:137-139`) | small | no |
+| 244 | Name sort, list and copy (known) | L11050, 11121 | `localeCompare` | Byte order (`manual_godown.rs` `a.item.cmp`) | small | no |
+| 245 | 📅 Movement Register button | L10933-10939, 11134-11143 | On Godown, with "📦 Storage List" back | No button; register is under Reports, so Owner only (`views/nav.rs:134-136`, `views/report_movement.rs:20-37`) | small | yes: should a Manager see the register? |
+| 246 | Register date change | L11158-11167 | Changes on picking a date | Needs "Show" (`views/report_movement.rs:74`) | small | no |
+| 247 | Live preview | L11475-11493 | Printable list shown under the picker, updates on each tick; "Nothing selected — tick some items above…" | No preview; only "Tick at least one item first." (`views/ratelist.rs:61-69`) | small | no |
+| 248 | No products | L11312-11321 | "No products yet — add some in Products first." | No such message; empty picker (`views/ratelist.rs:25-62`) | small | no |
+| 249 | Print / Save PDF | L11524-11542 | Opens print dialog at once; PDF shows "choose 'Save as PDF'" | Both open an in-app page needing a second button; no PDF hint (`views/nav.rs:138`, `render.rs:250-266`) | small | no |
+| 250 | Pack column, unset pieces | L11516 | "×" with nothing | "×1" (`rate_list.rs:194`) | small | no |
+| 251 | Item order in picker (known) | L11288 | `localeCompare` within brand | Byte order (`rate_list.rs:116`) | small | no |
+| 252 | Copy button (app only) | n/a | None | "📋 Copy" (`views/nav.rs:138`) | none | no |
+
+### Refusals the HTML does not have
+
+143 refusals the core, the app or SQL can return have no counterpart in the HTML; 33 others use the HTML's words and 19 differ or match only in part. They are listed by area. `sql MMDDhh:L` is `supabase/migrations/2026MMDDhh0000_*.sql` line L (the first sites; some are superseded by later migrations); `app/` is `phase2-local/crates/alm-app/src/`, `core/` is `phase2-local/crates/alm-core/src/confirmation/`.
+
+Problems this pass found in how refusals reach the screen: (1) bare codes "ALM05 invalid_terms" and "ALM08 invalid_state" were shown, (2) "Pick the order date" showed as "Pick the bill date", (4) many SQL sentences fell back to "That didn't work — check the entries and try again.": these three are fixed (`bebbd64` and the commit after it). Still open: (3) on the SQL path a duplicate customer name shows "Pick a customer" (the app checks its own copy first, so only a race reaches it); (5) the HTML's paste warning "⚠ Rate × Packet ≠ Total" (L6614) is computed (`core/purchase_orders/paste.rs:136`) but not shown.
+
+#### Bill posting
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "A Local - Neighbor bill is paid in cash or online: choose Cash or Online." | core payment.rs:109; app billing.rs:38; sql 122500:45 ALM05 | Walk-in on Credit | DEC-040 |
+| "Local - Neighbor is a walk-in bill: enter the full bill amount as paid." (older SQL: "walk-in cash bill") | core payment.rs:106; app billing.rs:35; sql 122500:48, 122300:30 ALM05 | Walk-in part-paid |  |
+| "A Local - Neighbor bill holds items only: bill crates to a listed customer." | core payment.rs:112; app billing.rs:37; crate_row.rs:126; sql 122300:24 ALM05 | Crate on a walk-in bill |  |
+| "Choose the Payment Mode: Cash, Online or Credit." | app refusals.rs:9; billing.rs:22; sql 122500:41, 122600:255 ALM05 `payment mode` | Unknown mode |  |
+| "Enter a rate for the Piece line: this item has no MRP to sell a piece at." (`PieceRateRequired`) | core confirmation.rs:179; new_bill.rs:70; sync local/apply.rs:45,136; sql 122400:101, 122600:297 ALM05 | Piece line, no MRP, no rate |  |
+| "Set the item's MRP to price it by the piece." (`MissingPieceMrp`) | app refusals.rs:59; core crate_templates.rs:26 | Piece crate component without MRP |  |
+| "Choose Packet or Piece." | app bill_entry.rs:140 | Bad unit value | UI guard |
+| "Quantity must be a positive whole number." | app bill_entry.rs:380 | Zero/fraction/blank quantity | HTML drops blank/zero lines |
+| "Enter the rate in rupees (0 or more)." | app bill_entry.rs:98 | Bad rate |  |
+| "Enter the loading charge in rupees per packet." (`LoadingCharge`) | app refusals.rs:40; bill_entry.rs:308; sale_edit.rs:338; core ProfileError | Bad loading rate | HTML coerces to 0 |
+| "Enter the amount paid in rupees." | app billing.rs:256; crate_row.rs:136 | Bad paid amount |  |
+| "Select a connected product." (`UnknownProduct`) | app bill_entry.rs:358; refusals.rs:54; core provisional_preview.rs:39 | Item not in catalog |  |
+| "This bill can't be priced as entered — check its items and crates." (`InvalidDraft`, `UnsupportedCrateRow`) | app refusals.rs:55; core confirmation.rs:164 | Unpriceable draft |  |
+| "The crate's pieces don't make whole packets." | app refusals.rs:104,113,121,134; sql 112601:111 +5 ALM05 `whole packs` | Crate pieces not a pack multiple |  |
+| "A bill with items or several crates is posted through Owner review." | app bill_entry/crate_row.rs:112 | Manager direct crate post of a mixed bill |  |
+| "The crate changed since it was added to this bill: add it again." | app bill_entry/crate_row.rs:117 | Template edited after adding |  |
+| "No such crate on this bill." / "Choose a saved crate." / "Choose a crate." | app bill_entry/crate_row.rs:57,62,79,177; crate_builder.rs:114,232; sale_edit.rs:389,418 | Stale or missing crate row | UI guards |
+| "Save the bill as a draft first." (`NoSavedDraft`, `ActiveDraftMismatch`, `DurableStoreRequired`) | app refusals.rs:72; billing.rs:136,243; crate_row.rs:109; core pending.rs:14-15 | Post before save |  |
+| "Save or reopen the Manager draft first." | app billing.rs:31 | Same, posting path |  |
+| "Review the sale before confirming." (`NoReview`) | app refusals.rs:75; billing.rs:32,73,151; core owner_billing.rs:125 | Confirm without review |  |
+| "Review limit reached." / "Too many reviews are open — confirm or clear one first." (`ReviewLimit`) | app billing.rs:33; refusals.rs:79 | Too many open reviews | Two wordings for one kind |
+| "Draft limit reached." / "Draft not found." / "No draft is open." / "Invalid draft." / "Unknown line." | app bill_entry.rs:127,172,246,370; commands.rs:61; trial.rs:300 | Draft state guards |  |
+| "This bill is already posted." (`AlreadyPosted`, ALM02) / "This draft is already posted." | app refusals.rs:48; device.rs:16; sql 112300:101 +8 ALM02 `draft_already_posted` | Draft posted by another request |  |
+| "ALM05 invalid_terms" (raw) | sql 112300:88, 112400:366, 112804:78, 120702:194 +15 ALM05 | Malformed command terms (lines/type/draft) | Raw code shown |
+| FB: `lines`, `line`, `crate row`, `component`, `component terms`, `crate bill`, `release`, `piece quantity`, `packet demand`, `loading`, `loading demand`, `loading charge`, `bill`, `draft id` | sql 112400:518,526; 112800:104; 112601:101,191; 112500:135; 120702:180,141,107,113; 120500:33; 112900:29 ALM05 | Server-side shape checks | Shows FB |
+| FB: `amount paid` | sql 112500:231, 112800:175 +4 ALM05 | Server paid amount invalid |  |
+| `insufficient_stock` ("ALM04 insufficient_stock") | sql 112300:118, 120702:28, 122600:30 +14 ALM04 | (Was) selling beyond stock | Removed by 122700 per its header (L15); HTML also lets stock go negative |
+
+#### Edits / cancel / restore
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "A Local - Neighbor bill can't be edited: cancel it and bill again." | core payment.rs:115; app sale_edit.rs:98 | Edit a walk-in | DEC-038 |
+| "This bill is cancelled." (`Cancelled`) | app sale_edit.rs:101,641; refusals.rs:60 | Edit/cancel a cancelled bill | HTML just hides the buttons |
+| "This bill was deleted." (`Deleted`) | app refusals.rs:61; core gst_standalone.rs:229 | Act on a deleted GST bill |  |
+| "This bill has no date." / "No bill is open for editing." / "Unknown bill." / "No bill selected." | app sale_edit.rs:106,167,173,334,660; render.rs:290 | Dialog state guards |  |
+| "Each line needs a whole quantity above zero and a rate in rupees." | app sale_edit.rs:16-17,241 | Bad line on Save |  |
+| "Enter the amount paid in rupees (0 or more)." | app sale_edit.rs:336 | Bad paid |  |
+| "The bill or a price changed since this edit was opened — close it and edit the bill again." | app sale_edit.rs:21,460 | Stale edit (ALM03) |  |
+| `below paid` (FB) | sql 112400:548, 112800:307, 122500:88 +4 ALM05 | Edit total below money already received | Shows FB |
+| `only part-paid named bills` (FB) | sql 112500:302 ALM05 | Edit not allowed for this bill | Likely superseded by 122600 |
+| "ALM08 invalid_state" (raw) | sql 112400:460,514; 112500:373; 112700:62; 112800:267; 120702:344; 122600:238 ALM08 | Bill state disallows edit/cancel/restore | Raw code shown |
+| `stock moved since the bill changed` (FB) | sql 112500:309 ALM08 | Restore/edit after stock moved |  |
+| `not_found: sale` (FB) | sql 112400:457, 122600:103 +5 ALM07 | Bill missing at authority |  |
+| `revision`, `reason` (FB) | sql 122600:241,97; 122700:560 ALM05 | Bad edit revision / cancel reason |  |
+
+#### Payments, opening balance
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Enter an amount with up to two decimal places (negative for an advance)." | app customers.rs:135 | Bad opening balance |  |
+
+#### Customers, suppliers
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Enter a new supplier name." | app suppliers.rs:27; sync purchasing.rs:244; sql 112400:751, 122800:73 ALM05 | Name taken | SQL path shows FB |
+| "Unknown supplier" | app suppliers.rs:28,36,43; sync commands.rs:38 | Stale supplier |  |
+| "{supplier}: enter exact rupees, or leave blank to clear." | app suppliers.rs:152 | Bad quote |  |
+| "Unknown customer." | app reminders.rs:30 | Reminder for missing customer | HTML L5851 "No valid mobile for {name}" is a different check |
+| `not_found: customer` → "Pick a customer" | sql 112400:385 +4 ALM07; sync local.rs:372 | Customer gone | Misleading for a deleted customer |
+| `not_found: supplier` (FB) | sql 112400:785, 122800:51 ALM07 | Supplier gone |  |
+| `duplicate name`, `rate` (FB) | sql 112400:687 (product), 112400:793 ALM05 | Duplicate product name / bad supplier rate |  |
+
+#### Products
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Pcs/Packet must be a whole number." | core product_entry.rs:12; sql 121000:28 ALM05 | Bad pack |  |
+| "Pcs/Packet can only change when this product has no stock on hand (stock keeps the pack size it came in)." | core product_entry.rs:14; sql 121000:59 ALM05 | Pack change with stock |  |
+| "MRP must be an amount in rupees (0 or more), or blank." | core product_entry.rs:15; sql 122400:49 ALM05 | Bad MRP |  |
+| "GST % and Cess % must be percentages (0 or more), or blank." | app products.rs:49; sql 122900:108 ALM05 | Bad tax override | SQL path shows FB |
+| "Costs must be amounts in rupees (0 or more), or blank." | app products.rs:50; sync purchasing.rs:49; sql 122900:120 ALM05 | Bad avg/opening cost | SQL path shows FB |
+| "Enter prices in rupees (up to two decimals)." | app products.rs:210 | Bad price in live preview |  |
+| "Default Reorder Level must be a whole number." | app settings.rs:55 | Bad setting |  |
+| "Default Loading must be a non-negative amount." | app settings.rs:72 | Bad setting |  |
+| "This product is on posted bills." (`ProductInUse`) | app refusals.rs:58; core product_delete.rs:39; sql 112400:722 ALM08 | Delete a used product | HTML only confirms "Delete X?" (L7773); SQL path shows FB |
+| "Another change got there first — open it again and retry." (`ProductIdInUse`) | app refusals.rs:49; core product_entry.rs:253 | ID collision |  |
+| `id in use`, `retained purchase product ID` (FB) | sql 112400:676; 120906:14, 121000:38 ALM08 | New product reuses an ID |  |
+| `product`, `item name required`, `reorder level`, `HSN`, `id` (FB) | sql 112400:669,672; 112603:25; 122900:112; 112400:612 ALM05 | Server product checks |  |
+| `not_found: product` (FB) | sql 112400:679 +10 ALM07 | Product gone |  |
+| "This product is not saved yet." / "No product is open." / "Unknown product." | app products.rs:87,173,291,294; order.rs:27; suppliers.rs:139; stock.rs:51 | State guards |  |
+
+#### Crates, order planner
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Each item needs a whole quantity above zero." | app crates.rs:91; crate_builder.rs:304 | Bad component quantity | HTML drops them |
+| "Enter the crate price in rupees." | app crates.rs:95; crate_builder.rs:316 | Bad price |  |
+| "Unknown item." / "Unknown item: {x}" / "No such row." / "No crate is open." | app crates.rs:46,70,89; crate_builder.rs:184,269,301 | Builder guards |  |
+| `not_found: crate` (FB) | sql 112400:994 +4 ALM07 | Template gone |  |
+| "Enter quantity (cases)" (`QuantityOutOfRange`) | app refusals.rs:37; core order_planner.rs:18 | Quantity too large | Wording borrowed from godown L10991 |
+| "Quantity must be a whole number." | app order.rs:37 | Bad planner quantity |  |
+| "Item is already in the cart." | app order.rs:68 | Re-add |  |
+| "Planner unavailable." / "No order plan is open." | app order.rs:53,259,273 | Guards |  |
+
+#### Stock counts, godown, movement
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Enter the actual count in whole packets." | app stock.rs:83 | Non-integer count | HTML accepts decimals |
+| "Fridge count must be whole packets." | app stock.rs:104 | Bad fridge count |  |
+| "Enter loose pieces (0 if none)." (`MissingLoosePieces`) | app refusals.rs:12; stock.rs:97; sync books.rs:162; sql 120910:59, 122700:435 ALM05 | Pack > 1, count changed, loose blank |  |
+| "Loose pieces must be a whole number." | app refusals.rs:13; stock.rs:88,90; sql 120910:62, 122700:438 ALM05 | Bad loose |  |
+| "Unknown stock." | app stock.rs:52-53 | Bad hidden on-hand | Guard |
+| "Pick a valid date range." (`InvalidRange`) | app views/report_movement.rs:82 | Bad range |  |
+| "Movement is unavailable because a sale has no date." | app views/report_movement.rs:84 | Undated sale |  |
+| "Movement is unavailable because older records lack exact piece or pack history." | app views/report_movement.rs:90 | Missing snapshots |  |
+| "Movement quantities are too large to display." | app views/report_movement.rs:92 | Overflow |  |
+| "Pick a valid date." / "Date is out of range." / "Choose a movement report first." / "Unknown movement report." | app views/report_movement_state.rs:35-92; views/report_movement.rs:71 | Report controls |  |
+
+#### Purchase orders, receipts
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "This purchase order is already closed." / "Only pending purchase orders can be edited" (`OrderNotPending`) | app refusals.rs:42; core purchase_orders.rs:171 | Edit/receive a closed PO | Two wordings |
+| "This purchase order changed — open it again." / "Purchase order changed; reopen it to edit the note" (`StaleOrderNote`) | app refusals.rs:43; core purchase_orders.rs:172 | Stale note edit | Two wordings |
+| "Invalid receipt" (`InvalidReceipt`) | core purchase_orders.rs:177; sql 112400:909, 112500:581 ALM05 | Line count/quantity mismatch | SQL path shows FB; debug path shows the "Enter at least one…" text |
+| "Receipt amount or quantity overflow" / "The amount is too large." (`ReceiptOverflow`) | core purchase_orders.rs:178; app refusals.rs:62 | Overflow |  |
+| "Only Owner can access purchase orders" | core purchase_orders.rs:169 | Manager action |  |
+| "Purchase order unavailable." / "No purchase order is open." / "No purchase order selected." | app outputs/purchase.rs:81; reminders.rs:130; order.rs:109; render.rs:325 | Guards |  |
+
+#### Cash book
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "{label}: enter a non-negative amount with up to two decimals." | app cashbook.rs:31 | Bad amount | HTML coerces to 0 |
+| "Unknown entry." / "Not found — it may have been deleted." (`RowNotFound`) | app cashbook.rs:54,92; refusals.rs:52 | Row gone |  |
+| "Only the owner can do this." (Manager, past or closed day) | app cashbook.rs:109; sync local/authority.rs:88; sql ALM06 | Manager edits other than today's open day |  |
+| `not_found: cash day` (FB) | sql 112400:608, 112500:456 ALM07 | Row gone |  |
+| `notes` (FB) | sql 123000:31 ALM05 | Bad note counts |  |
+
+#### GST invoices
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Totals unavailable: check the amounts" | app views/gst_sales/form.rs:189 | Form cannot total |  |
+| "This amount can't be split into exact GST." (`UnsupportedRounding`, `InvalidMetadata`, `MissingTax`, `Calculation`) | app refusals.rs:65; core gst_invoice.rs:45-46; bill_math.rs:18 | GST split impossible |  |
+| "Select a saved customer." | app gst_sales.rs:106 | Bad customer pick |  |
+| "No GST invoice is open." / "Unknown action." / "GST bill missing" | app gst_sales.rs:44,100,145,223; commands.rs:205; outputs.rs:204; render.rs:270; regen.rs:30 | Guards |  |
+| `bill line`, `bill line amount`, `GST amount must total whole rupees`, `bill` (FB) | sql 120903:29,37,41,21 ALM05 | Server GST save checks |  |
+| `deleted`, `cancelled` (FB) | sql 112400:1183,1222; 120903:44,51 ALM08 | Save over deleted/cancelled GST bill |  |
+| `conflict` (FB) | sql 112400:1293,1303 ALM08 | GST import clashes on ID/number |  |
+| `not_found: gst bill` (FB) | sql 112400:1249 ALM07 | GST bill gone |  |
+| "{n} GST record(s) on this device were not moved to the authority and stay in the device table." | app gst_migration.rs:59 | Migration rejected |  |
+
+#### Sessions, sync, authority, permissions
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Only the owner can do this." (`AccessDenied`, `Denied`, ALM06, 42501) | core permissions.rs:7; app refusals.rs:44; device.rs:20; session_policy.rs:201; trial.rs:356; suppliers.rs:29; views/widgets.rs:137; views/drafts.rs:59; sql 112400:215, 120400:73 +9 ALM06 | Role not allowed | No roles in HTML |
+| "Only Owner can open Reports." | app views/report_movement.rs:81 | Manager opens reports |  |
+| "The role comes from your account." / "The role comes from your account: sign in as another account to change it." | app session_policy.rs:171; commands.rs:177 | Role toggle when signed in |  |
+| "Sign out to switch accounts." / "Use the rehearsal role controls." / "Unknown simulation account." | app session_policy.rs:169; device/account.rs:150-156 | Account switch |  |
+| "Sign in first." | app session_policy.rs:185; dev_authority.rs:288,292; trial.rs:352 | Signed out |  |
+| "Signed out — sign in again." / "Signed out. Sign in to continue." (`SignedOut`) | app refusals.rs:81; dev_authority.rs:544 | Session ended |  |
+| "Your session ended: sign in again." | app dev_authority.rs:241 | Refresh refused |  |
+| "Sign-in refused — check the email and password." / "Sign-in refused: {reason}." | app refusals.rs:82; dev_authority.rs:393 | Bad login |  |
+| "No answer from the sign-in service." (+ "Try again when it answers." / "sign in again when it answers.") / "The sign-in service sent no session." | app dev_authority.rs:315,394,395,478 | Auth unreachable |  |
+| "This account has no role at the authority: ask the Owner." | app dev_authority.rs:409 | No role claim |  |
+| "Access to this account was revoked by the authority." / "This account is no longer an Owner on the authority." | app trial.rs:151; device/revoke.rs:36,48 | Revocation |  |
+| "This device could not store the sign-in securely, so this session will not be remembered: …" / "This device's credential store could not be read: sign in again." | app dev_authority.rs:246,458 | Keychain failure |  |
+| "remove stored refresh token: {e}" / "remove sign-in marker: {e}" | app dev_authority.rs:527-532 | Sign-out cleanup failure | Technical wording |
+| "Enter HTTPS authority and sign-in URLs (HTTP is allowed only on loopback)." / "Enter each value on one line." | app dev_authority.rs:31,344 | Bad REST settings |  |
+| "This device uses the built-in simulation." | app dev_authority.rs:385,406,542 | Login/logout without REST |  |
+| "Invalid hosted configuration" | app hosted_config.rs:10-33 | Bad env at startup |  |
+| "This request was already used for a different action." (ALM01) / "Another change got there first — open it again and retry." (`Conflict`, `RequestConflict`) | app device.rs:15,338; refusals.rs:49; sql 112300:97 +19 ALM01 | Request ID reuse |  |
+| "The terms changed since your review (prices, stock or the order): review again." (+ " The bill shows the current terms.") (ALM03) | app device.rs:18; billing.rs:279; sql 112300:115, 112400:398 +24 ALM03 | Stale review |  |
+| "Prices, stock or the bill changed since this was reviewed — review it again." (`StaleReview`) | app refusals.rs:46; core confirmation.rs:170; physical_count.rs:70 | Stale review (core path) |  |
+| "The request was not valid." (`Invalid`) | app device.rs:21 | Unparsable request/reply |  |
+| "The authority connection was refused by the gateway. …" / "The authority could not accept this session token. Try again." | app device.rs:27,30 | Gateway/token |  |
+| "Outcome unknown for request {id}: check status / retry with the same request." | app device.rs:228 | Same intent still unresolved |  |
+| "Nothing to retry." / "The stored intent is unreadable." / "Unexpected outcome." | app device.rs:303-315; billing.rs:167,273; legacy_import.rs:114 | Outbox guards |  |
+| "A command stopped unexpectedly. Sign in again to continue." / "The command stopped unexpectedly. Check its status before retrying." / "Unknown command policy." | app ipc.rs:13,28,44; lib.rs:142,159,379 | Panic / unknown command |  |
+| `request`, `terms`, `checkpoint ahead` (FB) | sql 112400:240,1352; 112701:22 ALM05 | Protocol checks |  |
+| "Posted data is not loaded yet." / "The device date has not been received." / "The device date is not a valid date." / "The device time zone is not valid." | app legacy_import.rs:71; trial.rs:317; commands.rs:155,158 | Startup state |  |
+| "The shop-day rehearsal is offline only." / "Shop day requires a desktop build and no hosted authority override." / "Use an opt-in desktop dev-shop-day build with one rehearsal argument." / "Not a rehearsal directory" / "Not a rehearsal lock" / "Not this shop-day fixture" | app dev_authority.rs:335,357; shop_day.rs:25,70,77,91,137 | Dev rehearsal | Dev only |
+
+#### Backup, legacy import, outputs, other
+
+| Refusal | Where | When | Note |
+| --- | --- | --- | --- |
+| "Unknown backup." / "Saving a backup is unavailable on this device; use Share." / "Sharing backups is disabled during the offline shop day." / "Choose a local save location." / "Choose a location outside this app's data folder." / "The session changed while choosing a location; share the backup again." | app backup.rs:82,181; backup/share.rs:13-72 | Backup save/share |  |
+| "Unknown file kind." / "Unknown file." / "The chosen file was not copied." / "Not a backup file name." / "Not a local file." / "Bad target." | app file_pick.rs:26-159 | File picker |  |
+| "Unknown legacy backup." / "Run a dry run first." / "Import a legacy file first." / "This file was imported already; run a new dry run." / "The authority holds no such manifest." / "Import the file before deciding its quarantine." / "Not a quarantined entry." / "Choose a decision." / "Give a reason for the decision." / "Unknown entry." | app legacy_import.rs:79-212 | Legacy import |  |
+| "This record was already handled." (`NotQuarantined`, `AlreadyResolved`, `AlreadyImported`) / "Enter a reason." (`NoReason`) / "Resolve the held records first." (`Unresolved`) / "The legacy file changed or is missing — choose it again." (`Missing`, `DigestMismatch`) | app refusals.rs:94-99; core legacy/resolve.rs:46-57, legacy/import.rs:419-424 | Legacy resolution/source | `ResolveError::Body` shows FB |
+| `no source file`, `source digest`, `not quarantined`, `already resolved`, `reason`, `already imported as %`, `unresolved reference % %`, `decision and body`, `entry`, `plan` (FB) | sql 112801:50,54; 112802:115-158; 112702:65 ALM05 | Server legacy checks | Shows FB |
+| `unsupported legacy …` (JSON / shape / numeric / text / boolean / quote map / schema / mapping version), `legacy mapping differs from source`, `ambiguous legacy numeric spelling`, `legacy backup has no products`; sim: `legacy mapping` (all FB) | sql 120907:9-266; 120908:15-75; 120909:107-219 ALM05; sync local/authority.rs:95 | Server import validation | Shows FB |
+| "Not found — it may have been deleted." (`NotFound`, `DraftNotFound`, `SaleNotFound`, `ProductNotFound`, `SupplierNotFound`) | app refusals.rs:52-53 | Record gone (core path) |  |
+| "The amount is too large." (`Overflow`, `AmountOverflow`, `VersionOverflow`) | app refusals.rs:62-63 | Arithmetic overflow |  |
+| "This bill can't be shown here." (`UnsupportedSalesRecord`, `UnsupportedRecord`, `InvalidLineDisplay`, `UnknownFrozenCost`) | app refusals.rs:68-71; core confirmation.rs:165; reporting/monthly.rs:33 | Old record unrenderable |  |
+| "Pick the date" (`MissingSaleDate`, `DateOutOfRange`) | app refusals.rs:25; core dashboard.rs:25 | Dashboard/report date |  |
+| "Nothing to copy." | app copy.rs:20 | Empty copy |  |
+| "External links are disabled during the offline shop day." / "Only WhatsApp links can be opened." | app outputs/platform.rs:83,86 | Link guard |  |
+| "Printing on mobile goes through the platform print bridge." / "Image size out of range." / "Estimate unavailable." | app commands.rs:196; image.rs:148; outputs.rs:175 | Output |  |
+| "Unknown screen." / "Unknown list." / "Unknown period." / "Unknown field." / "Unknown print view." / "Unknown balance." / "Unknown export." / "Sale not archived" / "No products to list" | app render.rs:333; commands.rs:20,43; copy.rs:114,228; outputs/export.rs:56-125; outputs/regen.rs:46,74 | UI guards |  |
+| FB (any unmapped kind, e.g. `UnknownCustomer`, `NameTaken`, `Body`) | app refusals.rs:14,203 | Unmapped error |  |
