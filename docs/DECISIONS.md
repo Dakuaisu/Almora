@@ -410,3 +410,13 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Never blocked:** a sale, an edit or a restored bill is never refused for lack of stock, for the Owner or a Manager, as in the HTML. Stock goes below zero until the goods are received or counted.
 - **No extra step:** there is no confirmation or warning to press through. Stock below zero is shown as the HTML shows it.
 - **Cost:** pieces sold beyond the lots are costed as the HTML costs them, and a bill keeps the cost it was sold at.
+
+## DEC-042 Customers, stock found by a count, and purchase orders
+- Decided by: reviewer (2026-12-27), so that the work listed in [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html) can go on. The owner has not been asked about these yet.
+- Status: REVIEWER DEFAULT, open to the owner's change
+
+- **Customers:** renaming a customer, their GSTIN, their opening balance and deleting them are the Owner's. A Manager adds customers and edits their mobile and address, which is all DEC-034 lists.
+- **Stock found by a count:** it costs what the HTML charges for stock that no lot covers: the last buy price, else the newest lot's rate, else 0. Stock Value and Profit are then always figures.
+- **Purchase order numbers:** an order gets its number when it is saved, keeps it, and the number is not used again after a delete. In the HTML, deleting the newest order frees its number.
+- **Deleting a purchase order:** the Owner may delete one even after goods were received, as in the HTML. Stock goes back down, below zero if the goods were sold (DEC-041). Past bills keep their cost and profit.
+- **Blank rate when receiving goods:** it counts as 0, as in the HTML, so the order's rate, the buy price and the supplier's price stay as they were.
