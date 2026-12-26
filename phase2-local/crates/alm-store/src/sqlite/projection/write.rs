@@ -124,6 +124,12 @@ pub(super) fn write_snapshot(
                 m(a.debt)
             ],
         )?;
+        if !r.notes.is_empty() {
+            tx.execute(
+                "INSERT INTO projected_cash_notes VALUES (?1, ?2, ?3)",
+                rusqlite::params![signed(i as u64)?, r.notes.goods, r.notes.misc],
+            )?;
+        }
     }
     write_books(tx, s)?;
     match (&s.manager, role) {

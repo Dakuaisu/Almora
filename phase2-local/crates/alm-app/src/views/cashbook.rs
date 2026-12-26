@@ -10,15 +10,26 @@ use alm_core::confirmation::manual_cashbook::{
 use alm_core::{BillDate, Money, Role};
 
 use super::{denied, kpi, money_r};
-use crate::gst_print::indian_digits;
+use crate::gst_print::{esc, indian_digits};
 
 pub struct CashBookView<'a> {
     pub fixture: &'a ConfirmationFixture,
     pub book: &'a ManualCashBook,
     pub entry: Option<&'a ManualCashBookDraft>,
     pub editing: Option<u64>,
+    /// The open form's notes.
+    pub notes: &'a alm_core::confirmation::manual_cashbook::CashDayNotes,
     pub role: Role,
     pub today: BillDate,
+}
+
+/// The Goods Purchase / Misc Expense cell: `desc ? desc + " " + moneyR(amount) : ""` (L8467).
+fn noted(note: &str, amount: Money) -> String {
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!("{} {}", esc(note), money_r(amount))
+    }
 }
 
 fn signed(rupees: i64) -> String {
@@ -85,6 +96,7 @@ pub fn cashbook_screen(view: &CashBookView<'_>) -> Result<String, ManualCashBook
     }
     for row in rows {
         let a = row.amounts;
+        let notes = view.book.notes(row.id);
         let _ = write!(
             html,
             r#"<tr><td>{}</td><td class="num pos">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="muted">{}</td><td class="muted">{}</td><td class="num">{}</td><td class="num"><button class="btn sm" data-action="cash_edit" data-id="{}" aria-label="Edit entry">✎</button></td></tr>"#,
@@ -93,8 +105,8 @@ pub fn cashbook_screen(view: &CashBookView<'_>) -> Result<String, ManualCashBook
             shown(a.paytm),
             shown(a.phonepe),
             shown(a.debt),
-            shown(a.goods),
-            shown(a.misc),
+            noted(&notes.goods, a.goods),
+            noted(&notes.misc, a.misc),
             shown(a.salary),
             row.id.value()
         );
@@ -116,6 +128,7 @@ fn manager_cashbook(view: &CashBookView<'_>) -> Result<String, ManualCashBookErr
     match today {
         Some(row) => {
             let a = row.amounts;
+            let notes = view.book.notes(row.id);
             let _ = write!(
                 html,
                 r#"<div class="card"><div class="sectit">{} — closed</div><div class="tbl-wrap"><table><thead><tr><th class="num">Cash</th><th class="num">Paytm</th><th class="num">PhonePe</th><th class="num">Debt</th><th>Goods Purchase</th><th>Misc Expense</th><th class="num">Salary</th></tr></thead><tbody><tr><td class="num pos">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="muted">{}</td><td class="muted">{}</td><td class="num">{}</td></tr></tbody></table></div><div class="help">A closed day is changed by the owner.</div></div>"#,
@@ -124,8 +137,8 @@ fn manager_cashbook(view: &CashBookView<'_>) -> Result<String, ManualCashBookErr
                 shown(a.paytm),
                 shown(a.phonepe),
                 shown(a.debt),
-                shown(a.goods),
-                shown(a.misc),
+                noted(&notes.goods, a.goods),
+                noted(&notes.misc, a.misc),
                 shown(a.salary)
             );
         }
@@ -171,14 +184,16 @@ fn entry_form(
     };
     let _ = write!(
         html,
-        r#"<div class="sectit">Income (counted)</div><div class="f3">{}{}{}</div><div class="sectit" style="margin-top:8px">Expenses</div><div class="f2">{}{}</div><div class="f2">{}{}</div>"#,
+        r#"<div class="sectit">Income (counted)</div><div class="f3">{}{}{}</div><div class="sectit" style="margin-top:8px">Expenses</div><div class="f2">{}{}</div><div class="f2"><div><label>Goods Purchase — note <input class="inp" id="cash-goods-note" name="goods_note" value="{}" placeholder="e.g. Water Sure" autocomplete="off"></label></div>{}</div><div class="f2"><div><label>Misc Expense — note <input class="inp" id="cash-misc-note" name="misc_note" value="{}" placeholder="e.g. Polythene" autocomplete="off"></label></div>{}</div>"#,
         field("Cash in Hand ₹", "cash", a.cash),
         field("Paytm ₹", "paytm", a.paytm),
         field("PhonePe ₹", "phonepe", a.phonepe),
         field("Debt / Lent ₹", "debt", a.debt),
         field("Staff Salary ₹", "salary", a.salary),
-        field("Goods Purchase ₹", "goods", a.goods),
-        field("Misc Expense ₹", "misc", a.misc),
+        esc(&view.notes.goods),
+        field("Amount ₹", "goods", a.goods),
+        esc(&view.notes.misc),
+        field("Amount ₹", "misc", a.misc),
     );
     html += r#"<div class="row" style="margin-top:10px">"#;
     if view.editing.is_some() {

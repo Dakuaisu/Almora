@@ -348,6 +348,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
                 id: Some(0),
                 date: today,
                 amounts: alm_core::confirmation::manual_cashbook::CashBookAmounts::ZERO,
+                notes: None,
             })
             .is_err(),
         "a closed day is the Owner's"

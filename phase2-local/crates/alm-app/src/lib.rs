@@ -15,6 +15,8 @@ mod bill_entry;
 mod billing;
 #[cfg(test)]
 mod billing_tests;
+#[cfg(test)]
+mod cash_notes_tests;
 mod cashbook;
 mod commands;
 mod copy;

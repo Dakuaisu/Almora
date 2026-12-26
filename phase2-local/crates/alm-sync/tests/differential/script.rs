@@ -160,6 +160,7 @@ pub fn cash_day(id: Option<u64>, date: &str, cash: i64, paytm: i64, misc: i64) -
             misc: rs(misc),
             ..CashBookAmounts::ZERO
         },
+        notes: None,
     }
 }
 

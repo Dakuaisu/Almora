@@ -61,6 +61,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             id: None,
             date: BillDate::new(2025, 4, 30).unwrap(),
             amounts: CashBookAmounts::ZERO,
+            notes: None,
         },
     ] {
         assert_eq!(Intent::parse(&intent.canonical()), Some(intent));
@@ -782,4 +783,38 @@ fn product_codec_keeps_older_saves_and_round_trips_tax_and_costs() {
     ] {
         assert_eq!(Intent::parse(&bad), None, "{bad}");
     }
+}
+
+/// Cash Book notes: a close from before them keeps its text and terms; with them they
+/// round-trip escaped and the terms name them.
+#[test]
+fn cash_day_notes_are_written_only_when_sent_and_round_trip() {
+    let older = "cashday id=- date=2025-04-30 amounts=100,0,0,0,0,0,0";
+    let parsed = Intent::parse(older).unwrap();
+    assert!(matches!(&parsed, Intent::SaveCashDay { notes: None, .. }));
+    assert_eq!(parsed.canonical(), older, "replayed byte for byte");
+    assert!(crate::wire::command(&parsed).1.get("notes").is_none());
+    let Intent::SaveCashDay {
+        id, date, amounts, ..
+    } = parsed
+    else {
+        unreachable!()
+    };
+    let noted = Intent::SaveCashDay {
+        id,
+        date,
+        amounts,
+        notes: Some(alm_core::confirmation::manual_cashbook::CashDayNotes {
+            goods: "Water Sure: 2".into(),
+            misc: String::new(),
+        }),
+    };
+    let text = noted.canonical();
+    assert_eq!(text, format!("{older} notes=Water%20Sure%3A%202:"));
+    assert_eq!(Intent::parse(&text), Some(noted.clone()));
+    assert_eq!(
+        crate::wire::command(&noted).1["notes"],
+        serde_json::json!({"goods": "Water Sure: 2", "misc": ""})
+    );
+    assert_eq!(Intent::parse(&format!("{older} notes=a")), None);
 }

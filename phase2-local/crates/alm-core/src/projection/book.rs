@@ -315,11 +315,13 @@ pub struct BookGodownRow {
     pub note: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BookCashDay {
     pub id: u64,
     pub date: BillDate,
     pub amounts: CashBookAmounts,
+    /// Written `goods_note` / `misc_note` only when set.
+    pub notes: crate::confirmation::manual_cashbook::CashDayNotes,
 }
 
 /// One authority-recorded action (`logAct`): when, from which device and account, the HTML's

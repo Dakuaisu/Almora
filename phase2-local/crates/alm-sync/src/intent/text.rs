@@ -267,10 +267,21 @@ impl Intent {
                 amount.minor_units(),
                 if *online { "online" } else { "cash" }
             ),
-            Self::SaveCashDay { id, date, amounts } => format!(
-                "cashday id={} date={date} amounts={}",
+            Self::SaveCashDay {
+                id,
+                date,
+                amounts,
+                notes,
+            } => format!(
+                "cashday id={} date={date} amounts={}{}",
                 id.map_or_else(|| "-".into(), |id| id.to_string()),
-                amounts_text(amounts)
+                amounts_text(amounts),
+                // Absent from a request from before the notes, so it keeps its text.
+                notes.as_ref().map_or_else(String::new, |n| format!(
+                    " notes={}:{}",
+                    escape(&n.goods),
+                    escape(&n.misc)
+                ))
             ),
             Self::DeleteCashDay { id } => format!("cashdel id={id}"),
             other => codec::encode(other).unwrap_or_default(),
@@ -400,6 +411,16 @@ impl Intent {
                         misc: *misc,
                         salary: *salary,
                         debt: *debt,
+                    },
+                    notes: match get("notes") {
+                        Some(notes) => {
+                            let (goods, misc) = notes.split_once(':')?;
+                            Some(alm_core::confirmation::manual_cashbook::CashDayNotes {
+                                goods: unescape(goods)?,
+                                misc: unescape(misc)?,
+                            })
+                        }
+                        None => None,
                     },
                 }
             }

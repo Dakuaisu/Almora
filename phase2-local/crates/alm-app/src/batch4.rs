@@ -89,6 +89,8 @@ fn draft_post_lost_response_restart_receipt_cash_close_backup_restore_and_image(
             goods: String::new(),
             misc: String::new(),
             intent: "save".into(),
+            goods_note: String::new(),
+            misc_note: String::new(),
         })
         .unwrap();
     assert!(

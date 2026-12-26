@@ -162,11 +162,36 @@ impl ManualCashBookRow {
     }
 }
 
+/// The notes beside Goods Purchase and Misc Expense (HTML `goodsDesc`, `miscDesc`), trimmed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+pub struct CashDayNotes {
+    pub goods: String,
+    pub misc: String,
+}
+
+impl CashDayNotes {
+    #[must_use]
+    pub fn trimmed(&self) -> Self {
+        Self {
+            goods: self.goods.trim().to_owned(),
+            misc: self.misc.trim().to_owned(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.goods.is_empty() && self.misc.is_empty()
+    }
+}
+
 #[derive(Clone, Default)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct ManualCashBook {
     rows: BTreeMap<ManualCashBookId, ManualCashBookRow>,
     next_id: u64,
+    /// Days with a note; a day without one has none here.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    notes: BTreeMap<ManualCashBookId, CashDayNotes>,
 }
 
 impl ManualCashBook {
@@ -236,6 +261,34 @@ impl ManualCashBook {
         Ok(row)
     }
 
+    /// Saves the day as [`Self::save`] does, and its notes when given; `None` (a request from
+    /// before the notes) leaves them as they are.
+    ///
+    /// # Errors
+    /// As [`Self::save`].
+    pub fn save_with_notes(
+        &mut self,
+        role: Role,
+        draft: &ManualCashBookDraft,
+        notes: Option<&CashDayNotes>,
+    ) -> Result<ManualCashBookRow, ManualCashBookError> {
+        let row = self.save(role, draft)?;
+        if let Some(notes) = notes {
+            let notes = notes.trimmed();
+            if notes.is_empty() {
+                self.notes.remove(&row.id);
+            } else {
+                self.notes.insert(row.id, notes);
+            }
+        }
+        Ok(row)
+    }
+
+    /// A day's notes (empty when it has none).
+    pub fn notes(&self, id: ManualCashBookId) -> CashDayNotes {
+        self.notes.get(&id).cloned().unwrap_or_default()
+    }
+
     pub fn delete(
         &mut self,
         role: Role,
@@ -244,7 +297,10 @@ impl ManualCashBook {
         gate(role, crate::permissions::Capability::DeleteCashDay)?;
         match deletion {
             CashBookDeletion::Decline(_) => Ok(None),
-            CashBookDeletion::Confirm(id) => Ok(self.rows.remove(&id)),
+            CashBookDeletion::Confirm(id) => {
+                self.notes.remove(&id);
+                Ok(self.rows.remove(&id))
+            }
         }
     }
 
@@ -390,6 +446,7 @@ impl ManualCashBook {
                 id: row.id.0,
                 date: row.date,
                 amounts: row.amounts,
+                notes: self.notes(row.id),
             })
             .collect();
         (rows, self.next_id)
@@ -412,6 +469,11 @@ impl ManualCashBook {
                 })
                 .collect(),
             next_id,
+            notes: rows
+                .iter()
+                .filter(|row| !row.notes.is_empty())
+                .map(|row| (ManualCashBookId(row.id), row.notes.clone()))
+                .collect(),
         }
     }
 }

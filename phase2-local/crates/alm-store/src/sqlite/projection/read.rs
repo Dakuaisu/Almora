@@ -140,7 +140,10 @@ pub(super) fn read_snapshot(
     )?;
     let cash_days = rows(
         conn,
-        "SELECT id, date, cash, paytm, phonepe, goods, misc, salary, debt FROM projected_cash_days ORDER BY position",
+        "SELECT d.id, d.date, d.cash, d.paytm, d.phonepe, d.goods, d.misc, d.salary, d.debt,
+             coalesce(n.goods, ''), coalesce(n.misc, '')
+         FROM projected_cash_days d LEFT JOIN projected_cash_notes n USING (position)
+         ORDER BY d.position",
         |r| {
             Ok(ProjectedCashDay {
                 id: id(r, 0)?,
@@ -153,6 +156,10 @@ pub(super) fn read_snapshot(
                     misc: money(r, 6)?,
                     salary: money(r, 7)?,
                     debt: money(r, 8)?,
+                },
+                notes: alm_core::confirmation::manual_cashbook::CashDayNotes {
+                    goods: r.get(9)?,
+                    misc: r.get(10)?,
                 },
             })
         },

@@ -194,14 +194,22 @@ pub(super) fn apply(
         )
         .map(|()| Outcome::Done)
         .map_err(rejected),
-        Intent::SaveCashDay { id, date, amounts } => {
+        Intent::SaveCashDay {
+            id,
+            date,
+            amounts,
+            notes,
+        } => {
             let mut draft = match id {
                 Some(id) => state.cashbook.find(role, *id).map_err(rejected)?.draft(),
                 None => ManualCashBookDraft::new(None, *amounts),
             };
             draft.date = Some(*date);
             draft.amounts = *amounts;
-            state.cashbook.save(role, &draft).map_err(rejected)?;
+            state
+                .cashbook
+                .save_with_notes(role, &draft, notes.as_ref())
+                .map_err(rejected)?;
             Ok(Outcome::Done)
         }
         Intent::DeleteCashDay { id } => {

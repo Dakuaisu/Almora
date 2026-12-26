@@ -171,11 +171,13 @@ fn every_intent() -> Vec<Intent> {
             id: None,
             date: today(),
             amounts,
+            notes: None,
         },
         Intent::SaveCashDay {
             id: Some(0),
             date: today(),
             amounts,
+            notes: None,
         },
         Intent::DeleteCashDay { id: 0 },
         Intent::SaveProduct(ProductTerms {
@@ -350,6 +352,7 @@ fn the_manager_limits_hold_inside_the_allowed_commands() {
         id: None,
         date,
         amounts,
+        notes: None,
     };
     let mut a = authority();
     let request = |tag: &str| RequestId::new(&format!("limit-{tag}")).unwrap();

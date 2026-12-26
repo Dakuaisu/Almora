@@ -2891,3 +2891,46 @@ fn product_tax_and_costs() {
     );
     p.finish();
 }
+
+/// Cash Book notes (HTML `goodsDesc`, `miscDesc`): a close with notes, an edit from before them
+/// that keeps them, one that changes and clears them, a Manager's close of today with a note,
+/// and a delete.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn cash_day_notes() {
+    use alm_core::confirmation::manual_cashbook::CashDayNotes;
+    let Some(mut p) = Pair::new("cash_day_notes") else {
+        return;
+    };
+    let noted = |id: Option<u64>, date: &str, goods: &str, misc: &str| {
+        let Intent::SaveCashDay {
+            id, date, amounts, ..
+        } = cash_day(id, date, 2_000, 0, 50)
+        else {
+            unreachable!()
+        };
+        Intent::SaveCashDay {
+            id,
+            date,
+            amounts,
+            notes: Some(CashDayNotes {
+                goods: goods.into(),
+                misc: misc.into(),
+            }),
+        }
+    };
+    p.owner(
+        "close with notes",
+        &noted(None, "2025-04-29", " Water Sure ", "Polythene"),
+    );
+    let id = p.core().cash_days.last().unwrap().id;
+    p.owner(
+        "edit from before notes",
+        &cash_day(Some(id), "2025-04-29", 2_100, 0, 50),
+    );
+    p.owner("edit notes", &noted(Some(id), "2025-04-29", "", "Tea"));
+    p.owner("another close", &noted(None, "2025-04-30", "Bread", ""));
+    let last = p.core().cash_days.last().unwrap().id;
+    p.owner("delete", &Intent::DeleteCashDay { id: last });
+    p.finish();
+}

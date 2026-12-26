@@ -325,6 +325,7 @@ fn main() {
             id: None,
             date: day(),
             amounts,
+            notes: None,
         },
     );
     let comparison = ManualCashBookDraft::new(Some(day()), amounts)

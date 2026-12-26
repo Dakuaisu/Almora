@@ -1124,20 +1124,96 @@ pub fn save_cash_day<A: SalesAuthority>(a: &mut A) {
             id: None,
             date: day(),
             amounts: cash(2_500),
+            notes: None,
         },
         &Intent::SaveCashDay {
             id: None,
             date: day(),
             amounts: cash(2_600),
+            notes: None,
         },
         None,
         Some(&Intent::SaveCashDay {
             id: Some(999_999),
             date: day(),
             amounts: cash(2_500),
+            notes: None,
         }),
         |s| s.cash_days.len() == n + 1,
     );
+}
+
+/// Cash Book notes (HTML `goodsDesc`, `miscDesc`): saved trimmed with a new day, kept by an
+/// edit from before them, changed and cleared by an edit with them, in the Owner's rows and
+/// book; a Manager's close of an earlier day stays refused.
+pub fn cash_day_notes<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::manual_cashbook::CashDayNotes;
+    let notes = |goods: &str, misc: &str| {
+        Some(CashDayNotes {
+            goods: goods.into(),
+            misc: misc.into(),
+        })
+    };
+    let n = state(a).1.cash_days.len();
+    exercise(
+        a,
+        "cashnotes",
+        &Intent::SaveCashDay {
+            id: None,
+            date: day(),
+            amounts: cash(2_500),
+            notes: notes(" Water Sure ", "Polythene"),
+        },
+        &Intent::SaveCashDay {
+            id: None,
+            date: day(),
+            amounts: cash(2_500),
+            notes: notes("Other", ""),
+        },
+        None,
+        None,
+        |s| s.cash_days.len() == n + 1,
+    );
+    let (_, s) = state(a);
+    let row = s.cash_days.last().unwrap().clone();
+    assert_eq!(
+        (row.notes.goods.as_str(), row.notes.misc.as_str()),
+        ("Water Sure", "Polythene")
+    );
+    let book = s
+        .owner
+        .as_ref()
+        .unwrap()
+        .book
+        .cash_days
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(book.notes, row.notes);
+    // An edit from before the notes leaves them; one with them changes them.
+    let edit = |notes| Intent::SaveCashDay {
+        id: Some(row.id),
+        date: day(),
+        amounts: cash(2_700),
+        notes,
+    };
+    assert_eq!(
+        a.submit(Role::Owner, &req("cashnotes", "old"), &edit(None)),
+        Ok(Outcome::Done)
+    );
+    let (_, s) = state(a);
+    assert_eq!(s.cash_days.last().unwrap().notes, row.notes);
+    assert_eq!(
+        a.submit(
+            Role::Owner,
+            &req("cashnotes", "clear"),
+            &edit(notes("", "Tea"))
+        ),
+        Ok(Outcome::Done)
+    );
+    let (_, s) = state(a);
+    let after = &s.cash_days.last().unwrap().notes;
+    assert_eq!((after.goods.as_str(), after.misc.as_str()), ("", "Tea"));
 }
 
 pub fn delete_cash_day<A: SalesAuthority>(a: &mut A) {
@@ -1149,6 +1225,7 @@ pub fn delete_cash_day<A: SalesAuthority>(a: &mut A) {
             id: None,
             date: day(),
             amounts: cash(2_500),
+            notes: None,
         },
     );
     let (_, s) = state(a);
@@ -3433,7 +3510,7 @@ macro_rules! conformance_tests {
         $crate::conformance_tests!(
             $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
-            record_receipt, save_cash_day,
+            record_receipt, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,

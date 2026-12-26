@@ -99,11 +99,13 @@ pub struct ProjectedProduct {
 }
 
 /// A saved Cash Book day (the manual day-close figures).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedCashDay {
     pub id: u64,
     pub date: BillDate,
     pub amounts: CashBookAmounts,
+    /// Goods Purchase and Misc Expense notes; sent only when set.
+    pub notes: crate::confirmation::manual_cashbook::CashDayNotes,
 }
 
 /// A product's selling terms as the Products and Rate List screens show them (no buy rate).

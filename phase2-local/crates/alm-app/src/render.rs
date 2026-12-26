@@ -51,6 +51,7 @@ impl Trial {
                 book: self.posted.cashbook(),
                 entry: self.cash_form.as_ref().map(|(draft, _)| draft),
                 editing: self.cash_form.as_ref().and_then(|(_, id)| *id),
+                notes: &self.cash_notes,
                 role: self.role(),
                 today: self.today()?,
             })

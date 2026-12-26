@@ -20,8 +20,9 @@ mod schema;
 mod write;
 use read::{date, id, money, read_snapshot};
 use schema::{
-    BOOK_TABLES, DRAFT_TEXT_TABLES, LABEL_TABLES, MODE_TABLES, OWNER_BOOK_TABLES, OWNER_TABLES,
-    RAW_TABLES, REASON_TABLES, SHARED_TABLES, SUPPLIER_TABLES, clear_rows, has_numeric_draft_ids,
+    BOOK_TABLES, CASH_NOTE_TABLES, DRAFT_TEXT_TABLES, LABEL_TABLES, MODE_TABLES, OWNER_BOOK_TABLES,
+    OWNER_TABLES, RAW_TABLES, REASON_TABLES, SHARED_TABLES, SUPPLIER_TABLES, clear_rows,
+    has_numeric_draft_ids,
 };
 use write::write_snapshot;
 
@@ -176,6 +177,7 @@ impl ProjectionStore {
         conn.execute_batch(RAW_TABLES)?;
         conn.execute_batch(MODE_TABLES)?;
         conn.execute_batch(REASON_TABLES)?;
+        conn.execute_batch(CASH_NOTE_TABLES)?;
         if role == Role::Owner {
             conn.execute_batch(SUPPLIER_TABLES)?;
         }

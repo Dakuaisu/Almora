@@ -17,6 +17,11 @@ pub struct Entry {
     pub salary: String,
     pub goods: String,
     pub misc: String,
+    /// "Goods Purchase — note" and "Misc Expense — note" (`goodsDesc`, `miscDesc`).
+    #[serde(default)]
+    pub goods_note: String,
+    #[serde(default)]
+    pub misc_note: String,
     #[serde(default)]
     pub intent: String,
 }
@@ -91,6 +96,10 @@ impl Trial {
             return Ok(());
         }
         let (mut draft, editing) = self.cash_draft(role, &entry)?;
+        self.cash_notes = alm_core::confirmation::manual_cashbook::CashDayNotes {
+            goods: entry.goods_note.clone(),
+            misc: entry.misc_note.clone(),
+        };
         // DEC-034: a Manager closes today only; earlier days and closed days are the Owner's.
         if role == alm_core::Role::Manager {
             if editing.is_some() {
@@ -115,6 +124,7 @@ impl Trial {
                     id: editing,
                     date,
                     amounts: draft.amounts,
+                    notes: Some(self.cash_notes.trimmed()),
                 })?;
                 self.message = "Cash book updated ✓".into();
                 self.cash_form = None;
@@ -136,6 +146,7 @@ impl Trial {
             .cashbook()
             .find(alm_core::Role::Owner, id)
             .unwrap();
+        self.cash_notes = self.posted.cashbook().notes(row.id);
         self.cash_form = Some((row.draft(), Some(id)));
     }
 }
@@ -159,6 +170,7 @@ pub fn cash_new(state: State<'_, AppState>) -> Result<String, String> {
             ManualCashBookDraft::new(Some(trial.today()?), CashBookAmounts::ZERO),
             None,
         ));
+        trial.cash_notes = Default::default();
         Ok(())
     })
 }
@@ -169,6 +181,7 @@ pub fn cash_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, String
     with(&state, "expenses", |trial| {
         let role = trial.require(alm_core::permissions::Capability::EditCashDay)?;
         let row = trial.posted.cashbook().find(role, id).map_err(refusal)?;
+        trial.cash_notes = trial.posted.cashbook().notes(row.id);
         trial.cash_form = Some((row.draft(), Some(id)));
         Ok(())
     })

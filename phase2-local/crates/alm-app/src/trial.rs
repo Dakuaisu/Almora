@@ -93,6 +93,8 @@ pub(crate) struct Trial {
     pub(crate) customers: views::CustomersState,
     pub(crate) suppliers: views::SuppliersState,
     pub(crate) cash_form: Option<(ManualCashBookDraft, Option<u64>)>,
+    /// The open Cash Book form's notes, as last typed.
+    pub(crate) cash_notes: alm_core::confirmation::manual_cashbook::CashDayNotes,
     pub(crate) dash_period: alm_core::confirmation::DashboardPeriod,
     /// The list a Dashboard card opened, if any.
     pub(crate) dash_detail: Option<views::DashDetail>,
@@ -242,6 +244,7 @@ impl Trial {
             customers: views::CustomersState::default(),
             suppliers: views::SuppliersState::default(),
             cash_form: None,
+            cash_notes: Default::default(),
             dash_period: alm_core::confirmation::DashboardPeriod::Month,
             dash_detail: None,
             reports: views::ReportsState::default(),

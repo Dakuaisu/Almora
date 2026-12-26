@@ -130,14 +130,22 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             json!({"customer_id": customer, "date": day(*date),
                 "amount_minor": amount.minor_units(), "online": online}),
         ),
-        Intent::SaveCashDay { id, date, amounts } => (
-            "save_cash_day",
-            json!({"id": id, "date": day(*date), "amounts": {
+        Intent::SaveCashDay {
+            id,
+            date,
+            amounts,
+            notes,
+        } => {
+            let mut terms = json!({"id": id, "date": day(*date), "amounts": {
                 "cash": amounts.cash.minor_units(), "paytm": amounts.paytm.minor_units(),
                 "phonepe": amounts.phonepe.minor_units(), "goods": amounts.goods.minor_units(),
                 "misc": amounts.misc.minor_units(), "salary": amounts.salary.minor_units(),
-                "debt": amounts.debt.minor_units()}}),
-        ),
+                "debt": amounts.debt.minor_units()}});
+            if let Some(notes) = notes {
+                terms["notes"] = json!({"goods": notes.goods, "misc": notes.misc});
+            }
+            ("save_cash_day", terms)
+        }
         Intent::DeleteCashDay { id } => ("save_cash_day", json!({"id": id, "delete": true})),
         Intent::SaveProduct(p) => {
             let mut terms = json!({"id": p.id, "new": p.new, "item": p.item, "brand": p.brand,

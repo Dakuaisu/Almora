@@ -585,9 +585,16 @@ pub fn to_json(b: &OwnerBook) -> Value {
         "legacy": serde_json::to_value(&b.legacy).unwrap_or(Value::Null),
         "cash_days": b.cash_days.iter().map(|r| {
             let a = r.amounts;
-            json!({"id": r.id, "date": r.date.to_string(), "cash": m(a.cash),
+            let mut row = json!({"id": r.id, "date": r.date.to_string(), "cash": m(a.cash),
                 "paytm": m(a.paytm), "phonepe": m(a.phonepe), "goods": m(a.goods),
-                "misc": m(a.misc), "salary": m(a.salary), "debt": m(a.debt)})
+                "misc": m(a.misc), "salary": m(a.salary), "debt": m(a.debt)});
+            if !r.notes.goods.is_empty() {
+                row["goods_note"] = json!(r.notes.goods);
+            }
+            if !r.notes.misc.is_empty() {
+                row["misc_note"] = json!(r.notes.misc);
+            }
+            row
         }).collect::<Vec<_>>(),
     })
 }
@@ -736,6 +743,10 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
                     misc: money(&r["misc"]),
                     salary: money(&r["salary"]),
                     debt: money(&r["debt"]),
+                },
+                notes: crate::confirmation::manual_cashbook::CashDayNotes {
+                    goods: text(&r["goods_note"]),
+                    misc: text(&r["misc_note"]),
                 },
             })
         })?,

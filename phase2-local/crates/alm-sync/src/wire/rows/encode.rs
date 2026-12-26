@@ -51,9 +51,16 @@ fn encode_rows(s: &ProjectionSnapshot) -> Value {
             "online": r.online})).collect::<Vec<_>>(),
         "cash_days": s.cash_days.iter().map(|r| {
             let a = r.amounts;
-            json!({"id": r.id, "date": r.date.to_string(), "cash": m(a.cash),
+            let mut row = json!({"id": r.id, "date": r.date.to_string(), "cash": m(a.cash),
                 "paytm": m(a.paytm), "phonepe": m(a.phonepe), "goods": m(a.goods),
-                "misc": m(a.misc), "salary": m(a.salary), "debt": m(a.debt)})
+                "misc": m(a.misc), "salary": m(a.salary), "debt": m(a.debt)});
+            if !r.notes.goods.is_empty() {
+                row["goods_note"] = json!(r.notes.goods);
+            }
+            if !r.notes.misc.is_empty() {
+                row["misc_note"] = json!(r.notes.misc);
+            }
+            row
         }).collect::<Vec<_>>(),
         "suppliers": s.suppliers.iter().map(|r| {
             let mut row = json!({"id": r.id, "name": r.name});

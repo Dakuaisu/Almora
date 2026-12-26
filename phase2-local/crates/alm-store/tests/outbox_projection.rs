@@ -94,6 +94,10 @@ fn owner_snapshot() -> ProjectionSnapshot {
                 cash: money(2_000),
                 ..CashBookAmounts::ZERO
             },
+            notes: alm_core::confirmation::manual_cashbook::CashDayNotes {
+                goods: "Water Sure".into(),
+                misc: String::new(),
+            },
         }],
         products: vec![ProjectedProductTerms {
             id: 1,
@@ -728,4 +732,37 @@ fn a_projection_file_from_before_supplier_contacts_keeps_its_rows_and_then_store
         })
         .unwrap();
     assert_eq!(stored, 2, "only the suppliers with a contact or a deletion");
+}
+
+#[test]
+fn a_projection_file_from_before_cash_book_notes_keeps_its_rows_and_then_stores_them() {
+    let root = Root::new("before-cash-notes");
+    let mut earlier = owner_snapshot();
+    earlier.cash_days[0].notes = Default::default();
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    store
+        .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
+        .unwrap();
+    drop(store);
+    let file = std::fs::read_dir(root.0.join("projections"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
+        .unwrap();
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("DROP TABLE projected_cash_notes;")
+        .unwrap();
+    drop(conn);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let kept = store
+        .load()
+        .unwrap()
+        .expect("the rows are kept, not rebuilt");
+    assert_eq!(kept.snapshot, earlier);
+    let mut later = earlier.clone();
+    later.cash_days[0].notes.misc = "Polythene".into();
+    store
+        .apply(&batch(Role::Owner, 4, Some(later.clone())))
+        .unwrap();
+    assert_eq!(store.load().unwrap().unwrap().snapshot, later);
 }

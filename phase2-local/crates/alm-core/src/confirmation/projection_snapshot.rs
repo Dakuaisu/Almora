@@ -163,6 +163,7 @@ impl ConfirmationFixture {
                 id: row.id.value(),
                 date: row.date,
                 amounts: row.amounts,
+                notes: cashbook.notes(row.id),
             })
             .collect();
         let mut snapshot = ProjectionSnapshot {

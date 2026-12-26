@@ -199,6 +199,10 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
                     salary: money(&r["salary"]),
                     debt: money(&r["debt"]),
                 },
+                notes: alm_core::confirmation::manual_cashbook::CashDayNotes {
+                    goods: text(&r["goods_note"]),
+                    misc: text(&r["misc_note"]),
+                },
             })
         })
         .collect::<Result<_, AuthorityError>>()?;

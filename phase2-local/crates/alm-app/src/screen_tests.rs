@@ -193,6 +193,8 @@ pub(crate) fn entry(id: &str, date: &str, cash: &str, intent: &str) -> crate::ca
         goods: "".into(),
         misc: "0.50".into(),
         intent: intent.into(),
+        goods_note: String::new(),
+        misc_note: String::new(),
     }
 }
 
@@ -1432,6 +1434,7 @@ fn manager_cash_book_expires_in_memory_and_storage_at_the_shop_day_boundary() {
                     salary: zero,
                     debt: zero,
                 },
+                notes: None,
             })
             .unwrap();
     }

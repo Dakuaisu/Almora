@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS owner_supplier_contacts (
 ) STRICT;
 ";
 
+/// Cash Book days' Goods Purchase and Misc Expense notes, by position, for the days that have
+/// any. Created on older files too: no day had a note before.
+pub(super) const CASH_NOTE_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS projected_cash_notes (
+    position INTEGER PRIMARY KEY, goods TEXT NOT NULL, misc TEXT NOT NULL
+) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -145,7 +153,8 @@ CREATE TABLE owner_sale_costs (
 CREATE TABLE owner_stock_value (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER) STRICT;
 ";
 
-const PROJECTED: [&str; 22] = [
+const PROJECTED: [&str; 23] = [
+    "projected_cash_notes",
     "projected_cancel_reasons",
     "projected_credit_sales",
     "projected_product_labels",

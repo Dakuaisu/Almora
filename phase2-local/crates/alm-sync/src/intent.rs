@@ -58,6 +58,9 @@ pub enum Intent {
         id: Option<u64>,
         date: BillDate,
         amounts: CashBookAmounts,
+        /// Goods Purchase and Misc Expense notes; `None` (a request from before them) leaves
+        /// them as they are.
+        notes: Option<alm_core::confirmation::manual_cashbook::CashDayNotes>,
     },
     DeleteCashDay {
         id: u64,

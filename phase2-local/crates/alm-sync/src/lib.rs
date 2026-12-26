@@ -272,7 +272,16 @@ pub trait SalesAuthority {
         date: alm_core::BillDate,
         amounts: alm_core::confirmation::manual_cashbook::CashBookAmounts,
     ) -> Result<(), AuthorityError> {
-        self.submit(role, request, &Intent::SaveCashDay { id, date, amounts })
-            .map(drop)
+        self.submit(
+            role,
+            request,
+            &Intent::SaveCashDay {
+                id,
+                date,
+                amounts,
+                notes: None,
+            },
+        )
+        .map(drop)
     }
 }
