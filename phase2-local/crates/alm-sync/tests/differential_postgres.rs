@@ -2560,6 +2560,18 @@ fn selling_more_than_stock() {
         (pieces(&p, SIX), pieces(&p, LIME), pieces(&p, SODA)),
         (-19, -5, -1)
     );
+    assert!(
+        p.owner(
+            "a first declaration while short",
+            &product_pack(SODA, false, "Synthetic Soda", 6_250, 12)
+        )
+        .is_some()
+    );
+    assert_eq!(
+        pieces(&p, SODA),
+        -12,
+        "the shortage converts with the stock"
+    );
     let core = p.core();
     p.owner(
         "receive one: the oldest shortage first",
@@ -2712,7 +2724,7 @@ fn selling_more_than_stock() {
         p.run(Role::Manager, "a whole-bill edit beyond the stock", &whole)
             .is_some()
     );
-    assert_eq!((pieces(&p, SODA), pieces(&p, SIX)), (-20, 55));
+    assert_eq!((pieces(&p, SODA), pieces(&p, SIX)), (-240, 55));
     let core = p.core();
     p.owner("count to zero", &count_six(&core, 0, 0));
     assert!(
@@ -2722,13 +2734,5 @@ fn selling_more_than_stock() {
         )
         .is_some()
     );
-    assert!(
-        p.owner(
-            "a first declaration while short",
-            &product_pack(SODA, false, "Synthetic Soda", 6_250, 12)
-        )
-        .is_some()
-    );
-    assert_eq!(pieces(&p, SODA), -240);
     p.finish();
 }
