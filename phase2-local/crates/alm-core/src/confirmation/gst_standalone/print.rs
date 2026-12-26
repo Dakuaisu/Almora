@@ -54,9 +54,9 @@ pub struct GstInvoiceParty {
 }
 
 impl GstBillInvoice {
-    /// `posCode || custStateCode || "09"` compared with the seller code "09".
+    /// `posCode || custStateCode || "09"` compared with the seller's state code.
     pub fn jurisdiction(&self) -> GstJurisdiction {
-        self.record.jurisdiction()
+        self.record.jurisdiction_against(&self.seller_state_code)
     }
 
     /// `"ALM/" + fyStr(date) + "/" + no`; the financial year starts in April.

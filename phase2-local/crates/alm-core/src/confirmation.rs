@@ -95,10 +95,11 @@ pub use gst_invoice::{
     GstError, GstGroup, GstInvoice, GstJurisdiction, GstLine, GstLineMetadata, GstRequest,
 };
 pub use gst_standalone::{
-    GstBill, GstBillDraft, GstBillError, GstBillFields, GstBillId, GstBillInvoice, GstBillLedger,
-    GstBillLine, GstBillLineInput, GstBillListRow, GstBillNumber, GstBillStore, GstBillStoreError,
-    GstBillTotals, GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstInvoiceParty, GstItemFill,
-    GstLineFields, GstUnit, gst_percent_text, parse_gst_percent,
+    GST_STATES, GstBill, GstBillDraft, GstBillError, GstBillFields, GstBillId, GstBillInvoice,
+    GstBillLedger, GstBillLine, GstBillLineInput, GstBillListRow, GstBillNumber, GstBillStore,
+    GstBillStoreError, GstBillTotals, GstCustomerContact, GstHsnSummary, GstInvoiceLine,
+    GstInvoiceParty, GstItemFill, GstLineFields, GstUnit, gst_percent_text, gst_state_code_of,
+    gst_state_name, parse_gst_percent,
 };
 pub use image_handoff::{
     ImageFile, ImageHandoff, ImageHandoffRequest, InvoiceHandoff, InvoiceHandoffRequest,

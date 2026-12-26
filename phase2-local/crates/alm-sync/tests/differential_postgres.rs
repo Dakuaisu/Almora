@@ -1267,6 +1267,13 @@ fn gst_bills() {
             deleted: Some(71),
         },
     );
+    let paise = p.gst_number("allocate paise", 53).unwrap();
+    p.owner(
+        "save a total with paise",
+        &Intent::SaveGstBill {
+            bill: conformance::gst_bill_priced(53, paise, "Paise Buyer", 10_550),
+        },
+    );
     p.finish();
 }
 

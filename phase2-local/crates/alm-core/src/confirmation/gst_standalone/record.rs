@@ -14,8 +14,6 @@ pub(super) const DEFAULT_STATE: &str = "Uttar Pradesh";
 pub(super) const DEFAULT_STATE_CODE: &str = "09";
 pub(super) const DEFAULT_PAY_MODE: &str = "Cash";
 pub(super) const DEFAULT_REVERSE_CHARGE: &str = "No";
-/// `gstInvoiceHTML` compares the place of supply with the seller's Uttar Pradesh code.
-const SELLER_STATE_CODE: &str = "09";
 
 pub(super) const fn unversioned(version: &u64) -> bool {
     *version == 0
@@ -149,8 +147,14 @@ impl GstBill {
         })
     }
 
-    /// `posCode || custStateCode || "09"` compared with the seller code "09".
+    /// [`Self::jurisdiction_against`] a seller without a GSTIN ("09").
     pub fn jurisdiction(&self) -> GstJurisdiction {
+        self.jurisdiction_against(DEFAULT_STATE_CODE)
+    }
+
+    /// `posCode || custStateCode || "09"` compared with the seller's state code; the
+    /// jurisdiction a first-version archive recorded wins.
+    pub fn jurisdiction_against(&self, seller_code: &str) -> GstJurisdiction {
         if let Some(saved) = self.legacy_jurisdiction {
             return saved;
         }
@@ -158,7 +162,7 @@ impl GstBill {
             or(&self.pos_code, &self.cust_state_code),
             DEFAULT_STATE_CODE,
         );
-        if supply == SELLER_STATE_CODE {
+        if supply == seller_code {
             GstJurisdiction::Intra
         } else {
             GstJurisdiction::Inter
@@ -197,7 +201,8 @@ impl GstBill {
     ) -> Result<GstBillInvoice, GstBillError> {
         let invoice = GstBillInvoice {
             record: self.clone(),
-            totals: self.totals()?,
+            totals: self.totals_against(DEFAULT_STATE_CODE)?,
+            seller_state_code: DEFAULT_STATE_CODE.to_owned(),
             line_hsn: self
                 .lines
                 .iter()
@@ -215,11 +220,15 @@ impl GstBill {
     }
 
     fn totals(&self) -> Result<GstBillTotals, GstBillError> {
+        self.totals_against(DEFAULT_STATE_CODE)
+    }
+
+    pub(super) fn totals_against(&self, seller_code: &str) -> Result<GstBillTotals, GstBillError> {
         totals(
             self.lines
                 .iter()
                 .map(|line| Ok((line.amount.minor_units(), line.gst_basis_points))),
-            self.jurisdiction(),
+            self.jurisdiction_against(seller_code),
         )
     }
 }

@@ -1,26 +1,92 @@
 //! Legacy case L06-02.
 use super::*;
 
+/// A total with paise saves; the Invoice Total is the lines' sum rounded to the rupee, half up
+/// (`grand = Math.round(sumIncl)`, `roundOff = grand - sumIncl`, L5038-5039, L5745-5746).
 #[test]
-fn standalone_gst_rejects_fractional_rupee_without_writes_or_emission() {
+fn standalone_gst_rounds_a_fractional_rupee_total_with_a_round_off() {
+    for (rate, total, round_off) in [(101, 100, -1), (150, 200, 50), (14_049, 14_000, -49)] {
+        let mut fixture = gst_invoice::fixture(3_000);
+        let lines = [GstBillLineInput {
+            inclusive_rate: Money::from_minor_units(rate),
+            gst_basis_points: 0,
+            quantity: 1,
+            ..WATER
+        }];
+        let draft = gst_draft(&lines);
+        let form = fixture.gst_bill_form(Role::Owner, &draft).unwrap();
+        assert_eq!(
+            (form.total.minor_units(), form.round_off.minor_units()),
+            (total, round_off),
+            "{rate}"
+        );
+        let mut saved = Vec::new();
+        fixture
+            .save_gst_bill(Role::Owner, &draft, &mut |invoice| {
+                saved.push(invoice.totals)
+            })
+            .unwrap();
+        assert_eq!(saved[0].total.minor_units(), total);
+        assert_eq!(saved[0].round_off.minor_units(), round_off);
+        assert_eq!(
+            saved[0].taxable.minor_units(),
+            rate,
+            "the tax is on the lines"
+        );
+        assert_eq!(
+            fixture.gst_bill_list(Role::Owner).unwrap()[0]
+                .total
+                .minor_units(),
+            rate,
+            "the list sums the lines; it shows them rounded"
+        );
+    }
+    let whole = gst_invoice::fixture(3_000)
+        .gst_bill_form(Role::Owner, &gst_draft(LINES))
+        .unwrap();
+    assert_eq!(whole.round_off.minor_units(), 0);
+}
+
+/// `sellerCode = gstStateCodeOf(m.gst) || "09"` (L4999-5001): a Maharashtra seller charges a
+/// Maharashtra buyer CGST and SGST and an Uttar Pradesh buyer IGST. The bill does not change.
+#[test]
+fn the_tax_is_split_against_the_sellers_own_state() {
     let mut fixture = gst_invoice::fixture(3_000);
-    let before = fixture.clone();
-    let lines = [GstBillLineInput {
-        inclusive_rate: Money::from_minor_units(101),
-        gst_basis_points: 0,
-        quantity: 1,
-        ..WATER
-    }];
-    let draft = gst_draft(&lines);
+    fixture
+        .save_gst_bill(Role::Owner, &gst_draft(LINES), &mut |_| {})
+        .unwrap();
+    let mut invoice = None;
+    fixture
+        .emit_gst_bill(Role::Owner, ID, &mut |emitted| {
+            invoice = Some(emitted.clone())
+        })
+        .unwrap();
+    let invoice = invoice.unwrap();
     assert_eq!(
-        fixture.gst_bill_form(Role::Owner, &draft),
-        Err(GstBillError::UnsupportedRounding)
+        invoice.jurisdiction(),
+        GstJurisdiction::Inter,
+        "27 against 09"
     );
+    assert_eq!(invoice.seller_state(), ("Uttar Pradesh", "09"));
+    let maharashtra = invoice.sold_by("27AAAPL1234C1ZV").unwrap();
+    assert_eq!(maharashtra.jurisdiction(), GstJurisdiction::Intra);
+    assert_eq!(maharashtra.seller_state(), ("Maharashtra", "27"));
+    assert_eq!(maharashtra.totals.igst.minor_units(), 0);
     assert_eq!(
-        fixture.save_gst_bill(Role::Owner, &draft, &mut |_| panic!("unexpected emission")),
-        Err(GstBillError::UnsupportedRounding)
+        maharashtra.totals.cgst.minor_units() + maharashtra.totals.sgst.minor_units(),
+        invoice.totals.igst.minor_units()
     );
-    assert_eq!(fixture, before);
+    assert_eq!(maharashtra.record, invoice.record, "nothing is stored");
+    for blank in ["", "  ", "XX123", "40ABCDE1234F1Z5"] {
+        assert_eq!(invoice.sold_by(blank).unwrap().seller_state_code, "09");
+    }
+    let mut legacy = invoice.record.clone();
+    legacy.legacy_jurisdiction = Some(GstJurisdiction::Inter);
+    assert_eq!(
+        legacy.jurisdiction_against("27"),
+        GstJurisdiction::Inter,
+        "an archive's recorded jurisdiction still wins"
+    );
 }
 
 #[test]

@@ -2957,11 +2957,16 @@ pub fn import_legacy_old_map_refused<A: SalesAuthority>(a: &mut A) {
 
 /// A standalone GST bill record as the device builds it.
 pub fn gst_bill(id: u64, number: u64, customer: &str) -> String {
-    const LINES: [GstBillLineInput<'static>; 1] = [GstBillLineInput {
+    gst_bill_priced(id, number, customer, 10_500)
+}
+
+/// One Synthetic Water line at `rate` paise.
+pub fn gst_bill_priced(id: u64, number: u64, customer: &str, rate: i64) -> String {
+    let lines = [GstBillLineInput {
         item: "Synthetic Water 1 L",
         unit: GstUnit::Piece,
         quantity: 1,
-        inclusive_rate: Money::from_minor_units(10_500),
+        inclusive_rate: Money::from_minor_units(rate),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK
     }];
@@ -2971,7 +2976,7 @@ pub fn gst_bill(id: u64, number: u64, customer: &str) -> String {
         number: GstBillNumber(number),
         customer: "placeholder",
         date: Some(day()),
-        lines: &LINES,
+        lines: &lines,
         ..GstBillDraft::default()
     };
     let mut bill = scratch.gst_bill_record(Role::Owner, &draft).unwrap();
@@ -2992,6 +2997,27 @@ fn saved_gst<A: SalesAuthority>(a: &mut A, case: &str, id: u64) -> u64 {
         },
     );
     number
+}
+
+/// A GST invoice whose total has paise saves as it is; the invoice rounds it off (row 68).
+pub fn gst_bill_with_paise<A: SalesAuthority>(a: &mut A) {
+    let number = a
+        .allocate_gst_number(Role::Owner, &gst_bill_key(56))
+        .unwrap();
+    let outcome = a
+        .submit(
+            Role::Owner,
+            &req("gst-paise", "save"),
+            &Intent::SaveGstBill {
+                bill: gst_bill_priced(56, number, "Paise Buyer", 10_550),
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome, Outcome::GstNumber(number));
+    let (_, snapshot) = state(a);
+    let book = snapshot.owner.unwrap().book;
+    let bill = book.gst_bills.iter().find(|bill| bill.id.0 == 56).unwrap();
+    assert_eq!(bill.lines[0].amount, money(10_550));
 }
 
 pub fn allocate_gst_number<A: SalesAuthority>(a: &mut A) {
@@ -3639,7 +3665,7 @@ macro_rules! conformance_tests {
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
-            count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
+            count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
             selling_more_than_stock
         );

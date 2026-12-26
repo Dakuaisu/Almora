@@ -36,13 +36,15 @@ create temp table gst_fixture as select jsonb_build_object('bill', jsonb_build_o
     'number', (select number from public.gst_bills where id = 'gst-8003'), 'customer', 'Synthetic GST Buyer',
     'date', '2025-04-30', 'cancelled', false, 'lines',
     '[{"item":"Synthetic Soda","unit":"Piece","quantity":1,"amount":6250,"inclusive_rate":6250,"gst_basis_points":1800,"packet_qty":1,"hsn":""}]'::jsonb)) terms;
-select throws_ok($$ select public.save_gst_bill('fractional-gst', terms) from gst_fixture $$,
-    'ALM05', 'invalid_terms: GST amount must total whole rupees', 'unprintable GST total is refused');
-select ok((select body is null from public.gst_bills where id = 'gst-8003'), 'no GST body was written');
+select lives_ok($$ select public.save_gst_bill('fractional-gst', terms) from gst_fixture $$,
+    'a total with paise saves: the invoice rounds it off');
+select is((select (body #>> '{lines,0,amount}')::bigint from public.gst_bills where id = 'gst-8003'),
+    6250::bigint, 'the paise are kept as typed');
 update gst_fixture set terms = jsonb_set(jsonb_set(terms, '{bill,lines,0,amount}', '6300'), '{bill,lines,0,inclusive_rate}', '6300');
-select lives_ok($$ select public.save_gst_bill('valid-gst', terms) from gst_fixture $$, 'a printable total saves');
 select throws_ok($$ select public.save_gst_bill('other-gst-create', terms) from gst_fixture $$,
     'ALM03', 'stale_review', 'a second create cannot replace a saved body');
+select lives_ok($$ select public.save_gst_bill('edit-gst', jsonb_set(terms, '{previous}', '1')) from gst_fixture $$,
+    'an edit from the version it saw saves');
 
 -- A deterministic test clock in this rolled-back fixture, without changing the ledger revision.
 create or replace function alm_private.shop_today() returns date language sql stable set search_path = ''

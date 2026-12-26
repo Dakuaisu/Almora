@@ -119,6 +119,23 @@ impl GstLineFields {
 }
 
 impl GstBillFields {
+    /// `applyGstin` (L5421-5440): a GSTIN whose first two digits name a state sets State,
+    /// State Code and the Place of Supply to it; any other GSTIN leaves them as they are.
+    pub fn apply_gstin(&mut self) {
+        if let Some(code) = super::gst_state_code_of(&self.gstin) {
+            let state = super::gst_state_name(code);
+            self.cust_state = state.into();
+            self.cust_state_code = code.into();
+            self.pos_state = state.into();
+            self.pos_code = code.into();
+        }
+    }
+
+    /// State and State Code are locked to the GSTIN's state while it names one.
+    pub fn state_locked(&self) -> bool {
+        super::gst_state_code_of(&self.gstin).is_some()
+    }
+
     pub fn from_saved(bill: &GstBill) -> Self {
         Self {
             id: bill.id,
@@ -420,6 +437,33 @@ mod tests {
             "the picked line is filled"
         );
         assert!(!fields.lines[1].rate.is_empty());
+    }
+
+    /// `applyGstin` (L5421-5440): a GSTIN naming a state sets State, State Code and the Place
+    /// of Supply and locks State and State Code; any other GSTIN leaves them and unlocks them.
+    #[test]
+    fn a_gstin_naming_a_state_sets_the_buyer_state_and_the_place_of_supply() {
+        let fixture = fixture().unwrap();
+        let mut fields = fixture.new_gst_bill_fields(Role::Owner, day()).unwrap();
+        assert!(!fields.state_locked());
+        fields.gstin = "27AAAPL1234C1ZV".into();
+        fields.apply_gstin();
+        let state = |f: &GstBillFields| {
+            [
+                f.cust_state.clone(),
+                f.cust_state_code.clone(),
+                f.pos_state.clone(),
+                f.pos_code.clone(),
+            ]
+        };
+        assert_eq!(state(&fields), ["Maharashtra", "27", "Maharashtra", "27"]);
+        assert!(fields.state_locked());
+        fields.pos_state = "Goa".into();
+        fields.pos_code = "30".into();
+        fields.gstin = "XX1234".into();
+        fields.apply_gstin();
+        assert_eq!(state(&fields), ["Maharashtra", "27", "Goa", "30"]);
+        assert!(!fields.state_locked());
     }
 
     #[test]

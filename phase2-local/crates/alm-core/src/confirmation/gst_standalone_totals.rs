@@ -101,9 +101,11 @@ pub(super) fn totals(
         taxable = taxable.add(RawTaxable::from_inclusive(amount, rate)?)?;
         inclusive = inclusive.checked_add(amount).ok_or(OVERFLOW)?;
     }
-    if inclusive % 100 != 0 {
-        return Err(GstBillError::UnsupportedRounding);
-    }
+    // `grand = Math.round(sumIncl)`, `roundOff = grand - sumIncl` (L5038-5039).
+    let grand = Money::from_minor_units(inclusive)
+        .rounded_rupees()
+        .checked_mul(100)
+        .ok_or(OVERFLOW)?;
     // Frozen GST form and invoice round each displayed amount after summing raw contributions.
     let raw_tax = taxable.tax(inclusive)?;
     let tax = raw_tax.rounded(1)?;
@@ -121,7 +123,8 @@ pub(super) fn totals(
         cgst,
         sgst,
         igst,
-        total: Money::from_minor_units(inclusive),
+        round_off: Money::from_minor_units(grand - inclusive),
+        total: Money::from_minor_units(grand),
     })
 }
 

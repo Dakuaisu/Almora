@@ -4,6 +4,7 @@
 mod form;
 mod print;
 mod record;
+mod states;
 mod store;
 
 use std::num::NonZeroU32;
@@ -17,6 +18,7 @@ use crate::{BillDate, Money, ProductId, Role};
 
 pub use form::{GstBillFields, GstBillListRow, GstLineFields, gst_percent_text, parse_gst_percent};
 pub use print::{GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstInvoiceParty};
+pub use states::{GST_STATES, gst_state_code_of, gst_state_name};
 pub use store::{GstBillLedger, GstBillStore, GstBillStoreError};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -146,6 +148,9 @@ pub struct GstBillTotals {
     pub cgst: Money,
     pub sgst: Money,
     pub igst: Money,
+    /// The rounded total less the lines' sum: the invoice's "Round Off" row when not zero.
+    pub round_off: Money,
+    /// The Invoice Total: the lines' sum rounded to the rupee, half up.
     pub total: Money,
 }
 
@@ -192,9 +197,33 @@ pub struct GstBillInvoice {
     pub totals: GstBillTotals,
     /// Each line's HSN, with `gstInfo(item).hsn` resolved for lines saved without one.
     pub line_hsn: Vec<String>,
+    /// The seller's state code the tax is split against; read when shown, never stored.
+    pub seller_state_code: String,
 }
 
 impl GstBillInvoice {
+    /// The invoice as issued by a seller whose GSTIN is `seller_gstin`: `sellerCode =
+    /// gstStateCodeOf(m.gst) || "09"` (L4999), so CGST and SGST, or IGST, follow that state.
+    ///
+    /// # Errors
+    /// As the saved bill's totals.
+    pub fn sold_by(&self, seller_gstin: &str) -> Result<Self, GstBillError> {
+        let code = gst_state_code_of(seller_gstin).unwrap_or(record::DEFAULT_STATE_CODE);
+        Ok(Self {
+            totals: self.record.totals_against(code)?,
+            seller_state_code: code.to_owned(),
+            ..self.clone()
+        })
+    }
+
+    /// The seller block's "State Name : …, Code : …".
+    pub fn seller_state(&self) -> (&'static str, &str) {
+        (
+            gst_state_name(&self.seller_state_code),
+            &self.seller_state_code,
+        )
+    }
+
     pub fn business_header_html(
         &self,
         profile: &crate::synthetic_read_model::BusinessProfile,
@@ -205,8 +234,9 @@ impl GstBillInvoice {
         } else {
             format!("FSSAI License Number: {}<br>", escape_text(&profile.fssai))
         };
+        let (state, code) = self.seller_state();
         format!(
-            "<div>{fssai}GSTIN/UIN: {}<br>State Name : Uttar Pradesh, Code : 09</div>",
+            "<div>{fssai}GSTIN/UIN: {}<br>State Name : {state}, Code : {code}</div>",
             escape_text(&profile.gstin)
         )
     }

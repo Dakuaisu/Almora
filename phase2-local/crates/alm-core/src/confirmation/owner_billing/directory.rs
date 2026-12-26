@@ -195,8 +195,8 @@ impl BillingDirectory {
             .collect()
     }
 
-    /// GST Sales "Pick customer": fills name, GSTIN (blank: the directory holds none), address
-    /// and phone from the saved customer, leaving the state fields as they are.
+    /// GST Sales "Pick customer" (L5371-5393): fills name, GSTIN, address and phone from the
+    /// saved customer; a GSTIN naming a state sets the buyer state and Place of Supply.
     ///
     /// # Errors
     /// Rejects a customer the authority does not know, without changing the form.
@@ -212,6 +212,7 @@ impl BillingDirectory {
         fields.gstin = String::new();
         fields.cust_addr = customer.address();
         fields.cust_phone = customer.mobile.to_owned();
+        fields.apply_gstin();
         Ok(())
     }
 
