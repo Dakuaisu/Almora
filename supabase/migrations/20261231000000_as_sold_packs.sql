@@ -116,6 +116,23 @@ $new$);
 end;
 $migration$;
 
+-- The book: a piece-billed crate's contents report the packs they were sold with (a crate
+-- content's quantity is its pieces, so one converted before this works its pack out too).
+do $migration$
+declare
+    v_source text := pg_catalog.pg_get_functiondef('alm_private.crate_rows(jsonb)'::regprocedure);
+    v_seam text := $seam$                (select jsonb_agg(l.pack_size order by l.position) from public.sale_lines l$seam$;
+begin
+    if (length(v_source) - length(replace(v_source, v_seam, ''))) / length(v_seam) <> 1 then
+        raise exception 'as-sold packs: crate_rows does not match';
+    end if;
+    execute replace(v_source, v_seam, $new$                (select jsonb_agg(coalesce(l.sold_pack, case when l.piece_qty > 0
+                        and mod(l.pack_size::bigint * l.quantity, l.piece_qty) = 0
+                    then (l.pack_size::bigint * l.quantity / l.piece_qty)::integer
+                    else l.pack_size end) order by l.position) from public.sale_lines l$new$);
+end;
+$migration$;
+
 -- The book: each line's pack as sold, whenever a line is sold by Piece or was converted.
 create or replace function alm_private.sale_line_terms(p_book jsonb)
 returns jsonb
