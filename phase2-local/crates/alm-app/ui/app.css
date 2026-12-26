@@ -17,9 +17,14 @@
 #nav button.navitem.on { background: var(--accent-weak); }
 
 #main, #view, #top > div:first-child { min-width: 0; }
-#top-actions { display: flex; gap: 8px; min-width: 0; margin-left: auto; overflow-x: auto; }
-/* A button keeps its text's width; the bar scrolls when they do not all fit. */
+#top-actions { display: flex; gap: 8px; min-width: 0; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+/* A button keeps its text's width; when they do not all fit they wrap and the header grows (on
+   a phone the bar scrolls instead, as the HTML's does). */
 #top-actions > .btn { flex: none; white-space: nowrap; }
+#top { height: auto; min-height: 60px; padding-top: 6px; padding-bottom: 6px; }
+@media (max-width: 760px) {
+  #top-actions { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
+}
 .tbl-wrap { max-width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; }
 #view table:not(.tbl-wrap table), #modalmount table:not(.tbl-wrap table) {
   display: block;
