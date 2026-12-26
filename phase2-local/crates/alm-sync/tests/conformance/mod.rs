@@ -1595,6 +1595,95 @@ pub fn import_legacy_schema3<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+/// A synthetic backup with stock below zero (DEC-041): sold past its opening, counted lower.
+const LEGACY_BELOW_ZERO: &[u8] = br#"{
+  "meta": {"schema": 3, "name": "Synthetic below zero"},
+  "customers": [{"id": "c_cust", "name": "Synthetic Customer"}],
+  "products": [
+    {"id": "p_lime", "item": "Synthetic Short Lime", "packetQty": 1, "buyRate": 70, "sellRate": 120},
+    {"id": "p_soda", "item": "Synthetic Short Soda", "packetQty": 12, "buyRate": 38, "sellRate": 62.5}
+  ],
+  "stock": {"p_lime": {"opening": 2, "fridge": 1}, "p_soda": {"opening": -2}},
+  "sales": [
+    {"id": "b_1", "no": 1, "date": "2026-01-02", "customerId": "c_cust",
+     "customerName": "Synthetic Customer", "total": 600, "paid": 0,
+     "items": [{"item": "Synthetic Short Lime", "pid": "p_lime", "qty": 5, "rate": 120, "amount": 600}]}
+  ],
+  "stockLog": [
+    {"id": "adj_1", "date": "2026-01-03", "key": "p_lime", "pid": "p_lime",
+     "item": "Synthetic Short Lime", "from": -3, "to": -4, "delta": -1,
+     "reason": "Count correction", "note": "", "eff": true}
+  ]
+}"#;
+
+/// The backup imports whole and its stock lines reconcile; the shop's own stock does not move.
+pub fn import_legacy_below_zero<A: SalesAuthority>(a: &mut A) {
+    use alm_core::legacy::{LineStatus, live_numbers, reconcile};
+    let (backup, plan) = alm_core::legacy::import::plan_file(LEGACY_BELOW_ZERO).unwrap();
+    assert!(plan.quarantine.is_empty(), "{:?}", plan.quarantine);
+    let stock = state(a).1.stock;
+    let outcome = exercise(
+        a,
+        "legacybelow",
+        &Intent::ImportLegacy(Box::new(plan)),
+        &legacy_plan(LEGACY_A),
+        None,
+        None,
+        |s| !legacy(s).records.is_empty(),
+    );
+    let Outcome::Created(id) = outcome else {
+        panic!("a manifest, got {outcome:?}")
+    };
+    let (_, s) = state(a);
+    assert_eq!(s.stock, stock, "an import stores records only");
+    let book = &s.owner.as_ref().expect("the Owner's book").book;
+    let opening = |key: &str| {
+        book.legacy
+            .records
+            .iter()
+            .find(|r| r.kind == "stock" && r.legacy_id == key)
+            .map(|r| r.body["opening"].clone())
+    };
+    assert_eq!(
+        (opening("p_lime"), opening("p_soda")),
+        (Some(2.into()), Some((-2).into()))
+    );
+    let report = reconcile(&backup, &book.legacy, id, live_numbers(book)).unwrap();
+    let lines: Vec<_> = report
+        .sections
+        .iter()
+        .find(|x| x.name == "Stock by item and location")
+        .expect("the stock section")
+        .lines
+        .iter()
+        .map(|l| {
+            (
+                l.key.as_str(),
+                l.legacy.as_deref(),
+                l.authority.as_deref(),
+                l.status.clone(),
+            )
+        })
+        .collect();
+    let line = |key, value| (key, Some(value), Some(value), LineStatus::Match);
+    assert_eq!(
+        lines,
+        [
+            line("p_lime Synthetic Short Lime", "shop -4 · fridge 1"),
+            line("p_soda Synthetic Short Soda", "shop -2 · fridge 0"),
+        ]
+    );
+    assert!(
+        report
+            .sections
+            .iter()
+            .filter(|x| x.name != "Numbering (shown, not issued)")
+            .flat_map(|x| &x.lines)
+            .all(|l| !matches!(l.status, LineStatus::Unexplained(_))),
+        "{report:?}"
+    );
+}
+
 pub fn import_legacy_b<A: SalesAuthority>(a: &mut A) {
     let outcome = exercise(
         a,
@@ -3008,6 +3097,7 @@ macro_rules! legacy_conformance_tests {
         $crate::legacy_conformance_tests!(@case $make; legacy_import_source; import_legacy_source; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_old_map; import_legacy_old_map_refused; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_resolution; resolve_legacy_quarantine; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_below_zero; import_legacy_below_zero; [$($mode)?]);
     };
     (@case $make:expr; $name:ident; $case:ident; [$($mode:meta)?]) => {
         #[test]
