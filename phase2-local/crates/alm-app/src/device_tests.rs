@@ -721,6 +721,32 @@ fn a_manager_picks_customers_from_the_names_its_device_pulled() {
             ))
             .is_err()
     );
+    // Review 5: a typed name is read against the names this device pulled.
+    let select = |id: &str| {
+        crate::bill_entry::Header::new(
+            id,
+            "2025-04-30",
+            None,
+            crate::bill_entry::HeaderIntent::Select,
+        )
+    };
+    trial.current = Some((
+        alm_core::ProvisionalDraft::new(DraftId::new(1), Vec::new()).with_bill_date(Some(day())),
+        false,
+    ));
+    trial
+        .bill_header(select("").typed("Projected Customer"))
+        .unwrap();
+    assert!(matches!(
+        trial.current.as_ref().unwrap().0.customer(),
+        alm_core::DraftCustomer::Selected { id, .. } if id.value() == "batch1-customer"
+    ));
+    assert_eq!(
+        trial
+            .bill_header(select("batch1-customer").typed("Synthetic Customer"))
+            .unwrap_err(),
+        "Select a connected customer."
+    );
 }
 
 /// Switching account or role leaves none of this round's screens behind: an Owner's half-built

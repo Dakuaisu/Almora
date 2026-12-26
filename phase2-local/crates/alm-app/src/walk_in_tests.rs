@@ -289,6 +289,21 @@ fn a_listed_customer_named_local_neighbor_stays_a_listed_customer() {
             .unwrap()
             .contains("90000 22222 · No old balance")
     );
+    // Review 5: typed, the name is the walk-in only while the walk-in is the pick.
+    trial
+        .bill_header(Header::new("", DATE, None, HeaderIntent::Select).typed(WALK_IN))
+        .unwrap();
+    assert!(matches!(
+        trial.current.as_ref().unwrap().0.customer(),
+        DraftCustomer::Selected { id: picked, .. } if picked.value() == id
+    ));
+    trial
+        .bill_header(Header::new(WALK_IN_CHOICE, DATE, None, HeaderIntent::Select).typed(WALK_IN))
+        .unwrap();
+    assert_eq!(
+        trial.current.as_ref().unwrap().0.customer(),
+        &DraftCustomer::Typed(WALK_IN.into())
+    );
 }
 
 fn sales_row(trial: &mut Trial, invoice: u64) -> String {

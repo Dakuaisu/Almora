@@ -297,7 +297,8 @@ fn header(html: &mut String, view: &BillView<'_>) {
         DraftCustomer::Typed(name) if alm_core::confirmation::is_walk_in(view.draft.customer()) => {
             (WALK_IN_CHOICE, name.as_str())
         }
-        DraftCustomer::Typed(_) | DraftCustomer::Unassigned => ("", ""),
+        DraftCustomer::Typed(name) => ("", name.as_str()),
+        DraftCustomer::Unassigned => ("", ""),
     };
     let _ = write!(
         html,

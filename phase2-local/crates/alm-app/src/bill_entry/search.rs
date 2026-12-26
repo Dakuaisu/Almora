@@ -1,12 +1,61 @@
-//! New Bill customer and item suggestions.
+//! New Bill customer and item suggestions, and the customer a bill's customer box names.
+use alm_core::confirmation::WALK_IN;
 use alm_core::confirmation::owner_billing::BillingDirectory;
-use alm_core::{DraftCustomerId, Money, Role};
+use alm_core::{DraftCustomer, DraftCustomerId, Money, Role};
 
 use crate::{Trial, views};
 
 pub(crate) use crate::views::WALK_IN_CHOICE;
 
 impl Trial {
+    fn listed_customers(&self) -> Vec<(String, String)> {
+        match self.manager_customers() {
+            Some(names) => names.into_iter().map(|c| (c.id, c.name)).collect(),
+            None => self
+                .directory
+                .customers(self.drafting())
+                .map(|c| (c.id, c.name))
+                .collect(),
+        }
+    }
+
+    /// The id's customer while its own name is typed (`None`: no name sent), else the one listed
+    /// customer of the typed name, or on New Bill the walk-in. A name two customers share names
+    /// no one, where the HTML's `custByName` (L1032) takes the first.
+    pub(crate) fn box_customer(
+        &self,
+        id: &str,
+        typed: Option<&str>,
+        walk_in: bool,
+    ) -> Option<DraftCustomer> {
+        let listed = self.listed_customers();
+        let selected = |(id, name): &(String, String)| DraftCustomer::Selected {
+            id: DraftCustomerId::new(id.clone()),
+            name: name.clone(),
+        };
+        let own = listed.iter().find(|(listed, _)| listed == id);
+        let walk_in_choice = walk_in && id == WALK_IN_CHOICE;
+        let Some(typed) = typed.map(str::trim) else {
+            return own
+                .map(selected)
+                .or_else(|| walk_in_choice.then(|| DraftCustomer::Typed(WALK_IN.into())));
+        };
+        if let Some(own) = own.filter(|(_, name)| name.trim() == typed) {
+            return Some(selected(own));
+        }
+        let namesakes: Vec<_> = listed
+            .iter()
+            .filter(|(_, name)| name.trim() == typed)
+            .collect();
+        if walk_in && typed == WALK_IN && (walk_in_choice || namesakes.is_empty()) {
+            return Some(DraftCustomer::Typed(WALK_IN.into()));
+        }
+        match namesakes.as_slice() {
+            [one] => Some(selected(one)),
+            _ => None,
+        }
+    }
+
     /// Current customer balance for the New Bill picker (`Owner` ledger or `Manager` book).
     pub(crate) fn customer_balance_for_picker(&self, id: &str) -> Money {
         match self.role() {

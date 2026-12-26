@@ -29,6 +29,7 @@ impl Drop for Root {
 fn header(customer: &str, intent: Intent) -> Header {
     Header {
         customer: customer.into(),
+        customer_q: None,
         date: "2025-05-01".into(),
         loading: None,
         intent,
@@ -360,4 +361,257 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
         mgr_html.contains("No old balance") && mgr_html.contains("90000 00001"),
         "{mgr_html}"
     );
+}
+
+fn customer_id(trial: &Trial) -> String {
+    match trial.current.as_ref().unwrap().0.customer() {
+        DraftCustomer::Selected { id, .. } => id.value().to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn walk_in(trial: &Trial) -> bool {
+    alm_core::confirmation::is_walk_in(trial.current.as_ref().unwrap().0.customer())
+}
+
+/// A listed customer of a name the device already lists, as legacy data can hold: the authority
+/// refuses to add one.
+fn add_namesake(trial: &mut Trial, id: &str, name: &str) {
+    trial
+        .posted
+        .fixture
+        .register_customer(Role::Owner, &alm_core::DraftCustomerId::new(id.to_owned()))
+        .unwrap();
+    trial
+        .directory
+        .customers
+        .push(alm_core::confirmation::owner_billing::DirectoryCustomer {
+            id: id.into(),
+            name: name.into(),
+            mobile: String::new(),
+            addr1: String::new(),
+            addr2: String::new(),
+        });
+}
+
+/// Review 5: the hidden id names the customer only while its own name is in the box.
+#[test]
+fn save_takes_the_customer_the_typed_name_names_or_refuses() {
+    use crate::views::WALK_IN_CHOICE;
+    use alm_core::confirmation::WALK_IN;
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial.render("bill").unwrap();
+    trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+    trial
+        .bill_header(header("batch1-customer", Intent::Save).typed(" Synthetic Market "))
+        .unwrap();
+    assert_eq!(
+        customer_id(&trial),
+        "batch1-market",
+        "a different listed name"
+    );
+    let saved = trial.current.clone();
+    for intent in [Intent::Select, Intent::Save] {
+        assert_eq!(
+            trial
+                .bill_header(header("batch1-market", intent).typed("Bina"))
+                .unwrap_err(),
+            "Select a connected customer.",
+            "an unlisted name"
+        );
+    }
+    assert_eq!(trial.current, saved);
+
+    add_namesake(&mut trial, "twin-market", "Synthetic Market");
+    trial
+        .bill_header(header("batch1-market", Intent::Save).typed("Synthetic Market"))
+        .unwrap();
+    assert_eq!(customer_id(&trial), "batch1-market", "the id's own name");
+    for picked in ["", "batch1-customer"] {
+        assert_eq!(
+            trial
+                .bill_header(header(picked, Intent::Save).typed("Synthetic Market"))
+                .unwrap_err(),
+            "Select a connected customer.",
+            "two customers of one name"
+        );
+    }
+    assert_eq!(customer_id(&trial), "batch1-market");
+
+    trial
+        .bill_header(header(WALK_IN_CHOICE, Intent::Save).typed(WALK_IN))
+        .unwrap();
+    assert!(walk_in(&trial));
+    trial
+        .bill_header(header(WALK_IN_CHOICE, Intent::Save).typed("Synthetic Customer"))
+        .unwrap();
+    assert_eq!(
+        customer_id(&trial),
+        "batch1-customer",
+        "typed over the walk-in"
+    );
+    assert!(
+        trial
+            .bill_header(header(WALK_IN_CHOICE, Intent::Save).typed("Bina"))
+            .is_err()
+    );
+    trial
+        .bill_header(header("batch1-customer", Intent::Save).typed(WALK_IN))
+        .unwrap();
+    assert!(walk_in(&trial), "its name typed while no one listed has it");
+}
+
+/// Review 5: Post, Post crate bill and the Owner review take the bill as saved, so a header
+/// changed after the save, or one that cannot be read, leaves the bill unsaved.
+#[test]
+fn a_header_changed_after_the_save_leaves_the_bill_unsaved_for_every_post() {
+    const DATE: &str = "2025-05-01";
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial
+        .send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Party".into(),
+            price: Money::from_minor_units(40_000),
+            components: vec![(1, 2, false)],
+        }))
+        .unwrap();
+    let template = trial.bill_crates()[0].0;
+    let terms = crate::billing::Terms {
+        date: DATE.into(),
+        paid: "0".into(),
+        mode: String::new(),
+    };
+    let typed = |name: &str, date: &str, loading: &str| {
+        HeaderTyped::new("batch1-customer", name, date, loading)
+    };
+    let saved = |trial: &Trial| trial.current.as_ref().unwrap().1;
+    for (owner, crates) in [(true, false), (false, false), (true, true), (false, true)] {
+        trial.set_owner(owner).unwrap();
+        trial.current = None;
+        trial.render("bill").unwrap();
+        if crates {
+            trial.bill_crate_add(template, NonZeroU32::MIN).unwrap();
+        } else {
+            trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+        }
+        for (change, edited) in [
+            ("a listed customer", typed("Synthetic Market", DATE, "2")),
+            ("a name no one has", typed("Bina", DATE, "2")),
+            ("the date", typed("Synthetic Customer", "2025-05-02", "2")),
+            ("an unreadable date", typed("Synthetic Customer", "", "2")),
+            ("the loading charge", typed("Synthetic Customer", DATE, "5")),
+            (
+                "an unreadable charge",
+                typed("Synthetic Customer", DATE, "two"),
+            ),
+        ] {
+            let case = format!("owner {owner}, crates {crates}: {change}");
+            trial
+                .bill_header(Header::new(
+                    "batch1-customer",
+                    DATE,
+                    Some("2"),
+                    Intent::Save,
+                ))
+                .unwrap();
+            trial
+                .bill_header_live(&typed(" Synthetic Customer", DATE, "2.00"))
+                .unwrap();
+            assert!(saved(&trial), "the header as drawn changes nothing: {case}");
+            if owner && !crates {
+                trial.sale_prepare(&terms).unwrap();
+            }
+            let body = trial.bill_header_live(&edited).unwrap();
+            assert!(body.starts_with(r#"<div id="bill-body">"#), "{case}");
+            assert!(!saved(&trial), "{case}");
+            assert!(trial.posting.pending(Role::Owner).is_none(), "{case}");
+            let (refused, words) = match (owner, crates) {
+                (_, true) => (
+                    trial.bill_crate_post("0"),
+                    "Save the bill as a draft first.",
+                ),
+                (true, false) => (
+                    trial.sale_prepare(&terms),
+                    "Save or reopen the Manager draft first.",
+                ),
+                (false, false) => (
+                    trial.bill_post("0").map(drop),
+                    "Save the bill as a draft first.",
+                ),
+            };
+            assert_eq!(refused.unwrap_err(), words, "{case}");
+            if owner && !crates {
+                assert!(trial.render("review").unwrap().contains(words), "{case}");
+            }
+        }
+        let draft = &trial.current.as_ref().unwrap().0;
+        assert_eq!(draft.loading_rate(), Money::from_minor_units(200), "kept");
+        trial
+            .bill_header_live(&typed("Synthetic Customer", "", "5"))
+            .unwrap();
+        let draft = &trial.current.as_ref().unwrap().0;
+        assert_eq!(draft.bill_date(), None);
+        if !crates {
+            let body = trial.bill_live(&LineTerms::quantity("1", "1")).unwrap();
+            assert!(
+                body.contains(r#"name="loading" inputmode="decimal" value="5.00""#),
+                "{body}"
+            );
+        }
+    }
+    assert_eq!(trial.authority.posted_count(), 0);
+}
+
+/// Review 5: a name that names no one stays in the box through a redraw and the earlier
+/// customer goes; a new bill starts without it.
+#[test]
+fn a_typed_name_that_names_no_one_stays_in_the_box_without_the_earlier_customer() {
+    use crate::views::WALK_IN_CHOICE;
+    use alm_core::confirmation::WALK_IN;
+    const DATE: &str = "2025-05-01";
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial.render("bill").unwrap();
+    trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+    trial
+        .bill_header(header("batch1-customer", Intent::Save))
+        .unwrap();
+    trial
+        .bill_header_live(&HeaderTyped::new("batch1-customer", "Bina", DATE, "0"))
+        .unwrap();
+    let customer = |trial: &Trial| trial.current.as_ref().unwrap().0.customer().clone();
+    assert_eq!(customer(&trial), DraftCustomer::Typed("Bina".into()));
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains(r#"value="Bina"><input type="hidden" name="customer" value="">"#),
+        "{html}"
+    );
+    assert!(html.contains("New / cash customer (not in list)"));
+    assert_eq!(
+        trial
+            .bill_header(header("", Intent::Save).typed("Bina"))
+            .unwrap_err(),
+        "Select a connected customer."
+    );
+
+    // Two listed customers have the walk-in's name: typed alone it names no one.
+    add_namesake(&mut trial, "twin-neighbor-1", WALK_IN);
+    add_namesake(&mut trial, "twin-neighbor-2", WALK_IN);
+    trial
+        .bill_header_live(&HeaderTyped::new("", WALK_IN, DATE, "0"))
+        .unwrap();
+    assert_eq!(customer(&trial), DraftCustomer::Unassigned);
+    trial
+        .bill_header_live(&HeaderTyped::new(WALK_IN_CHOICE, WALK_IN, DATE, "0"))
+        .unwrap();
+    assert!(walk_in(&trial));
+
+    trial
+        .bill_header_live(&HeaderTyped::new("", "Bina", DATE, "0"))
+        .unwrap();
+    let saved = trial.saved_ids().unwrap();
+    trial.fresh_bill(&saved).unwrap();
+    assert_eq!(customer(&trial), DraftCustomer::Unassigned);
 }

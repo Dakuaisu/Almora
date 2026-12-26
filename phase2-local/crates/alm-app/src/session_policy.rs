@@ -23,6 +23,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "review_role" => return Some(Access::Simulation),
         "bill_fresh"
         | "bill_header"
+        | "bill_header_live"
         | "bill_add"
         | "bill_quantity"
         | "bill_remove"

@@ -217,6 +217,7 @@ pub fn run() {
                 commands::screen,
                 bill_entry::commands::bill_fresh,
                 bill_entry::commands::bill_header,
+                bill_entry::commands::bill_header_live,
                 bill_entry::commands::bill_add,
                 bill_entry::commands::bill_quantity,
                 bill_entry::commands::bill_remove,

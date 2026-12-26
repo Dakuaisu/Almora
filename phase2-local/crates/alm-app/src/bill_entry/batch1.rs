@@ -51,6 +51,7 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
     trial
         .bill_header(Header {
             customer: CUSTOMER.into(),
+            customer_q: None,
             date: BILL_DAY.into(),
             loading: None,
             intent: Intent::Save,

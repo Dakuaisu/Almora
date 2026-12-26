@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 
 use crate::ipc::State;
 
-use super::{Header, Line, LineTerms};
+use super::{Header, HeaderTyped, Line, LineTerms};
 use crate::{
     AppState,
     ipc::{IpcDraft, IpcId},
@@ -38,6 +38,12 @@ pub fn bill_fresh(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn bill_header(state: State<'_, AppState>, header: Header) -> Result<String, String> {
     with(&state, "bill", |trial| trial.bill_header(header))
+}
+
+#[tauri::command(async)]
+pub fn bill_header_live(state: State<'_, AppState>, header: HeaderTyped) -> Result<String, String> {
+    let mut trial = state.lock()?;
+    trial.bill_header_live(&header)
 }
 
 #[tauri::command(async)]

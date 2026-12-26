@@ -1,6 +1,5 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 
-use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::{DraftId, ProductId, ProvisionalDraft};
 
 use crate::{Trial, refusal, text, views};
@@ -15,11 +14,26 @@ pub(crate) enum Intent {
 #[derive(serde::Deserialize)]
 pub struct Header {
     customer: String,
+    #[serde(default)]
+    customer_q: Option<String>,
     date: String,
     /// "Loading/Delivery ₹ per packet"; absent leaves the draft's rate.
     #[serde(default)]
     loading: Option<String>,
     intent: Intent,
+}
+
+/// `#bill-header` as it is typed: no button was pressed, so it has no intent.
+#[derive(Default, serde::Deserialize)]
+pub struct HeaderTyped {
+    #[serde(default)]
+    customer: String,
+    #[serde(default)]
+    customer_q: Option<String>,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    loading: Option<String>,
 }
 
 #[cfg(test)]
@@ -30,9 +44,29 @@ impl Header {
     pub(crate) fn new(customer: &str, date: &str, loading: Option<&str>, intent: Intent) -> Self {
         Self {
             customer: customer.into(),
+            customer_q: None,
             date: date.into(),
             loading: loading.map(str::to_owned),
             intent,
+        }
+    }
+
+    pub(crate) fn typed(self, name: &str) -> Self {
+        Self {
+            customer_q: Some(name.into()),
+            ..self
+        }
+    }
+}
+
+#[cfg(test)]
+impl HeaderTyped {
+    pub(crate) fn new(customer: &str, typed: &str, date: &str, loading: &str) -> Self {
+        Self {
+            customer: customer.into(),
+            customer_q: Some(typed.into()),
+            date: date.into(),
+            loading: Some(loading.into()),
         }
     }
 }
@@ -219,6 +253,46 @@ impl Trial {
     /// Live row edit: applies the row like `bill_quantity` and returns `#bill-body`.
     pub(crate) fn bill_live(&mut self, terms: &LineTerms) -> Result<String, String> {
         self.bill_line(terms)?;
+        self.bill_body()
+    }
+
+    /// `#bill-header` as it is typed: the customer its box names, the date and the loading
+    /// charge. A change, or a box that cannot be read, leaves the bill unsaved, so Post and the
+    /// Owner review ask for it to be saved first. Returns `#bill-body`.
+    pub(crate) fn bill_header_live(&mut self, typed: &HeaderTyped) -> Result<String, String> {
+        if self.revoked {
+            return Err(crate::trial::REVOKED.into());
+        }
+        let customer = self.box_customer(&typed.customer, typed.customer_q.as_deref(), true);
+        let (current, _) = self.current.as_ref().ok_or("No draft is open.")?;
+        let date: Option<alm_core::BillDate> = typed.date.parse().ok();
+        let loading = match typed.loading.as_deref().map(str::trim) {
+            None => Some(current.loading_rate()),
+            Some("") => Some(alm_core::Money::from_minor_units(0)),
+            Some(text) => alm_core::Money::parse_rupees(text).ok(),
+        };
+        let unread = customer.is_none() || date.is_none() || loading.is_none();
+        // The name stays in the box through a redraw, and the earlier customer is not kept; the
+        // walk-in's own name would read as the walk-in.
+        let customer = customer.unwrap_or_else(|| match typed.customer_q.as_deref() {
+            Some(name) if !name.trim().is_empty() && name != alm_core::confirmation::WALK_IN => {
+                alm_core::DraftCustomer::Typed(name.to_owned())
+            }
+            _ => alm_core::DraftCustomer::Unassigned,
+        });
+        let draft = current
+            .clone()
+            .with_customer(customer)
+            .with_bill_date(date)
+            .with_loading_rate(loading.unwrap_or_else(|| current.loading_rate()));
+        if unread || &draft != current {
+            self.current = Some((draft, false));
+            self.posting.invalidate();
+        }
+        self.bill_body()
+    }
+
+    fn bill_body(&self) -> Result<String, String> {
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
@@ -283,19 +357,9 @@ impl Trial {
         if self.revoked {
             return Err(crate::trial::REVOKED.into());
         }
-        let listed = match self.manager_customers() {
-            Some(names) => BillingDirectory::select_listed_customer(&names, &header.customer),
-            None => self
-                .directory
-                .select_customer(self.drafting(), &header.customer),
-        };
-        let customer = match listed {
-            Ok(customer) => customer,
-            Err(_) if header.customer == search::WALK_IN_CHOICE => {
-                alm_core::DraftCustomer::Typed(alm_core::confirmation::WALK_IN.into())
-            }
-            Err(_) => return Err("Select a connected customer.".to_owned()),
-        };
+        let customer = self
+            .box_customer(&header.customer, header.customer_q.as_deref(), true)
+            .ok_or("Select a connected customer.")?;
         let date = header
             .date
             .parse()
