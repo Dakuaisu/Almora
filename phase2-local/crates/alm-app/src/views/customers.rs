@@ -94,7 +94,8 @@ pub fn customers_screen(
             html,
             r#"<tr><td>{name}</td><td class="muted">{mobile}</td><td class="muted">{address}</td><td class="num{class}">{balance}</td><td class="num">{ledger}{remind}<button class="btn sm" data-action="customer_edit" data-id="{id}" aria-label="Edit customer">✎</button></td></tr>"#,
             // `c.mobile && b > 0` (HTML L7180).
-            remind = if !customer.mobile.is_empty() && customer.balance.minor_units() > 0 {
+            // `b` is whole rupees (`custBalanceMap`, L1125).
+            remind = if !customer.mobile.is_empty() && customer.balance.rounded_rupees() > 0 {
                 format!(
                     r#"<button class="btn sm wa" type="button" data-action="open_url" data-command="customer_reminder_url" data-id="{}" aria-label="Remind {}">Remind</button> "#,
                     esc(&customer.id),
@@ -157,7 +158,7 @@ pub fn customers_screen(
             .customers
             .iter()
             .find(|c| c.id == row.id)
-            .is_some_and(|c| !c.mobile.is_empty() && c.balance.minor_units() > 0);
+            .is_some_and(|c| !c.mobile.is_empty() && c.balance.rounded_rupees() > 0);
         html += &ledger(fixture, role, (&row.id, &row.name), &contact, remind)?;
     }
     Ok(html)

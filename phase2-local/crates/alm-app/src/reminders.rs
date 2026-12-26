@@ -3,6 +3,7 @@
 //! supplier (`waPO` L6806-6846). Rust builds every link; `open_url` checks it again.
 use crate::ipc::IpcDraft;
 use crate::ipc::State;
+use alm_core::Money;
 use alm_core::confirmation::whatsapp;
 
 use crate::{AppState, Trial, refusal};
@@ -28,11 +29,12 @@ impl Trial {
             .find(|c| c.id == id)
             .ok_or("Unknown customer.")?;
         let (business, _) = self.shop_header()?;
+        // `custBalance` is whole rupees (L1172).
         whatsapp::reminder_url(
             &customer.name,
             &customer.mobile,
             &business,
-            customer.balance,
+            Money::from_minor_units(customer.balance.rounded_rupees().saturating_mul(100)),
         )
     }
 

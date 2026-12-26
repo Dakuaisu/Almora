@@ -282,12 +282,12 @@ fn receivables(
     fixture: &ConfirmationFixture,
     book: &alm_core::confirmation::owner_billing::CustomerBook,
 ) -> Result<String, String> {
-    let mut rows: Vec<_> = book
-        .rows
-        .iter()
-        .filter(|r| r.balance.minor_units() != 0)
-        .collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.balance.minor_units()));
+    // Whole rupees, as `custBalanceMap` (L1125): ₹0.30 due is no udhaar.
+    let whole = |r: &&alm_core::confirmation::owner_billing::CustomerBookRow| {
+        r.balance.rounded_rupees().saturating_mul(100)
+    };
+    let mut rows: Vec<_> = book.rows.iter().filter(|r| whole(r) != 0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(whole(r)));
     let mut html = String::from(
         r#"<div class="help" style="margin-bottom:8px">Everyone with a running balance — tap a name for the full ledger, WA to send a reminder.</div><div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Customer</th><th>Mobile</th><th>Last payment</th><th class="num">Balance</th><th class="num">Actions</th></tr></thead><tbody>"#,
     );
@@ -296,11 +296,14 @@ fn receivables(
     }
     let (mut owe, mut receivable, mut advances) = (0, 0_i64, 0_i64);
     for row in &rows {
-        let paise = row.balance.minor_units();
+        let paise = whole(row);
         let balance = if paise > 0 {
             owe += 1;
             receivable += paise;
-            format!(r#"<span class="neg">{}</span>"#, money_r(row.balance))
+            format!(
+                r#"<span class="neg">{}</span>"#,
+                money_r(alm_core::Money::from_minor_units(paise))
+            )
         } else {
             advances -= paise;
             format!(

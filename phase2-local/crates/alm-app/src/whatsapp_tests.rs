@@ -464,3 +464,42 @@ fn the_saved_bill_opens_from_each_list_and_closes_back_to_it() {
     assert!(!html.contains("Next Bill"));
     assert_eq!(trial.invoice_close_tab(), "sales");
 }
+
+/// The HTML's balances are whole rupees (`custBalance`, `custBalanceMap` round, L1125, L1172):
+/// ₹240.50 due asks for ₹241, and ₹0.30 due is no udhaar at all.
+#[test]
+fn reminders_and_the_udhaar_list_use_whole_rupees() {
+    let root = Root::new("wa-rounded");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    mobile(&mut trial, "9876543210");
+    post(&mut trial, "0.50");
+    let url = trial.customer_reminder_url(CUSTOMER).unwrap();
+    assert!(url.contains("balance%20is%20*%E2%82%B9241*."), "{url}");
+    trial
+        .send(&Intent::RecordReceipt {
+            customer: CUSTOMER.into(),
+            date: day(),
+            amount: Money::from_minor_units(24_020),
+            online: false,
+        })
+        .unwrap();
+    // ₹0.30 due rounds to ₹0: no Remind, no WA and not in the udhaar list.
+    let html = trial.render("customers").unwrap();
+    assert!(
+        !html.contains(&format!(
+            r#"data-command="customer_reminder_url" data-id="{CUSTOMER}""#
+        )),
+        "{html}"
+    );
+    trial.customers.open = Some(CUSTOMER.into());
+    assert!(!trial.render("customers").unwrap().contains("Send Reminder"));
+    trial.customers.open = None;
+    trial.dash_detail = crate::views::DashDetail::parse("receivables");
+    let html = trial.render("dashboard").unwrap();
+    assert!(
+        !html.contains(&format!(
+            r#"data-action="customer_open" data-id="{CUSTOMER}">Synthetic Customer</button></td>"#
+        )),
+        "{html}"
+    );
+}
