@@ -135,3 +135,97 @@ fn projected_sales_customers_and_stock_match_the_authority_reads() {
         snapshot.customer_view(Role::Owner, &CustomerFilter::All)
     );
 }
+
+/// Balances shown and filtered are whole rupees per customer (HTML `custBalanceMap` L1125):
+/// Total Receivable, Advances, Only Due and each row's side, for the Owner and a Manager. The
+/// stored balance stays exact.
+#[test]
+fn customer_totals_only_due_and_sides_use_whole_rupees_for_both_roles() {
+    use alm_core::confirmation::OpeningBalance;
+    use alm_core::confirmation::owner_billing::BalanceSide;
+    use alm_core::{DraftCustomerId, Money};
+    let mut f = fixture().unwrap();
+    let dir = directory();
+    // ₹240.50 due rounds to ₹241; a ₹0.49 advance rounds to nothing.
+    f.save_customer_opening(
+        Role::Owner,
+        &DraftCustomerId::new("batch1-market".into()),
+        OpeningBalance {
+            amount: Some(Money::from_minor_units(24_050)),
+            date: None,
+        },
+    )
+    .unwrap();
+    save_receipt(
+        &mut f,
+        &dir,
+        Role::Owner,
+        "batch1-customer",
+        ReceiptTerms {
+            date: "2025-05-01",
+            amount: "0.49",
+            mode: ReceiptMode::Cash,
+        },
+    )
+    .unwrap();
+    let rupees = |r: i64| Money::from_minor_units(r * 100);
+    let core = dir
+        .customer_book(&f, Role::Owner, &CustomerFilter::All)
+        .unwrap();
+    assert_eq!((core.receivable, core.advances), (rupees(241), rupees(0)));
+    let sides: Vec<_> = core.rows.iter().map(|r| (r.balance, r.side)).collect();
+    assert_eq!(
+        sides,
+        [
+            (Money::from_minor_units(-49), BalanceSide::Settled),
+            (
+                Money::from_minor_units(24_050),
+                BalanceSide::Due(rupees(241))
+            ),
+        ]
+    );
+    for role in [Role::Owner, Role::Manager] {
+        let snapshot = f
+            .projection(role, &dir, &ManualCashBook::default())
+            .unwrap();
+        let view = snapshot.customer_view(role, &CustomerFilter::All).unwrap();
+        assert_eq!((view.receivable, view.advances), (rupees(241), rupees(0)));
+        let sides: Vec<_> = view.rows.iter().map(|(c, s)| (c.balance, *s)).collect();
+        assert_eq!(sides, sides_of(&core));
+        let due = snapshot.customer_view(role, &CustomerFilter::Due).unwrap();
+        assert_eq!(due.rows.len(), 1, "{role:?}");
+    }
+
+    // ₹0.30 due is not due at all.
+    f.save_customer_opening(
+        Role::Owner,
+        &DraftCustomerId::new("batch1-market".into()),
+        OpeningBalance {
+            amount: Some(Money::from_minor_units(30)),
+            date: None,
+        },
+    )
+    .unwrap();
+    let due = dir
+        .customer_book(&f, Role::Owner, &CustomerFilter::Due)
+        .unwrap();
+    assert!(due.rows.is_empty());
+    assert_eq!(due.receivable, rupees(0));
+    for role in [Role::Owner, Role::Manager] {
+        let snapshot = f
+            .projection(role, &dir, &ManualCashBook::default())
+            .unwrap();
+        let due = snapshot.customer_view(role, &CustomerFilter::Due).unwrap();
+        assert!(due.rows.is_empty(), "{role:?}");
+        assert_eq!(due.receivable, rupees(0));
+    }
+}
+
+fn sides_of(
+    book: &alm_core::confirmation::owner_billing::CustomerBook,
+) -> Vec<(
+    alm_core::Money,
+    alm_core::confirmation::owner_billing::BalanceSide,
+)> {
+    book.rows.iter().map(|r| (r.balance, r.side)).collect()
+}

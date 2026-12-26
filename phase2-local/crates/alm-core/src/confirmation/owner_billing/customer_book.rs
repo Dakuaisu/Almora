@@ -22,12 +22,22 @@ impl BalanceSide {
             )),
         })
     }
+
+    /// The side a balance shows as on the Customers and Dashboard screens: whole rupees, as the
+    /// HTML's `custBalanceMap` rounds each customer (L1125). The stored balance stays exact.
+    pub fn whole(balance: Money) -> Result<Self, ConfirmationError> {
+        let rupees = balance.rounded_rupees();
+        Self::of(Money::from_minor_units(
+            rupees.checked_mul(100).ok_or(ConfirmationError::Overflow)?,
+        ))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CustomerFilter {
     All,
-    /// The Customers screen's "Only Due" (`custQ === "__due"`): raw balance > 0, no rounding.
+    /// The Customers screen's "Only Due" (`custQ === "__due"`): due in whole rupees
+    /// (`bm[c.id] > 0` over `custBalanceMap`, L7154).
     Due,
     /// Case-insensitive name match.
     Name(String),
@@ -36,7 +46,9 @@ pub enum CustomerFilter {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CustomerBookRow {
     pub customer: DirectoryCustomer,
+    /// The exact balance.
     pub balance: Money,
+    /// Its side in whole rupees ([`BalanceSide::whole`]).
     pub side: BalanceSide,
 }
 
@@ -44,7 +56,8 @@ pub struct CustomerBookRow {
 pub struct CustomerBook {
     /// Filtered rows sorted by name.
     pub rows: Vec<CustomerBookRow>,
-    /// Totals over every directory customer, independent of the filter.
+    /// Totals of the whole-rupee sides over every directory customer, independent of the
+    /// filter (L7107-7108).
     pub receivable: Money,
     pub advances: Money,
     pub debtors: usize,
@@ -97,7 +110,7 @@ impl BillingDirectory {
             let balance = authority
                 .customer_ledger(role, &DraftCustomerId::new(customer.id.clone()))?
                 .closing;
-            let side = BalanceSide::of(balance)?;
+            let side = BalanceSide::whole(balance)?;
             customers += 1;
             match side {
                 BalanceSide::Due(amount) => {
@@ -117,7 +130,7 @@ impl BillingDirectory {
             }
             let keep = match filter {
                 CustomerFilter::All => true,
-                CustomerFilter::Due => balance.minor_units() > 0,
+                CustomerFilter::Due => matches!(side, BalanceSide::Due(_)),
                 CustomerFilter::Name(_) => customer.name.to_lowercase().contains(&needle),
             };
             if keep {

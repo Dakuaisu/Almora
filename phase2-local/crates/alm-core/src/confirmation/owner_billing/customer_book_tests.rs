@@ -40,8 +40,10 @@ fn book_totals_follow_the_opening_aware_ledger_and_the_counter_debtor_rule() {
         .unwrap();
     assert_eq!(authority, before);
     assert_eq!(book.customers, 2);
-    assert_eq!(book.receivable.minor_units(), 25_050);
-    assert_eq!(book.advances.minor_units(), 49);
+    // Whole rupees per customer (`custBalanceMap` L1125): ₹250.50 due is ₹251, a ₹0.49
+    // advance is none.
+    assert_eq!(book.receivable.minor_units(), 25_100);
+    assert_eq!(book.advances.minor_units(), 0);
     assert_eq!(book.debtors, 1);
     let rows: Vec<_> = book
         .rows
@@ -51,13 +53,10 @@ fn book_totals_follow_the_opening_aware_ledger_and_the_counter_debtor_rule() {
     assert_eq!(
         rows,
         [
-            (
-                "Synthetic Customer",
-                BalanceSide::Advance(Money::from_minor_units(49))
-            ),
+            ("Synthetic Customer", BalanceSide::Settled),
             (
                 "Synthetic Market",
-                BalanceSide::Due(Money::from_minor_units(25_050))
+                BalanceSide::Due(Money::from_minor_units(25_100))
             ),
         ]
     );
@@ -104,7 +103,7 @@ fn balance_side_keeps_the_exact_paise() {
 }
 
 #[test]
-fn only_due_uses_the_raw_balance_while_the_debtor_count_keeps_the_counter_rule() {
+fn only_due_uses_whole_rupees_as_the_debtor_count_does() {
     let mut authority = fixture().unwrap();
     let directory = directory();
     authority
@@ -125,7 +124,8 @@ fn only_due_uses_the_raw_balance_while_the_debtor_count_keeps_the_counter_rule()
         .iter()
         .map(|row| row.customer.id.as_str())
         .collect();
-    assert_eq!(ids, ["batch1-market"]);
+    // ₹0.40 due is ₹0 in `custBalanceMap` (L1125, L7154).
+    assert!(ids.is_empty());
     assert_eq!(due.debtors, 0);
     assert!(due.top_debtors(6).is_empty());
 }

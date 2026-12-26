@@ -204,13 +204,15 @@ fn paying_above_the_bill_and_the_old_balance_leaves_an_advance() {
     let book = directory()
         .customer_book(&shop, OWNER, &CustomerFilter::All)
         .unwrap();
-    assert_eq!(book.advances, rs(17_950));
+    // Whole rupees, as `custBalanceMap` (L1125): `Math.round(-179.5)` is -179.
+    assert_eq!(book.advances, rs(17_900));
     let row = book
         .rows
         .iter()
         .find(|r| r.customer.name == CUSTOMER)
         .unwrap();
-    assert_eq!(row.side, BalanceSide::Advance(rs(17_950)));
+    assert_eq!(row.balance, rs(-17_950));
+    assert_eq!(row.side, BalanceSide::Advance(rs(17_900)));
     let preview = shop
         .bill_preview(OWNER, DraftId::new(1), BalanceMode::AsOnBillDate)
         .unwrap();

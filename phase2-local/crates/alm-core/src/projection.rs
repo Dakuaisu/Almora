@@ -430,7 +430,7 @@ impl ProjectionSnapshot {
             customers: self.customers.len(),
         };
         for customer in &self.customers {
-            let side = BalanceSide::of(customer.balance)?;
+            let side = BalanceSide::whole(customer.balance)?;
             match side {
                 BalanceSide::Due(amount) => view.receivable = add(view.receivable, amount)?,
                 BalanceSide::Advance(amount) => view.advances = add(view.advances, amount)?,
@@ -441,7 +441,7 @@ impl ProjectionSnapshot {
             }
             let keep = match filter {
                 CustomerFilter::All => true,
-                CustomerFilter::Due => customer.balance.minor_units() > 0,
+                CustomerFilter::Due => matches!(side, BalanceSide::Due(_)),
                 // `c.name.toLowerCase().includes(q) || (c.mobile || "").includes(custQ)`.
                 CustomerFilter::Name(text) => {
                     customer.name.to_lowercase().contains(&needle)

@@ -61,7 +61,8 @@ fn customers_render_core_balances_totals_and_ledger() {
     let core = directory()
         .customer_book(&fixture, Role::Owner, &CustomerFilter::All)
         .expect("book");
-    assert_eq!(core.receivable.minor_units(), 7_000 + 25_050);
+    // Whole rupees per customer (`custBalanceMap` L1125): ₹250.50 due is ₹251.
+    assert_eq!(core.receivable.minor_units(), 7_000 + 25_100);
     let state = CustomersState {
         open: Some("batch1-customer".into()),
         ..CustomersState::default()

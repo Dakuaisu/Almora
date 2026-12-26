@@ -173,12 +173,17 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
         .directory
         .customer_book(&trial.authority, Role::Owner, &CustomerFilter::All)
         .unwrap();
+    // Whole rupees, as `custBalanceMap` (L1125): `Math.round(-30.5)` is -30.
     assert_eq!(
         (book.receivable.minor_units(), book.advances.minor_units()),
-        (0, 3_050)
+        (0, 3_000)
     );
     let customers = trial.render("customers").unwrap();
-    assert!(customers.contains(r#"<td class="num pos">₹31 adv</td>"#));
+    // The Balance column is `custBalanceMap`, whole rupees (L7171): ₹30.50 adv is ₹30.
+    assert!(
+        customers.contains(r#"<td class="num pos">₹30 adv</td>"#),
+        "{customers}"
+    );
     assert!(customers.contains("Payment (Online)"));
     assert!(!customers.contains("Bill #1"));
     trial.cash_edit_for_test(0);

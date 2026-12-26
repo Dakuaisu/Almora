@@ -305,7 +305,8 @@ fn an_advance_shows_on_sales_customers_the_estimate_and_edit_and_moves_on_cancel
         "{sales}"
     );
     let customers = trial.render("customers").unwrap();
-    assert!(customers.contains("₹180"), "{customers}");
+    // Whole rupees on Customers (`custBalanceMap` L1125): `Math.round(-179.5)` is -179.
+    assert!(customers.contains("₹179 adv"), "{customers}");
     let id = trial.local_draft(1);
     let estimate = trial.estimate_html(id).unwrap();
     assert!(

@@ -191,7 +191,8 @@ fn ledger(
     remind: bool,
 ) -> Result<String, ConfirmationError> {
     let ledger = fixture.customer_ledger_with_opening(role, &DraftCustomerId::new(id.into()))?;
-    let (class, balance) = match BalanceSide::of(ledger.closing)? {
+    // BALANCE is `custBalance`, whole rupees (L7328).
+    let (class, balance) = match BalanceSide::whole(ledger.closing)? {
         BalanceSide::Settled => ("pos", "₹0".to_owned()),
         other => {
             let (class, text) = side(other);
