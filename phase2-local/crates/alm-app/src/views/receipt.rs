@@ -50,7 +50,8 @@ pub fn receipt_customer_options(
                     .closing
             }
         };
-        shown.push(format!("balance {}", money_r(closing)));
+        // `moneyR(bm[c.id] || 0) + " due"` (L5881).
+        shown.push(format!("{} due", money_r(closing)));
     }
     let balances = shown;
     let fills: Vec<_> = found

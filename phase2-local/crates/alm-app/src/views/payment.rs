@@ -98,8 +98,13 @@ pub fn payment_totals(view: &PaymentView, paid: &str) -> String {
     let paid = Money::parse_rupees(paid).unwrap_or(Money::from_minor_units(0));
     let mut html = format!(r#"<div id="{PAY_TOTALS}" class="bill-totals" aria-live="polite">"#);
     html += &line("Bill Amount", &money_r(view.total), "");
-    if let Some(old) = view.old.filter(|old| !old.is_zero()) {
-        let class = if old.minor_units() > 0 { "neg" } else { "pos" };
+    // Shown when `custBalance` (whole rupees, L3829) is not 0; New Balance stays exact.
+    if let Some(old) = view.old.filter(|old| old.rounded_rupees() != 0) {
+        let class = if old.rounded_rupees() > 0 {
+            "neg"
+        } else {
+            "pos"
+        };
         html += &line("Old Balance", &money_r(old), class);
     }
     html += &line("Paid", &money_r(paid), "pos");

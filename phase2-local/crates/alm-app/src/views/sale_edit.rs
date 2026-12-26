@@ -4,7 +4,7 @@
 //! `confirmDialog` L6228-6239, L7069-7088.
 use std::fmt::Write as _;
 
-use alm_core::confirmation::owner_billing::BillingDirectory;
+use alm_core::confirmation::owner_billing::{BalanceSide, BillingDirectory};
 use alm_core::confirmation::{ConfirmationFixture, PaymentMode};
 use alm_core::{DraftCustomer, DraftId, Money, ProductId, Role};
 
@@ -236,14 +236,14 @@ fn header(html: &mut String, view: &SaleEditView<'_>) {
         DraftCustomer::Typed(name) => ("", name.as_str()),
         DraftCustomer::Unassigned => ("", ""),
     };
-    let note = match view.old {
-        Some(old) if old.minor_units() > 0 => {
+    // `custBalance`, whole rupees (L3510).
+    let note = match view.old.map(BalanceSide::whole) {
+        Some(Ok(BalanceSide::Due(old))) => {
             format!(r#"<b class="neg">Old balance: {}</b>"#, money_r(old))
         }
-        Some(old) if old.minor_units() < 0 => format!(
-            r#"<span class="pos">Advance: {}</span>"#,
-            money_r(Money::from_minor_units(-old.minor_units()))
-        ),
+        Some(Ok(BalanceSide::Advance(advance))) => {
+            format!(r#"<span class="pos">Advance: {}</span>"#, money_r(advance))
+        }
         Some(_) => "No old balance".to_owned(),
         None => String::new(),
     };

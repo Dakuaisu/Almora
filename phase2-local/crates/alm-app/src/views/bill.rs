@@ -345,7 +345,8 @@ fn customer_balance_note(note: Option<&BillCustomerNote>, customer: &DraftCustom
     } else {
         format!("{} {} · ", icon("phone", 13), esc(&note.mobile))
     };
-    let balance = match BalanceSide::of(note.balance) {
+    // `custBalance`, whole rupees (L3510).
+    let balance = match BalanceSide::whole(note.balance) {
         Ok(BalanceSide::Due(due)) => format!(r#"<b class="neg">Old balance: {}</b>"#, money_r(due)),
         Ok(BalanceSide::Advance(adv)) => {
             format!(r#"<span class="pos">Advance: {}</span>"#, money_r(adv))

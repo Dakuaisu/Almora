@@ -537,3 +537,91 @@ fn an_edit_saved_while_the_connection_drops_does_not_open_the_old_bill() {
     assert!(html.contains("data-action=\"invoice_close\""), "{html}");
     assert!(html.contains("₹361.50"), "the edited amount: {html}");
 }
+
+/// Review 3, point 2: a listed customer's other balances are whole rupees too (`custBalanceMap`,
+/// `custBalance`): ₹0.30 due shows "—" in Sales (L6112-6115), "No old balance" on New Bill and
+/// Edit Bill (L3510), no Old Balance line (L3916), the mobile in the customer lists (L3490),
+/// and "₹0 due" in Receive Payment's list (L5881). New Balance stays exact.
+#[test]
+fn a_listed_customers_other_balances_are_whole_rupees() {
+    let root = Root::new("whole-elsewhere");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    mobile(&mut trial, "9876543210");
+    // ₹241 billed, ₹240.70 paid.
+    post(&mut trial, "240.70");
+    let sales = trial.render("sales").unwrap();
+    assert!(sales.contains(r#"<td class="num ">—</td>"#), "{sales}");
+    assert!(!sales.contains(r#"<td class="num neg">₹0</td>"#));
+
+    // New Bill for the customer: the note, the totals and the lists.
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), NonZeroU32::new(1).unwrap())
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            CUSTOMER,
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    let bill = trial.render("bill").unwrap();
+    assert!(
+        bill.contains("No old balance") && !bill.contains("Old balance:"),
+        "{bill}"
+    );
+    let totals = trial.pay_live("0").unwrap();
+    assert!(!totals.contains("Old Balance"), "{totals}");
+    assert!(
+        totals.contains("₹121"),
+        "New Balance stays exact: ₹120.50 + ₹0.30: {totals}"
+    );
+    let options = trial.bill_customer_search("Synthetic Cus");
+    assert!(
+        options.contains("9876543210") && !options.contains("due ₹0"),
+        "{options}"
+    );
+    let state = std::sync::Mutex::new(trial);
+    let receive = crate::copy::receipt_customer_search(
+        crate::ipc::State::for_test(&state, "receipt_customer_search").unwrap(),
+        "Synthetic Cus".into(),
+    )
+    .unwrap();
+    assert!(
+        receive.contains("₹0 due") && !receive.contains("balance ₹"),
+        "{receive}"
+    );
+    let mut trial = state.into_inner().unwrap();
+
+    // Edit Bill of a second bill: its old balance (without this bill) is the ₹0.30.
+    trial
+        .bill_header(Header::new(
+            CUSTOMER,
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: "120.50".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    let second = trial.local_draft(2);
+    trial.sale_edit_open(second).unwrap();
+    let edit = trial.render("sales").unwrap();
+    assert!(
+        edit.contains("No old balance") && !edit.contains("Old balance:"),
+        "{edit}"
+    );
+    trial.sale_edit_close();
+    let options = trial.sale_edit_customer_search("Synthetic Cus");
+    assert!(options.contains("9876543210"), "{options}");
+}

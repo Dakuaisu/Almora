@@ -209,7 +209,22 @@ fn sales_screen_inner(
             row.mode.label(),
             if row.is_credit() { "credit" } else { "cash" },
         );
-        let (balance_class, balance) = match BalanceSide::of(row.balance)? {
+        // A listed customer's balance is whole rupees (`bm[s.customerId]`, L6112-6115); any
+        // other bill shows its own exact balance.
+        let listed = fixture
+            .and_then(|f| f.current_sale(role, row.draft_id).ok())
+            .is_some_and(|(review, _)| {
+                matches!(
+                    review.draft().customer(),
+                    alm_core::DraftCustomer::Selected { .. }
+                )
+            });
+        let side = if listed {
+            BalanceSide::whole(row.balance)?
+        } else {
+            BalanceSide::of(row.balance)?
+        };
+        let (balance_class, balance) = match side {
             BalanceSide::Advance(amount) => ("pos", format!("{} adv", money_r(amount))),
             BalanceSide::Settled => ("", "—".into()),
             BalanceSide::Due(amount) => ("neg", money_r(amount)),

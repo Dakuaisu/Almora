@@ -101,7 +101,8 @@ fn standalone_receipt_changes_sales_collected_and_survives_cancellation() {
         views::receipt_customer_options(&fixture, &directory(), Role::Owner, None, "customer")
             .unwrap();
     assert!(
-        options.contains("<span>Synthetic Customer</span><small>balance ₹70</small>"),
+        // The HTML's words: `moneyR(bm[c.id] || 0) + " due"` (L5881).
+        options.contains("<span>Synthetic Customer</span><small>₹70 due</small>"),
         "{options}"
     );
     fixture

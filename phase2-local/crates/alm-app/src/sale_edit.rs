@@ -561,7 +561,8 @@ impl Trial {
                 .into_iter()
                 .map(|c| {
                     let closing = self.customer_balance_for_picker(&c.id);
-                    let sub = if closing.minor_units() > 0 {
+                    // `bm[c.id] > 0`, whole rupees (L3490).
+                    let sub = if closing.rounded_rupees() > 0 {
                         format!("due {}", views::money_r(closing))
                     } else {
                         c.mobile
