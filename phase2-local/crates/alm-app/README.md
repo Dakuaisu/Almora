@@ -58,6 +58,9 @@ Frozen HTML references for packet display: `ALM_Business_Manager.html` lines 394
   header clears the status bar and the footer clears the navigation bar.
 - **Android printing and sharing** go through the same `MainActivity.kt` (`AlmAndroid.print`
   via `PrintManager`, `AlmAndroid.share` via `ACTION_SEND`); they are lost on regeneration too.
+- **Android Back key.** `MainActivity.kt` asks the page (`window.almBack` in `ui/glue.js`): it
+  closes a dialog as Esc does or goes back a screen, and on the first screen the app moves to the
+  background. Reapply the callback after any regeneration.
 - **macOS printing.** WKWebView ignores `window.print()`, so the page calls the
   `print_page` command (`WebviewWindow::print()`).
 - **Device date.** The page sends the device's local calendar date once at start (`start`

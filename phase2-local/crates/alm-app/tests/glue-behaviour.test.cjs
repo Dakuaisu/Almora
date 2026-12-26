@@ -122,7 +122,7 @@ function harness(responses, windowExtra = {}) {
     },
   };
   runInNewContext(glue, context);
-  return { calls, ids, view, document, clipboard };
+  return { calls, ids, view, document, clipboard, window: context.window };
 }
 
 test("a rendered screen-modal template opens the overlay and a plain screen closes it", async () => {
@@ -818,3 +818,39 @@ test("an error while a dialog is open shows inside the dialog, else at the top o
   assert.deepEqual(inDialog, [refusal]);
   assert.deepEqual(onScreen, [refusal]);
 });
+
+// J: Android's Back key asks the page (`window.almBack`): a dialog closes as Esc closes it, else
+// the screen before this one comes back; on the first screen it says no, so the app goes to the
+// background instead of closing with an order cart open.
+test("Back closes a dialog, goes back a screen at a time, and says no on the first", async () => {
+  const h = harness({ screen: (args) => `tab:${args.tab}`, supplier_close: "tab:suppliers" });
+  await tick(0);
+  let shown = "";
+  Object.defineProperty(h.view, "innerHTML", { set(html) { shown = html; }, get() { return shown; } });
+  h.view.querySelector = (s) => (s === "#screen-nav" ? { content: {}, dataset: { tab: shown.slice(4) } } : null);
+  const go = async (tab) => {
+    const button = element({ dataset: { action: "screen", tab } });
+    button.closest = (s) => (s.includes("button[data-action]") ? button : null);
+    await h.ids.app.listeners.click({ target: button });
+    await tick(0);
+  };
+  const screens = () => h.calls.filter((c) => c.command === "screen").map((c) => c.args.tab);
+  await go("counter");
+  await go("sales");
+  await go("order");
+  assert.equal(h.window.almBack(), true);
+  await tick(0);
+  assert.equal(h.window.almBack(), true);
+  await tick(0);
+  assert.deepEqual(screens(), ["counter", "sales", "order", "sales", "counter"]);
+  assert.equal(h.window.almBack(), false, "the first screen: the app goes to the background");
+
+  // A dialog: Back takes Esc's path, and the screen stays.
+  const close = element({ dataset: { action: "supplier_close" } });
+  h.ids.overlay.querySelector = (selector) => (selector === ".modal .x[data-action]" ? close : null);
+  h.ids.overlay.classList.add("show");
+  assert.equal(h.window.almBack(), true);
+  await tick(0);
+  assert.deepEqual(h.calls.slice(-1).map((c) => c.command), ["supplier_close"]);
+});
+

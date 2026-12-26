@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -43,6 +44,15 @@ class MainActivity : TauriActivity() {
   // Android's WebView has no window.print(); expose the platform print and share dialogs.
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(PlatformBridge(this, webView), "AlmAndroid")
+    // Back asks the page (`window.almBack` in glue.js): it closes a dialog or goes back a
+    // screen; on the first screen the app goes to the background instead of closing.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        webView.evaluateJavascript("Boolean(window.almBack && window.almBack())") { handled ->
+          if (handled != "true") moveTaskToBack(true)
+        }
+      }
+    })
   }
 }
 

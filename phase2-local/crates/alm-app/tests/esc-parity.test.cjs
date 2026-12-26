@@ -52,10 +52,25 @@ const measure = `
   log.escTyped = state();
   await esc();
   log.escOnQuestion = state();
+  // Android's Back key takes the same path, with nothing focused too.
+  document.querySelector("#modalmount .modal .x").click();
+  await wait(30);
+  await press();
+  log.backAnswer = window.almBack();
+  await wait(30);
+  log.backNothingTyped = state();
+  await press();
+  const again = document.getElementById("name");
+  again.focus(); again.value = "Depot"; again.dispatchEvent(new Event("input", { bubbles: true }));
+  again.blur();
+  await wait(30);
+  window.almBack();
+  await wait(30);
+  log.backTyped = state();
   document.getElementById("results").textContent = btoa(JSON.stringify(log));
 })();`;
 
-test("Esc closes a dialog with nothing focused, and asks once something is typed", { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+test("Esc and Back close a dialog with nothing focused, and ask once something is typed", { skip: !browser && "Chrome/Chromium is not installed" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "alm-esc-"));
   try {
     const stub = `<script>window.__TAURI__ = { core: { invoke: async (c) => c === "supplier_edit" ? ${JSON.stringify(dialog).replaceAll("</", "<\\/")} : ${JSON.stringify(list).replaceAll("</", "<\\/")} } };</script>`;
@@ -77,6 +92,9 @@ test("Esc closes a dialog with nothing focused, and asks once something is typed
     assert.deepEqual(log.escNothingTyped, { focus: "body", open: false, asking: false }, "Esc closes it");
     assert.deepEqual(log.escTyped, { focus: "body", open: true, asking: true }, "Esc asks first");
     assert.deepEqual(log.escOnQuestion, { focus: "body", open: true, asking: false }, "Esc on the question keeps editing");
+    assert.equal(log.backAnswer, true, "Back was taken by the page");
+    assert.deepEqual(log.backNothingTyped, { focus: "body", open: false, asking: false }, "Back closes it");
+    assert.deepEqual(log.backTyped, { focus: "body", open: true, asking: true }, "Back asks first");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -87,8 +87,9 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
         _ => ("New Bill", "Provisional only; not posted"),
     };
     let mut html = format!(
-        r#"<template id="screen-nav" data-title="{title}" data-subtitle="{}">"#,
-        esc(subtitle)
+        r#"<template id="screen-nav" data-title="{title}" data-subtitle="{}" data-tab="{}">"#,
+        esc(subtitle),
+        esc(active)
     );
     for (section, items) in NAV {
         let _ = write!(html, r#"<div class="navsec">{section}</div>"#);

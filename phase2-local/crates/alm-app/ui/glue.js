@@ -67,6 +67,7 @@ async function show(pending) {
     view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
     nav.replaceChildren(screen.content);
+    remember(screen.dataset.tab);
     document.getElementById("ttl").textContent = screen.dataset.title;
     document.getElementById("tsub").textContent = screen.dataset.subtitle;
     const actions = view.querySelector("#screen-actions");
@@ -87,6 +88,33 @@ async function show(pending) {
     note(String(error), true);
   }
 }
+
+// Android's Back key (MainActivity asks the page): an open suggestion list or dialog closes as
+// Esc closes it, else the screen before this one comes back; on the first screen it answers
+// false and the app goes to the background, keeping what is open on it.
+const visited = [];
+let current = null;
+function remember(tab) {
+  if (!tab || tab === current) return;
+  if (current) visited.push(current);
+  if (visited.length > 50) visited.shift();
+  current = tab;
+}
+window.almBack = () => {
+  if (openSearch) {
+    collapseSearch();
+    return true;
+  }
+  if (overlay?.classList.contains("show")) {
+    dismiss();
+    return true;
+  }
+  const previous = visited.pop();
+  if (!previous) return false;
+  current = previous;
+  run("screen", { tab: previous });
+  return true;
+};
 
 function fields(form, submitter) {
   return Object.fromEntries(new FormData(form, submitter));
