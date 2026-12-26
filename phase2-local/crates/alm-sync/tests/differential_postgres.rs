@@ -2897,6 +2897,49 @@ fn product_tax_and_costs() {
             costs(Some(6_100), Some(3_900)),
         ),
     );
+    // A Piece line on another bill, then the Lime's first Pcs/Packet declaration: the sold
+    // pieces are converted with the stock, each keeping the cost it was sold at though the
+    // opening cost changed since, and both books give the lines the new pack.
+    let core = p.core();
+    let Intent::PostSale(mut piece) = sale(
+        &core,
+        &Bill {
+            draft: 2,
+            to: For::Customer(CUSTOMER),
+            lines: &[(LIME, 1)],
+            date: "2025-05-05",
+            paid: 0,
+            loading: 0,
+        },
+    ) else {
+        unreachable!()
+    };
+    piece.draft.replace_line(
+        std::num::NonZeroUsize::MIN,
+        alm_core::DraftLine::new(
+            alm_core::ProductId::new(LIME),
+            std::num::NonZeroU32::new(2).unwrap(),
+        )
+        .with_unit(alm_core::SaleUnit::Piece)
+        .with_rate(Some(alm_core::Money::from_minor_units(7_500))),
+    );
+    piece.prices = vec![alm_core::Money::from_minor_units(7_500)];
+    p.owner("a Piece line", &Intent::PostSale(piece));
+    let sell = p
+        .core()
+        .products
+        .iter()
+        .find(|r| r.id == LIME)
+        .unwrap()
+        .sell
+        .minor_units();
+    assert!(
+        p.owner(
+            "first Pcs/Packet after the cost change",
+            &product_pack(LIME, false, "Synthetic Lime", sell, 6)
+        )
+        .is_some()
+    );
     // The bill sold from the opening stock keeps its cost through a cancel, a restore and an
     // edit that takes one more packet at the new opening cost.
     let bill_id = alm_core::DraftId::new(1);

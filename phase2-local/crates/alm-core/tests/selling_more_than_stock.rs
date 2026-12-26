@@ -622,3 +622,78 @@ fn the_book_carries_shortages_and_the_managers_book_hides_their_cost() {
     assert!(read.sales.iter().all(|sale| sale.shorts.is_empty()));
     assert_eq!(read.settings.next_short, 0);
 }
+
+/// A bill keeps the cost it was sold at when Pcs/Packet is first declared after the opening
+/// stock's cost changed, and through edits that give pieces back to that lot and take more
+/// from it (the reviewer's check on the allocations being repriced at the lot's new cost).
+#[test]
+fn a_first_pcs_per_packet_after_an_opening_cost_change_keeps_the_sold_cost() {
+    use alm_core::confirmation::ProductCosts;
+    let mut shop = fixture().unwrap();
+    let opening = shop
+        .product_costs(OWNER, LIME)
+        .unwrap()
+        .1
+        .unwrap()
+        .minor_units();
+    post(&mut shop, 1, vec![DraftLine::new(LIME, n(4))]);
+    let sold = Some(4 * opening);
+    assert_eq!(cost(&shop, 1), sold);
+    let profit = |shop: &ConfirmationFixture| {
+        shop.sales_history(OWNER, day(), alm_core::confirmation::SalesPeriod::All, "")
+            .unwrap()
+            .profit
+            .unwrap()
+            .profit
+    };
+    let sold_profit = profit(&shop);
+    shop.set_product_costs(
+        OWNER,
+        LIME,
+        ProductCosts {
+            average: None,
+            opening: Some(rs(opening + 1_000)),
+        },
+    )
+    .unwrap();
+    let mut entry = shop.open_product_entry(OWNER, LIME).unwrap();
+    entry.apply_packet_quantity("6").unwrap();
+    shop.save_product_entry(OWNER, &entry).unwrap();
+    assert_eq!(
+        cost(&shop, 1),
+        sold,
+        "the declaration keeps the bill's cost"
+    );
+    assert_eq!(profit(&shop), sold_profit);
+    let held: Vec<_> = shop
+        .catalog()
+        .allocation_snapshot()
+        .into_iter()
+        .filter(|a| a.0 == 1)
+        .map(|a| (a.3, a.4))
+        .collect();
+    assert_eq!(held, [(4, sold)], "the allocation keeps it too");
+
+    // Give one packet back, then take two more. A kept line is costed at its sold cost per
+    // packet (`costAtSale`), so the bill stays at the opening stock's old ₹70 a packet; only
+    // the allocation's own record follows the lot's cost now.
+    let profit_cost = |shop: &ConfirmationFixture| {
+        let p = shop
+            .sales_history(OWNER, day(), alm_core::confirmation::SalesPeriod::All, "")
+            .unwrap()
+            .profit
+            .unwrap();
+        (
+            p.cost.minor_units(),
+            p.revenue.minor_units() - p.profit.minor_units(),
+        )
+    };
+    for packets in [3, 5] {
+        let mut edit = edit_of(&shop, 1);
+        edit.lines[0].line = DraftLine::new(LIME, n(packets));
+        shop.edit_bill(OWNER, DraftId::new(1), &edit).unwrap();
+        let expected = i64::from(packets) * opening;
+        assert_eq!(cost(&shop, 1), Some(expected), "{packets} packets");
+        assert_eq!(profit_cost(&shop), (expected, expected));
+    }
+}
