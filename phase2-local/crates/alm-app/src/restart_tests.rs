@@ -85,7 +85,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         .unwrap();
 
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: product.clone(),
             qty: "10".into(),
         })

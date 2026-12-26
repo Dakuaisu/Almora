@@ -250,7 +250,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
 
     // A purchase order received in two parts at different rates.
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: "1".into(),
             qty: "10".into(),
         })

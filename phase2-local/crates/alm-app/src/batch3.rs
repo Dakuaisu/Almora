@@ -46,7 +46,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     )
     .unwrap();
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: "2".into(),
             qty: "10".into(),
         })

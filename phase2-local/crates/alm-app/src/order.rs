@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::ipc::State;
 use alm_core::ProductId;
 use alm_core::confirmation::PurchaseSupplier;
@@ -51,12 +53,37 @@ impl Trial {
             .ok_or_else(|| "Planner unavailable.".into())
     }
 
-    pub(crate) fn order_add(&mut self, line: &Line) -> Result<(), String> {
-        let (id, qty) = (product(&line.product)?, quantity(&line.qty)?);
+    /// ＋ Add or ➕ Add all (`name="add"`): the plan form sends every row's Order Qty as typed
+    /// (`qty_<product>`), kept for the list drawn again; blank or 0 is the suggestion
+    /// (`+ORDERQ[item] || suggestQty`).
+    pub(crate) fn order_add(&mut self, terms: &HashMap<String, String>) -> Result<(), String> {
+        self.require_owner()?;
+        let mut typed = std::collections::BTreeMap::new();
+        for (name, text) in terms {
+            if let Some(id) = name.strip_prefix("qty_") {
+                typed.insert(product(id)?.value(), text.trim().to_owned());
+            }
+        }
+        self.order.typed.extend(typed);
+        let add = terms.get("add").map_or("", String::as_str);
+        if let Some(group) = add.strip_prefix("group:") {
+            return self.order_add_all(group);
+        }
+        let id = product(add)?;
+        let qty = quantity(self.order.typed.get(&id.value()).map_or("", String::as_str))?;
         if !self.planner()?.add_item(id, qty) {
             return Err("Item is already in the cart.".into());
         }
         Ok(())
+    }
+
+    /// One row's ＋ Add as the plan form sends it.
+    #[cfg(test)]
+    pub(crate) fn order_add_line(&mut self, line: &Line) -> Result<(), String> {
+        self.order_add(&HashMap::from([
+            ("add".to_owned(), line.product.clone()),
+            (format!("qty_{}", line.product), line.qty.clone()),
+        ]))
     }
 
     pub(crate) fn order_checkout(&mut self) -> Result<(), String> {
@@ -138,7 +165,10 @@ impl Trial {
 }
 
 #[tauri::command(async)]
-pub fn order_add(state: State<'_, AppState>, terms: Line) -> Result<String, String> {
+pub fn order_add(
+    state: State<'_, AppState>,
+    terms: HashMap<String, String>,
+) -> Result<String, String> {
     with(&state, "order", |trial| trial.order_add(&terms))
 }
 
@@ -199,13 +229,28 @@ pub fn order_search(state: State<'_, AppState>, terms: Search) -> Result<String,
     })
 }
 
-/// A group's "➕ Add all": every row shown in it that is not in the cart, at its suggestion.
+/// The search as it is typed: only the list is drawn again (`renderGroups`).
 #[tauri::command(async)]
-pub fn order_add_all(state: State<'_, AppState>, q: String) -> Result<String, String> {
-    with(&state, "order", |trial| trial.order_add_all(&q))
+pub fn order_search_live(state: State<'_, AppState>, terms: Search) -> Result<String, String> {
+    let mut trial = state.lock()?;
+    trial.require_owner()?;
+    trial.order.query = terms.q;
+    trial.planner()?;
+    let planner = trial
+        .order
+        .planner
+        .clone()
+        .ok_or("No order plan is open.")?;
+    Ok(crate::views::order_groups_html(
+        &trial.posted,
+        &planner,
+        &trial.order,
+    ))
 }
 
 impl Trial {
+    /// A group's "➕ Add all": every row shown in it that is not in the cart, at the quantity
+    /// typed in it or else its suggestion.
     pub(crate) fn order_add_all(&mut self, group: &str) -> Result<(), String> {
         let role = self.require_owner()?;
         self.planner()?;
@@ -215,9 +260,13 @@ impl Trial {
             .find(|(name, _)| name == group)
             .map(|(_, rows)| {
                 rows.into_iter()
-                    .map(|(row, _)| (row.product, None))
-                    .collect()
+                    .map(|(row, _)| {
+                        let typed = self.order.typed.get(&row.product.value());
+                        Ok((row.product, quantity(typed.map_or("", String::as_str))?))
+                    })
+                    .collect::<Result<_, String>>()
             })
+            .transpose()?
             .unwrap_or_default();
         self.planner()?.add_all(role, &members).map_err(refusal)?;
         self.message = format!("{group} added to cart");

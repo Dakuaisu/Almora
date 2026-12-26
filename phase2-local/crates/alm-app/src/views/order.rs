@@ -22,6 +22,8 @@ pub struct OrderState {
     pub query: String,
     pub draft: Option<PurchaseDraft>,
     pub warnings: Vec<String>,
+    /// Each row's Order Qty as typed (`ORDERQ`), kept while the list is drawn again.
+    pub typed: std::collections::BTreeMap<u64, String>,
 }
 
 impl Default for OrderState {
@@ -34,13 +36,36 @@ impl Default for OrderState {
             query: String::new(),
             draft: None,
             warnings: Vec::new(),
+            typed: std::collections::BTreeMap::new(),
         }
     }
 }
 
+const NO_SUPPLIER_PRICE: &str = "— no supplier price —";
+
+/// `a.localeCompare(b)` for group names: punctuation and symbols before digits before letters,
+/// letters ignoring case first.
+fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |s: &str| -> Vec<(u8, String)> {
+        s.chars()
+            .map(|c| {
+                let class = if c.is_alphabetic() {
+                    2
+                } else if c.is_numeric() {
+                    1
+                } else {
+                    0
+                };
+                (class, c.to_lowercase().collect())
+            })
+            .collect()
+    };
+    key(a).cmp(&key(b)).then_with(|| b.cmp(a))
+}
+
 /// The groups the planner shows (`renderGroups`): rows filtered by Low / Out and the search,
 /// grouped by brand (`company || "Other"`) or best supplier (`best || "— no supplier price —"`),
-/// groups by name, rows by stock on hand, lowest first.
+/// groups by name (`localeCompare`), rows by packets on hand, lowest first.
 pub fn order_groups<'a>(
     fixture: &ConfirmationFixture,
     planner: &'a OrderPlanner,
@@ -71,7 +96,7 @@ pub fn order_groups<'a>(
         let key = if state.by_supplier {
             row.best_supplier
                 .as_ref()
-                .map_or_else(|| "— no supplier price —".to_owned(), |s| s.name.clone())
+                .map_or_else(|| NO_SUPPLIER_PRICE.to_owned(), |s| s.name.clone())
         } else if brand.is_empty() {
             "Other".to_owned()
         } else {
@@ -82,14 +107,9 @@ pub fn order_groups<'a>(
             None => groups.push((key, vec![(row, brand)])),
         }
     }
-    // `localeCompare`: by letters ignoring case first.
-    groups.sort_by(|a, b| {
-        a.0.to_lowercase()
-            .cmp(&b.0.to_lowercase())
-            .then_with(|| b.0.cmp(&a.0))
-    });
+    groups.sort_by(|a, b| locale_cmp(&a.0, &b.0));
     for (_, rows) in &mut groups {
-        rows.sort_by_key(|(row, _)| row.stock.pieces);
+        rows.sort_by(|a, b| a.0.stock.cmp_packets(b.0.stock));
     }
     groups
 }
@@ -145,71 +165,14 @@ pub fn order_screen(
     let on = |yes: bool| if yes { "pill on" } else { "pill" };
     let _ = write!(
         html,
-        r#"<div class="row" style="margin-bottom:12px"><button class="{}" type="button" data-action="order_mode" data-q="brand">🏷 By Brand</button><button class="{}" type="button" data-action="order_mode" data-q="supplier">🏭 By Supplier</button><span style="width:8px"></span><button class="{}" type="button" data-action="order_low" data-q="on">Low / Out only</button><button class="{}" type="button" data-action="order_low" data-q="off">All products</button><form class="search" style="flex:1;min-width:180px" data-action="order_search" data-payload="terms"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item / brand…" aria-label="Search item or brand" value="{}"></form></div>"#,
+        r#"<div class="row" style="margin-bottom:12px"><button class="{}" type="button" data-action="order_mode" data-q="brand">🏷 By Brand</button><button class="{}" type="button" data-action="order_mode" data-q="supplier">🏭 By Supplier</button><span style="width:8px"></span><button class="{}" type="button" data-action="order_low" data-q="on">Low / Out only</button><button class="{}" type="button" data-action="order_low" data-q="off">All products</button><form class="search" style="flex:1;min-width:180px" data-action="order_search" data-payload="terms" data-live="order_search_live" data-target="order-groups" data-flush><span class="si">🔍</span><input id="order-search" class="inp" name="q" placeholder="Search item / brand…" aria-label="Search item or brand" value="{}" autocomplete="off"></form></div>"#,
         on(!state.by_supplier),
         on(state.by_supplier),
         on(state.low_only),
         on(!state.low_only),
         esc(&state.query)
     );
-    let groups = order_groups(fixture, planner, state);
-    if groups.is_empty() {
-        let _ = write!(
-            html,
-            r#"<div class="card"><div class="empty"><div class="big">✅</div>{}</div></div>"#,
-            if state.low_only {
-                "Nothing low right now — switch to All products to order anyway."
-            } else {
-                "No items match."
-            }
-        );
-    }
-    let icon = if state.by_supplier { "🏭" } else { "🏷" };
-    for (name, rows) in &groups {
-        let _ = write!(
-            html,
-            r#"<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="sectit" style="margin:0">{icon} {} · {}</div><button class="btn sm" type="button" data-action="order_add_all" data-q="{}">➕ Add all</button></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Stock</th><th class="num">Reorder</th><th class="num">Suggest</th><th class="num">Rate ₹</th><th>Order Qty</th><th class="num">Add</th></tr></thead><tbody>"#,
-            esc(name),
-            rows.len(),
-            esc(name)
-        );
-        for (row, brand) in rows {
-            let in_cart = cart.iter().any(|line| line.product == row.product);
-            // By Brand: the best supplier and rate under the name, else the brand.
-            let sub = match (&row.best_supplier, state.by_supplier) {
-                (Some(best), false) => {
-                    format!("best: {} @ {}", esc(&best.name), money_r(row.unit_rate))
-                }
-                _ => esc(brand),
-            };
-            let add = if in_cart {
-                r#"<span class="tag ok">in cart</span>"#.to_owned()
-            } else {
-                format!(
-                    r#"<form data-action="order_add" data-payload="terms" class="row" style="justify-content:flex-end"><input type="hidden" name="product" value="{}"><input class="inp num" name="qty" placeholder="{}" inputmode="numeric" aria-label="Order quantity {}" style="width:80px"><button class="btn sm" type="submit">＋ Add</button></form>"#,
-                    row.product,
-                    row.suggested_quantity,
-                    esc(&row.item)
-                )
-            };
-            let _ = write!(
-                html,
-                r#"<tr{}><td><b>{}</b><div class="muted" style="font-size:11px">{sub}</div></td><td class="num{}">{}</td><td class="num">{}</td><td class="num" style="font-weight:700;color:var(--accent)">{} pkt</td><td class="num">{}</td><td colspan="2" class="num">{add}</td></tr>"#,
-                if in_cart {
-                    r#" style="background:var(--good-bg)""#
-                } else {
-                    ""
-                },
-                esc(&row.item),
-                if row.stock.pieces <= 0 { " neg" } else { "" },
-                stock_label(row.stock.pieces, row.stock.pack.into()),
-                indian_digits(u64::from(row.reorder_level)),
-                row.suggested_quantity,
-                money_r(row.unit_rate),
-            );
-        }
-        html += "</tbody></table></div></div>";
-    }
+    html += &order_groups_html(fixture, planner, state);
     Ok(html)
 }
 
@@ -240,4 +203,81 @@ fn draft_card(draft: &PurchaseDraft, warnings: &[String]) -> String {
         );
     }
     html + r#"<div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="order_discard">Discard</button><button class="btn" type="submit" name="intent" value="paste">Fill from paste</button><button class="btn primary" type="submit" name="intent" value="save">Save Purchase Order</button></div></form></div>"#
+}
+
+/// The planner's list (`#order-groups`), replaced alone as the search is typed (`renderGroups`).
+/// One form holds every row, so ＋ Add and ➕ Add all send the quantities typed in them.
+pub fn order_groups_html(
+    fixture: &ConfirmationFixture,
+    planner: &OrderPlanner,
+    state: &OrderState,
+) -> String {
+    let cart = planner.cart();
+    let groups = order_groups(fixture, planner, state);
+    let mut html = String::from(
+        r#"<div id="order-groups"><form data-action="order_add" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>"#,
+    );
+    if groups.is_empty() {
+        let _ = write!(
+            html,
+            r#"<div class="card"><div class="empty"><div class="big">✅</div>{}</div></div>"#,
+            if state.low_only {
+                "Nothing low right now — switch to All products to order anyway."
+            } else {
+                "No items match."
+            }
+        );
+    }
+    let icon = if state.by_supplier { "🏭" } else { "🏷" };
+    for (name, rows) in &groups {
+        let _ = write!(
+            html,
+            r#"<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div class="sectit" style="margin:0">{icon} {} · {}</div><button class="btn sm" type="submit" name="add" value="group:{}">➕ Add all</button></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Stock</th><th class="num">Reorder</th><th class="num">Suggest</th><th class="num">Rate ₹</th><th>Order Qty</th><th class="num">Add</th></tr></thead><tbody>"#,
+            esc(name),
+            rows.len(),
+            esc(name)
+        );
+        for (row, brand) in rows {
+            let in_cart = cart.iter().any(|line| line.product == row.product);
+            // By Brand: the best supplier and rate under the name, else the brand.
+            let sub = match (&row.best_supplier, state.by_supplier) {
+                (Some(best), false) => {
+                    format!("best: {} @ {}", esc(&best.name), money_r(row.unit_rate))
+                }
+                _ => esc(brand),
+            };
+            let add = if in_cart {
+                r#"<span class="tag ok">in cart</span>"#.to_owned()
+            } else {
+                format!(
+                    r#"<span class="row" style="justify-content:flex-end"><input class="inp num" name="qty_{0}" placeholder="{1}" value="{2}" inputmode="numeric" aria-label="Order quantity {3}" style="width:80px"><button class="btn sm" type="submit" name="add" value="{0}">＋ Add</button></span>"#,
+                    row.product,
+                    row.suggested_quantity,
+                    esc(state
+                        .typed
+                        .get(&row.product.value())
+                        .map_or("", String::as_str)),
+                    esc(&row.item)
+                )
+            };
+            let _ = write!(
+                html,
+                r#"<tr{}><td><b>{}</b><div class="muted" style="font-size:11px">{sub}</div></td><td class="num{}">{}</td><td class="num">{}</td><td class="num" style="font-weight:700;color:var(--accent)">{} pkt</td><td class="num">{}</td><td colspan="2" class="num">{add}</td></tr>"#,
+                if in_cart {
+                    r#" style="background:var(--good-bg)""#
+                } else {
+                    ""
+                },
+                esc(&row.item),
+                if row.stock.pieces <= 0 { " neg" } else { "" },
+                stock_label(row.stock.pieces, row.stock.pack.into()),
+                indian_digits(u64::from(row.reorder_level)),
+                row.suggested_quantity,
+                money_r(row.unit_rate),
+            );
+        }
+        html += "</tbody></table></div></div>";
+    }
+    html += "</form></div>";
+    html
 }

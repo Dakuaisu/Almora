@@ -674,9 +674,9 @@ fn order_planner_cart_po_and_paste_follow_core_without_stock() {
         product: product.into(),
         qty: qty.into(),
     };
-    trial.order_add(&line("1", "6")).unwrap();
-    trial.order_add(&line("2", "")).unwrap();
-    assert!(trial.order_add(&line("1", "1")).is_err());
+    trial.order_add_line(&line("1", "6")).unwrap();
+    trial.order_add_line(&line("2", "")).unwrap();
+    assert!(trial.order_add_line(&line("1", "1")).is_err());
     let total = trial.order.planner.as_ref().unwrap().cart_total().unwrap();
     assert_eq!(total.minor_units(), 6 * 6_900 + 3_600);
     let html = trial.render("order").unwrap();
@@ -739,7 +739,7 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
     let root = Root::new("purchases");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: "2".into(),
             qty: "10".into(),
         })
@@ -1200,7 +1200,7 @@ fn order_render_refreshes_rates_and_suggestions_and_keeps_cart_quantities() {
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
     let lime = alm_core::ProductId::new(1);
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: "1".into(),
             qty: "3".into(),
         })

@@ -341,7 +341,7 @@ pub fn run() {
                 order::order_low,
                 order::order_mode,
                 order::order_search,
-                order::order_add_all,
+                order::order_search_live,
                 order::order_checkout,
                 order::order_po,
                 order::order_discard,
@@ -364,6 +364,7 @@ pub fn run() {
                 commands::rate_shown,
                 commands::rate_group,
                 commands::rate_search,
+                commands::rate_search_live,
                 commands::rate_toggle,
                 commands::print_page,
                 commands::share_text

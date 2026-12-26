@@ -54,15 +54,39 @@ pub fn ratelist_screen(
     let (ticked, total) = fixture.rate_list_count(role, selection)?;
     let _ = write!(
         html,
-        r#"</div><div class="row" style="margin-bottom:10px"><form class="search" style="flex:1;min-width:180px" data-action="rate_search" data-payload="terms"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}"></form><button class="btn sm" type="button" data-action="rate_shown" data-q="on">✓ Select shown</button><button class="btn sm" type="button" data-action="rate_shown" data-q="off">✕ Clear shown</button><span style="font-weight:700;white-space:nowrap"><span class="{}">{ticked}</span> of {total} selected</span></div><div style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius)">"#,
+        r#"</div><div class="row" style="margin-bottom:10px"><form class="search" style="flex:1;min-width:180px" data-action="rate_search" data-payload="terms" data-live="rate_search_live" data-target="rate-picker" data-flush><span class="si">🔍</span><input id="rate-search" class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}" autocomplete="off"></form><button class="btn sm" type="button" data-action="rate_shown" data-q="on">✓ Select shown</button><button class="btn sm" type="button" data-action="rate_shown" data-q="off">✕ Clear shown</button><span style="font-weight:700;white-space:nowrap"><span class="{}">{ticked}</span> of {total} selected</span></div>"#,
         esc(&selection.query),
         if ticked > 0 { "pos" } else { "neg" },
+    );
+    html += &picker(&rows);
+    html += "</div>";
+    if fixture
+        .rate_list_text(role, selection, business, today)?
+        .is_none()
+    {
+        html += r#"<div class="help" style="margin-top:12px">Tick at least one item first.</div>"#;
+    }
+    Ok(html)
+}
+
+/// The ticks list (`renderPicker`), replaced alone as the search is typed.
+pub fn rate_picker(
+    fixture: &ConfirmationFixture,
+    role: Role,
+    selection: &mut RateListSelection,
+) -> Result<String, ProductEntryError> {
+    Ok(picker(&fixture.rate_list_rows(role, selection)?))
+}
+
+fn picker(rows: &[alm_core::confirmation::rate_list::RateListRow]) -> String {
+    let mut html = String::from(
+        r#"<div id="rate-picker" style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius)">"#,
     );
     if rows.is_empty() {
         html += r#"<div class="empty" style="padding:26px">No items match</div>"#;
     }
     let mut groups: Vec<(&str, Vec<&alm_core::confirmation::rate_list::RateListRow>)> = Vec::new();
-    for row in &rows {
+    for row in rows {
         match groups.iter_mut().find(|(brand, _)| *brand == row.brand) {
             Some((_, members)) => members.push(row),
             None => groups.push((&row.brand, vec![row])),
@@ -105,12 +129,6 @@ pub fn ratelist_screen(
             );
         }
     }
-    html += "</div></div>";
-    if fixture
-        .rate_list_text(role, selection, business, today)?
-        .is_none()
-    {
-        html += r#"<div class="help" style="margin-top:12px">Tick at least one item first.</div>"#;
-    }
-    Ok(html)
+    html += "</div>";
+    html
 }

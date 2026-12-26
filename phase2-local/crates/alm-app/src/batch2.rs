@@ -124,8 +124,8 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
         product: product.into(),
         qty: qty.into(),
     };
-    trial.order_add(&line("1", "6")).unwrap();
-    trial.order_add(&line("2", "10")).unwrap();
+    trial.order_add_line(&line("1", "6")).unwrap();
+    trial.order_add_line(&line("2", "10")).unwrap();
     assert_eq!(
         trial.order.planner.as_ref().unwrap().cart_total().unwrap(),
         money(6 * 6_900 + 10 * 3_500)

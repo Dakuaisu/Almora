@@ -46,7 +46,7 @@ pub(crate) fn six_pack(trial: &mut Trial) -> ProductId {
     trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
     trial.product_save(&form("6", "12.50")).unwrap();
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: id.value().to_string(),
             qty: "5".into(),
         })

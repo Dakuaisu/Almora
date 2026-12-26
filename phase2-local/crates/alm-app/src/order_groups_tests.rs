@@ -37,8 +37,13 @@ fn the_planner_groups_by_brand_or_supplier_filters_and_adds_a_group() {
             crate::gst_print::esc(name),
             rows.len()
         )));
-        let stock: Vec<_> = rows.iter().map(|(r, _)| r.stock.pieces).collect();
-        assert!(stock.windows(2).all(|w| w[0] <= w[1]), "lowest stock first");
+        let stock: Vec<_> = rows.iter().map(|(r, _)| r.stock).collect();
+        assert!(
+            stock
+                .windows(2)
+                .all(|w| w[0].cmp_packets(w[1]) != std::cmp::Ordering::Greater),
+            "fewest packets first"
+        );
     }
 
     trial.order.by_supplier = true;
@@ -74,4 +79,201 @@ fn the_planner_groups_by_brand_or_supplier_filters_and_adds_a_group() {
     if !html.contains("<b>Synthetic ") {
         assert!(html.contains("Nothing low right now — switch to All products to order anyway."));
     }
+}
+
+fn sell_lime(trial: &mut Trial, packets: u32) {
+    use crate::bill_entry::{Header, HeaderIntent};
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(
+            alm_core::ProductId::new(1),
+            std::num::NonZeroU32::new(packets).unwrap(),
+        )
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    trial
+        .sale_prepare(&crate::billing::Terms {
+            date: "2025-04-30".into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial
+        .posting
+        .pending(alm_core::Role::Owner)
+        .unwrap()
+        .serial();
+    trial.sale_confirm(serial).unwrap();
+}
+
+/// Item 11: rows by packets on hand (`a.st.onHand - b.st.onHand`), "— no supplier price —"
+/// first (`localeCompare`), and Add all and ＋ Add take the quantity typed in each row
+/// (`+ORDERQ[item] || suggestQty`).
+#[test]
+fn rows_sort_by_packets_and_add_all_takes_the_typed_quantities() {
+    let root = Root::new("order-typed");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let six = crate::products_pack_tests::sell_four_pieces_of_a_new_pack(&mut trial, "6");
+    sell_lime(&mut trial, 45);
+    trial.order = Default::default();
+    trial.order.low_only = false;
+    trial.render("order").unwrap();
+    let planner = trial
+        .posted
+        .open_order_planner(alm_core::Role::Owner)
+        .unwrap();
+    let groups = crate::views::order_groups(&trial.posted, &planner, &trial.order);
+    let other: Vec<_> = groups
+        .iter()
+        .find(|(name, _)| name == "Other")
+        .unwrap()
+        .1
+        .iter()
+        .map(|(row, _)| (row.item.as_str(), row.stock.pieces))
+        .collect();
+    // 26 pieces of six are 4⅓ packets, fewer than the Lime's 5 pieces of one.
+    assert_eq!(
+        other[..2],
+        [("Synthetic Six Pack", 26), ("Synthetic Lime", 5)],
+        "{other:?}"
+    );
+
+    // A product with no supplier price yet.
+    let unpriced = trial.posted.next_product_id(alm_core::Role::Owner).unwrap();
+    trial.products.form = Some(
+        trial
+            .posted
+            .begin_product_entry(alm_core::Role::Owner, unpriced)
+            .unwrap(),
+    );
+    trial
+        .product_save(&crate::products::Form {
+            item: "Synthetic Unpriced".into(),
+            ..crate::products_pack_tests::form("")
+        })
+        .unwrap();
+    trial.order = Default::default();
+    trial.order.low_only = false;
+    trial.order.by_supplier = true;
+    let planner = trial
+        .posted
+        .open_order_planner(alm_core::Role::Owner)
+        .unwrap();
+    let names: Vec<_> = crate::views::order_groups(&trial.posted, &planner, &trial.order)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names[0], "— no supplier price —", "{names:?}");
+    let html = trial.render("order").unwrap();
+    assert!(html.contains(
+        r#"<button class="btn sm" type="submit" name="add" value="group:Synthetic Wholesale">➕ Add all</button>"#
+    ));
+    assert!(
+        html.contains(r#"<input class="inp num" name="qty_1" placeholder=""#),
+        "{html}"
+    );
+
+    // Add all sends every row's typed quantity: the group's two rows at 7 and 3, and the
+    // Soda's 4 is kept for its own row.
+    let terms = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let six_qty = format!("qty_{}", six.value());
+    let unpriced_qty = format!("qty_{}", unpriced.value());
+    trial
+        .order_add(&terms(&[
+            ("add", "group:Synthetic Wholesale"),
+            ("qty_1", "7"),
+            (&six_qty, "3"),
+            ("qty_2", "4"),
+            (&unpriced_qty, ""),
+        ]))
+        .unwrap();
+    let cart = |trial: &Trial| {
+        let mut cart: Vec<_> = trial
+            .order
+            .planner
+            .as_ref()
+            .unwrap()
+            .cart()
+            .iter()
+            .map(|l| (l.product.value(), l.quantity))
+            .collect();
+        cart.sort_unstable();
+        cart
+    };
+    assert_eq!(cart(&trial), [(1, 7), (six.value(), 3)]);
+    let html = trial.render("order").unwrap();
+    assert!(
+        html.contains(r#"name="qty_2" placeholder="1" value="4" inputmode="numeric""#),
+        "{html}"
+    );
+    trial
+        .order_add(&terms(&[("add", "2"), ("qty_2", "4")]))
+        .unwrap();
+    assert!(cart(&trial).contains(&(2, 4)));
+    // 0 or blank is the suggestion.
+    let suggested = planner
+        .rows(false)
+        .find(|r| r.product == unpriced)
+        .unwrap()
+        .suggested_quantity;
+    trial
+        .order_add(&terms(&[
+            ("add", &unpriced.value().to_string()),
+            (&unpriced_qty, "0"),
+        ]))
+        .unwrap();
+    assert!(cart(&trial).contains(&(unpriced.value(), suggested)));
+}
+
+/// Item 11: both searches filter as they are typed, replacing only their list so the box
+/// keeps its focus and caret (L10653, L11344).
+#[test]
+fn the_order_and_rate_searches_filter_as_they_are_typed() {
+    let root = Root::new("live-search");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.order.low_only = false;
+    let html = trial.render("order").unwrap();
+    assert!(html.contains(r#"data-action="order_search" data-payload="terms" data-live="order_search_live" data-target="order-groups" data-flush>"#));
+    assert!(html.contains(r#"<div id="order-groups">"#));
+    let state = std::sync::Mutex::new(trial);
+    let list = crate::order::order_search_live(
+        crate::ipc::State::for_test(&state, "order_search_live").unwrap(),
+        serde_json::from_str(r#"{"q": "lim", "_changed": "q"}"#).unwrap(),
+    )
+    .unwrap();
+    assert!(list.starts_with(r#"<div id="order-groups">"#) && list.ends_with("</form></div>"));
+    assert!(list.contains("<b>Synthetic Lime</b>") && !list.contains("<b>Synthetic Soda</b>"));
+    assert!(
+        !list.contains("order-search"),
+        "the box is outside the list"
+    );
+    let mut trial = state.into_inner().unwrap();
+    assert_eq!(trial.order.query, "lim");
+
+    let html = trial.render("ratelist").unwrap();
+    assert!(html.contains(r#"data-action="rate_search" data-payload="terms" data-live="rate_search_live" data-target="rate-picker" data-flush>"#));
+    let state = std::sync::Mutex::new(trial);
+    let list = crate::commands::rate_search_live(
+        crate::ipc::State::for_test(&state, "rate_search_live").unwrap(),
+        serde_json::from_str(r#"{"q": "soda", "_changed": "q"}"#).unwrap(),
+    )
+    .unwrap();
+    assert!(list.starts_with(r#"<div id="rate-picker""#) && list.ends_with("</div>"));
+    assert!(
+        list.contains("Synthetic Soda") && !list.contains("Synthetic Lime"),
+        "{list}"
+    );
 }

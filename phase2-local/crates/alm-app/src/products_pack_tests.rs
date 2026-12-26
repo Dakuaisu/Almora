@@ -42,7 +42,7 @@ pub(crate) fn sell_four_pieces_of_a_new_pack(trial: &mut Trial, pack: &str) -> P
     trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
     trial.product_save(&form(pack)).unwrap();
     trial
-        .order_add(&crate::order::Line {
+        .order_add_line(&crate::order::Line {
             product: id.value().to_string(),
             qty: "5".into(),
         })
