@@ -2,6 +2,8 @@
 //! Every rule lives in `alm-core`/`alm-store`; the page only displays returned HTML.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod adjust_log_tests;
 mod backup;
 #[cfg(test)]
 mod batch2;
@@ -278,6 +280,8 @@ pub fn run() {
                 stock::stock_filter,
                 stock::stock_lots,
                 stock::stock_lots_close,
+                stock::stock_log,
+                stock::stock_log_close,
                 stock::stock_count,
                 stock::stock_adjust,
                 stock::stock_adjust_close,

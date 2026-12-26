@@ -9,7 +9,7 @@ impl Trial {
         self.refresh()?;
         let tab = if tab == "draft" { "bill" } else { tab };
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
-            return Ok(views::tabs(tab)
+            return Ok(views::tabs(tab, self.role())
                 + &views::session_header(None, Some(&config.url))
                 + &crate::dev_authority::login_screen(config, &self.message));
         }
@@ -338,7 +338,7 @@ impl Trial {
             .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
         Ok(format!(
             r#"{}{}{}<template id="screen-theme" data-theme="{}" data-privacy="{}"></template>{body}"#,
-            views::tabs(tab),
+            views::tabs(tab, self.role()),
             views::session_header(
                 Some((account, self.role())),
                 self.rest.as_ref().map(alm_sync::RestAuthority::base)

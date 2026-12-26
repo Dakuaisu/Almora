@@ -20,6 +20,81 @@ pub struct StockState {
     pub lots: Option<ProductId>,
     /// The product whose Adjust dialog is open.
     pub adjust: Option<ProductId>,
+    /// The Adjustment Log is open.
+    pub log: bool,
+}
+
+fn reason_text(reason: Option<alm_core::confirmation::StockCountReason>) -> &'static str {
+    use alm_core::confirmation::StockCountReason as R;
+    match reason {
+        None => "",
+        Some(R::CountCorrection) => "Count correction",
+        Some(R::DamageOrLeakage) => "Damage / leakage",
+        Some(R::Expired) => "Expired",
+        Some(R::TheftOrUnknown) => "Theft / unknown",
+        Some(R::OwnUseOrSample) => "Own use / sample",
+        Some(R::Other) => "Other",
+    }
+}
+
+/// `showAdjustLog` (HTML L8266-8303): every physical-count correction, newest first, at most
+/// 300. Corrections of one day are listed item by item, newest last saved first within an item.
+pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
+    let mut rows = Vec::new();
+    for product in &book.products {
+        let item = product
+            .details
+            .as_ref()
+            .map_or_else(|| product.id.to_string(), |d| d.item.clone());
+        for (index, count) in product.counts.iter().enumerate() {
+            let pieces = product.count_pieces.get(index).copied().flatten();
+            rows.push((count.date, index, item.clone(), count.clone(), pieces));
+        }
+    }
+    rows.sort_by(|a, b| b.0.to_string().cmp(&a.0.to_string()).then(b.1.cmp(&a.1)));
+    let mut html = String::from(
+        r#"<div class="help" style="margin-bottom:8px">Every physical-count correction, newest first. This history is permanent — it never merges or disappears.</div><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Date</th><th>Item</th><th class="num">±Pkt</th><th class="num">Change</th><th>Reason</th><th>Note</th></tr></thead><tbody>"#,
+    );
+    if rows.is_empty() {
+        html += r#"<tr><td colspan="6"><div class="empty">No adjustments yet</div></td></tr>"#;
+    }
+    for (date, _, item, count, pieces) in rows.into_iter().take(300) {
+        // Exact pieces where the count recorded them ("9 + 3pc"), else whole packets.
+        let (from, to, delta) = match pieces {
+            Some((from, to, pack)) => {
+                let pack = NonZeroU64::new(u64::from(pack)).unwrap_or(NonZeroU64::MIN);
+                (
+                    stock_label(from, pack),
+                    stock_label(to, pack),
+                    (to - from, stock_label(to - from, pack)),
+                )
+            }
+            None => {
+                let one = NonZeroU64::MIN;
+                (
+                    stock_label(count.from, one),
+                    stock_label(count.to, one),
+                    (count.delta, stock_label(count.delta, one)),
+                )
+            }
+        };
+        let (class, sign) = if delta.0 > 0 {
+            ("pos", "+")
+        } else {
+            ("neg", "")
+        };
+        let _ = write!(
+            html,
+            r#"<tr><td>{}</td><td>{}</td><td class="num {class}">{sign}{}</td><td class="num muted">{from} → {to}</td><td>{}</td><td class="muted">{}</td></tr>"#,
+            date.display(),
+            esc(&item),
+            delta.1,
+            reason_text(count.reason),
+            esc(count.note.as_deref().unwrap_or("")),
+        );
+    }
+    html += "</tbody></table></div>";
+    super::modal("🧾", "Adjustment Log", "stock_log_close", true, &html)
 }
 
 pub fn stock_screen(
@@ -79,6 +154,12 @@ pub fn stock_screen(
         html += &stock_row((row, *status), role, &quantity);
     }
     html += "</tbody></table></div>";
+    if state.log
+        && role == Role::Owner
+        && let Some(owner) = &projected.owner
+    {
+        html += &adjust_log(&owner.book);
+    }
     if let Some(id) = state.lots {
         let lots = fixture.open_stock_lots(role, id)?;
         let name = list

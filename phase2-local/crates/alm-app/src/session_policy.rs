@@ -91,7 +91,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "gst_customer_search"
         | "share_text" => C::GstSales,
         "stock_filter" => C::Stock,
-        "stock_lots" | "stock_lots_close" => C::StockLots,
+        "stock_lots" | "stock_lots_close" | "stock_log" | "stock_log_close" => C::StockLots,
         "stock_count" | "stock_adjust" | "stock_adjust_close" => C::CountStock,
         "products_filter" | "product_new" | "product_edit" | "product_save" | "product_close"
         | "product_delete" | "product_preview" => C::Products,

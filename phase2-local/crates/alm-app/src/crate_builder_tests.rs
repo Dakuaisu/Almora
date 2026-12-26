@@ -264,6 +264,9 @@ fn a_manager_builds_a_crate_and_posts_it_and_an_unchanged_saved_crate_stays_a_cr
     let invoice = trial.bill_post("0").unwrap();
     assert!(trial.invoice_fresh, "the saved bill opens");
     let estimate = trial.render("estimate").unwrap();
-    assert!(estimate.contains(&format!("Estimate-{invoice}-")), "{estimate}");
+    assert!(
+        estimate.contains(&format!("Estimate-{invoice}-")),
+        "{estimate}"
+    );
     assert!(estimate.contains("Crate: Manager Crate"), "{estimate}");
 }

@@ -170,3 +170,21 @@ pub fn stock_lots(state: State<'_, AppState>, id: IpcId) -> Result<String, Strin
         Ok(())
     })
 }
+
+/// "🧾 Adjust Log" (HTML `showAdjustLog`): the Owner's count history.
+#[tauri::command(async)]
+pub fn stock_log(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "stock", |trial| {
+        trial.require(alm_core::permissions::Capability::StockLots)?;
+        trial.stock.log = true;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn stock_log_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "stock", |trial| {
+        trial.stock.log = false;
+        Ok(())
+    })
+}

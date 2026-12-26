@@ -43,7 +43,7 @@ const NAV: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-pub fn tabs(active: &str) -> String {
+pub fn tabs(active: &str, role: alm_core::Role) -> String {
     let (title, subtitle) = match active {
         "counter" => ("Counter", "What to do next · counts only"),
         "customers" => ("Customers", "Contacts & credit ledger (udhaar)"),
@@ -137,7 +137,12 @@ pub fn tabs(active: &str) -> String {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">🖨️ Print</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>"#;
     }
     if active == "stock" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button></template>"#;
+        // The Adjust Log is the Owner's: a Manager's book holds no count history.
+        html += if role == alm_core::Role::Owner {
+            r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button><button type="button" class="btn" data-action="stock_log">🧾 Adjust Log</button></template>"#
+        } else {
+            r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button></template>"#
+        };
     }
     if active == "reorder" {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="reorder_copy_text" data-copied="Reorder list copied ✓">📋 Copy List</button></template>"#;
