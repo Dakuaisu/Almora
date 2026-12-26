@@ -95,8 +95,6 @@ impl Trial {
         Ok((format!("Bill-{}.png", bill.invoice), image))
     }
 
-    /// The bill as WhatsApp text (`waText`) at the device's balance preference, with the
-    /// customer's mobile as the directory holds it (`""` for a walk-in or a typed name).
     /// The listed customer a posted bill is to, if any.
     fn bill_customer_id(&self, role: alm_core::Role, id: DraftId) -> Option<String> {
         match self
@@ -112,6 +110,8 @@ impl Trial {
         }
     }
 
+    /// The bill as WhatsApp text (`waText`) at the device's balance preference, with the
+    /// customer's mobile as the directory holds it (`""` for a walk-in or a typed name).
     pub(crate) fn bill_text(&self, id: DraftId) -> Result<(String, String), String> {
         let role = self.require(alm_core::permissions::Capability::ShareBill)?;
         let mode = self.prefs.balance_mode();

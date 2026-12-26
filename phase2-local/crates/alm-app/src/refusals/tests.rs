@@ -445,4 +445,11 @@ fn the_authoritys_sentences_reach_the_screen() {
         user_message(r#"Rejected("ALM05 invalid_terms: line")"#),
         super::FALLBACK
     );
+    // The SQL's "Invalid receipt" is the core's InvalidReceipt, in the app's words.
+    for refusal in [
+        r#"Rejected("ALM05 invalid_terms: Invalid receipt")"#,
+        "InvalidReceipt",
+    ] {
+        assert_eq!(user_message(refusal), super::RECEIVE, "{refusal}");
+    }
 }

@@ -35,7 +35,7 @@ fn wording(token: &str) -> Option<&'static str> {
         "InvalidMrp" => alm_core::confirmation::MRP_INVALID,
         "PieceRateRequired" => alm_core::confirmation::PIECE_RATE_REQUIRED,
         "InvalidCases" | "QuantityOutOfRange" => "Enter quantity (cases)",
-        "InvalidReceipt" => "Enter at least one quantity to receive",
+        "InvalidReceipt" => RECEIVE,
         "InvalidAmount" | "Invalid" | "InvalidPrice" => ENTER_AMOUNT,
         "LoadingCharge" => "Enter the loading charge in rupees per packet.",
         "OrderNotFound" => "PO not found",
@@ -102,6 +102,7 @@ fn wording(token: &str) -> Option<&'static str> {
 }
 
 const PIECES: &str = "The crate's pieces don't make whole packets.";
+const RECEIVE: &str = "Enter at least one quantity to receive";
 
 /// New Bill's pricing refusal; a crate amount refused means pieces that don't make packets.
 pub(crate) fn pricing(
@@ -132,6 +133,8 @@ fn reason(text: &str) -> Option<&'static str> {
         INVALID_LOOSE
     } else if text.contains("whole packs") {
         PIECES
+    } else if text.contains("invalid receipt") {
+        RECEIVE
     } else if text.contains("pcs/packet can only change") {
         alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK
     } else if text.contains("pcs/packet must be a whole number") {
