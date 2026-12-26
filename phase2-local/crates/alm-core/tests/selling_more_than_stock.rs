@@ -11,7 +11,7 @@ use alm_core::confirmation::demo_fixture::{CUSTOMER, customer_id, directory, fix
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::confirmation::owner_billing::{SaleTerms, post_saved_sale};
 use alm_core::confirmation::{
-    BillEdit, ConfirmationFixture, CrateTemplate, EditedCrate, EditedLine, MovementRange,
+    BillEdit, ConfirmationFixture, CrateTemplate, EditedCrate, EditedLine, LineEdit, MovementRange,
     PaymentMode, PhysicalCountError, PhysicalCountInput, ProductPriceInput, PurchaseDraft,
     PurchaseLine, PurchaseOrderId, PurchaseProduct, PurchaseSupplier, ReceiveLine, ReceiveRequest,
     ReorderStatus, StockCountReason, StockStatus,
@@ -419,6 +419,24 @@ fn receipts_cover_some_all_and_more_than_the_shortage() {
     assert_eq!(pieces(&shop, LIME), 2);
     assert_eq!(shop.catalog().lot_snapshot(LIME), [0, 0, 0, 2]);
     assert_eq!(cost(&shop, 1), frozen.0);
+
+    // A first edit freezes the line at its cost as sold, not at the rate that covered it.
+    shop.edit_posted_lines(
+        OWNER,
+        DraftId::new(2),
+        &[LineEdit {
+            quantity: n(2),
+            price: rs(12_050),
+        }],
+    )
+    .unwrap();
+    let book = shop.owner_book(OWNER, &ManualCashBook::default()).unwrap();
+    let edited = book.sales.iter().find(|s| s.draft == DraftId::new(2));
+    assert_eq!(
+        edited.map(|s| s.line_units.clone()),
+        Some(vec![(0, Some(rs(7_000)))])
+    );
+    assert_eq!(cost(&shop, 2), Some(14_000));
 }
 
 #[test]

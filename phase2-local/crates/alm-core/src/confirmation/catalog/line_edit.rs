@@ -25,10 +25,9 @@ impl Catalog {
         let mut staged = self.clone();
         let mut total = Some(0_i64);
         for (line, &(product, from, to)) in lines.iter().enumerate() {
-            let line_cost = self.line_cost(sale, line);
             let frozen = match self.allocations.line_units.get(&(sale, line)) {
                 Some(unit) => *unit,
-                None => line_cost.and_then(|cost| unit_cost(cost, from)),
+                None => self.first_frozen_unit(sale, line),
             };
             staged.allocations.line_units.insert((sale, line), frozen);
             if to > from {
