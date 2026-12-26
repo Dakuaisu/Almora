@@ -1577,6 +1577,7 @@ fn manager_posts_edits_and_cancels() {
             mobile: mobile.into(),
             addr1: " 3 Synthetic Road ".into(),
             addr2: String::new(),
+            ..Default::default()
         })
     };
     manager(
@@ -1870,6 +1871,7 @@ fn walk_in_cash_sales() {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            ..Default::default()
         }),
     );
     let core = p.core();
@@ -3322,6 +3324,121 @@ fn one_off_crate_bills() {
         &Intent::RestoreSale {
             draft: DraftId::new(61),
         },
+    );
+    p.finish();
+}
+
+/// Customers and payments (DEC-042): a stale rename, then one with a GSTIN and an opening that
+/// the customer's bill and payments follow, a payment's note, the Manager's limits, a bill under
+/// the old name (stale), a delete refused while owed and one done, and nothing new for the
+/// deleted customer until the name is added again.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn customers_and_payments() {
+    use alm_core::confirmation::owner_billing::CustomerContact;
+    use differential::script::{day, rs};
+    let Some(mut p) = Pair::new("customers_and_payments") else {
+        return;
+    };
+    let contact = |id: Option<&str>, name: &str| CustomerContact {
+        id: id.map(str::to_owned),
+        name: name.into(),
+        ..Default::default()
+    };
+    let bill = |draft: u64, to: (&'static str, &'static str)| Bill {
+        draft,
+        to: For::Customer(to),
+        lines: &[(LIME, 1)],
+        date: "2025-04-10",
+        paid: 2_050,
+        loading: 0,
+    };
+    let core = p.core();
+    p.owner("bill", &sale(&core, &bill(1, CUSTOMER)));
+    p.owner(
+        "payment with a note",
+        &Intent::RecordReceipt {
+            customer: CUSTOMER.0.into(),
+            date: day("2025-04-11"),
+            amount: rs(1_000),
+            online: false,
+            note: "UPI ref 42".into(),
+        },
+    );
+    p.owner("payment", &receipt(CUSTOMER.0, "2025-04-11", 500, true));
+    p.owner(
+        "stale rename",
+        &Intent::SaveCustomer(CustomerContact {
+            was: Some("Someone Else".into()),
+            ..contact(Some(CUSTOMER.0), "Synthetic Corner")
+        }),
+    );
+    p.owner(
+        "rename",
+        &Intent::SaveCustomer(CustomerContact {
+            was: Some(CUSTOMER.1.into()),
+            gstin: Some("27AAAPL1234C1ZV".into()),
+            opening: Some(rs(-5_050)),
+            mobile: "90000 00001".into(),
+            ..contact(Some(CUSTOMER.0), "Synthetic Corner")
+        }),
+    );
+    p.run(
+        Role::Manager,
+        "manager rename",
+        &Intent::SaveCustomer(CustomerContact {
+            was: Some("Synthetic Corner".into()),
+            ..contact(Some(CUSTOMER.0), "Synthetic Two")
+        }),
+    );
+    p.run(
+        Role::Manager,
+        "manager contact",
+        &Intent::SaveCustomer(CustomerContact {
+            mobile: "90000 00009".into(),
+            ..contact(Some(CUSTOMER.0), "Synthetic Corner")
+        }),
+    );
+    let core = p.core();
+    p.owner("bill under the old name", &sale(&core, &bill(2, CUSTOMER)));
+    let renamed = (CUSTOMER.0, "Synthetic Corner");
+    p.owner("bill under the new name", &sale(&core, &bill(2, renamed)));
+    p.owner(
+        "delete refused while owed",
+        &Intent::DeleteCustomer {
+            id: CUSTOMER.0.into(),
+        },
+    );
+    p.owner(
+        "new customer with a GSTIN and an opening",
+        &Intent::SaveCustomer(CustomerContact {
+            gstin: Some("09ABCDE1234F1Z5".into()),
+            opening: Some(rs(2_500)),
+            ..contact(None, "Synthetic Depot")
+        }),
+    );
+    p.owner(
+        "delete",
+        &Intent::DeleteCustomer {
+            id: MARKET.0.into(),
+        },
+    );
+    p.owner(
+        "payment for the deleted",
+        &receipt(MARKET.0, "2025-04-12", 100, false),
+    );
+    p.owner(
+        "opening for the deleted",
+        &Intent::SaveOpening {
+            customer: MARKET.0.into(),
+            amount: Some(rs(100)),
+            date: None,
+        },
+    );
+    p.owner("bill for the deleted", &sale(&core, &bill(3, MARKET)));
+    p.owner(
+        "the name again",
+        &Intent::SaveCustomer(contact(None, MARKET.1)),
     );
     p.finish();
 }

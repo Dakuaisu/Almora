@@ -167,22 +167,45 @@ pub fn compare(core: &Effects, sql: &Effects) -> Vec<String> {
     out
 }
 
-/// The authority's own clock stamps (receipt and bill creation keys) differ between the two;
-/// only their presence is compared.
+/// The authority's own clock stamps (bill and receipt creation keys) differ between the two;
+/// their order is compared: each key becomes its place among the book's keys, a bill before a
+/// payment of the same millisecond.
 fn unstamped(book: &OwnerBook) -> OwnerBook {
     let mut b = book.clone();
-    for s in &mut b.sales {
-        s.creation_key = s.creation_key.map(|_| 0);
-    }
-    for r in &mut b.receipts {
-        if let Some((_, key)) = r.selected.as_mut() {
-            *key = 0;
+    let mut keys: Vec<(u64, bool, usize)> = b
+        .sales
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.creation_key.map(|key| (key, false, i)))
+        .chain(
+            b.receipts
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.selected.as_ref().map(|(_, key)| (*key, true, i))),
+        )
+        .collect();
+    keys.sort_unstable();
+    for (place, (_, receipt, i)) in (0_u64..).zip(keys) {
+        if receipt {
+            if let Some((_, key)) = b.receipts[i].selected.as_mut() {
+                *key = place;
+            }
+        } else {
+            b.sales[i].creation_key = Some(place);
         }
     }
     for a in &mut b.activity {
         a.at_ms = 0;
     }
     b
+}
+
+/// The core's command stamps rise by a millisecond per call, as the authority's clock does
+/// between commands, so the books' creation keys have an order to compare.
+fn rising_clock() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1_700_000_000_000);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 fn compare_book(out: &mut Vec<String>, core: &OwnerBook, sql: &OwnerBook) {
@@ -281,7 +304,7 @@ impl Pair {
         let mut shop = fixture().unwrap();
         seed_purchasing(&mut shop).unwrap();
         terms(&mut shop);
-        let mut local = LocalAuthority::new(shop, directory()).with_clock(|| 1_700_000_000_000);
+        let mut local = LocalAuthority::new(shop, directory()).with_clock(rising_clock);
         local.set_caller("diff-device", "diff-owner");
         local.set_role_caller(Role::Manager, "diff-device", "diff-manager");
         let pg = PgAuthority::connect(&local)?;

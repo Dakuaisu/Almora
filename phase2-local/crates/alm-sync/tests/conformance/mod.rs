@@ -697,6 +697,7 @@ pub fn walk_in_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
                 mobile: String::new(),
                 addr1: String::new(),
                 addr2: String::new(),
+                ..Default::default()
             }),
         )
         .unwrap();
@@ -1096,6 +1097,7 @@ pub fn record_receipt<A: SalesAuthority>(a: &mut A) {
         date: day(),
         amount: money(amount),
         online: true,
+        note: String::new(),
     };
     exercise(
         a,
@@ -1105,6 +1107,126 @@ pub fn record_receipt<A: SalesAuthority>(a: &mut A) {
         None,
         Some(&receipt("conformance-nobody", 1_000)),
         |s| s.receipts.len() == n + 1,
+    );
+}
+
+/// A payment's note reaches the Owner book.
+pub fn receipt_note<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let receipt = |note: &str| Intent::RecordReceipt {
+        customer: w.customer.0.clone(),
+        date: day(),
+        amount: money(1_000),
+        online: false,
+        note: note.into(),
+    };
+    exercise(
+        a,
+        "receiptnote",
+        &receipt("UPI ref 42"),
+        &receipt("Other"),
+        None,
+        None,
+        |s| {
+            s.owner
+                .as_ref()
+                .is_some_and(|o| o.book.receipts.iter().any(|r| r.note == "UPI ref 42"))
+        },
+    );
+}
+
+fn contact(id: Option<&str>, name: &str) -> alm_core::confirmation::owner_billing::CustomerContact {
+    alm_core::confirmation::owner_billing::CustomerContact {
+        id: id.map(str::to_owned),
+        name: name.into(),
+        ..Default::default()
+    }
+}
+
+/// DEC-042: the Owner renames a customer with a GSTIN and an opening in one request, and the
+/// customer's bill takes the name; a form opened under a name the customer no longer has is
+/// stale, another customer's name refused, and a bill under the old name stale after it.
+pub fn edit_customer<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let (id, name) = w.customer.clone();
+    let twin = state(a)
+        .1
+        .customers
+        .iter()
+        .find(|c| c.id != id)
+        .expect("another customer")
+        .name
+        .clone();
+    setup(a, "editcustomer", "bill", &sale(&w, 171, 1, w.sell));
+    let edit = |was: &str, to: &str| {
+        Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {
+            was: Some(was.into()),
+            gstin: Some("27AAAPL1234C1ZV".into()),
+            opening: Some(money(5_000)),
+            ..contact(Some(&id), to)
+        })
+    };
+    exercise(
+        a,
+        "editcustomer",
+        &edit(&name, "Conformance Renamed"),
+        &edit(&name, "Conformance Other"),
+        Some(&edit("Conformance Elsewhere", "Conformance Renamed")),
+        Some(&edit(&name, &twin)),
+        |s| {
+            s.customers.iter().any(|c| {
+                c.id == id && c.name == "Conformance Renamed" && c.gstin == "27AAAPL1234C1ZV"
+            }) && sale_of(s, 171).is_some_and(|x| x.customer == "Conformance Renamed")
+        },
+    );
+    let before = state(a);
+    assert_eq!(
+        a.submit(
+            Role::Owner,
+            &req("editcustomer", "oldname"),
+            &sale(&w, 172, 1, w.sell)
+        ),
+        Err(AuthorityError::StaleReview),
+        "a bill under the old name is stale"
+    );
+    assert_eq!(state(a), before, "the stale bill left no effect");
+}
+
+/// DEC-042: the Owner deletes a customer with nothing owed, who leaves the customer rows; one
+/// with an advance is refused.
+pub fn delete_customer<A: SalesAuthority>(a: &mut A) {
+    let mut new = |tag: &str, name: &str| {
+        let outcome = setup(
+            a,
+            "deletecustomer",
+            tag,
+            &Intent::SaveCustomer(contact(None, name)),
+        );
+        format!("cust-{}", created(outcome))
+    };
+    let leaving = new("leaving", "Conformance Leaving");
+    let owed = new("owed", "Conformance Advance");
+    setup(
+        a,
+        "deletecustomer",
+        "advance",
+        &Intent::RecordReceipt {
+            customer: owed.clone(),
+            date: day(),
+            amount: money(1_000),
+            online: false,
+            note: String::new(),
+        },
+    );
+    let delete = |id: &str| Intent::DeleteCustomer { id: id.to_owned() };
+    exercise(
+        a,
+        "deletecustomer",
+        &delete(&leaving),
+        &delete(&owed),
+        None,
+        Some(&delete(&owed)),
+        |s| !s.customers.iter().any(|c| c.id == leaving),
     );
 }
 
@@ -3661,7 +3783,7 @@ macro_rules! conformance_tests {
         $crate::conformance_tests!(
             $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
-            record_receipt, save_cash_day, cash_day_notes,
+            record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,

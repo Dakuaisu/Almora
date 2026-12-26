@@ -169,6 +169,9 @@ ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
 seed
 ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
   suite -p alm-app --lib rest_e2e::a_bill_sold_before_the_first_pcs_per_packet_keeps_its_pack_through_rest
+seed
+ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \
+  suite -p alm-app --lib rest_e2e::customers_are_renamed_paid_and_deleted_through_rest
 for fixture in a b; do
   seed
   ALM_JWT_OWNER=$(mint owner) ALM_JWT_MANAGER=$(mint manager) \

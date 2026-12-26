@@ -166,6 +166,7 @@ fn every_intent() -> Vec<Intent> {
             date: day(),
             amount: money(100),
             online: false,
+            note: String::new(),
         },
         Intent::SaveCashDay {
             id: None,
@@ -256,7 +257,18 @@ fn every_intent() -> Vec<Intent> {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            ..Default::default()
         }),
+        // A GSTIN changed in the form makes the save the Owner's edit (DEC-042).
+        Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {
+            id: Some("batch1-market".into()),
+            name: "Synthetic Market".into(),
+            gstin: Some("27AAAPL1234C1ZV".into()),
+            ..Default::default()
+        }),
+        Intent::DeleteCustomer {
+            id: "batch1-market".into(),
+        },
         Intent::SaveGodown {
             item: "Matrix Soda".into(),
             cases: "3".into(),
