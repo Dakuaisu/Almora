@@ -522,3 +522,153 @@ fn a_projection_file_from_before_cancel_reasons_keeps_its_rows_and_then_stores_a
         .snapshot;
     assert_eq!(reopened, later);
 }
+
+/// DEC-041: shortage keys appear only once there is a shortage; a Manager file holds none.
+#[test]
+fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_are() {
+    use alm_core::confirmation::demo_fixture::{CUSTOMER, customer_id, directory, fixture};
+    use alm_core::confirmation::manual_cashbook::ManualCashBook;
+    use alm_core::confirmation::owner_billing::{SaleTerms, post_saved_sale};
+    use alm_core::confirmation::{PaymentMode, PhysicalCountInput, StockCountReason};
+    use alm_core::{DraftCustomer, DraftId, DraftLine, ProductId, ProvisionalDraft};
+    let root = Root::new("below-zero");
+    let day = BillDate::new(2025, 4, 30).unwrap();
+    let cashbook = ManualCashBook::default();
+    let mut shop = fixture().unwrap();
+    let file = |role: &str| {
+        std::fs::read_dir(root.0.join("projections"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(&format!("-{role}.sqlite3")))
+            .unwrap()
+    };
+    let sections = || -> String {
+        rusqlite::Connection::open(file("owner"))
+            .unwrap()
+            .query_row(
+                "SELECT group_concat(body, ' ') FROM owner_state_sections",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let keys = ["count_short", "\"shorts\"", "next_short"];
+
+    let before = shop
+        .projection(Role::Owner, &directory(), &cashbook)
+        .unwrap();
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    store
+        .apply(&batch(Role::Owner, 1, Some(before.clone())))
+        .unwrap();
+    drop(store);
+    let text = sections();
+    for key in keys {
+        assert!(!text.contains(key), "{key} in a file with no shortage");
+    }
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    assert_eq!(store.load().unwrap().unwrap().snapshot, before);
+
+    let draft = ProvisionalDraft::new(
+        DraftId::new(1),
+        vec![DraftLine::new(
+            ProductId::new(1),
+            std::num::NonZeroU32::new(53).unwrap(),
+        )],
+    )
+    .with_customer(DraftCustomer::Selected {
+        id: customer_id(),
+        name: CUSTOMER.into(),
+    })
+    .with_bill_date(Some(day));
+    let terms = SaleTerms {
+        date: "2025-04-30",
+        paid: "0",
+        mode: PaymentMode::Credit,
+    };
+    post_saved_sale(&mut shop, &directory(), Role::Owner, &draft, terms).unwrap();
+    shop.submit_physical_count(
+        Role::Owner,
+        PhysicalCountInput {
+            product: ProductId::new(2),
+            counted: "-2",
+            loose: None,
+            on_hand_pieces: None,
+            pack: None,
+            fridge: None,
+            date: day,
+            reason: Some(StockCountReason::CountCorrection),
+            note: None,
+        },
+    )
+    .unwrap();
+    let after = shop
+        .projection(Role::Owner, &directory(), &cashbook)
+        .unwrap();
+    let on_hand = |s: &ProjectionSnapshot, product: u64| {
+        s.stock
+            .iter()
+            .find(|r| r.product == product)
+            .map(|r| r.on_hand)
+    };
+    assert_eq!(
+        (on_hand(&after, 1), on_hand(&after, 2)),
+        (Some(-3), Some(-2))
+    );
+    let book = &after.owner.as_ref().unwrap().book;
+    assert_eq!(book.settings.next_short, 1);
+    assert_eq!(
+        book.products
+            .iter()
+            .find(|p| p.id == 2)
+            .unwrap()
+            .count_short,
+        2
+    );
+    assert_eq!(book.sales[0].shorts.len(), 1);
+    store
+        .apply(&batch(Role::Owner, 2, Some(after.clone())))
+        .unwrap();
+    drop(store);
+    let text = sections();
+    for key in keys {
+        assert!(text.contains(key), "{key} in the stored book");
+    }
+    let store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    assert_eq!(store.load().unwrap().unwrap().snapshot, after);
+
+    let view = shop
+        .projection(Role::Manager, &directory(), &cashbook)
+        .unwrap();
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Manager).unwrap();
+    store
+        .apply(&batch(Role::Manager, 2, Some(view.clone())))
+        .unwrap();
+    drop(store);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Manager).unwrap();
+    let loaded = store.load().unwrap().unwrap().snapshot;
+    assert_eq!(loaded, view);
+    let book = &loaded.manager.as_ref().unwrap().book;
+    let lime = book.products.iter().find(|p| p.id == 1);
+    assert_eq!(lime.map(|p| p.piece_qty), Some(-3), "the same stock");
+    assert!(
+        book.sales
+            .iter()
+            .all(|s| s.shorts.is_empty() && s.cost.is_none())
+    );
+    let rows = alm_core::projection::StoredRows {
+        skeleton: "{}".into(),
+        lists: [(
+            "manager.book.sales".into(),
+            vec![("row-1".into(), r#"{"draft":1,"shorts":[]}"#.into())],
+        )]
+        .into(),
+    };
+    assert!(matches!(
+        store.apply_with_rows(&batch(Role::Manager, 3, Some(view)), &rows, true),
+        Err(ProjectionError::Rejected)
+    ));
+    drop(store);
+    let bytes = std::fs::read(file("manager")).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("shorts"));
+}
