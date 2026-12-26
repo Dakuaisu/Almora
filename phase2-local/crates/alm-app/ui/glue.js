@@ -277,6 +277,22 @@ async function act(element, submitter) {
   return run(action, args, element);
 }
 
+// A live reply is one element, the form's data-target, or several, each replacing the element
+// with its id, so the boxes outside them (a date, an email) are not replaced while typed in.
+function replaceParts(target, html) {
+  const holder = document.createElement("template");
+  holder.innerHTML = html;
+  const parts = holder.content?.children ? [...holder.content.children] : [];
+  if (parts.length < 2) {
+    target.outerHTML = html;
+    return;
+  }
+  for (const part of parts) {
+    const old = part.id && document.getElementById(part.id);
+    if (old) old.replaceWith(part);
+  }
+}
+
 // data-live forms: send the fields (plus the edited box's name) after typing pauses, then
 // replace only the data-target fragment, keeping focus and caret in the box being typed in.
 // A reply is dropped if the form was typed in after it was sent: that typing sends its own.
@@ -305,9 +321,11 @@ async function live(form, input) {
     const focusId = focused && focused.id;
     const caret = focused && focused.selectionStart;
     const typed = focused && focused.value;
-    target.outerHTML = html;
+    replaceParts(target, html);
     const again = focusId && document.getElementById(focusId);
-    if (again) {
+    // Only a box that was replaced takes the focus back: focusing a date box again starts its
+    // entry over at the first part.
+    if (again && again !== focused) {
       // The box being typed in keeps its text until it is left: "60.00" put back into a cleared
       // rate would turn a typed 14 into 1460.00.
       const shown = again.value;
@@ -318,7 +336,9 @@ async function live(form, input) {
         });
       }
       again.focus();
-      if (caret != null && again.setSelectionRange) again.setSelectionRange(caret, caret);
+      // Email, number and date boxes have no caret to put back (setSelectionRange throws).
+      const caretBox = !again.type || ["text", "search", "url", "tel", "password", "textarea"].includes(again.type);
+      if (caret != null && caretBox && again.setSelectionRange) again.setSelectionRange(caret, caret);
     }
   } catch (error) {
     if (current()) note(String(error), true);
@@ -400,8 +420,8 @@ function startSearch(input, { delay = 0, direction = 0 } = {}) {
   else return searchResults(search, direction);
 }
 
-// A picked option fills named fields of its form (data-fill is a query string), then
-// optionally submits the form with the option's data-submit intent.
+// A picked option fills named fields of its form (data-fill is a query string), then submits
+// the form with the option's data-submit intent, or else sends the form's live update.
 function pick(option) {
   const search = openSearch;
   if (!search || !search.list.contains(option)) return;
@@ -427,6 +447,7 @@ function pick(option) {
     intent.remove();
     return sent;
   }
+  if (form.dataset.live) return liveNow(form, search.input);
 }
 
 // Typing over a picked name drops the pick's hidden fields (its id), as the HTML's autocomplete
@@ -503,10 +524,15 @@ function setFields(button) {
     first = first || box;
   }
   if (!first || !form.dataset.live) return;
+  return liveNow(form, first);
+}
+
+// The form's live update at once, in place of any still waiting for the typing pause.
+function liveNow(form, box) {
   edits.set(form, (edits.get(form) || 0) + 1);
   clearTimeout(timers.get(form)?.timer);
   timers.delete(form);
-  return live(form, first);
+  return live(form, box);
 }
 
 function dismissOutside(target) {
@@ -560,12 +586,40 @@ function dismiss() {
   if (close) return act(close);
 }
 
+// Alt+<letter> presses the control Rust marks data-alt-key with that letter (New Bill's Alt+N).
+// On a Mac, Option+N types "˜", so the key's code is read first, as the HTML does (L11647).
+function altKey(event) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return false;
+  const letter = /^Key[A-Z]$/.test(event.code || "") ? event.code.slice(3).toLowerCase()
+    : String(event.key || "").toLowerCase();
+  if (!/^[a-z]$/.test(letter)) return false;
+  const target = document.querySelector?.(`[data-alt-key="${letter}"][data-action]`);
+  if (!target) return false;
+  event.preventDefault();
+  // Over an open dialog it does nothing: the screen drawn again would drop the dialog and what
+  // was typed in it, which the HTML keeps.
+  if (!overlay?.classList.contains("show")) act(target);
+  return true;
+}
+
+// A form whose first submit button is disabled has no Enter (the HTML's boxes are in no form).
+// Chrome's date box and select skip a disabled first button and press the next one.
+function noEnter(event) {
+  const box = event.target;
+  if (event.key !== "Enter" || event.isComposing || !box.form || !["INPUT", "SELECT"].includes(box.tagName)) return;
+  const first = [...box.form.elements].find((element) => element.type === "submit");
+  if (first?.disabled) event.preventDefault();
+}
+
 function onKey(event) {
   if (event.key === "Escape" && !event.isComposing && !openSearch && overlay?.classList.contains("show")) {
     event.preventDefault();
     return dismiss();
   }
-  return onSearchKey(event);
+  if (altKey(event)) return;
+  const searched = onSearchKey(event);
+  if (!event.defaultPrevented) noEnter(event);
+  return searched;
 }
 
 function onClick(event) {

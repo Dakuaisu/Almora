@@ -36,6 +36,7 @@ pub struct BillView<'a> {
     pub payment: Option<super::PaymentView>,
     /// Selected customer's contact and prior balance (`showCustBal`).
     pub customer_note: Option<BillCustomerNote>,
+    pub entered: Option<super::EnteredPayment>,
 }
 
 /// The walk-in suggestion's hidden `customer` value; a listed customer with this ID still wins.
@@ -67,19 +68,25 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     html + "</div></div>"
 }
 
-/// A Post form's payment: unpaid in cash (`newDraft`), a walk-in paid in full.
+/// A Post form's payment: unpaid in cash (`newDraft`), a walk-in paid in full; after a post
+/// refused as stale, as entered.
 fn post_payment(view: &BillView<'_>, total: Money) -> String {
     let walk_in = alm_core::confirmation::is_walk_in(view.draft.customer());
-    let paid = if walk_in {
-        total.to_rupee_text()
-    } else {
-        "0".to_owned()
+    let entered = view
+        .entered
+        .filter(|entered| entered.draft == view.draft.id());
+    let paid = match entered {
+        _ if walk_in => total.to_rupee_text(),
+        Some(entered) => entered.paid.to_rupee_text(),
+        None => "0".to_owned(),
     };
     super::drafts::payment_block(
         "",
         view.payment.as_ref(),
         walk_in,
-        alm_core::confirmation::PaymentMode::Cash,
+        entered.map_or(alm_core::confirmation::PaymentMode::Cash, |entered| {
+            entered.mode
+        }),
         &paid,
     )
 }
@@ -453,4 +460,25 @@ fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing)
         );
     }
     html.push_str("</div></div></div>");
+}
+
+/// `openNewBill`'s question (L3380-3407), reading "Draft #N" where the HTML has "Estimate #N".
+pub fn unsaved_bill(number: u64, customer: &str, items: usize) -> String {
+    let customer = if customer.is_empty() {
+        String::new()
+    } else {
+        format!(" for {customer}")
+    };
+    let items = if items == 1 {
+        "1 item".to_owned()
+    } else {
+        format!("{items} items")
+    };
+    let body = format!(
+        r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="bill_new_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="bill_new_discard">Discard it &amp; start new</button><button class="btn primary" type="button" data-action="bill_new_continue">Continue that bill</button></div>"#,
+        esc(&format!(
+            "Draft #{number}{customer} ({items}) was started but not saved. A new bill would throw it away."
+        ))
+    );
+    super::modal("🧾", "Unsaved bill", "bill_new_close", false, &body)
 }

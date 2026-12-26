@@ -94,8 +94,7 @@ fn standalone_receipt_changes_sales_collected_and_survives_cancellation() {
     posting.confirm(&mut fixture, Role::Owner, 1).expect("post");
     crate::receipts::save(&mut fixture, &directory(), Role::Owner, receipt_terms())
         .expect("receipt");
-    let html =
-        views::receipt_screen(&fixture, &directory(), Role::Owner, day()).expect("receipt screen");
+    let html = views::payment_dialog(&payment_dialog(), None);
     assert!(html.contains(r#"data-search="receipt_customer_search""#));
     let options =
         views::receipt_customer_options(&fixture, &directory(), Role::Owner, None, "customer")
@@ -105,6 +104,15 @@ fn standalone_receipt_changes_sales_collected_and_survives_cancellation() {
         options.contains("<span>Synthetic Customer</span><small>₹70 due</small>"),
         "{options}"
     );
+    // A pick only fills the boxes; the form's live update draws the balance (L5883-5886).
+    assert!(
+        options.contains(
+            r#"data-fill="customer=batch1-customer&amp;customer_q=Synthetic%20Customer">"#
+        ),
+        "{options}"
+    );
+    assert!(!options.contains("data-submit"), "{options}");
+    assert!(html.contains(r#"data-live="receipt_live" data-target="receipt-balance""#));
     fixture
         .cancel_sale(Role::Owner, DraftId::new(1))
         .expect("cancel");
@@ -125,7 +133,7 @@ fn a_manager_saves_a_standalone_receipt_from_its_form() {
     let mut fixture = fixture().expect("synthetic fixture");
     crate::receipts::save(&mut fixture, &directory(), Role::Manager, receipt_terms())
         .expect("receipt");
-    let html = views::receipt_screen(&fixture, &directory(), Role::Manager, day()).expect("form");
+    let html = views::payment_dialog(&payment_dialog(), None);
     assert!(!html.contains("role=\"alert\""));
     assert!(html.contains(r#"data-action="receipt_save""#));
     assert_eq!(
@@ -231,6 +239,7 @@ fn owner_posting_names_the_authority_the_sale_goes_to() {
             posting.pending(Role::Owner),
             Some(&saved),
             None,
+            None,
         );
         assert!(
             html.contains(&format!("to be posted {authority};")),
@@ -318,10 +327,20 @@ fn screens_display_ddisp_dates_and_forms_keep_iso() {
     .unwrap();
     assert!(sales.contains("today: 30-Apr-2025"));
     assert!(sales.contains("<tr style=\"\"><td>30-Apr-2025</td>"));
-    let receipt = views::receipt_screen(&fixture, &directory(), Role::Owner, day()).unwrap();
+    let receipt = views::payment_dialog(&payment_dialog(), None);
     assert!(receipt.contains(r#"type="date" name="date" value="2025-04-30""#));
     let counter = views::counter_screen(&fixture, Role::Owner, day()).unwrap();
     assert!(counter.contains("1 bill billed today · 30-Apr-2025"));
+}
+
+/// Receive Payment as it opens over the Counter today.
+fn payment_dialog() -> views::PaymentDialog {
+    views::PaymentDialog {
+        from: "counter".into(),
+        mode: "Cash".into(),
+        date: day().to_string(),
+        ..views::PaymentDialog::default()
+    }
 }
 
 /// The Owner projection of `fixture`, as the device would store it.

@@ -123,6 +123,10 @@ pub(crate) struct Trial {
     pub(crate) sale_cancel: Option<crate::sale_edit::CancelDialog>,
     /// The cancelled bill Undo asks about.
     pub(crate) sale_restore: Option<DraftId>,
+    /// New Bill's "Unsaved bill" question, while it is asked.
+    pub(crate) bill_question: Option<crate::bill_entry::BillQuestion>,
+    /// Receive Payment, over the screen it was opened from.
+    pub(crate) payment_dialog: Option<views::PaymentDialog>,
     /// Generated files (bill images); on Android the cache dir, shareable via FileProvider.
     pub(crate) outputs: std::path::PathBuf,
     /// Device-local presentation preferences (one file per key).
@@ -146,6 +150,8 @@ pub(crate) struct Trial {
     pub(crate) invoice_pending: bool,
     /// The revision an edit was saved from: a held bill still at it is not the saved one yet.
     pub(crate) invoice_stale: Option<u64>,
+    /// The payment entered for a bill whose post was refused as stale.
+    pub(crate) entered: Option<views::EnteredPayment>,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
 }
@@ -275,6 +281,8 @@ impl Trial {
             bill_edit: None,
             sale_cancel: None,
             sale_restore: None,
+            bill_question: None,
+            payment_dialog: None,
             outputs: device_root.join("outputs"),
             prefs: alm_store::preferences::Preferences::load(&prefs_dir),
             shop,
@@ -288,6 +296,7 @@ impl Trial {
             invoice_from: None,
             invoice_pending: false,
             invoice_stale: None,
+            entered: None,
             legacy: None,
         };
         trial.reconnect()?;

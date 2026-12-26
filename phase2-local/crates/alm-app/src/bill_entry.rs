@@ -201,6 +201,12 @@ impl Trial {
         if self.current.is_none() {
             self.fresh_bill(&saved_ids)?;
         }
+        self.follow_rename()?;
+        // Saved drafts lists the drafts not posted yet (row 38).
+        let saved_ids: Vec<_> = saved_ids
+            .into_iter()
+            .filter(|id| !self.draft_posted(*id))
+            .collect();
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
@@ -247,6 +253,7 @@ impl Trial {
             posts_at,
             payment: self.payment_view(),
             customer_note,
+            entered: self.entered,
         }) + &self.crate_builder_modal(false)?)
     }
 
@@ -308,6 +315,7 @@ impl Trial {
             posts_at: None,
             payment: self.payment_view(),
             customer_note: None,
+            entered: self.entered,
         }))
     }
     pub(super) fn fresh_bill(&mut self, saved_ids: &[DraftId]) -> Result<(), String> {
@@ -357,6 +365,7 @@ impl Trial {
         if self.revoked {
             return Err(crate::trial::REVOKED.into());
         }
+        self.follow_rename()?;
         let customer = self
             .box_customer(&header.customer, header.customer_q.as_deref(), true)
             .ok_or("Select a connected customer.")?;
@@ -434,7 +443,107 @@ impl Trial {
             .ok_or("Draft not found.")?;
         self.current = Some((draft, true));
         self.posting.invalidate();
+        self.follow_rename()?;
         Ok(())
+    }
+}
+
+/// The "Unsaved bill" question (`openNewBill`, L3380-3407): asked over `from`, for the bill a
+/// fresh one would start with `customer`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BillQuestion {
+    pub(crate) from: &'static str,
+    pub(crate) customer: Option<String>,
+}
+
+/// `draftHasWork` (L3369-3371): a line, a crate, a customer or a note.
+pub(crate) fn has_work(draft: &ProvisionalDraft) -> bool {
+    let named = match draft.customer() {
+        alm_core::DraftCustomer::Unassigned => false,
+        alm_core::DraftCustomer::Typed(name) | alm_core::DraftCustomer::Selected { name, .. } => {
+            !name.trim().is_empty()
+        }
+    };
+    !draft.lines().is_empty() || !draft.crate_rows().is_empty() || named
+}
+
+impl Trial {
+    /// The authority holds this draft as a posted bill.
+    pub(crate) fn draft_posted(&self, id: DraftId) -> bool {
+        self.posted
+            .fixture
+            .current_sale(alm_core::Role::Owner, id)
+            .is_ok()
+            || self
+                .posted
+                .lists
+                .sales
+                .iter()
+                .any(|sale| sale.draft_id == id)
+    }
+
+    /// `openNewBill`: a fresh bill (for `customer`), unless the open one has unsaved work,
+    /// when the question is asked over `from`. A saved draft stays under Saved drafts.
+    pub(crate) fn bill_new(
+        &mut self,
+        from: &str,
+        customer: Option<&str>,
+    ) -> Result<&'static str, String> {
+        self.require(alm_core::permissions::Capability::NewBill)?;
+        let from = crate::session_policy::screen_name(from).unwrap_or("bill");
+        if from == "customers" {
+            self.customers.open = None;
+        }
+        self.dash_detail = None;
+        let unsaved = self
+            .current
+            .as_ref()
+            .is_some_and(|(draft, saved)| !*saved && has_work(draft));
+        if unsaved {
+            self.bill_question = Some(BillQuestion {
+                from,
+                customer: customer.map(str::to_owned),
+            });
+            return Ok(from);
+        }
+        self.start_bill(customer)?;
+        Ok("bill")
+    }
+
+    /// A fresh bill, for `customer` when given (`DRAFT.customerId = cust.id`).
+    pub(crate) fn start_bill(&mut self, customer: Option<&str>) -> Result<(), String> {
+        let saved = self.saved_ids()?;
+        self.fresh_bill(&saved)?;
+        if let Some((id, name)) = customer.and_then(|id| self.listed_customer(id))
+            && let Some((draft, _)) = self.current.as_mut()
+        {
+            *draft = draft
+                .clone()
+                .with_customer(alm_core::DraftCustomer::Selected {
+                    id: alm_core::DraftCustomerId::new(id),
+                    name,
+                });
+        }
+        Ok(())
+    }
+
+    /// The question over `tab`, if it is asked there.
+    pub(crate) fn bill_question_modal(&self, tab: &str) -> String {
+        match (&self.bill_question, &self.current) {
+            (Some(question), Some((draft, _))) if question.from == tab => {
+                let customer = match draft.customer() {
+                    alm_core::DraftCustomer::Selected { name, .. }
+                    | alm_core::DraftCustomer::Typed(name) => name.trim().to_owned(),
+                    alm_core::DraftCustomer::Unassigned => String::new(),
+                };
+                views::unsaved_bill(
+                    draft.id().value(),
+                    &customer,
+                    draft.lines().len() + draft.crate_rows().len(),
+                )
+            }
+            _ => String::new(),
+        }
     }
 }
 

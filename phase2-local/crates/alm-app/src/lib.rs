@@ -90,6 +90,8 @@ mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod shop_day;
+#[cfg(test)]
+mod stale_post_tests;
 mod stock;
 #[cfg(test)]
 mod supplier_tests;
@@ -159,15 +161,15 @@ fn with_screen(
 }
 
 /// As [`with`], for a command that posts a bill: the saved bill opens after it, or, while this
-/// device does not hold the bill yet, `previous` (the screen it was posted from).
+/// device does not hold the bill yet or the post was refused as stale, the screen `change`
+/// returns (the one it was posted from, or Owner review to review the bill again).
 fn with_post(
     state: &State<'_, AppState>,
-    previous: &str,
-    change: impl FnOnce(&mut Trial) -> Result<(), String>,
+    change: impl FnOnce(&mut Trial) -> Result<&'static str, String>,
 ) -> Result<String, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
-        change(&mut trial)?;
+        let previous = change(&mut trial)?;
         trial.after_post(previous)
     }))
     .unwrap_or_else(|_| {
@@ -237,6 +239,10 @@ pub fn run() {
                 bill_entry::commands::bill_quantity,
                 bill_entry::commands::bill_remove,
                 bill_entry::commands::bill_open,
+                bill_entry::commands::bill_new,
+                bill_entry::commands::bill_new_discard,
+                bill_entry::commands::bill_new_continue,
+                bill_entry::commands::bill_new_close,
                 bill_entry::commands::bill_live,
                 bill_entry::commands::bill_customer_search,
                 bill_entry::commands::bill_item_search,
@@ -297,12 +303,16 @@ pub fn run() {
                 backup::backup_restore,
                 backup::backup_share,
                 receipts::receipt_save,
+                receipts::receipt_open,
+                receipts::receipt_close,
+                receipts::receipt_live,
                 customers::customers_filter,
                 customers::customer_open,
-                customers::customer_opening,
                 customers::customer_close,
                 customers::customer_edit,
                 customers::customer_save,
+                customers::customer_delete,
+                customers::customer_delete_close,
                 cashbook::cash_entry,
                 cashbook::cash_new,
                 cashbook::cash_edit,

@@ -19,6 +19,51 @@ impl Trial {
         }
     }
 
+    /// A listed customer's `(id, name)`, as this role's pickers list them.
+    pub(crate) fn listed_customer(&self, id: &str) -> Option<(String, String)> {
+        self.listed_customers()
+            .into_iter()
+            .find(|(listed, _)| listed == id)
+    }
+
+    /// The draft with its customer's current name, when that customer was renamed since the
+    /// draft was made (`syncCustomerName`, L776); `None` when nothing changed.
+    pub(crate) fn renamed_draft(
+        &self,
+        draft: &alm_core::ProvisionalDraft,
+    ) -> Option<alm_core::ProvisionalDraft> {
+        let DraftCustomer::Selected { id, name } = draft.customer() else {
+            return None;
+        };
+        let (_, current) = self.listed_customer(id.value())?;
+        (current != *name).then(|| {
+            draft.clone().with_customer(DraftCustomer::Selected {
+                id: id.clone(),
+                name: current,
+            })
+        })
+    }
+
+    /// The open bill takes its customer's current name, by id, when opened, drawn, saved or
+    /// sent; a saved draft is written again with it and stays saved. `true`: it was renamed.
+    pub(crate) fn follow_rename(&mut self) -> Result<bool, String> {
+        let Some(renamed) = self
+            .current
+            .as_ref()
+            .and_then(|(draft, _)| self.renamed_draft(draft))
+        else {
+            return Ok(false);
+        };
+        let saved = self.current.as_ref().is_some_and(|(_, saved)| *saved);
+        if saved {
+            self.drafts
+                .save_draft(renamed.clone())
+                .map_err(crate::text)?;
+        }
+        self.current = Some((renamed, saved));
+        Ok(true)
+    }
+
     /// The id's customer while its own name is typed (`None`: no name sent), else the one listed
     /// customer of the typed name, or on New Bill the walk-in. A name two customers share names
     /// no one, where the HTML's `custByName` (L1032) takes the first.

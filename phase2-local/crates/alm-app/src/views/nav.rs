@@ -13,7 +13,6 @@ const NAV: &[(&str, &[(&str, &str)])] = &[
             ("bill", "New Bill"),
             ("review", "Owner review"),
             ("sales", "Sales"),
-            ("receipt", "Receive Payment"),
             ("purchases", "Purchase Orders"),
             ("gstsales", "GST Sales"),
             ("expenses", "Cash Book"),
@@ -86,10 +85,6 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
             "Review a saved Manager draft before posting",
         ),
         "sales" => ("Sales", "All cash memos & sale records"),
-        "receipt" => (
-            "Receive Payment",
-            "Record a separately dated customer receipt",
-        ),
         "gst" => ("GST Tax Invoice", ""),
         "rateprint" => ("Rate List", "Print or save as PDF"),
         "estimate" => ("Estimate", "The saved bill: print, save as PDF or send"),
@@ -124,6 +119,12 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
             );
         }
     }
+    // Alt+N starts a fresh bill from any screen (L11646-11650).
+    let _ = write!(
+        html,
+        r#"<button type="button" hidden data-alt-key="n" data-action="bill_new" data-from="{}" tabindex="-1" aria-hidden="true"></button>"#,
+        esc(active)
+    );
     html += "</template>";
     if let Some(header) = header {
         if !header.actions.is_empty() {
@@ -142,7 +143,22 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="cash_new">＋ Add Day Entry</button></template>"#;
     }
     if active == "customers" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="customer_edit" data-id="new">＋ Add Customer</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="receipt_open" data-from="customers">💵 Receive Payment</button><button type="button" class="btn primary" data-action="customer_edit" data-id="new">＋ Add Customer</button></template>"#;
+    }
+    if active == "dashboard" {
+        let _ = write!(
+            html,
+            r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="bill_new" data-from="dashboard"><span class="bi">{}</span>New Bill</button><button type="button" class="btn" data-action="receipt_open" data-from="dashboard"><span class="bi">{}</span>Receive Payment</button></template>"#,
+            icons::icon("bill", 15),
+            icons::icon("cash", 15)
+        );
+    }
+    if active == "sales" {
+        let _ = write!(
+            html,
+            r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="bill_new" data-from="sales"><span class="bi">{}</span>New Bill</button></template>"#,
+            icons::icon("bill", 15)
+        );
     }
     if active == "suppliers" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="supplier_edit" data-id="new">＋ Add Supplier</button></template>"#;

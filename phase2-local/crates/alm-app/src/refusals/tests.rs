@@ -315,7 +315,6 @@ const TABS: &[&str] = &[
     "reports",
     "settings",
     "counter",
-    "receipt",
     "rateprint",
     "gst",
     "estimate",

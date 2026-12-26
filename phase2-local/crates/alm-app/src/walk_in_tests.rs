@@ -257,6 +257,7 @@ fn a_listed_customer_named_local_neighbor_stays_a_listed_customer() {
                 mobile: "90000 22222".into(),
                 addr1: String::new(),
                 addr2: String::new(),
+                ..Default::default()
             },
         ))
         .unwrap();
@@ -401,6 +402,7 @@ fn a_listed_namesake_keeps_edit_on_its_bill() {
                 mobile: String::new(),
                 addr1: String::new(),
                 addr2: String::new(),
+                ..Default::default()
             },
         ))
         .unwrap();

@@ -42,6 +42,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
             date: "2025-05-01",
             amount: "30.50",
             mode: alm_core::confirmation::ReceiptMode::Cash,
+            note: "",
         },
     )
     .unwrap();

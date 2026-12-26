@@ -164,6 +164,7 @@ pub fn posting_review(
     posting: Option<&alm_core::confirmation::owner_billing::PostingReview>,
     saved: Option<&ProvisionalDraft>,
     payment: Option<super::PaymentView>,
+    entered: Option<super::EnteredPayment>,
 ) -> String {
     let mut html = format!(
         r#"<div class="card"><h3>Owner posting</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to be posted {authority}; posted sales are shown from this device's projection.</p>"#,
@@ -176,8 +177,11 @@ pub fn posting_review(
     let reviewed = posting
         .map(alm_core::confirmation::owner_billing::PostingReview::review)
         .filter(|review| review.draft().id() == saved.id());
+    // A confirm refused as stale drops the review; the terms entered for it stay.
+    let entered = entered.filter(|entered| entered.draft == saved.id());
     let date = reviewed
         .and_then(|review| review.draft().bill_date())
+        .or_else(|| entered.and_then(|entered| entered.date))
         .or_else(|| saved.bill_date())
         .unwrap_or(today);
     let walk_in = alm_core::confirmation::is_walk_in(saved.customer());
@@ -188,11 +192,13 @@ pub fn posting_review(
             alm_core::confirmation::ProposedPayment::Named(paid)
             | alm_core::confirmation::ProposedPayment::WalkIn(paid) => Some(paid),
             alm_core::confirmation::ProposedPayment::Legacy => None,
-        });
+        })
+        .or_else(|| entered.map(|entered| entered.paid));
     let paid = paid.map_or_else(|| "0".to_owned(), alm_core::Money::to_rupee_text);
-    let mode = reviewed.map_or(alm_core::confirmation::PaymentMode::Cash, |review| {
-        review.mode()
-    });
+    let mode = reviewed
+        .map(alm_core::confirmation::Review::mode)
+        .or_else(|| entered.map(|entered| entered.mode))
+        .unwrap_or(alm_core::confirmation::PaymentMode::Cash);
     let date_field = format!(
         r#"<div><label for="pay-date">Bill date</label><input id="pay-date" class="inp" type="date" name="date" value="{date}" required></div>"#
     );

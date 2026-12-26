@@ -2138,3 +2138,115 @@ pub(crate) fn a_bill_sold_before_the_first_pcs_per_packet(trial: &mut Trial) {
     assert_eq!(edited.0.total, Money::from_minor_units(2_400));
     assert_eq!(edited.3, before.3);
 }
+
+/// DEC-042 through REST: Edit Customer renames with a GSTIN and an opening in one request and
+/// the customer's bill follows the name; Receive Payment's note reaches the ledger; Delete is
+/// refused by the authority while something is owed, then deletes the customer, who leaves the
+/// Customers list.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn customers_are_renamed_paid_and_deleted_through_rest() {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-customers");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let contact = |id: &str, name: &str, gstin: &str, opening: &str| crate::customers::Contact {
+        id: id.into(),
+        name: name.into(),
+        mobile: "90000 00031".into(),
+        gstin: gstin.into(),
+        opening: opening.into(),
+        intent: "save".into(),
+        ..Default::default()
+    };
+    trial.customer_edit("new").unwrap();
+    trial
+        .customer_save(contact("", "REST Buyer", "", "0"))
+        .unwrap();
+    let id = trial
+        .projected()
+        .unwrap()
+        .snapshot
+        .customers
+        .iter()
+        .find(|c| c.name == "REST Buyer")
+        .expect("the new customer")
+        .id
+        .clone();
+    trial.receipt_open("customers", Some(&id)).unwrap();
+    trial
+        .receipt_dialog_save(crate::receipts::DialogTerms {
+            customer: id.clone(),
+            customer_q: "REST Buyer".into(),
+            date: day().to_string(),
+            amount: "50".into(),
+            mode: "Cash".into(),
+            note: "UPI ref 7".into(),
+        })
+        .unwrap();
+    trial.customer_edit(&id).unwrap();
+    trial
+        .customer_save(contact(&id, "REST Corner", "27AAAPL1234C1ZV", "100"))
+        .unwrap();
+    let stored = trial.projected().unwrap();
+    let row = stored
+        .snapshot
+        .customers
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap();
+    assert_eq!(
+        (row.name.as_str(), row.gstin.as_str()),
+        ("REST Corner", "27AAAPL1234C1ZV")
+    );
+    trial.customers.open = Some(id.clone());
+    let ledger = trial.render("customers").unwrap();
+    assert!(ledger.contains("Payment (Cash) — UPI ref 7"), "{ledger}");
+    trial.customers.open = None;
+
+    let refused = trial
+        .send(&alm_sync::Intent::DeleteCustomer { id: id.clone() })
+        .unwrap_err();
+    assert!(
+        refused.contains("REST Corner still owes ₹50 — settle it first"),
+        "{refused}"
+    );
+    trial.receipt_open("customers", Some(&id)).unwrap();
+    trial
+        .receipt_dialog_save(crate::receipts::DialogTerms {
+            customer: id.clone(),
+            customer_q: "REST Corner".into(),
+            date: day().to_string(),
+            amount: "50".into(),
+            mode: "Online".into(),
+            note: String::new(),
+        })
+        .unwrap();
+    trial.customer_edit(&id).unwrap();
+    let mut delete = contact(&id, "REST Corner", "27AAAPL1234C1ZV", "100");
+    delete.intent = "delete".into();
+    trial.customer_save(delete).unwrap();
+    trial.customer_delete(&id).unwrap();
+    let list = trial.render("customers").unwrap();
+    assert!(!list.contains("REST Corner"), "{list}");
+    assert!(
+        !trial
+            .projected()
+            .unwrap()
+            .snapshot
+            .customers
+            .iter()
+            .any(|c| c.id == id)
+    );
+}

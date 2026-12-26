@@ -38,9 +38,9 @@ fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_sa
         .find(|tag| tag.contains(r#"data-action="gst_submit""#))
         .expect("GST editor form");
     assert!(editor.contains(r#"data-live="gst_live""#));
-    assert!(editor.contains(r#"data-target="gst-body""#));
+    assert!(editor.contains(r#"data-target="gst-lines""#));
     assert!(editor.contains(r#"data-payload="terms""#));
-    assert!(html.contains(r#"<div id="gst-body">"#));
+    assert!(html.contains(r#"<div id="gst-lines">"#));
     let form_before = trial.gst_form.clone();
     let ledger_before = trial.authority.gst_bill_ledger(Role::Owner).unwrap();
     let state = Mutex::new(trial);
@@ -54,7 +54,14 @@ fn gst_live_is_registered_and_refreshes_the_rendered_lines_and_totals_without_sa
 
     let fragment = super::gst_live(State::for_test(&state, "gst_live").unwrap(), terms).unwrap();
 
-    assert!(fragment.starts_with(r#"<div id="gst-body">"#));
+    assert!(fragment.starts_with(r#"<div class="help" id="gst-gstin-note""#));
+    assert!(fragment.contains(r#"<div id="gst-lines">"#));
+    for kept in ["gst-date", "gst-email", "gst-customer", "gst-gstin"] {
+        assert!(
+            !fragment.contains(&format!(r#"id="{kept}""#)),
+            "{kept} is not drawn again"
+        );
+    }
     assert!(fragment.contains(
         r#"<span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-0">₹236</span>"#
     ));
@@ -140,7 +147,7 @@ fn a_typed_gstin_sets_and_locks_the_buyer_state_with_the_htmls_notes() {
         ("gstin_seen", ""),
         ("_changed", "gstin"),
     ]);
-    assert!(input_tag(&body, "gst-gstin").contains(r#"value="27AAAPL1234C1Z""#));
+    assert!(body.contains(r#"<input type="hidden" name="gstin_seen" value="27AAAPL1234C1Z">"#));
     for (id, value) in [("gst-state", "Maharashtra"), ("gst-state-code", "27")] {
         let tag = input_tag(&body, id);
         assert!(tag.contains(&format!(r#"value="{value}""#)), "{tag}");
@@ -168,7 +175,9 @@ fn a_typed_gstin_sets_and_locks_the_buyer_state_with_the_htmls_notes() {
         ("_changed", "pos_state"),
     ]);
     assert!(input_tag(&body, "gst-pos").contains(r#"value="Goa""#));
-    assert!(body.contains("🔒 Buyer state auto-set: <b>Maharashtra (27)</b>.</div>"));
+    assert!(body.contains(
+        r#"🔒 Buyer state auto-set: <b>Maharashtra (27)</b>.<input type="hidden" name="gstin_seen""#
+    ));
     let body = live(&[
         ("gstin", "XX"),
         ("gstin_seen", "27AAAPL1234C1ZV"),
@@ -282,9 +291,9 @@ fn the_eway_number_warns_while_it_is_not_twelve_digits() {
         ]),
     )
     .unwrap();
-    assert!(
-        body.contains(r#"<div class="help" id="gst-eway-note" style="margin-top:-2px"></div>"#)
-    );
+    assert!(body.contains(
+        r#"<div class="help" id="gst-eway-note" style="margin-top:-2px"><input type="hidden" name="eway_seen""#
+    ));
 }
 
 /// Leaving the form drops it: GST Sales always shows the list (row 80, `VIEWS.gstsales`).
@@ -432,4 +441,136 @@ fn the_invoice_rounds_off_follows_the_shops_state_and_the_linked_customer() {
         .unwrap();
     let view = trial.render("gst").unwrap();
     assert!(!view.contains("12 Synthetic Lane"), "{view}");
+}
+
+/// Review 1, item 3: a save whose refresh gets no answer closes the form and shows the list with
+/// the saved message and when the invoice appears (as `after_post`), new or edited; the device
+/// does not open the version it does not hold yet. Back online, the list has it.
+#[test]
+fn a_gst_invoice_saved_while_the_connection_drops_shows_the_list_and_appears_later() {
+    const LATER: &str = "The invoice appears here when the connection is back.";
+    let root = Root::new("gst-offline");
+    let trial = Trial::open(&root.0, Some(day())).unwrap();
+    let held = |trial: &Trial| -> Vec<(u64, u64)> {
+        let ledger = trial.posted.gst_bill_ledger(Role::Owner).unwrap();
+        ledger
+            .bills
+            .iter()
+            .map(|bill| (bill.id.0, bill.edit_version))
+            .collect()
+    };
+    let before = held(&trial);
+    let state = Mutex::new(trial);
+    let offline = |pulls: u32| state.lock().unwrap().authority.fail_next_pulls(pulls);
+    let submit = |extra: &[(&str, &str)]| {
+        super::gst_submit(State::for_test(&state, "gst_submit").unwrap(), soda(extra)).unwrap()
+    };
+    let shows_the_list = |html: &str| {
+        assert!(html.contains(LATER), "{html}");
+        assert!(html.contains("＋ New GST Invoice</button>"), "{html}");
+        assert!(
+            !html.contains(r#"data-action="gst_submit""#),
+            "the form is closed"
+        );
+        assert!(
+            !html.contains("GST Tax Invoice —"),
+            "the invoice is not opened"
+        );
+    };
+
+    state.lock().unwrap().gst_new_form().unwrap();
+    offline(1_000);
+    shows_the_list(&submit(&[("intent", "save")]));
+    assert!(state.lock().unwrap().gst_form.is_none());
+    assert_eq!(held(&state.lock().unwrap()), before, "not held yet");
+    offline(0);
+    state.lock().unwrap().render("gstsales").unwrap();
+    let after = held(&state.lock().unwrap());
+    let new: Vec<_> = after.iter().filter(|bill| !before.contains(bill)).collect();
+    assert_eq!(new.len(), 1, "{after:?}");
+    let (bill, version) = *new[0];
+    assert_eq!(version, 1);
+
+    super::gst_edit(State::for_test(&state, "gst_edit").unwrap(), id(bill)).unwrap();
+    offline(1_000);
+    shows_the_list(&submit(&[("intent", "save"), ("qty_0", "3")]));
+    assert!(
+        held(&state.lock().unwrap()).contains(&(bill, 1)),
+        "the old version"
+    );
+    offline(0);
+    state.lock().unwrap().render("gstsales").unwrap();
+    assert!(
+        held(&state.lock().unwrap()).contains(&(bill, 2)),
+        "the edit"
+    );
+}
+
+/// Review 2, point 6: one pull lost after the save still opens the saved invoice, as a bill's
+/// post does (`after_post` pulls once more).
+#[test]
+fn a_gst_invoice_saved_with_one_lost_pull_still_opens() {
+    let root = Root::new("gst-one-lost");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.gst_new_form().unwrap();
+    trial.authority.fail_next_pulls(1);
+    let state = Mutex::new(trial);
+    let html = super::gst_submit(
+        State::for_test(&state, "gst_submit").unwrap(),
+        soda(&[("intent", "save")]),
+    )
+    .unwrap();
+    assert!(html.contains("GST Tax Invoice —"), "{html}");
+    assert!(!html.contains("connection is back"), "{html}");
+}
+
+/// A customer's GSTIN from Customers (DEC-042): the pick's second line shows it, picking fills it
+/// and sets the state it names (L5371-5393), and a bill saved with no GSTIN prints the linked
+/// customer's (L5049-5056).
+#[test]
+fn a_customers_gstin_is_offered_filled_and_printed_when_the_bill_has_none() {
+    let root = Root::new("gst-customer-gstin");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial
+        .send(&alm_sync::Intent::SaveCustomer(
+            alm_core::confirmation::owner_billing::CustomerContact {
+                id: Some("batch1-customer".into()),
+                name: "Synthetic Customer".into(),
+                mobile: "90000 00001".into(),
+                addr1: "12 Synthetic Lane".into(),
+                addr2: "Kanpur".into(),
+                gstin: Some("27AAAPL1234C1ZV".into()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    let options = trial.gst_customer_options("synthetic").unwrap();
+    assert!(
+        options.contains("<span>Synthetic Customer</span><small>27AAAPL1234C1ZV</small>"),
+        "{options}"
+    );
+    trial.gst_new_form().unwrap();
+    trial
+        .gst_submit(soda(&[("pick", "batch1-customer"), ("intent", "pick")]), 8)
+        .unwrap();
+    let picked = trial.gst_form.clone().unwrap();
+    assert_eq!(
+        (picked.gstin.as_str(), picked.cust_state_code.as_str()),
+        ("27AAAPL1234C1ZV", "27")
+    );
+    let saved = trial
+        .gst_submit(
+            soda(&[
+                ("customer", picked.customer.as_str()),
+                ("gstin", ""),
+                ("gstin_seen", "27AAAPL1234C1ZV"),
+                ("intent", "save"),
+            ]),
+            9,
+        )
+        .unwrap()
+        .expect("saved");
+    assert_eq!(trial.gst_view, saved);
+    let view = trial.render("gst").unwrap();
+    assert!(view.contains("27AAAPL1234C1ZV"), "{view}");
 }

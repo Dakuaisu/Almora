@@ -23,6 +23,10 @@ pub(crate) fn payment_mode(text: &str) -> Result<PaymentMode, String> {
     }
 }
 
+pub(crate) fn is_stale(error: &str) -> bool {
+    error == crate::device::refused(&alm_sync::AuthorityError::StaleReview)
+}
+
 fn posting_error(error: OwnerBillingError) -> String {
     match error {
         OwnerBillingError::Customer => {
@@ -46,6 +50,7 @@ impl crate::Trial {
     /// posted) and keeps the reviewed terms as the intent `sale_confirm` sends.
     pub(crate) fn sale_prepare(&mut self, terms: &Terms) -> Result<(), String> {
         let role = self.require_owner()?;
+        self.follow_rename()?;
         self.reviewed = None;
         self.posting.invalidate();
         let mode = payment_mode(&terms.mode)?;
@@ -137,8 +142,32 @@ impl crate::Trial {
         Ok(views::payment_totals(&view, paid))
     }
 
-    /// Sends the reviewed sale through the outbox; `serial` must be the review on screen.
+    /// A post the authority refused as stale: this device pulls and the bill takes its
+    /// customer's current name, nothing is posted, and the page is drawn again with the refusal
+    /// and the payment entered, so the next press sends what the page shows.
+    pub(crate) fn refused_stale(
+        &mut self,
+        error: &str,
+        entered: views::EnteredPayment,
+    ) -> Result<(), String> {
+        self.refresh()?;
+        self.follow_rename()?;
+        self.posting.invalidate();
+        self.reviewed = None;
+        self.entered = Some(entered);
+        self.message = format!("{error} The bill shows the current terms.");
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn sale_confirm(&mut self, serial: u64) -> Result<u64, String> {
+        self.sale_confirm_in(serial)?
+            .ok_or_else(|| self.message.clone())
+    }
+
+    /// Sends the reviewed sale through the outbox; `serial` must be the review on screen.
+    /// `None`: refused as stale, for Owner review to be drawn again (`refused_stale`).
+    pub(crate) fn sale_confirm_in(&mut self, serial: u64) -> Result<Option<u64>, String> {
         let role = self.require_owner()?;
         if self.posting.pending(role).map(|p| p.serial()) != Some(serial) {
             return Err(posting_error(OwnerBillingError::Confirmation(
@@ -150,9 +179,22 @@ impl crate::Trial {
             .clone()
             .ok_or("Review the sale before confirming.")?;
         let draft = sale.draft.id();
-        let outcome = self.send(&Intent::PostSale(sale))?;
+        let entered = views::EnteredPayment {
+            draft,
+            date: Some(sale.date),
+            paid: sale.paid,
+            mode: sale.mode,
+        };
+        let outcome = match self.send(&Intent::PostSale(sale)) {
+            Err(error) if is_stale(&error) => {
+                self.refused_stale(&error, entered)?;
+                return Ok(None);
+            }
+            outcome => outcome?,
+        };
         self.posting.invalidate();
         self.reviewed = None;
+        self.entered = None;
         match outcome {
             Outcome::Sale(receipt) => {
                 // `DRAFT = null`: New Bill starts fresh behind the saved bill (L3980).
@@ -169,7 +211,7 @@ impl crate::Trial {
                     receipt.invoice,
                     self.authority_name()
                 );
-                Ok(receipt.invoice)
+                Ok(Some(receipt.invoice))
             }
             Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_) => {
                 Err("Unexpected outcome.".into())
@@ -241,11 +283,18 @@ impl crate::Trial {
     /// terms send the bill back for review. Only this explicit action posts a draft.
     #[cfg(test)]
     pub(crate) fn bill_post(&mut self, paid: &str) -> Result<u64, String> {
-        self.bill_post_in(paid, PaymentMode::Cash)
+        self.bill_post_in(paid, PaymentMode::Cash)?
+            .ok_or_else(|| self.message.clone())
     }
 
-    pub(crate) fn bill_post_in(&mut self, paid: &str, mode: PaymentMode) -> Result<u64, String> {
+    /// `None`: refused as stale, for New Bill to be drawn again (`refused_stale`).
+    pub(crate) fn bill_post_in(
+        &mut self,
+        paid: &str,
+        mode: PaymentMode,
+    ) -> Result<Option<u64>, String> {
         let role = self.require(alm_core::permissions::Capability::PostSale)?;
+        self.follow_rename()?;
         let (draft, saved) = self.current.clone().ok_or("No draft is open.")?;
         if !saved {
             return Err("Save the bill as a draft first.".into());
@@ -273,18 +322,23 @@ impl crate::Trial {
         match self.send(&Intent::PostSale(sale)) {
             Ok(Outcome::Sale(receipt)) => {
                 self.current = None;
+                self.entered = None;
                 self.open_saved_bill(id);
                 self.message = format!("Bill #{} posted ✓", receipt.invoice);
-                Ok(receipt.invoice)
+                Ok(Some(receipt.invoice))
             }
             Ok(Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_)) => {
                 Err("Unexpected outcome.".into())
             }
-            Err(error)
-                if error == crate::device::refused(&alm_sync::AuthorityError::StaleReview) =>
-            {
-                self.refresh()?;
-                Err(format!("{error} The bill shows the current terms."))
+            Err(error) if is_stale(&error) => {
+                let entered = views::EnteredPayment {
+                    draft: id,
+                    date: None,
+                    paid,
+                    mode,
+                };
+                self.refused_stale(&error, entered)?;
+                Ok(None)
             }
             Err(error) => Err(error),
         }
@@ -293,10 +347,9 @@ impl crate::Trial {
 
 #[tauri::command(async)]
 pub fn bill_post(state: State<'_, AppState>, terms: Post) -> Result<String, String> {
-    crate::with_post(&state, "bill", |trial| {
-        trial
-            .bill_post_in(&terms.paid, payment_mode(&terms.mode)?)
-            .map(drop)
+    crate::with_post(&state, |trial| {
+        trial.bill_post_in(&terms.paid, payment_mode(&terms.mode)?)?;
+        Ok("bill")
     })
 }
 
@@ -320,7 +373,12 @@ pub fn sale_prepare(state: State<'_, AppState>, terms: Terms) -> Result<String, 
 #[tauri::command(async)]
 pub fn sale_confirm(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
     let id = id.value();
-    crate::with_post(&state, "sales", |trial| trial.sale_confirm(id).map(drop))
+    crate::with_post(&state, |trial| {
+        Ok(match trial.sale_confirm_in(id)? {
+            Some(_) => "sales",
+            None => "review",
+        })
+    })
 }
 
 #[tauri::command(async)]
@@ -385,7 +443,10 @@ pub fn sale_edit_save(
     state: State<'_, AppState>,
     terms: std::collections::HashMap<String, String>,
 ) -> Result<String, String> {
-    crate::with_post(&state, "sales", |trial| trial.sale_edit_save(terms))
+    crate::with_post(&state, |trial| {
+        trial.sale_edit_save(terms)?;
+        Ok("sales")
+    })
 }
 
 #[tauri::command(async)]

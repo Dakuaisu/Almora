@@ -104,6 +104,7 @@ impl Trial {
         mode: alm_core::confirmation::PaymentMode,
     ) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::SellCrate)?;
+        self.follow_rename()?;
         let (draft, saved) = self.current.clone().ok_or("No draft is open.")?;
         if !saved {
             return Err("Save the bill as a draft first.".into());
@@ -134,7 +135,13 @@ impl Trial {
             paid.trim()
         })
         .map_err(|_| "Enter the amount paid in rupees.")?;
-        let outcome = self.send(&Intent::SellCrate(CrateSale {
+        let entered = crate::views::EnteredPayment {
+            draft: draft.id(),
+            date: None,
+            paid,
+            mode,
+        };
+        let sent = self.send(&Intent::SellCrate(CrateSale {
             draft: draft.id(),
             template: template.value(),
             quantity: row.quantity().get(),
@@ -154,7 +161,13 @@ impl Trial {
                 })
                 .collect(),
             mode,
-        }))?;
+        }));
+        let outcome = match sent {
+            Err(error) if crate::billing::is_stale(&error) => {
+                return self.refused_stale(&error, entered);
+            }
+            sent => sent?,
+        };
         if let Outcome::Sale(receipt) = outcome {
             self.message = format!(
                 "Crate bill #{} posted: {} packets ✓",
@@ -163,6 +176,7 @@ impl Trial {
             self.open_saved_bill(draft.id());
         }
         self.current = None;
+        self.entered = None;
         Ok(())
     }
 }
@@ -202,9 +216,10 @@ pub fn bill_crate_remove(
 
 #[tauri::command(async)]
 pub fn bill_crate_post(state: State<'_, AppState>, terms: CratePost) -> Result<String, String> {
-    crate::with_post(&state, "bill", |trial| {
+    crate::with_post(&state, |trial| {
         let mode = crate::billing::payment_mode(&terms.mode)?;
-        trial.bill_crate_post_in(&terms.paid, mode)
+        trial.bill_crate_post_in(&terms.paid, mode)?;
+        Ok("bill")
     })
 }
 

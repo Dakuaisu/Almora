@@ -269,6 +269,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
             mobile: "90000 00009".into(),
             addr1: "3 Synthetic Road".into(),
             addr2: String::new(),
+            ..Default::default()
         })
         .unwrap();
     let twin = trial.customer_save(crate::customers::Contact {
@@ -277,6 +278,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
         mobile: String::new(),
         addr1: String::new(),
         addr2: String::new(),
+        ..Default::default()
     });
     assert!(twin.unwrap_err().contains("already exists"));
     trial
@@ -286,6 +288,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
             mobile: "90000 00010".into(),
             addr1: "4 Synthetic Road".into(),
             addr2: "Kanpur".into(),
+            ..Default::default()
         })
         .unwrap();
     let page = trial.render("customers").unwrap();
@@ -299,17 +302,22 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
             .contains("Synthetic Corner")
     );
 
-    // A payment against the bill.
-    let page = trial.render("receipt").unwrap();
+    // A payment against the bill, from Receive Payment over Customers, with its note.
+    trial.receipt_open("customers", None).unwrap();
+    let page = trial.render("customers").unwrap();
     assert!(page.contains(r#"data-action="receipt_save""#), "{page}");
     trial
-        .receipt_save(crate::receipts::Terms {
+        .receipt_dialog_save(crate::receipts::DialogTerms {
             customer: "batch1-customer".into(),
+            customer_q: "Synthetic Customer".into(),
             date: today.to_string(),
             amount: "50".into(),
-            mode: crate::receipts::Mode::Online,
+            mode: "Online".into(),
+            note: "UPI ref 42".into(),
         })
         .unwrap();
+    assert_eq!(trial.message, "Payment of ₹50 recorded ✓");
+    assert!(trial.payment_dialog.is_none());
     assert!(trial.render("customers").unwrap().contains("₹52"));
 
     // Today's Cash Book: closed once, never an earlier day, a closed day or the month.

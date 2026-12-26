@@ -441,7 +441,7 @@ test("a click alone picks an option (assistive technology) and the box reports i
   const h = harness({ item_search: "<button data-fill>opt</button>" });
   await tick(0);
   const boxes = { product: { value: "" } };
-  const form = { elements: { namedItem: (name) => boxes[name] } };
+  const form = { dataset: {}, elements: { namedItem: (name) => boxes[name] } };
   const { input, opener, list, buttons: [option], click } = searchWidget(h, {
     name: "product_q", value: "lim", dataset: { search: "item_search" },
   }, ["product=1"], form);
@@ -457,7 +457,7 @@ test("arrows open and highlight, then Enter picks the active option without subm
   const h = harness({ search: "two options" });
   await tick(0);
   const product = { value: "" };
-  const form = { elements: { namedItem: () => product } };
+  const form = { dataset: {}, elements: { namedItem: () => product } };
   const { input, list, rows, key } = searchWidget(h, { dataset: { search: "search" } },
     ["product=1", "product=2"], form);
   await key("ArrowDown").done;
@@ -742,11 +742,11 @@ test("the dialog drawn again keeps its mark; another dialog starts clean", async
 });
 
 test("a data-flush form sends its pending live edit before an action outside it", async () => {
-  const h = harness({ sale_edit_live: '<div id="edit-body"></div>', sale_edit_close: "<p>sales</p>" });
+  const h = harness({ sale_edit_live: '<div id="edit-items"></div>', sale_edit_close: "<p>sales</p>" });
   await tick(0);
   const form = element({
     tagName: "FORM", isConnected: true, values: { id: "trial:dev-1", qty_0: "5" },
-    dataset: { live: "sale_edit_live", target: "edit-body", payload: "terms", action: "sale_edit_save", flush: "" },
+    dataset: { live: "sale_edit_live", target: "edit-items", payload: "terms", action: "sale_edit_save", flush: "" },
   });
   const qty = { name: "qty_0", dataset: {}, closest: () => form };
   const close = element({ dataset: { action: "sale_edit_close" } });
@@ -995,15 +995,17 @@ test("a header reply that comes back after the bill was drawn again is dropped",
   assert.equal(body.outerHTML, '<div id="bill-body">new</div>');
 });
 
-test("a name typed in the GST form, the crate builder or Edit Bill sends only its search", async () => {
-  const h = harness({ gst_customer_search: "", bill_crate_item_search: "", sale_edit_customer_search: "" });
+test("a name typed in the GST form or the crate builder sends only its search; Edit Bill's also its form", async () => {
+  const h = harness({ gst_customer_search: "", bill_crate_item_search: "", sale_edit_customer_search: "",
+    sale_edit_live: '<div id="edit-items"></div>' });
   await tick(0);
-  const editBody = element({ contains: () => true });
-  h.document.getElementById = ((get) => (id) => (id === "edit-body" ? editBody : get(id)))(h.document.getElementById);
+  // Edit Bill's customer box sits outside the items it draws again (as New Bill's header).
+  const editItems = element({ contains: () => false });
+  h.document.getElementById = ((get) => (id) => (id === "edit-items" ? editItems : get(id)))(h.document.getElementById);
   for (const [search, name, dataset] of [
-    ["gst_customer_search", "pick_q", { live: "gst_live", target: "gst-body" }],
+    ["gst_customer_search", "pick_q", { live: "gst_live", target: "gst-lines" }],
     ["bill_crate_item_search", "product_q_0", { live: "bill_crate_live", target: "crate-builder" }],
-    ["sale_edit_customer_search", "customer_q", { live: "sale_edit_live", target: "edit-body", flush: "" }],
+    ["sale_edit_customer_search", "customer_q", { live: "sale_edit_live", target: "edit-items", flush: "" }],
   ]) {
     const form = element({ tagName: "FORM", isConnected: true, values: { [name]: "Bi" }, dataset });
     const { input } = searchWidget(h, { name, value: "Bi", dataset: { search }, form }, [], form);
@@ -1011,16 +1013,17 @@ test("a name typed in the GST form, the crate builder or Edit Bill sends only it
     await tick(320);
   }
   assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"),
-    ["gst_customer_search", "bill_crate_item_search", "sale_edit_customer_search"]);
+    ["gst_customer_search", "bill_crate_item_search", "sale_edit_customer_search", "sale_edit_live"]);
+  assert.equal(h.calls.find((c) => c.command === "sale_edit_live").args.customer_q, "Bi");
 });
 
 test("a data-upper box shows what is typed in capitals, keeping the caret, before the live update", async () => {
   const target = { outerHTML: "old" };
-  const h = harness({ gst_live: '<div id="gst-body">new</div>' });
-  h.document.getElementById = ((get) => (id) => (id === "gst-body" ? target : get(id)))(
+  const h = harness({ gst_live: '<div id="gst-lines">new</div>' });
+  h.document.getElementById = ((get) => (id) => (id === "gst-lines" ? target : get(id)))(
     h.document.getElementById,
   );
-  const form = { isConnected: true, values: {}, dataset: { live: "gst_live", target: "gst-body", payload: "terms" } };
+  const form = { isConnected: true, values: {}, dataset: { live: "gst_live", target: "gst-lines", payload: "terms" } };
   const caret = [];
   const input = {
     name: "gstin",
@@ -1041,4 +1044,129 @@ test("a data-upper box shows what is typed in capitals, keeping the caret, befor
   const plain = { name: "customer", value: "abc", dataset: {}, closest: () => null };
   h.ids.view.listeners.input({ target: plain });
   assert.equal(plain.value, "abc", "only a data-upper box");
+});
+
+test("Alt+N presses the control Rust marks data-alt-key=n, also where Option+N types another key", async () => {
+  const h = harness({ bill_new: "<p>bill</p>" });
+  await tick(0);
+  const button = element({ tagName: "BUTTON", dataset: { action: "bill_new", from: "counter", altKey: "n" } });
+  h.document.querySelector = (selector) => (selector === '[data-alt-key="n"][data-action]' ? button : null);
+  const press = (extra) => {
+    const event = { key: "˜", code: "KeyN", altKey: true, target: element(), preventDefault() { this.prevented = true; }, ...extra };
+    h.document.listeners.keydown(event);
+    return event;
+  };
+  const event = press();
+  await tick(0);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(h.calls.filter((c) => c.command === "bill_new").map((c) => c.args), [{ from: "counter" }]);
+  press({ ctrlKey: true });
+  press({ altKey: false, key: "n" });
+  press({ code: "KeyM", key: "µ" });
+  await tick(0);
+  assert.equal(h.calls.filter((c) => c.command === "bill_new").length, 1, "only Alt+N, alone");
+  // Review 2, point 2: over an open dialog it does nothing, and types no "˜" in the box.
+  h.ids.overlay.classList.add("show");
+  const over = press();
+  await tick(0);
+  assert.equal(over.prevented, true);
+  assert.equal(h.calls.filter((c) => c.command === "bill_new").length, 1, "the dialog stays");
+});
+
+// Review 2, point 3: Receive Payment's pick only fills the boxes (L5883-5886) and sends the
+// form's live update, which draws the balance line: nothing draws the page again, so the focus
+// and an amount typed meanwhile stay.
+test("a pick without an intent fills the boxes and sends only its form's live update", async () => {
+  const h = harness({
+    receipt_customer_search: "<button data-fill>opt</button>",
+    receipt_live: '<div id="receipt-balance">₹70</div>',
+  });
+  await tick(0);
+  const boxes = {
+    customer: { type: "hidden", value: "" },
+    customer_q: { type: "text", value: "Syn" },
+    amount: { type: "text", value: "500" },
+  };
+  const balance = { outerHTML: "old" };
+  h.document.getElementById = ((get) => (id) => (id === "receipt-balance" ? balance : get(id)))(
+    h.document.getElementById,
+  );
+  const form = {
+    tagName: "FORM",
+    isConnected: true,
+    dataset: { action: "receipt_save", payload: "terms", live: "receipt_live", target: "receipt-balance", flush: "" },
+    elements: { namedItem: (name) => boxes[name] },
+    get values() {
+      return Object.fromEntries(Object.entries(boxes).map(([name, box]) => [name, box.value]));
+    },
+  };
+  const { input, buttons: [option], click } = searchWidget(h, {
+    name: "customer_q", value: "Syn", dataset: { search: "receipt_customer_search" },
+  }, ["customer=batch1-customer&customer_q=Synthetic%20Customer"], form);
+  h.ids.view.listeners.input({ target: input });
+  await tick(200);
+  await click(option);
+  await tick(0);
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"),
+    ["receipt_customer_search", "receipt_live"]);
+  assert.deepEqual(h.calls.find((c) => c.command === "receipt_live").args, {
+    terms: { customer: "batch1-customer", customer_q: "Synthetic Customer", amount: "500", _changed: "customer_q" },
+  });
+  assert.equal(balance.outerHTML, '<div id="receipt-balance">₹70</div>');
+  assert.equal(boxes.amount.value, "500");
+});
+
+// Review 1 item 2: a reply of several parts replaces each by its id; the date box typed in sits
+// outside them, so it is neither replaced nor focused again (which would restart its entry).
+test("a live reply of several parts replaces each part by id and leaves the typed date box alone", async () => {
+  const h = harness({ gst_live: '<div id="gst-gstin-note">note</div><div id="gst-lines">lines</div>' });
+  h.document.createElement = (tag) => tag !== "template" ? element({ remove() {}, setAttribute() {} }) : {
+    set innerHTML(html) {
+      const parts = [...html.matchAll(/<div id="([^"]+)">([^<]*)<\/div>/g)];
+      this.content = { children: parts.map(([outer, id]) => ({ id, outer })) };
+    },
+  };
+  const replaced = [];
+  const old = (id) => ({ id, outerHTML: "old", replaceWith(part) { replaced.push([id, part.outer]); } });
+  const lines = old("gst-lines");
+  const note = old("gst-gstin-note");
+  const form = { isConnected: true, values: { date: "2026-11-11" }, dataset: { live: "gst_live", target: "gst-lines", payload: "terms" } };
+  let focused = 0;
+  const date = element({
+    id: "gst-date", name: "date", type: "date", value: "2026-11-11", selectionStart: null,
+    focus() { focused += 1; }, closest: (s) => (s === "form[data-live]" ? form : null),
+  });
+  h.document.getElementById = ((get) => (id) =>
+    ({ "gst-lines": lines, "gst-gstin-note": note, "gst-date": date })[id] ?? get(id))(h.document.getElementById);
+  h.document.activeElement = date;
+  h.ids.view.listeners.input({ target: date });
+  await tick(320);
+  assert.deepEqual(replaced, [
+    ["gst-gstin-note", '<div id="gst-gstin-note">note</div>'],
+    ["gst-lines", '<div id="gst-lines">lines</div>'],
+  ]);
+  assert.equal(lines.outerHTML, "old", "the parts replace their own elements, not the whole target");
+  assert.equal(focused, 0, "the date box was not replaced, so it is not focused again");
+  assert.equal(date.value, "2026-11-11");
+});
+
+// Review 2, point 1: a form whose first submit button is disabled has no Enter, in its date box
+// and select too (Chrome presses the next submit button there); other forms keep theirs.
+test("Enter in a box of a form whose first submit button is disabled presses nothing", async () => {
+  const h = harness({});
+  await tick(0);
+  const enter = (tagName, first, extra = {}) => {
+    const form = { elements: [{ type: "hidden" }, { type: "submit", disabled: first }, { type: "submit" }] };
+    const event = {
+      key: "Enter", target: element({ tagName, form, ...extra }),
+      preventDefault() { this.prevented = true; },
+    };
+    h.document.listeners.keydown(event);
+    return Boolean(event.prevented);
+  };
+  assert.equal(enter("INPUT", true, { type: "date" }), true, "a date box");
+  assert.equal(enter("SELECT", true), true, "a select");
+  assert.equal(enter("INPUT", false, { type: "date" }), false, "a form whose Enter submits");
+  assert.equal(enter("TEXTAREA", true), false, "a new line");
+  assert.equal(enter("BUTTON", true), false, "a pressed button");
 });

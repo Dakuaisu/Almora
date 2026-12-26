@@ -9,14 +9,20 @@ use super::denied;
 use super::icons::{icon, nav};
 use crate::gst_print::esc;
 
+/// A big Counter button; `action` is `screen` with its tab, or a command opened from here.
 fn act(class: &str, ico: &str, name: &str, desc: &str, tab: &str) -> String {
     let desc = if desc.is_empty() {
         String::new()
     } else {
         format!(r#"<span class="ad">{desc}</span>"#)
     };
+    let action = match tab {
+        "bill" => r#"data-action="bill_new" data-from="counter""#.to_owned(),
+        "receipt" => r#"data-action="receipt_open" data-from="counter""#.to_owned(),
+        tab => format!(r#"data-action="screen" data-tab="{tab}""#),
+    };
     format!(
-        r#"<button class="act {class}" type="button" data-action="screen" data-tab="{tab}"><span class="ai">{ico}</span><span class="atx"><span class="an">{name}</span>{desc}</span></button>"#
+        r#"<button class="act {class}" type="button" {action}><span class="ai">{ico}</span><span class="atx"><span class="an">{name}</span>{desc}</span></button>"#
     )
 }
 

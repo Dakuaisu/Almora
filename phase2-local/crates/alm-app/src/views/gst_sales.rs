@@ -9,7 +9,7 @@ use super::{denied, money_r};
 use crate::gst_print::esc;
 
 mod form;
-pub(crate) use form::gst_body;
+pub(crate) use form::gst_parts;
 pub use form::{GstTyped, gst_form_number};
 
 /// The list's questions (`confirmDialog`, L5275-5297).

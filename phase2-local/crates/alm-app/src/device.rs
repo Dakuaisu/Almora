@@ -173,6 +173,7 @@ impl Trial {
                         mobile: c.mobile.clone(),
                         addr1: c.addr1.clone(),
                         addr2: c.addr2.clone(),
+                        gstin: c.gstin.clone(),
                     },
                 )
                 .collect();
@@ -467,7 +468,7 @@ mod revoke;
 /// simulation's own state.
 #[cfg(test)]
 pub(crate) fn assert_book_view(trial: &mut Trial) {
-    const SCREENS: [&str; 17] = [
+    const SCREENS: [&str; 16] = [
         "customers",
         "expenses",
         "dashboard",
@@ -483,7 +484,6 @@ pub(crate) fn assert_book_view(trial: &mut Trial) {
         "ratelist",
         "reports",
         "counter",
-        "receipt",
         "sales",
     ];
     trial.set_owner(true).unwrap();

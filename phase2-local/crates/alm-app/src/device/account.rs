@@ -60,6 +60,8 @@ impl Trial {
         self.gst_form = None;
         self.gst_typed = crate::views::GstTyped::default();
         self.gst_question = None;
+        self.bill_question = None;
+        self.payment_dialog = None;
         self.customers = crate::views::CustomersState::default();
         self.suppliers = crate::views::SuppliersState::default();
         self.cash_notes = Default::default();
@@ -72,6 +74,7 @@ impl Trial {
         self.invoice_from = None;
         self.invoice_pending = false;
         self.invoice_stale = None;
+        self.entered = None;
         self.legacy = None;
         self.stock = Default::default();
         self.order = Default::default();

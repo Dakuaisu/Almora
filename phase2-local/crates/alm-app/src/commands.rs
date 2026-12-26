@@ -8,9 +8,14 @@ use crate::{AppState, gst_print, ipc, refusal, with};
 #[tauri::command(async)]
 pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String> {
     with(&state, &tab, |trial| {
-        // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal.
+        // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal, and
+        // the dialogs over the screen left, so none opens again, emptied, when it is next drawn.
         trial.dash_detail = None;
         trial.gst_question = None;
+        trial.payment_dialog = None;
+        trial.bill_question = None;
+        trial.customers.form = None;
+        trial.customers.delete = None;
         // `VIEWS.gstsales` drops the GST form: the list always shows (L5233).
         if tab == "gstsales" {
             trial.gst_form = None;

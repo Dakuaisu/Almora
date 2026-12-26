@@ -18,6 +18,16 @@ pub struct PaymentView {
     pub walk_in: bool,
 }
 
+/// The payment entered for a bill whose post the authority refused as stale: the page drawn
+/// again keeps it, a walk-in's Paid following the new total, and Owner review its date too.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EnteredPayment {
+    pub draft: alm_core::DraftId,
+    pub date: Option<alm_core::BillDate>,
+    pub paid: Money,
+    pub mode: PaymentMode,
+}
+
 pub const PAY_TOTALS: &str = "pay-totals";
 
 impl PaymentView {

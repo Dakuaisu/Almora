@@ -216,10 +216,6 @@ impl Trial {
             "counter" => {
                 views::counter_screen(&self.posted, self.role(), self.today()?).map_err(refusal)?
             }
-            "receipt" => {
-                views::receipt_screen(&self.posted, &self.directory, self.role(), self.today()?)
-                    .map_err(refusal)?
-            }
             "sales" => {
                 let stored = self.held_projection()?;
                 let mut html = self.freshness(&stored)?;
@@ -234,6 +230,12 @@ impl Trial {
                 .map_err(refusal)?
             }
             "review" => {
+                // A review made under the customer's old name is not the bill drawn: it goes,
+                // to be made again (review 2, point 5).
+                if self.follow_rename()? {
+                    self.posting.invalidate();
+                    self.reviewed = None;
+                }
                 let stored = self.held_projection()?;
                 let draft = self.current.as_ref().map(|(draft, _)| draft);
                 let role = self.role();
@@ -258,6 +260,7 @@ impl Trial {
                             .as_ref()
                             .and_then(|(draft, saved)| saved.then_some(draft)),
                         self.payment_view(),
+                        self.entered,
                     );
                 }
                 html += &self.freshness(&stored)?;
@@ -352,6 +355,12 @@ impl Trial {
             }
             "bill" => self.render_bill()?,
             _ => return Err("Unknown screen.".into()),
+        };
+        // The questions and dialogs a screen opened over itself.
+        let body = if blocked.is_none() && !self.revoked {
+            body + &self.bill_question_modal(tab) + &self.payment_modal(tab)
+        } else {
+            body
         };
         let message = std::mem::take(&mut self.message);
         let account = self

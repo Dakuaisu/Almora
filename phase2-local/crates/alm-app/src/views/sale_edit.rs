@@ -117,11 +117,15 @@ pub fn sale_edit_form(view: &SaleEditView<'_>) -> String {
         return discard("sale_edit_keep", "sale_edit_close");
     }
     let body = format!(
-        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance. Any bill you were building on the New Bill tab is untouched.</div><form id="edit-form" data-action="sale_edit_save" data-payload="terms" data-live="sale_edit_live" data-target="edit-body" data-flush><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><button type="submit" name="intent" value="dismiss" data-dismiss hidden tabindex="-1" aria-hidden="true" formnovalidate></button>{}<div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px"><button class="btn" type="button" data-action="sale_edit_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save Changes</button></div></form>"#,
+        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance. Any bill you were building on the New Bill tab is untouched.</div><form id="edit-form" data-action="sale_edit_save" data-payload="terms" data-live="sale_edit_live" data-target="edit-items" data-flush><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><button type="submit" name="intent" value="dismiss" data-dismiss hidden tabindex="-1" aria-hidden="true" formnovalidate></button>{}<div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px"><button class="btn" type="button" data-action="sale_edit_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save Changes</button></div></form>"#,
         copy.invoice,
         copy.opened.date.display(),
         copy.id,
-        sale_edit_body(view),
+        {
+            let mut fields = String::new();
+            header(&mut fields, view);
+            fields + &items_and_totals(view)
+        },
     );
     super::modal(
         "🧾",
@@ -132,11 +136,17 @@ pub fn sale_edit_form(view: &SaleEditView<'_>) -> String {
     )
 }
 
-/// The dialog's fields and totals (`#edit-body`), replaced as they are typed in.
+/// What typing in the dialog draws again, each part replacing the one with its id: the
+/// customer's balance note, the items and the totals. Customer, Date and Payment Mode stay as
+/// they are typed.
 pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
+    note_part(view) + &items_and_totals(view)
+}
+
+/// The items and the totals.
+fn items_and_totals(view: &SaleEditView<'_>) -> String {
     let copy = view.copy;
-    let mut html = String::from(r#"<div id="edit-body">"#);
-    header(&mut html, view);
+    let mut html = String::new();
     let mut shown = copy.edit.clone();
     if let Ok(rate) = Money::parse_rupees(copy.loading.trim()) {
         shown.loading_rate = rate;
@@ -145,7 +155,7 @@ pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
         .fixture
         .bill_edit_amounts(view.role, copy.id, &shown)
         .map_err(|error| crate::refusals::user_message(&format!("{error:?}")));
-    html += r#"<div class="card"><div class="sectit" style="margin:0">Items</div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
+    html += r#"<div class="card" id="edit-items"><div class="sectit" style="margin:0">Items</div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     for (index, edited) in copy.edit.lines.iter().enumerate() {
         let line = edited.line;
         let product = line.product_id();
@@ -224,23 +234,16 @@ pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
         Err(error) => {
             let _ = write!(
                 html,
-                r#"<div class="card" role="alert">Totals unavailable: {}</div>"#,
+                r#"<div class="card" id="edit-totals" role="alert">Totals unavailable: {}</div>"#,
                 esc(&error)
             );
         }
     }
-    html + "</div>"
+    html
 }
 
-fn header(html: &mut String, view: &SaleEditView<'_>) {
-    let copy = view.copy;
-    let (id, name) = match (&copy.typed_customer, &copy.edit.customer) {
-        (Some(typed), _) => ("", typed.as_str()),
-        (None, DraftCustomer::Selected { id, name }) => (id.value(), name.as_str()),
-        (None, DraftCustomer::Typed(name)) => ("", name.as_str()),
-        (None, DraftCustomer::Unassigned) => ("", ""),
-    };
-    // `custBalance`, whole rupees (L3510).
+/// The chosen customer's old balance or advance (`custBalance`, whole rupees, L3510).
+fn note_part(view: &SaleEditView<'_>) -> String {
     let note = match view.old.map(BalanceSide::whole) {
         Some(Ok(BalanceSide::Due(old))) => {
             format!(r#"<b class="neg">Old balance: {}</b>"#, money_r(old))
@@ -251,6 +254,18 @@ fn header(html: &mut String, view: &SaleEditView<'_>) {
         Some(_) => "No old balance".to_owned(),
         None => String::new(),
     };
+    format!(r#"<div class="help" id="edit-note">{note}</div>"#)
+}
+
+fn header(html: &mut String, view: &SaleEditView<'_>) {
+    let copy = view.copy;
+    let (id, name) = match (&copy.typed_customer, &copy.edit.customer) {
+        (Some(typed), _) => ("", typed.as_str()),
+        (None, DraftCustomer::Selected { id, name }) => (id.value(), name.as_str()),
+        (None, DraftCustomer::Typed(name)) => ("", name.as_str()),
+        (None, DraftCustomer::Unassigned) => ("", ""),
+    };
+    let note = note_part(view);
     let mut modes = String::new();
     for mode in PaymentMode::ALL {
         let _ = write!(
@@ -266,7 +281,7 @@ fn header(html: &mut String, view: &SaleEditView<'_>) {
     }
     let _ = write!(
         html,
-        r#"<div class="card"><div class="f3 edit-head"><div class="autobox"><label for="edit-customer">Customer / Party</label><input id="edit-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-customer-list" name="customer_q" data-search="sale_edit_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}<div class="help">{note}</div></div><div><label for="edit-date">Date</label><input id="edit-date" class="inp" type="date" name="date" value="{}" required></div><div><label for="edit-mode">Payment Mode</label><select id="edit-mode" class="inp" name="mode">{modes}</select></div></div></div>"#,
+        r#"<div class="card"><div class="f3 edit-head"><div class="autobox"><label for="edit-customer">Customer / Party</label><input id="edit-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-customer-list" name="customer_q" data-search="sale_edit_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}{note}</div><div><label for="edit-date">Date</label><input id="edit-date" class="inp" type="date" name="date" value="{}" required></div><div><label for="edit-mode">Payment Mode</label><select id="edit-mode" class="inp" name="mode">{modes}</select></div></div></div>"#,
         esc(name),
         esc(id),
         search_popup("edit-customer-list", "Customer"),
@@ -316,7 +331,7 @@ fn totals(
     }
     let _ = write!(
         html,
-        r#"<div class="card"><div class="row pay-block"><div class="pay-grid"><div><label for="edit-loading">Loading/Delivery ₹ per packet</label><input id="edit-loading" class="inp num" name="loading" inputmode="decimal" value="{}"></div><div><label for="edit-paid">Paid Now ₹</label><input id="edit-paid" class="inp num" name="paid" inputmode="decimal" value="{}" placeholder="0"></div><div class="row pay-quick">{buttons}</div></div><div class="bill-totals">{lines}{}</div></div></div>"#,
+        r#"<div class="card" id="edit-totals"><div class="row pay-block"><div class="pay-grid"><div><label for="edit-loading">Loading/Delivery ₹ per packet</label><input id="edit-loading" class="inp num" name="loading" inputmode="decimal" value="{}"></div><div><label for="edit-paid">Paid Now ₹</label><input id="edit-paid" class="inp num" name="paid" inputmode="decimal" value="{}" placeholder="0"></div><div class="row pay-quick">{buttons}</div></div><div class="bill-totals">{lines}{}</div></div></div>"#,
         esc(&copy.loading),
         esc(&copy.paid),
         super::payment_totals(&payment, &copy.paid),

@@ -20,7 +20,55 @@ pub struct CustomersState {
     pub due_only: bool,
     pub open: Option<String>,
     /// The Add / Edit Customer form, when open.
-    pub form: Option<alm_core::confirmation::owner_billing::CustomerContact>,
+    pub form: Option<CustomerForm>,
+    /// The customer Delete asks about (the form stays open under the question).
+    pub delete: Option<String>,
+}
+
+/// The Add / Edit Customer form as last sent, and what it opened with: the name, GSTIN and
+/// opening balance go to the authority only when changed (DEC-042).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CustomerForm {
+    pub id: Option<String>,
+    pub name: String,
+    pub mobile: String,
+    pub addr1: String,
+    pub addr2: String,
+    pub gstin: String,
+    /// The Opening Balance box as typed.
+    pub opening: String,
+    pub opened_name: String,
+    pub opened_gstin: String,
+    pub opened_opening: Money,
+}
+
+impl Default for CustomerForm {
+    fn default() -> Self {
+        Self {
+            id: None,
+            name: String::new(),
+            mobile: String::new(),
+            addr1: String::new(),
+            addr2: String::new(),
+            gstin: String::new(),
+            opening: String::new(),
+            opened_name: String::new(),
+            opened_gstin: String::new(),
+            opened_opening: Money::from_minor_units(0),
+        }
+    }
+}
+
+/// A rupee amount as the HTML's number box shows it: `2000`, `-150.5`, `0`.
+pub fn plain_rupees(amount: Money) -> String {
+    let paise = amount.minor_units();
+    let sign = if paise < 0 { "-" } else { "" };
+    let (whole, part) = (paise.unsigned_abs() / 100, paise.unsigned_abs() % 100);
+    match part {
+        0 => format!("{sign}{whole}"),
+        p if p % 10 == 0 => format!("{sign}{whole}.{}", p / 10),
+        p => format!("{sign}{whole}.{p:02}"),
+    }
 }
 
 impl CustomersState {
@@ -132,8 +180,15 @@ pub fn customers_screen(
         );
     }
     html += "</tbody></table></div>";
-    if let Some(form) = &state.form {
-        html += &customer_form(form);
+    if let (Some(form), Some(id)) = (&state.form, &state.delete) {
+        html += &super::confirm_dialog(
+            &format!("Delete {}?", form.opened_name),
+            "Their sales history stays but contact is removed.",
+            "customer_delete_close",
+            &format!(r#"data-action="customer_delete" data-id="{}""#, esc(id)),
+        );
+    } else if let Some(form) = &state.form {
+        html += &customer_form(form, role);
     }
     if let Some(open) = &state.open
         && alm_core::permissions::allows(role, alm_core::permissions::Capability::CustomerLedger)
@@ -164,17 +219,40 @@ pub fn customers_screen(
     Ok(html)
 }
 
-/// `editCustomer`: name, mobile and address (the opening balance is on the Owner's ledger).
-fn customer_form(form: &alm_core::confirmation::owner_billing::CustomerContact) -> String {
-    let readonly = if form.id.is_some() { " readonly" } else { "" };
-    let body = format!(
-        r#"<form data-action="customer_save" data-payload="terms"><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}"{readonly} required></label></div><div class="field"><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
-        esc(form.id.as_deref().unwrap_or("")),
-        esc(&form.name),
-        esc(&form.mobile),
-        esc(&form.addr1),
-        esc(&form.addr2)
-    );
+/// `editCustomer` (L7211-7318). The Owner's: Name, Mobile, Opening Balance, Address 1 and 2,
+/// GSTIN, the help line and, editing, Delete (DEC-042). A Manager's: name (for a new customer),
+/// mobile and address (DEC-034). The HTML's boxes are in no form, so Enter presses nothing: the
+/// first submit button is a disabled one, never Delete.
+fn customer_form(form: &CustomerForm, role: Role) -> String {
+    let save = super::icons::icon("save", 15);
+    let body = if role == Role::Owner {
+        let delete = if form.id.is_some() {
+            r#"<button class="btn danger" style="margin-right:auto" type="submit" name="intent" value="delete" formnovalidate>Delete</button>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" required></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div><label>Opening Balance ₹ <input class="inp num" name="opening" inputmode="decimal" value="{}"></label></div></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="field"><label>GSTIN (optional) <input class="inp" name="gstin"{} placeholder="optional — shows on GST invoices" value="{}"></label></div><div class="help">Opening balance = old udhaar before using this app (positive = customer owes you).</div><div class="row" style="justify-content:flex-end;margin-top:10px">{delete}<button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save"><span class="bi">{save}</span>Save</button></div></form>"#,
+            esc(form.id.as_deref().unwrap_or("")),
+            esc(&form.name),
+            esc(&form.mobile),
+            esc(&form.opening),
+            esc(&form.addr1),
+            esc(&form.addr2),
+            super::CODE_INPUT,
+            esc(&form.gstin),
+        )
+    } else {
+        let readonly = if form.id.is_some() { " readonly" } else { "" };
+        format!(
+            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}"{readonly} required></label></div><div class="field"><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
+            esc(form.id.as_deref().unwrap_or("")),
+            esc(&form.name),
+            esc(&form.mobile),
+            esc(&form.addr1),
+            esc(&form.addr2)
+        )
+    };
     let title = if form.id.is_some() {
         "Edit Customer"
     } else {
@@ -200,7 +278,10 @@ fn ledger(
         }
     };
     let mut html = format!(
-        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn sm" data-action="screen" data-tab="receipt">💵 Receive Payment</button>{}</div>"#,
+        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn primary sm" type="button" data-action="bill_new" data-from="customers" data-id="{}"><span class="bi">{}</span>New Bill</button><button class="btn sm" type="button" data-action="receipt_open" data-from="customers" data-id="{}">💵 Receive Payment</button>{}</div>"#,
+        esc(id),
+        super::icons::icon("bill", 15),
+        esc(id),
         // `c.mobile && bal > 0` (HTML L7363).
         if remind {
             format!(
@@ -211,44 +292,37 @@ fn ledger(
             String::new()
         }
     );
-    // The opening as saved, so a Save that changes nothing keeps it (`editCustomer` fills its
-    // Opening Balance box, L7226) rather than clearing it.
-    let (opening_amount, opening_date) = ledger
-        .entries
-        .iter()
-        .find(|entry| entry.kind == OpeningLedgerKind::Opening)
-        .map_or_else(Default::default, |entry| {
-            let paise = entry.debit.minor_units() - entry.credit.minor_units();
-            let sign = if paise < 0 { "-" } else { "" };
-            (
-                format!(
-                    "{sign}{}",
-                    alm_core::Money::from_minor_units(paise.abs()).to_rupee_text()
-                ),
-                entry.date.map_or_else(String::new, |date| date.to_string()),
-            )
-        });
-    let _ = write!(
-        html,
-        r#"<form class="row" data-action="customer_opening" data-payload="terms"><input type="hidden" name="customer" value="{}"><label>Opening Balance ₹ <input class="inp num" name="amount" inputmode="decimal" placeholder="0" value="{opening_amount}"></label><label>Opening date <input class="inp" type="date" name="date" value="{opening_date}"></label><button class="btn sm" type="submit">Save opening</button></form><div class="help">Opening balance = old udhaar before using this app (customer owes you); enter a negative amount for an advance.</div>"#,
-        esc(id)
-    );
     html += r#"<div class="sectit" style="margin-top:8px">Ledger</div><div class="tbl-wrap" style="max-height:40vh"><table><thead><tr><th>Date</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>"#;
+    // The Opening Balance row always shows, first (L7369-7375), at ₹0 without one.
+    if ledger
+        .entries
+        .first()
+        .is_none_or(|entry| entry.kind != OpeningLedgerKind::Opening)
+    {
+        html += r#"<tr><td></td><td>Opening Balance</td><td class="num"></td><td class="num pos"></td><td class="num">₹0</td></tr>"#;
+    }
     for entry in &ledger.entries {
         let particulars = match &entry.kind {
             OpeningLedgerKind::Opening => "Opening Balance".to_owned(),
             OpeningLedgerKind::Transaction(CustomerLedgerKind::Bill { draft_id, invoice }) => {
                 let (review, _) = fixture.current_sale(role, *draft_id)?;
-                // The bill opens from the ledger (HTML L7399-7404).
+                // The bill opens from the ledger (HTML L7399-7404); a crate row is an item.
                 format!(
                     r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft_id}" data-from="customers">Bill #{invoice} ({} items)</button>"#,
-                    review.draft().lines().len()
+                    review.draft().lines().len() + review.draft().crate_rows().len()
                 )
             }
-            OpeningLedgerKind::Transaction(CustomerLedgerKind::Receipt { mode }) => match mode {
-                ReceiptMode::Cash => "Payment (Cash)".to_owned(),
-                ReceiptMode::Online => "Payment (Online)".to_owned(),
-            },
+            OpeningLedgerKind::Transaction(CustomerLedgerKind::Receipt { mode }) => {
+                let mode = match mode {
+                    ReceiptMode::Cash => "Cash",
+                    ReceiptMode::Online => "Online",
+                };
+                if entry.note.is_empty() {
+                    format!("Payment ({mode})")
+                } else {
+                    format!("Payment ({mode}) — {}", esc(&entry.note))
+                }
+            }
         };
         let running = if matches!(BalanceSide::of(entry.balance)?, BalanceSide::Due(_)) {
             " neg"

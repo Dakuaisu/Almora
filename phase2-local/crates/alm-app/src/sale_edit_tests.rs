@@ -310,7 +310,18 @@ fn edit_bill_changes_lines_customer_date_mode_and_paid_of_a_posted_bill() {
     let body = trial
         .sale_edit_live(&map(&[("qty_0", "3"), ("_changed", "qty_0")]))
         .unwrap();
-    assert!(body.starts_with(r#"<div id="edit-body">"#), "{body}");
+    assert!(
+        body.starts_with(r#"<div class="help" id="edit-note">"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<div class="card" id="edit-items">"#),
+        "{body}"
+    );
+    assert!(
+        !body.contains(r#"id="edit-date""#),
+        "the date box is not drawn again"
+    );
     assert!(body.contains("<b>₹361.50</b>"), "{body}");
     // A new line: Synthetic Soda at its current sell rate.
     trial
@@ -664,13 +675,9 @@ fn a_name_typed_over_the_customer_in_edit_bill_names_the_customer_saved() {
     typing.insert("qty_0".into(), "3".into());
     typing.insert("_changed".into(), "qty_0".into());
     let body = trial.sale_edit_live(&typing).unwrap();
-    has_all(
-        &body,
-        &[
-            r#"value="Bina"><input type="hidden" name="customer" value="">"#,
-            "<b>₹361.50</b>",
-        ],
-    );
+    // The customer box is outside what typing draws again (review 1, item 2).
+    has_all(&body, &["<b>₹361.50</b>"]);
+    assert!(!body.contains(r#"id="edit-customer""#), "{body}");
     assert!(!body.contains("No old balance"), "{body}");
     trial.sale_edit_save(fields("dismiss", "", "Bina")).unwrap();
     assert!(dialog(&mut trial).unwrap().contains("Discard changes?"));
@@ -711,14 +718,15 @@ fn a_name_typed_over_the_customer_in_edit_bill_names_the_customer_saved() {
             "two customers of one name"
         );
     }
-    let body = trial
+    trial
         .sale_edit_live(&fields("save", MARKET, "Synthetic Market"))
         .unwrap();
+    let shown = dialog(&mut trial).unwrap();
     assert!(
-        body.contains(
+        shown.contains(
             r#"value="Synthetic Market"><input type="hidden" name="customer" value="batch1-market">"#
         ),
-        "the id's own name: {body}"
+        "the id's own name: {shown}"
     );
     assert_eq!(dues(&trial), (due, nothing), "nothing saved yet");
     trial

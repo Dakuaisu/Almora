@@ -259,7 +259,7 @@ fn filters(filter: &Filter, today: BillDate) -> String {
         ),
     };
     format!(
-        r#"<div class="row no-print"><button class="btn primary" data-action="screen" data-tab="draft">New Bill</button><button class="btn" data-action="screen" data-tab="review">Owner review</button></div>
+        r#"<div class="row no-print"><button class="btn" data-action="screen" data-tab="review">Owner review</button></div>
     <p class="help">Synthetic development records · posted data from this device's projection · today: {}</p>
     <div class="card" style="margin-bottom:14px"><form class="row" data-action="sales_filter" data-payload="terms">
     <div class="search" style="flex:1;min-width:200px"><input class="inp" name="q" placeholder="Search customer or item…" aria-label="Search customer or item" value="{}"></div>

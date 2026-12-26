@@ -339,6 +339,7 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
             balance: Money::from_minor_units(0),
             twins: 2,
         }),
+        entered: None,
     });
     assert!(
         twins_html.contains("2 customers have this name — check the mobile"),
@@ -391,6 +392,7 @@ fn add_namesake(trial: &mut Trial, id: &str, name: &str) {
             mobile: String::new(),
             addr1: String::new(),
             addr2: String::new(),
+            gstin: String::new(),
         });
 }
 

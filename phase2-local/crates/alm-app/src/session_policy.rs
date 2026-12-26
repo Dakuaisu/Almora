@@ -38,7 +38,11 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_crate_builder"
         | "bill_crate_live"
         | "bill_crate_builder_close"
-        | "bill_crate_item_search" => C::NewBill,
+        | "bill_crate_item_search"
+        | "bill_new"
+        | "bill_new_discard"
+        | "bill_new_continue"
+        | "bill_new_close" => C::NewBill,
         "bill_crate_post" => C::SellCrate,
         "bill_post" | "pay_live" => C::PostSale,
         "settings_theme" | "settings_balance" | "settings_privacy" => C::DeviceAppearance,
@@ -70,11 +74,15 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "print_page" => C::PrintBill,
         "settings_profile" => C::Settings,
         "backup_create" | "backup_restore" | "backup_share" => C::Backup,
-        "receipt_save" | "receipt_customer_search" => C::RecordReceipt,
+        "receipt_save"
+        | "receipt_customer_search"
+        | "receipt_open"
+        | "receipt_close"
+        | "receipt_live" => C::RecordReceipt,
         "customers_filter" | "customer_close" => C::Customers,
         "customer_edit" | "customer_save" => C::SaveCustomer,
+        "customer_delete" | "customer_delete_close" => C::DeleteCustomer,
         "customer_open" => C::CustomerLedger,
-        "customer_opening" => C::SaveOpening,
         "cash_entry" | "cash_new" | "cash_close" | "cash_live" => C::CashBook,
         "cash_edit" => C::EditCashDay,
         "dash_period" | "dash_detail" | "dash_detail_close" => C::Dashboard,
@@ -144,7 +152,6 @@ pub(crate) fn screen(tab: &str) -> Option<C> {
         "sales" => C::Sales,
         "counter" => C::Counter,
         "customers" => C::Customers,
-        "receipt" => C::RecordReceipt,
         "expenses" => C::CashBook,
         "dashboard" => C::Dashboard,
         "reorder" => C::Reorder,
@@ -164,6 +171,36 @@ pub(crate) fn screen(tab: &str) -> Option<C> {
         "poprint" => C::PrintPurchaseOrder,
         _ => return None,
     })
+}
+
+/// A screen tab as the `'static` name the app keeps (`None`: not a screen).
+pub(crate) fn screen_name(tab: &str) -> Option<&'static str> {
+    const TABS: [&str; 23] = [
+        "bill",
+        "review",
+        "sales",
+        "counter",
+        "customers",
+        "expenses",
+        "dashboard",
+        "reorder",
+        "stock",
+        "godown",
+        "gstsales",
+        "gst",
+        "products",
+        "suppliers",
+        "order",
+        "purchases",
+        "crates",
+        "ratelist",
+        "rateprint",
+        "reports",
+        "settings",
+        "estimate",
+        "poprint",
+    ];
+    TABS.iter().find(|name| **name == tab).copied()
 }
 
 pub(crate) fn authorize(trial: &Trial, access: Access) -> Result<(), String> {

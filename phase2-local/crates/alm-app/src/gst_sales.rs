@@ -35,7 +35,11 @@ impl Trial {
             .map(|(c, fill)| crate::views::SearchOption {
                 fill,
                 label: &c.name,
-                sub: &c.mobile,
+                sub: if c.gstin.is_empty() {
+                    &c.mobile
+                } else {
+                    &c.gstin
+                },
                 submit: Some("pick"),
             })
             .collect();
@@ -68,7 +72,7 @@ impl Trial {
             addr1: customer.addr1,
             addr2: customer.addr2,
             mobile: customer.mobile,
-            gstin: String::new(),
+            gstin: customer.gstin,
         })
     }
 
@@ -185,12 +189,25 @@ impl Trial {
                 };
                 let bill = record.to_record_text().map_err(refusal)?;
                 self.send(&alm_sync::Intent::SaveReviewedGstBill { bill, previous })?;
-                self.posted
-                    .emit_gst_bill(role, id, &mut |_| {})
-                    .map_err(warn)?;
                 self.message = "GST invoice saved ✓  (stock & dues unchanged)".into();
                 self.gst_form = None;
                 self.gst_typed = GstTyped::default();
+                // The authority stamps the saved version; until this device holds it (a pull
+                // with no answer), the list shows and the invoice is not opened. One more pull
+                // first, as `after_post` makes, so one lost pull still opens it.
+                self.refresh()?;
+                let saved = previous.unwrap_or_default().saturating_add(1);
+                let held = self.posted.gst_bill_ledger(role).is_ok_and(|ledger| {
+                    ledger
+                        .bills
+                        .iter()
+                        .any(|bill| bill.id == id && bill.edit_version == saved)
+                });
+                if !held {
+                    self.message
+                        .push_str(" The invoice appears here when the connection is back.");
+                    return Ok(None);
+                }
                 self.gst_view = id;
                 return Ok(Some(id));
             }
@@ -289,15 +306,8 @@ pub fn gst_live(
     let role = trial.require_owner()?;
     let mut form = trial.gst_form.clone().ok_or("No GST invoice is open.")?;
     let typed = GstTyped::read(&terms);
-    let pick_q = terms.get("pick_q").cloned().unwrap_or_default();
     Trial::gst_apply_fields(&mut form, &mut terms);
-    Ok(crate::views::gst_body(
-        &trial.posted,
-        role,
-        &form,
-        typed,
-        &pick_q,
-    ))
+    Ok(crate::views::gst_parts(&trial.posted, role, &form, typed))
 }
 
 #[tauri::command(async)]

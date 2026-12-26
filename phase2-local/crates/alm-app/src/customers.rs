@@ -1,6 +1,9 @@
 use crate::ipc::State;
+use alm_core::Money;
 use alm_core::confirmation::OpeningBalance;
+use alm_core::confirmation::owner_billing::CustomerContact;
 
+use crate::views::{CustomerForm, plain_rupees};
 use crate::{AppState, refusal, with};
 
 #[derive(serde::Deserialize)]
@@ -9,7 +12,7 @@ pub struct Filter {
     mode: String,
 }
 
-#[derive(serde::Deserialize)]
+#[cfg(test)]
 pub struct Opening {
     pub customer: String,
     pub amount: String,
@@ -49,6 +52,7 @@ pub fn customer_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "customers", |trial| {
         trial.customers.open = None;
         trial.customers.form = None;
+        trial.customers.delete = None;
         Ok(())
     })
 }
@@ -59,7 +63,7 @@ pub fn customer_edit(state: State<'_, AppState>, id: String) -> Result<String, S
     with(&state, "customers", |trial| trial.customer_edit(&id))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 pub struct Contact {
     #[serde(default)]
     pub id: String,
@@ -71,6 +75,14 @@ pub struct Contact {
     pub addr1: String,
     #[serde(default)]
     pub addr2: String,
+    /// The Owner's form only.
+    #[serde(default)]
+    pub gstin: String,
+    #[serde(default)]
+    pub opening: String,
+    /// `delete` for the form's Delete; Save otherwise.
+    #[serde(default)]
+    pub intent: String,
 }
 
 #[tauri::command(async)]
@@ -78,42 +90,138 @@ pub fn customer_save(state: State<'_, AppState>, terms: Contact) -> Result<Strin
     with(&state, "customers", |trial| trial.customer_save(terms))
 }
 
+/// Delete's question, "Yes, continue".
+#[tauri::command(async)]
+pub fn customer_delete(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    with(&state, "customers", |trial| trial.customer_delete(&id))
+}
+
+/// Delete's question, Cancel: the form comes back as it was typed.
+#[tauri::command(async)]
+pub fn customer_delete_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "customers", |trial| {
+        trial.customers.delete = None;
+        Ok(())
+    })
+}
+
+const OPENING: &str = "Enter an amount with up to two decimal places (negative for an advance).";
+
 impl crate::Trial {
     pub(crate) fn customer_edit(&mut self, id: &str) -> Result<(), String> {
         self.require(alm_core::permissions::Capability::SaveCustomer)?;
-        let contact = if id == "new" {
-            alm_core::confirmation::owner_billing::CustomerContact {
-                id: None,
-                name: String::new(),
-                mobile: String::new(),
-                addr1: String::new(),
-                addr2: String::new(),
+        let form = if id == "new" {
+            CustomerForm {
+                opening: "0".into(),
+                ..CustomerForm::default()
             }
         } else {
             let c = self.directory.customer(&self.posted, id).map_err(refusal)?;
-            alm_core::confirmation::owner_billing::CustomerContact {
+            let opening = self.customer_opening(id);
+            CustomerForm {
                 id: Some(c.id),
+                opening: plain_rupees(opening),
+                opened_name: c.name.clone(),
+                opened_gstin: c.gstin.clone(),
+                opened_opening: opening,
                 name: c.name,
                 mobile: c.mobile,
                 addr1: c.addr1,
                 addr2: c.addr2,
+                gstin: c.gstin,
             }
         };
-        self.customers.form = Some(contact);
+        self.customers.form = Some(form);
+        self.customers.delete = None;
         Ok(())
     }
 
+    /// The customer's saved opening balance as the Owner's ledger reads it (zero without one).
+    fn customer_opening(&self, id: &str) -> Money {
+        if self.role() != alm_core::Role::Owner {
+            return Money::from_minor_units(0);
+        }
+        self.posted
+            .customer_ledger_with_opening(
+                alm_core::Role::Owner,
+                &alm_core::DraftCustomerId::new(id.to_owned()),
+            )
+            .ok()
+            .and_then(|ledger| {
+                ledger
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.kind == alm_core::confirmation::OpeningLedgerKind::Opening)
+            })
+            .map_or(Money::from_minor_units(0), |entry| {
+                Money::from_minor_units(entry.debit.minor_units() - entry.credit.minor_units())
+            })
+    }
+
+    /// The one request the form saves (DEC-042): a new name (with the one the form opened with),
+    /// GSTIN and opening balance go only when changed in it, and only from the Owner's form.
+    fn customer_request(&self, form: &Contact) -> Result<CustomerContact, String> {
+        let id = Some(form.id.clone()).filter(|id| !id.is_empty());
+        let mut contact = CustomerContact {
+            id: id.clone(),
+            name: form.name.clone(),
+            mobile: form.mobile.clone(),
+            addr1: form.addr1.clone(),
+            addr2: form.addr2.clone(),
+            ..CustomerContact::default()
+        };
+        if self.role() != alm_core::Role::Owner {
+            return Ok(contact);
+        }
+        let opened = self.customers.form.as_ref();
+        let (name, gstin, opening) = opened.map_or_else(
+            || (String::new(), String::new(), Money::from_minor_units(0)),
+            |f| {
+                (
+                    f.opened_name.clone(),
+                    f.opened_gstin.clone(),
+                    f.opened_opening,
+                )
+            },
+        );
+        if id.is_some() && form.name.trim() != name {
+            contact.was = Some(name);
+        }
+        if form.gstin.trim() != gstin {
+            contact.gstin = Some(form.gstin.trim().to_owned());
+        }
+        let typed = OpeningBalance::parse_amount(&form.opening)
+            .map_err(|_| OPENING.to_owned())?
+            .unwrap_or(Money::from_minor_units(0));
+        if typed != opening {
+            contact.opening = Some(typed);
+        }
+        Ok(contact)
+    }
+
     /// Checks the form on a copy of the directory as the authority will, then sends it
-    /// (DEC-034: the Owner and a Manager).
+    /// (DEC-034: the Owner and a Manager). Delete asks first, refused while a balance remains.
     pub(crate) fn customer_save(&mut self, form: Contact) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::SaveCustomer)?;
-        let contact = alm_core::confirmation::owner_billing::CustomerContact {
-            id: Some(form.id).filter(|id| !id.is_empty()),
-            name: form.name,
-            mobile: form.mobile,
-            addr1: form.addr1,
-            addr2: form.addr2,
-        };
+        if let Some(open) = self.customers.form.as_mut() {
+            open.name.clone_from(&form.name);
+            open.mobile.clone_from(&form.mobile);
+            open.addr1.clone_from(&form.addr1);
+            open.addr2.clone_from(&form.addr2);
+            open.gstin.clone_from(&form.gstin);
+            open.opening.clone_from(&form.opening);
+        }
+        if form.intent == "delete" {
+            let role = self.require(alm_core::permissions::Capability::DeleteCustomer)?;
+            let (mut directory, mut scratch) =
+                (self.directory.clone(), self.posted.fixture.clone());
+            directory
+                .delete_customer(&mut scratch, role, &form.id)
+                .map_err(|error| error.warning().unwrap_or_else(|| refusal(error)))?;
+            self.customers.delete = Some(form.id);
+            return Ok(());
+        }
+        let contact = self.customer_request(&form)?;
         let (mut directory, mut scratch) = (self.directory.clone(), self.posted.fixture.clone());
         directory
             .save_customer(&mut scratch, role, &contact)
@@ -123,17 +231,31 @@ impl crate::Trial {
         self.message = "Customer saved ✓".into();
         Ok(())
     }
+
+    /// Deletes the customer the question asked about: its bills stay (DEC-042).
+    pub(crate) fn customer_delete(&mut self, id: &str) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::DeleteCustomer)?;
+        if self.customers.delete.as_deref() != Some(id) {
+            return Err("Unknown customer.".into());
+        }
+        self.send(&alm_sync::Intent::DeleteCustomer { id: id.to_owned() })?;
+        self.customers.delete = None;
+        self.customers.form = None;
+        self.customers.open = None;
+        Ok(())
+    }
 }
 
+/// The opening as `save_opening` alone sets it, still accepted for requests queued before the
+/// Customers form carried it (the ledger's own form is gone, DEC-042).
+#[cfg(test)]
 pub fn save_opening(trial: &mut crate::Trial, terms: Opening) -> Result<(), String> {
     trial.require_owner()?;
     let customer = trial
         .directory
         .customer(&trial.posted, &terms.customer)
         .map_err(refusal)?;
-    let amount = OpeningBalance::parse_amount(&terms.amount).map_err(|_| {
-        "Enter an amount with up to two decimal places (negative for an advance).".to_owned()
-    })?;
+    let amount = OpeningBalance::parse_amount(&terms.amount).map_err(|_| OPENING.to_owned())?;
     let date = if terms.date.is_empty() {
         None
     } else {
@@ -148,9 +270,4 @@ pub fn save_opening(trial: &mut crate::Trial, terms: Opening) -> Result<(), Stri
     trial.customers.open = Some(id);
     trial.message = format!("Opening balance saved for {name}.");
     Ok(())
-}
-
-#[tauri::command(async)]
-pub fn customer_opening(state: State<'_, AppState>, terms: Opening) -> Result<String, String> {
-    with(&state, "customers", |trial| save_opening(trial, terms))
 }

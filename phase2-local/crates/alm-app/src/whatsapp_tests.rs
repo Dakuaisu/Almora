@@ -23,6 +23,7 @@ fn mobile(trial: &mut Trial, mobile: &str) {
             mobile: mobile.into(),
             addr1: String::new(),
             addr2: String::new(),
+            ..Default::default()
         }))
         .unwrap();
 }
@@ -150,6 +151,7 @@ fn reminders_go_to_the_customer_from_customers_the_ledger_and_the_dashboard() {
             date: day(),
             amount: Money::from_minor_units(24_100),
             online: false,
+            note: String::new(),
         })
         .unwrap();
     assert!(
@@ -481,6 +483,7 @@ fn reminders_and_the_udhaar_list_use_whole_rupees() {
             date: day(),
             amount: Money::from_minor_units(24_020),
             online: false,
+            note: String::new(),
         })
         .unwrap();
     // ₹0.30 due rounds to ₹0: no Remind, no WA and not in the udhaar list.

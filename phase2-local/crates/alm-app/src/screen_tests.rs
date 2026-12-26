@@ -17,7 +17,6 @@ pub(crate) const MANAGER_SCREENS: &[&str] = &[
     "sales",
     "crates",
     "customers",
-    "receipt",
     "expenses",
     "stock",
     "reorder",
@@ -39,6 +38,7 @@ pub(crate) fn books() -> ConfirmationFixture {
             date: "2025-05-01",
             amount: "30.50",
             mode: ReceiptMode::Online,
+            note: "",
         },
     )
     .expect("receipt");
@@ -1839,8 +1839,10 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     let bill = trial.render("bill").unwrap();
     assert_widget(&bill, "bill-customer-list", "Customer");
     assert_widget(&bill, "bill-item-list", "Item");
-    let receipt = trial.render("receipt").unwrap();
+    trial.receipt_open("counter", None).unwrap();
+    let receipt = trial.render("counter").unwrap();
     assert_widget(&receipt, "receipt-customer-list", "Customer");
+    trial.payment_dialog = None;
     let godown = trial.render("godown").unwrap();
     assert_widget(&godown, "godown-item-list", "Item");
     let mut gst_fields = trial

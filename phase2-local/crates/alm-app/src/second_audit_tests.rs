@@ -78,9 +78,55 @@ fn enter_in_the_cash_book_entry_and_the_gst_form_presses_nothing() {
     trial.gst_form = Some(alm_core::confirmation::GstBillFields::default());
     let html = trial.render("gstsales").unwrap();
     assert!(
-        html.contains(&format!(r#"data-target="gst-body">{DEFAULT_SUBMIT}"#)),
+        html.contains(&format!(r#"data-target="gst-lines">{DEFAULT_SUBMIT}"#)),
         "{html}"
     );
+}
+
+/// Review 2, points 1 and 2: Enter in Add or Edit Customer, either role's, and in Receive Payment
+/// presses the disabled first button, never Delete or Save Payment (editCustomer and
+/// openPaymentModal have no form: L7211-7318, L5860-5965). Going to another screen drops these
+/// dialogs, so none opens again, emptied, when its screen is next drawn.
+#[test]
+fn enter_in_a_customer_form_or_receive_payment_presses_nothing_and_leaving_drops_them() {
+    let root = Root::new("audit-enter-dialogs");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let starts_disabled = |html: &str, action: &str| {
+        let at = html
+            .find(&format!(r#"<form data-action="{action}""#))
+            .unwrap_or_else(|| panic!("{action}: {html}"));
+        let form = &html[at..];
+        let body = &form[form.find('>').unwrap() + 1..];
+        assert!(body.starts_with(DEFAULT_SUBMIT), "{action}: {form}");
+    };
+    for owner in [true, false] {
+        trial.set_owner(owner).unwrap();
+        for id in ["new", "batch1-customer"] {
+            trial.customer_edit(id).unwrap();
+            starts_disabled(&trial.render("customers").unwrap(), "customer_save");
+        }
+        trial.customers.form = None;
+        trial.receipt_open("counter", None).unwrap();
+        starts_disabled(&trial.render("counter").unwrap(), "receipt_save");
+    }
+
+    trial.set_owner(true).unwrap();
+    trial.receipt_open("counter", None).unwrap();
+    trial.customer_edit("batch1-customer").unwrap();
+    trial.customers.delete = Some("batch1-customer".into());
+    trial.bill_question = Some(crate::bill_entry::BillQuestion {
+        from: "counter",
+        customer: None,
+    });
+    let state = std::sync::Mutex::new(trial);
+    crate::commands::screen(
+        crate::ipc::State::for_test(&state, "screen").unwrap(),
+        "sales".into(),
+    )
+    .unwrap();
+    let trial = state.lock().unwrap();
+    assert!(trial.payment_dialog.is_none() && trial.bill_question.is_none());
+    assert!(trial.customers.form.is_none() && trial.customers.delete.is_none());
 }
 
 /// Confirm sale leaves New Bill fresh behind the saved bill (`DRAFT = null`, L3980), and the
@@ -182,8 +228,8 @@ fn a_deleted_supplier_is_not_counted_on_purchases() {
     assert_eq!(count(&trial), before - 1);
 }
 
-/// The ledger's Opening Balance box shows the opening as saved (`editCustomer` fills it,
-/// L7226), so a Save that changes nothing keeps it instead of clearing it.
+/// Edit Customer's Opening Balance box shows the opening as saved (`editCustomer` fills it,
+/// L7241-7245), so a Save that changes nothing keeps it, and its date, as they were.
 #[test]
 fn the_opening_balance_box_shows_the_saved_opening() {
     let root = Root::new("audit-opening");
@@ -197,11 +243,40 @@ fn the_opening_balance_box_shows_the_saved_opening() {
         },
     )
     .unwrap();
-    trial.customers.open = Some("batch1-customer".into());
+    trial.customer_edit("batch1-customer").unwrap();
     let html = trial.render("customers").unwrap();
     assert!(
-        html.contains(r#"name="amount" inputmode="decimal" placeholder="0" value="-125.50""#),
+        html.contains(r#"name="opening" inputmode="decimal" value="-125.5""#),
         "{html}"
     );
-    assert!(html.contains(r#"name="date" value="2025-04-01""#));
+    let form = trial.customers.form.clone().unwrap();
+    trial
+        .customer_save(crate::customers::Contact {
+            id: "batch1-customer".into(),
+            name: form.name,
+            mobile: form.mobile,
+            addr1: form.addr1,
+            addr2: form.addr2,
+            gstin: form.gstin,
+            opening: form.opening,
+            intent: "save".into(),
+        })
+        .unwrap();
+    let ledger = trial
+        .posted
+        .customer_ledger_with_opening(
+            Role::Owner,
+            &alm_core::DraftCustomerId::new("batch1-customer".into()),
+        )
+        .unwrap();
+    let opening = &ledger.entries[0];
+    assert_eq!(
+        opening.kind,
+        alm_core::confirmation::OpeningLedgerKind::Opening
+    );
+    assert_eq!(opening.date, Some("2025-04-01".parse().unwrap()));
+    assert_eq!(
+        opening.debit.minor_units() - opening.credit.minor_units(),
+        -12_550
+    );
 }
