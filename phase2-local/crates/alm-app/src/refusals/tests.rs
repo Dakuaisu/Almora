@@ -427,3 +427,22 @@ fn an_order_date_and_a_bare_authority_code_read_right() {
         );
     }
 }
+
+/// K: the authority's sentences for a person reach the screen as written, not the fallback.
+#[test]
+fn the_authoritys_sentences_reach_the_screen() {
+    for sentence in [
+        "Enter supplier",
+        "Type an item name",
+        "Enter at least one quantity to receive",
+    ] {
+        assert_eq!(
+            user_message(&format!(r#"Rejected("ALM05 invalid_terms: {sentence}")"#)),
+            sentence
+        );
+    }
+    assert_eq!(
+        user_message(r#"Rejected("ALM05 invalid_terms: line")"#),
+        super::FALLBACK
+    );
+}

@@ -166,6 +166,16 @@ fn reason(text: &str) -> Option<&'static str> {
     })
 }
 
+/// The authority's own sentence for a person (`invalid_terms: Enter supplier`); a lower-case
+/// token ("line") is not one.
+fn authority_sentence(text: &str) -> Option<String> {
+    let rest = text.split_once("invalid_terms: ")?.1.trim();
+    (rest.contains(' ')
+        && rest.starts_with(|c: char| c.is_ascii_uppercase())
+        && !rest.contains(['{', '}']))
+    .then(|| rest.to_owned())
+}
+
 /// The on-screen words for a refusal given its debug text.
 pub(crate) fn user_message(debug: &str) -> String {
     let mut found = None;
@@ -185,6 +195,8 @@ pub(crate) fn user_message(debug: &str) -> String {
                 let code = text.starts_with("ALM") && text.split_whitespace().count() == 2;
                 if let Some(message) = wording(&text).or_else(|| reason(&text)) {
                     found = Some(message.to_owned());
+                } else if let Some(sentence) = authority_sentence(&text) {
+                    found = Some(sentence);
                 } else if text.contains(' ') && !text.contains(['{', '}', ':']) && !code {
                     found = Some(text);
                 }
