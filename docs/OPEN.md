@@ -168,22 +168,33 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), but the [audit](RESULTS.md#open-013-audit) only rechecked departures already listed here and missed others.
+- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), and so are the features the first [audit](RESULTS.md#open-013-audit) missed ([record](RESULTS.md#features-the-first-audit-missed)). The current list is the [second comparison](RESULTS.md#html-comparison-second-pass) of 2026-12-26, which read every screen and dialog on both sides: 254 rows, of which 18 are fixed (row 71 only in part), 2 need nothing and 234 remain.
 
-**Missing from the app (found 2026-12-25 by comparing the HTML's buttons, fields and column labels with the app, then reading both).** None is a recorded decision; each is to be built to match the HTML.
+**Largest gaps still to build (the numbers are rows of that table).** None is a recorded decision; each is to be built to match the HTML.
 
-- **WhatsApp:** payment reminders to customers, a purchase order to its supplier, and a bill to the customer's own chat (HTML L4459, L4768, L5846, L6806, L10404).
-- **Suppliers:** mobile and note, edit, rename and delete (HTML L10440-10520).
-- **Products:** GST %, Cess %, HSN, average cost and opening stock cost (HTML L7703-7712).
-- **Crates on a bill:** building or changing a one-off crate; only saved templates can be added (HTML `openCrateBuilder`).
-- **Stock:** the Adjust Log (HTML `showAdjustLog`, L8266).
-- **Order Planner:** grouping by supplier (HTML L10621).
-- **Rate List:** Select shown and Clear shown (HTML L11358-11365).
-- **Cash Book:** the notes on Goods Purchase and Misc Expense (HTML L8658-8661).
+- **GST invoices:** the state from the buyer's and the shop's GSTIN, and Round Off. Today an out-of-state buyer is taxed CGST and SGST unless the state code is typed, and a total with paise is refused (68, 70, 72, 73, 254).
+- **Bills:** a Note, and the full estimate on the saved bill, its print and its PDF, which show four columns and no shop name (44, 61).
+- **Purchase orders:** start one from Purchases, Stock or Reorder, view one, edit a pending one, delete one, and send it as a picture (113, 115, 116, 121, 178).
+- **Customers:** rename, GSTIN, delete, a note on a payment, and New Bill and Receive Payment for that customer from the ledger (99, 100, 135 to 137, 143 to 145).
+- **Stock:** the cost of stock found by a count, without which Stock Value reads "Unknown", the missing columns and the Lots dialog (147, 179, 180).
+- **Products:** supplier prices in the form, and Compare Suppliers (149 to 151).
+- **Dashboard and Sales:** the Profit Breakdown and the Collected list (16, 19, 89, 90).
+- **Reports:** Sales vs Profit, Top Customers, Top Products, Outstanding Customers and Supplier-wise Purchases (192 to 196).
+- **Godown:** remove and edit a row (235, 236).
+
+**Questions for the owner.** 41 rows ask the owner. These need an answer:
+
+1. Saving a bill is one press in the HTML. The app saves a draft and then posts it: a Manager in two presses, the Owner in four through Owner review (36, 37, 43). Should one press do it when the device is online?
+2. Does the shop bill, receive, order or count half crates or part packets? The app takes whole numbers only (53, 76, 112, 208, 231, 238).
+3. Are returns billed as negative lines, or a wrong payment or cash entry corrected with a negative one? The app refuses both (53, 76, 105, 186).
+4. Does the shop bill items that are not in Products? The app refuses them (49).
+5. Who chooses a GST invoice's number: the owner, as in the HTML, or the server, as in the app (75)?
+
+The reviewer's plan for the rest is to follow the HTML, except where the app is safer: a number it cannot read is refused, not saved as 0 (164), and a product on a pending purchase order or in a crate cannot be deleted (165). Movement stays the Owner's (245, [DEC-034](DECISIONS.md#dec-034-owner-and-manager-permission-matrix-open-004)).
 
 Built since: payment on a bill ([DEC-040](DECISIONS.md#dec-040-payment-on-a-bill-and-walk-ins-paying-online), [record](RESULTS.md#payment-on-a-bill)), cancelling, restoring and editing any bill ([record](RESULTS.md#cancelling-and-editing-any-bill)), and selling more than the recorded stock ([DEC-041](DECISIONS.md#dec-041-selling-more-than-the-recorded-stock), [record](RESULTS.md#selling-more-than-the-recorded-stock)).
 
-Not from the HTML, but seen on the tablet: Android's Back key leaves the app from any screen and an unsaved order cart is lost.
+Not from the HTML: Android's Back key left the app from any screen and lost an unsaved order cart. It now closes a dialog or goes back a screen ([record](RESULTS.md#features-the-first-audit-missed)), not yet tried on a device ([checks 35 to 38](ANDROID_PENDING.md#features-the-first-audit-missed)).
 
 The dated entries below are history and may describe departures that are now closed.
 

@@ -4644,7 +4644,9 @@ No test was deleted or ignored.
 
 **CI** on `verify/features`: all three workflows passed at `386493e`, the fifth review's fixes (server checks run 51986346588, app builds 51986346518, Windows 51986346504), and at `c28c6ea` (server checks run 51967584760, app builds 51967584773, Windows 51967584759), with `first_pack_after_sales`, pgTAP `as_sold_packs` 10/10 and the REST test of a bill sold before the first declaration. Earlier: `21d9690` failed `product_tax_and_costs` as intended, showing the two differences that `190b170` fixed; `cb5a3a2` failed `first_pack_after_sales` on a crate's packs, fixed in `c28c6ea`; `4abde38`'s server job hit the image registry's "Data limit exceeded" and its macOS job got no runner. At `bebbd64` server checks (run 51972019896) and Windows (51972019982) passed and Android built, but no hosted macOS runner took the macOS job ("not acquired by Runner", GitHub's macOS arm64 capacity), so app builds (51972020007) shows as failed.
 
-**Not run:** Android (see [ANDROID_PENDING](ANDROID_PENDING.md#features-the-first-audit-missed)), the macOS app, and the hosted project, which stays at 50 migrations without this round's four.
+**Not run:** Android (see [ANDROID_PENDING](ANDROID_PENDING.md#features-the-first-audit-missed)) and the macOS app.
+
+**Hosted (2026-12-27):** the four migrations were applied in order, each in one transaction with its ledger row. `hosted_check.sh` matched 54/54. pgTAP passed 964/964 across 30 files, each rolled back, with row counts, `authority_state` and the invoice counter identical before and after.
 
 **Left as is:** a crate line converted by a first declaration before `20261231000000` and edited after it reports today's pack instead of the one it was sold with; the hosted project has no such rows. The legacy single-line edit still refuses a bill whose lines carry frozen packs.
 
