@@ -12,14 +12,17 @@
 --    address and GSTIN are cleared. Its bills stay and read as someone not on file's do.
 -- 4. Posting, crate sales, editing, payments and openings take registered customers only, and a
 --    customer's own ID under another name is a stale review (renamed since the device pulled).
--- 5. The books: a bill's creation key is its posting time in milliseconds (`sales.posted_at`;
---    an edit keeps it), and a payment carries its note. Both roles' customer rows and a
---    Manager's customer names list registered customers; the Sales balance of a bill whose
---    customer is not on file is the bill's own.
+-- 5. The books: a bill's creation key is its posting time in milliseconds (`sales.posted_at`,
+--    now the moment it is saved; an edit keeps it), and a payment carries its note. Both
+--    roles' customer rows and a Manager's customer names list registered customers; the Sales
+--    balance of a bill whose customer is not on file is the bill's own.
 -- Function bodies are patched at seams found exactly once, as earlier migrations do.
 
 alter table public.customers add column gstin text not null default '';
 alter table public.receipts add column note text not null default '';
+-- A bill's posting time is the moment it is saved, as a payment's created_ms is, not the start
+-- of its transaction: two commands in one transaction keep their order.
+alter table public.sales alter column posted_at set default clock_timestamp();
 
 create or replace function alm_private.save_customer_api(p_request_id text, p_terms jsonb)
 returns jsonb

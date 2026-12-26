@@ -662,7 +662,8 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
         },
     )
     .unwrap();
-    let mut local = LocalAuthority::new(shop, directory()).with_clock(|| 1_700_000_000_000);
+    let mut local =
+        LocalAuthority::new(shop, directory()).with_clock(super::differential::rising_clock);
     local.set_caller("diff-device", "diff-owner");
     local.set_role_caller(Role::Manager, "diff-device", "diff-manager");
     let pg = with_sql.then(|| {

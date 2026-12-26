@@ -468,7 +468,7 @@ fn setup(seed: u64, with_sql: bool) -> (Run, Vec<Template>) {
     )
     .unwrap();
     let mut local = LocalAuthority::new(shop, alm_core::confirmation::demo_fixture::directory())
-        .with_clock(|| 1_700_000_000_000);
+        .with_clock(differential::rising_clock);
     local.set_caller("diff-device", "diff-owner");
     local.set_role_caller(Role::Manager, "diff-device", "diff-manager");
     let pg = with_sql.then(|| {

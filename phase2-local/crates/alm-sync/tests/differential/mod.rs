@@ -202,7 +202,7 @@ fn unstamped(book: &OwnerBook) -> OwnerBook {
 
 /// The core's command stamps rise by a millisecond per call, as the authority's clock does
 /// between commands, so the books' creation keys have an order to compare.
-fn rising_clock() -> u64 {
+pub fn rising_clock() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(1_700_000_000_000);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
