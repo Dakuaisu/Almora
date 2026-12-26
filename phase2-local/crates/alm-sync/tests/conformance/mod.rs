@@ -2525,6 +2525,288 @@ pub fn lookup<A: SalesAuthority>(a: &mut A) {
 /// A Manager pull carries no owner values. DEC-034: it carries the customers with their
 /// balances and contacts (as the Owner's pull) and the book without a cost; the other lists it
 /// computes from that book.
+fn submit_as<A: SalesAuthority>(a: &mut A, role: Role, tag: &str, intent: &Intent) -> Outcome {
+    a.submit(role, &req("short", tag), intent)
+        .unwrap_or_else(|e| panic!("short {tag} as {role:?}: {e:?}"))
+}
+
+/// DEC-041 (HTML `saveBill`): bills post beyond the stock for either role, short at the buy
+/// price; receipts and counts cover the oldest shortage first; cancel, restore and edit move the
+/// same pieces before and after a cover.
+pub fn selling_more_than_stock<A: SalesAuthority>(a: &mut A) {
+    use alm_core::projection::book::BookProduct;
+    let w = world(a);
+    let product = |s: &ProjectionSnapshot| -> BookProduct {
+        s.owner
+            .as_ref()
+            .expect("the Owner's book")
+            .book
+            .products
+            .iter()
+            .find(|p| p.id == w.product)
+            .cloned()
+            .expect("the product in the book")
+    };
+    let stock = |a: &A| stock_of(&state(a).1, w.product).expect("stock");
+    let shorts = |s: &ProjectionSnapshot, draft: u64| -> Vec<(u32, Money)> {
+        book_sale(s, draft)
+            .shorts
+            .iter()
+            .map(|x| (x.piece_qty, x.unit_cost))
+            .collect()
+    };
+    let short_pieces =
+        |s: &ProjectionSnapshot, draft: u64| -> u32 { shorts(s, draft).iter().map(|x| x.0).sum() };
+    let consistent = |a: &A, step: &str| {
+        let (_, s) = state(a);
+        let book = &s.owner.as_ref().unwrap().book;
+        let p = product(&s);
+        let lots: i64 = p.lots.iter().map(|l| i64::from(l.piece_qty)).sum();
+        let short: i64 = book
+            .sales
+            .iter()
+            .filter(|x| !x.cancelled)
+            .flat_map(|x| &x.shorts)
+            .filter(|x| x.product == w.product)
+            .map(|x| i64::from(x.piece_qty))
+            .sum::<i64>()
+            + i64::from(p.count_short);
+        assert_eq!(
+            p.piece_qty,
+            lots - short,
+            "{step}: the stock is the lots less what is short"
+        );
+        assert!(
+            lots == 0 || short == 0,
+            "{step}: short while a lot holds pieces"
+        );
+        let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+        assert!(
+            manager.owner.is_none(),
+            "{step}: a Manager pulls no Owner book"
+        );
+        let book = &manager.manager.as_ref().expect("a Manager book").book;
+        assert!(
+            book.sales
+                .iter()
+                .all(|x| x.cost.is_none() && x.allocations.is_empty() && x.shorts.is_empty()),
+            "{step}: a Manager pulls no cost and no shortage"
+        );
+        assert_eq!(
+            book.products
+                .iter()
+                .find(|x| x.id == w.product)
+                .map(|x| x.piece_qty),
+            Some(p.piece_qty),
+            "{step}: a Manager pulls the same stock"
+        );
+    };
+
+    let (_, s) = state(a);
+    let seed = product(&s);
+    assert_eq!(
+        seed.pack_size, 1,
+        "the seed sells this product a piece a packet"
+    );
+    let first_unit = if seed.buy.minor_units() > 0 {
+        seed.buy
+    } else {
+        seed.lots
+            .iter()
+            .rev()
+            .find_map(|l| l.unit_cost)
+            .unwrap_or(money(0))
+    };
+    let held: i64 = seed
+        .lots
+        .iter()
+        .map(|l| i64::from(l.piece_qty) * l.unit_cost.expect("a costed seed lot").minor_units())
+        .sum();
+    let beyond = u32::try_from(w.on_hand + 3).unwrap();
+    exercise(
+        a,
+        "short",
+        &sale(&w, 201, beyond, w.sell),
+        &sale(&w, 201, beyond + 1, w.sell),
+        Some(&sale(&w, 202, 1, money(w.sell.minor_units() + 1))),
+        Some(&paying_below_zero(sale(&w, 203, 1, w.sell))),
+        |s| sale_of(s, 201).is_some() && stock_of(s, w.product) == Some(-3),
+    );
+    let (_, s) = state(a);
+    assert_eq!(shorts(&s, 201), [(3, first_unit)]);
+    let cost = book_sale(&s, 201).cost;
+    assert_eq!(
+        cost,
+        Some(money(held + 3 * first_unit.minor_units())),
+        "the lots at their cost and the rest at the short rate"
+    );
+    consistent(a, "a sale beyond the stock");
+
+    let template = created(setup(
+        a,
+        "short",
+        "template",
+        &crate_terms(&w, None, 40_000, true),
+    ));
+    submit_as(
+        a,
+        Role::Manager,
+        "crate",
+        &crate_sale(&w, template, 211, 2, 40_000),
+    );
+    let mrp = state(a)
+        .1
+        .products
+        .iter()
+        .find(|p| p.id == w.product)
+        .and_then(|p| p.label.mrp)
+        .expect("the seed's MRP");
+    let Intent::PostSale(mut piece) = sale(&w, 212, 2, mrp) else {
+        unreachable!("a sale")
+    };
+    let line = piece.draft.lines()[0].with_unit(alm_core::SaleUnit::Piece);
+    piece
+        .draft
+        .replace_line(std::num::NonZeroUsize::MIN, line)
+        .unwrap();
+    piece.paid = money(0);
+    submit_as(a, Role::Owner, "piece", &Intent::PostSale(piece));
+    submit_as(a, Role::Manager, "walk-in", &walk_in_sale(&w, 213, 1));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(-10));
+    for (draft, pieces) in [(201, 3), (211, 4), (212, 2), (213, 1)] {
+        assert_eq!(short_pieces(&s, draft), pieces, "bill {draft} short");
+    }
+    consistent(a, "a crate, Pieces and a walk-in beyond the stock");
+
+    let po = created(setup(
+        a,
+        "short",
+        "po",
+        &purchase(&w, Some("Conformance Depot"), 12),
+    ));
+    setup(a, "short", "receive-some", &receive(po, 4, 12));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(-6));
+    assert_eq!(
+        short_pieces(&s, 201),
+        0,
+        "the oldest shortage is covered first"
+    );
+    assert_eq!(short_pieces(&s, 211), 3);
+    let lot = u64::try_from(product(&s).lots.len() - 1).unwrap();
+    let first = book_sale(&s, 201);
+    assert!(
+        first
+            .allocations
+            .iter()
+            .any(|x| x.lot == lot && x.piece_qty == 3),
+        "the covered pieces are the bill's pieces of the receipt: {:?}",
+        first.allocations
+    );
+    assert_eq!(first.cost, cost, "a cover keeps the bill's cost");
+    consistent(a, "a receipt covering some");
+    setup(a, "short", "receive-rest", &receive(po, 8, 8));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(2), "all covered, and more");
+    for draft in [201, 211, 212, 213] {
+        assert_eq!(short_pieces(&s, draft), 0, "bill {draft} covered");
+    }
+    consistent(a, "a receipt covering all and more");
+
+    let count = |s: &ProjectionSnapshot, counted: i64| Intent::CountStock {
+        product: w.product,
+        counted,
+        fridge: None,
+        date: day(),
+        reason: Some("count".into()),
+        note: None,
+        on_hand: stock_of(s, w.product).unwrap(),
+        loose: Some(0),
+        on_hand_pieces: Some(product(s).piece_qty),
+        pack: Some(product(s).pack_size),
+    };
+    submit_as(a, Role::Manager, "count", &count(&state(a).1, -2));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(-2), "a count below zero");
+    assert_eq!(product(&s).count_short, 2, "the count's own shortage");
+    consistent(a, "a count below zero");
+
+    submit_as(a, Role::Owner, "bill", &sale(&w, 214, 1, w.sell));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(-3));
+    assert_eq!(
+        shorts(&s, 214),
+        [(1, product(&s).buy)],
+        "short at the last buy price"
+    );
+    let cancel = |draft: u64| Intent::CancelSale {
+        draft: DraftId::new(draft),
+        reason: None,
+    };
+    let restore = |draft: u64| Intent::RestoreSale {
+        draft: DraftId::new(draft),
+    };
+    let edit = |quantity: u32| Intent::EditSale {
+        draft: DraftId::new(214),
+        lines: vec![(quantity, w.sell.minor_units())],
+    };
+    for (role, tag, intent, expected) in [
+        (Role::Manager, "cancel-short", cancel(214), -2),
+        (Role::Owner, "restore-short", restore(214), -3),
+        (Role::Manager, "edit-short-up", edit(3), -5),
+        (Role::Manager, "edit-short-down", edit(1), -3),
+    ] {
+        submit_as(a, role, tag, &intent);
+        assert_eq!(stock(a), expected, "{tag}");
+        consistent(a, tag);
+    }
+
+    let po = created(setup(
+        a,
+        "short",
+        "po-2",
+        &purchase(&w, Some("Conformance Depot"), 10),
+    ));
+    setup(a, "short", "receive-cover", &receive(po, 5, 10));
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, w.product), Some(2));
+    assert_eq!(product(&s).count_short, 0, "the count's shortage first");
+    assert_eq!(short_pieces(&s, 214), 0);
+    let lot = u64::try_from(product(&s).lots.len() - 1).unwrap();
+    let holds = |s: &ProjectionSnapshot| -> Vec<(u64, u32)> {
+        book_sale(s, 214)
+            .allocations
+            .iter()
+            .map(|x| (x.lot, x.piece_qty))
+            .collect()
+    };
+    assert_eq!(holds(&s), [(lot, 1)]);
+    consistent(a, "a receipt covering the count first");
+    for (role, tag, intent, expected) in [
+        (Role::Manager, "cancel-covered", cancel(214), 3),
+        (Role::Owner, "restore-covered", restore(214), 2),
+        (Role::Manager, "edit-covered-up", edit(5), -2),
+        (Role::Manager, "edit-covered-down", edit(1), 2),
+    ] {
+        submit_as(a, role, tag, &intent);
+        assert_eq!(stock(a), expected, "{tag}");
+        consistent(a, tag);
+    }
+    let (_, s) = state(a);
+    assert_eq!(
+        holds(&s),
+        [(lot, 1)],
+        "the bill holds its piece of the receipt"
+    );
+    assert_eq!(short_pieces(&s, 214), 0);
+    assert_eq!(
+        book_sale(&s, 201).cost,
+        cost,
+        "the first bill's cost never moved"
+    );
+}
+
 pub fn manager_pull<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     setup(a, "pull", "sale", &sale(&w, 141, 1, w.sell));
@@ -2701,7 +2983,8 @@ macro_rules! conformance_tests {
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
-            import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft
+            import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
+            selling_more_than_stock
         );
     };
     ($make:expr; $mode:tt; $($case:ident),+ $(,)?) => {
