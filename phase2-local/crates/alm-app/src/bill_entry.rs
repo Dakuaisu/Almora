@@ -213,7 +213,7 @@ impl Trial {
             posts_at,
             payment: self.payment_view(),
             customer_note,
-        }))
+        }) + &self.crate_builder_modal()?)
     }
 
     /// Live row edit: applies the row like `bill_quantity` and returns `#bill-body`.
@@ -385,6 +385,7 @@ mod batch1;
 #[cfg(test)]
 mod batch1_edit;
 pub mod commands;
+pub mod crate_builder;
 pub mod crate_row;
 mod search;
 #[cfg(test)]

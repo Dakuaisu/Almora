@@ -1866,7 +1866,7 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
         trial.gst_customer_options("").unwrap(),
         trial.item_options("", "item_1", Some("fill")).unwrap(),
         trial.item_options("", "item", None).unwrap(),
-        trial.crate_item_options("", "product_q_0").unwrap(),
+        trial.crate_item_options("", "product_q_0", None).unwrap(),
         trial.order_supplier_options("").unwrap(),
     ] {
         assert!(options.contains(r#"<div role="option" aria-selected="false"><button type="button" tabindex="-1" aria-label=""#), "{options}");
@@ -2154,7 +2154,9 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
             && html.contains(r#"<input type="hidden" name="product_0" value="1">"#),
         "{html}"
     );
-    let soda_opts = trial.crate_item_options("soda", "product_q_0").unwrap();
+    let soda_opts = trial
+        .crate_item_options("soda", "product_q_0", None)
+        .unwrap();
     assert!(
         soda_opts.contains(r#"data-fill="product_0=2&amp;product_q_0=Synthetic%20Soda""#)
             && soda_opts.contains("<span>Synthetic Soda</span>"),
@@ -2193,7 +2195,9 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
 
     // Manager retains Crates component autocomplete without buy rates.
     trial.set_owner(false).unwrap();
-    let mgr_opts = trial.crate_item_options("lime", "product_q_0").unwrap();
+    let mgr_opts = trial
+        .crate_item_options("lime", "product_q_0", None)
+        .unwrap();
     // DEC-039: the suggestion's sub-text is the MRP (`"MRP ₹" + fmtN(p.mrp)`), not a cost.
     assert!(mgr_opts.contains("Synthetic Lime") && mgr_opts.contains("MRP ₹6"));
     assert!(!mgr_opts.contains("₹70"), "no buy rate");

@@ -32,7 +32,12 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_item_search"
         | "bill_crate_add"
         | "bill_crate_quantity"
-        | "bill_crate_remove" => C::NewBill,
+        | "bill_crate_remove"
+        | "bill_crate_build"
+        | "bill_crate_builder"
+        | "bill_crate_live"
+        | "bill_crate_builder_close"
+        | "bill_crate_item_search" => C::NewBill,
         "bill_crate_post" => C::SellCrate,
         "bill_post" | "pay_live" => C::PostSale,
         "settings_theme" | "settings_balance" | "settings_privacy" => C::DeviceAppearance,

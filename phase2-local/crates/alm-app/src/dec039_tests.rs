@@ -218,7 +218,9 @@ fn products_save_pack_size_unit_and_mrp_and_show_them_on_the_list_and_outputs() 
         receive.contains("<th>Pack</th><th class=\"num\">MRP</th>"),
         "{receive}"
     );
-    let options = trial.crate_item_options("six", "product_q_0").unwrap();
+    let options = trial
+        .crate_item_options("six", "product_q_0", None)
+        .unwrap();
     assert!(options.contains("MRP ₹12.5"), "{options}");
     // The workbook's Products sheet.
     let (_, workbook) = trial.export(crate::outputs::Export::Workbook).unwrap();

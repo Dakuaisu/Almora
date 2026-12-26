@@ -48,17 +48,14 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     header(&mut html, view);
     html += &bill_body(view);
     html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="bill_fresh">Clear</button><button class="btn primary" type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
-    if view.role == Role::Owner && view.saved && !single_crate(view.draft) {
+    if view.role == Role::Owner && view.saved && !single_crate(view) {
         html += r#"<button class="btn" type="button" data-action="screen" data-tab="review">Owner review</button>"#;
     }
     html += "</div>";
     // DEC-034: a Manager posts its saved bill itself; the authority re-checks it.
-    if let (Role::Manager, true, false, Some(total)) = (
-        view.role,
-        view.saved,
-        single_crate(view.draft),
-        view.posts_at,
-    ) {
+    if let (Role::Manager, true, false, Some(total)) =
+        (view.role, view.saved, single_crate(view), view.posts_at)
+    {
         let _ = write!(
             html,
             r#"<form class="card pay-form" style="margin-top:10px" data-action="bill_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><span class="help">Posts at today's rates: <b>₹{}</b></span><button class="btn primary" type="submit">Post bill</button></div></form>"#,
@@ -87,14 +84,20 @@ fn post_payment(view: &BillView<'_>, total: Money) -> String {
     )
 }
 
-/// A bill of one crate row and no items, posted through the crate-sale command.
-fn single_crate(draft: &ProvisionalDraft) -> bool {
-    draft.lines().is_empty() && draft.crate_rows().len() == 1
+/// A bill of one saved crate (as it is saved) and no items, posted through the crate-sale
+/// command. A crate built or changed on the bill goes the way of any other bill.
+fn single_crate(view: &BillView<'_>) -> bool {
+    match (view.draft.crate_rows(), view.draft.lines().is_empty()) {
+        ([row], true) => view.authority.crate_template_of(view.role, row).is_ok(),
+        _ => false,
+    }
 }
 
 /// Items and totals, returned alone for live quantity updates (`#bill-body`).
 pub fn bill_body(view: &BillView<'_>) -> String {
-    if let ([row], true) = (view.draft.crate_rows(), view.draft.lines().is_empty()) {
+    if let ([row], true) = (view.draft.crate_rows(), view.draft.lines().is_empty())
+        && single_crate(view)
+    {
         return crate_body(view, row);
     }
     let mut html = String::from(r#"<div id="bill-body">"#);
@@ -102,7 +105,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     let pricing = view
         .directory
         .new_bill_pricing(view.authority, view.catalog, view.draft);
-    html += r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px">"#;
+    html += r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px">"#;
     html += r#"<div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     match &pricing {
         Ok(pricing) => {
@@ -203,7 +206,8 @@ fn crate_line(
     let line = priced.map_or_else(|| "—".to_owned(), |p| format!("<b>₹{}</b>", inr(p.amount)));
     let _ = write!(
         html,
-        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}"><div style="padding-left:6px"><b>📦 {}</b><div class="muted" style="font-size:11px">{}</div></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num">₹{rate}</span><input class="inp num" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="button" style="display:block;font-size:11px;text-align:left" data-action="bill_crate_build" data-line="{index}" aria-label="Edit crate {}">{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num">₹{rate}</span><input class="inp num" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        esc(name),
         esc(name),
         esc(&view.authority.crate_row_contents(row)),
         row.quantity(),
@@ -216,7 +220,7 @@ fn crate_line(
 /// post form.
 fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     let mut html = String::from(
-        r#"<div id="bill-body"><div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
+        r#"<div id="bill-body"><div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
     );
     let amounts = view.authority.crate_line_amounts(view.role, row);
     let priced = amounts.as_ref().ok().map(|a| NewBillCrate {
@@ -304,7 +308,7 @@ fn header(html: &mut String, view: &BillView<'_>) {
         customer_balance_note(view.customer_note.as_ref(), view.draft.customer()),
     );
     // The Owner reviews a bill's payment; a Manager, and a bill of one crate, post it below.
-    let posting = if view.role == Role::Owner && !single_crate(view.draft) {
+    let posting = if view.role == Role::Owner && !single_crate(view) {
         "Set during Owner review"
     } else {
         "Set below, when the bill is posted"

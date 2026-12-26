@@ -101,7 +101,12 @@ impl Trial {
     }
 
     /// The component item autocomplete in the crate builder (`field` is `product_q_{row}`).
-    pub(crate) fn crate_item_options(&self, q: &str, field: &str) -> Result<String, String> {
+    pub(crate) fn crate_item_options(
+        &self,
+        q: &str,
+        field: &str,
+        submit: Option<&str>,
+    ) -> Result<String, String> {
         let Some(index) = field
             .strip_prefix("product_q_")
             .and_then(|suffix| suffix.parse::<usize>().ok())
@@ -137,7 +142,7 @@ impl Trial {
                 fill,
                 label: item,
                 sub,
-                submit: None,
+                submit,
             })
             .collect();
         Ok(views::search_options(&options))
@@ -236,7 +241,7 @@ pub fn crate_item_search(
     q: String,
     field: String,
 ) -> Result<String, String> {
-    lock(&state)?.crate_item_options(&q, &field)
+    lock(&state)?.crate_item_options(&q, &field, None)
 }
 
 #[tauri::command(async)]

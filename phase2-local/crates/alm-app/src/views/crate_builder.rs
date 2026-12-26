@@ -1,0 +1,75 @@
+//! "Build a Crate" / "Edit Crate" over New Bill (HTML `openCrateBuilder` L10115-10352).
+use std::fmt::Write as _;
+
+use crate::bill_entry::crate_builder::BuilderView;
+use crate::gst_print::{esc, fmt_rupees};
+
+use super::widgets::search_popup;
+
+/// The dialog's body alone (`#crate-builder`), for the live suggestion and a loaded template.
+pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
+    let b = view.builder;
+    let mut html = String::from(
+        r#"<div id="crate-builder"><form data-action="bill_crate_builder" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" name="intent" value="save" hidden tabindex="-1" aria-hidden="true"></button>"#,
+    );
+    if !view.templates.is_empty() {
+        html += r#"<div class="field"><label for="crate-template">Saved Templates</label><select id="crate-template" class="inp" name="template"><option value="">— Load a saved crate —</option>"#;
+        for (id, name) in view.templates {
+            let _ = write!(html, r#"<option value="{id}">{}</option>"#, esc(name));
+        }
+        html += "</select></div>";
+    }
+    let _ = write!(
+        html,
+        r#"<div class="field"><label for="crate-name">Crate Name</label><input id="crate-name" class="inp" name="name" value="{}" autocomplete="off"></div><div class="sectit">Contents</div>"#,
+        esc(&b.name)
+    );
+    for (i, row) in b.rows.iter().enumerate() {
+        let list = format!("crate-build-list-{i}");
+        let subject = format!("Crate item {}", i + 1);
+        let _ = write!(
+            html,
+            r#"<div style="display:grid;grid-template-columns:2fr .95fr .7fr auto;gap:7px;margin-bottom:6px;align-items:center"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}" id="crate-build-item-{i}" name="product_q_{i}" data-search="bill_crate_item_search" autocomplete="off" placeholder="Item…" aria-label="{subject}" value="{}"><input type="hidden" name="product_{i}" value="{}">{}</div><select id="crate-build-unit-{i}" class="inp" name="unit_{i}" aria-label="Unit for crate item {n}" style="padding:9px 4px">"#,
+            esc(&row.item),
+            esc(&row.product),
+            search_popup(&list, &subject),
+            n = i + 1
+        );
+        for (value, label) in [("Piece", "Piece"), ("Case", "Case")] {
+            let selected = if row.unit == value { " selected" } else { "" };
+            let _ = write!(
+                html,
+                r#"<option value="{value}"{selected}>{label}</option>"#
+            );
+        }
+        let _ = write!(
+            html,
+            r#"</select><input id="crate-build-qty-{i}" class="inp num" name="qty_{i}" inputmode="numeric" value="{}" aria-label="Quantity for crate item {n}"><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove crate item {n}" formnovalidate>×</button></div>"#,
+            esc(&row.qty),
+            n = i + 1
+        );
+    }
+    let _ = write!(
+        html,
+        r#"<button class="btn sm" type="submit" name="intent" value="add" style="margin-top:6px">＋ Add Item</button><div style="margin-top:12px"><label for="crate-price">Crate Price ₹ (per crate)</label><input id="crate-price" class="inp num" name="price" inputmode="decimal" value="{}" placeholder="0"><div class="help">Suggested price (sum of contents): ₹{}</div><div class="help">Pieces sell near MRP, Cases at your sell rate. Edit the price if you give a deal.</div></div><label style="display:flex;gap:7px;align-items:center;margin-top:12px;font-weight:500;color:var(--txt)"><input type="checkbox" name="save_template" value="1"{}> Save as a reusable crate template</label><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-action="bill_crate_builder_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Add to Bill</button></div></form></div>"#,
+        esc(&b.price),
+        fmt_rupees(view.suggested),
+        if b.save_template { " checked" } else { "" },
+    );
+    html
+}
+
+pub fn crate_builder(view: &BuilderView<'_>) -> String {
+    let title = if view.builder.row.is_some() {
+        "Edit Crate"
+    } else {
+        "Build a Crate"
+    };
+    super::modal(
+        "📦",
+        title,
+        "bill_crate_builder_close",
+        true,
+        &crate_builder_body(view),
+    )
+}

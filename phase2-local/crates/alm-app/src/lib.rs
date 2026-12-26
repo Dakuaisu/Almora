@@ -16,6 +16,8 @@ mod billing_tests;
 mod cashbook;
 mod commands;
 mod copy;
+#[cfg(test)]
+mod crate_builder_tests;
 mod crates;
 mod credentials;
 #[cfg(test)]
@@ -196,6 +198,11 @@ pub fn run() {
                 bill_entry::commands::bill_customer_search,
                 bill_entry::commands::bill_item_search,
                 bill_entry::crate_row::bill_crate_add,
+                bill_entry::crate_builder::bill_crate_build,
+                bill_entry::crate_builder::bill_crate_builder,
+                bill_entry::crate_builder::bill_crate_live,
+                bill_entry::crate_builder::bill_crate_builder_close,
+                bill_entry::crate_builder::bill_crate_item_search,
                 bill_entry::crate_row::bill_crate_quantity,
                 bill_entry::crate_row::bill_crate_remove,
                 bill_entry::crate_row::bill_crate_post,

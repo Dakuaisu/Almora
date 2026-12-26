@@ -107,6 +107,8 @@ pub(crate) struct Trial {
     pub(crate) order: views::OrderState,
     pub(crate) receiving: Option<alm_core::confirmation::PurchaseOrderId>,
     pub(crate) crate_form: Option<views::CrateForm>,
+    /// New Bill's "Build a Crate" / "Edit Crate" dialog, when open.
+    pub(crate) crate_builder: Option<crate::bill_entry::crate_builder::CrateBuilder>,
     pub(crate) rates: alm_core::confirmation::rate_list::RateListSelection,
     /// The posted bill open in Edit Bill, and the dialog's own copy of it.
     pub(crate) sale_edit: Option<DraftId>,
@@ -252,6 +254,7 @@ impl Trial {
             order: views::OrderState::default(),
             receiving: None,
             crate_form: None,
+            crate_builder: None,
             rates: Default::default(),
             sale_edit: None,
             bill_edit: None,
