@@ -70,9 +70,11 @@ pub fn bill_image_share(
     )
 }
 
-/// Opens a WhatsApp link in the desktop browser; only wa.me links are accepted.
+/// Opens a WhatsApp link in the desktop browser; only wa.me links are accepted. On Windows a
+/// link too long for `url.dll` opens the chat alone, and the message comes back for the page to
+/// copy, so the person pastes it.
 #[tauri::command(async)]
-pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
+pub fn open_url(state: State<'_, AppState>, url: String) -> Result<Option<String>, String> {
     let trial = state.lock()?;
     if trial.rehearsal.is_some() {
         return Err("External links are disabled during the offline shop day.".into());
@@ -80,17 +82,53 @@ pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
     if !whatsapp_link(&url) {
         return Err("Only WhatsApp links can be opened.".into());
     }
+    let (target, paste) = match paste_instead(&url, cfg!(target_os = "windows")) {
+        Some((chat, text)) => (chat, Some(text)),
+        None => (url, None),
+    };
     #[cfg(target_os = "macos")]
     std::process::Command::new("open")
-        .arg(&url)
+        .arg(&target)
         .spawn()
         .map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
     std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", &url])
+        .args(["url.dll,FileProtocolHandler", &target])
         .spawn()
         .map_err(|e| e.to_string())?;
-    Ok(())
+    let _ = &target;
+    Ok(paste)
+}
+
+/// The longest link opened whole on Windows: `url.dll` takes links of up to 2,083 characters
+/// (Microsoft's documented limit), less a margin.
+const WINDOWS_LINK_LIMIT: usize = 2_000;
+
+/// On Windows, a `wa.me` link longer than [`WINDOWS_LINK_LIMIT`] becomes its chat alone and the
+/// message to paste; `None` opens the link as it is.
+pub(crate) fn paste_instead(url: &str, windows: bool) -> Option<(String, String)> {
+    if !windows || url.len() <= WINDOWS_LINK_LIMIT {
+        return None;
+    }
+    let (chat, text) = url.split_once("?text=")?;
+    Some((chat.to_owned(), percent_decode(text)?))
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// A `wa.me` link whose text is `encodeURIComponent`d, as the HTML builds every one: besides

@@ -202,7 +202,7 @@ pub fn bill_crate_remove(
 
 #[tauri::command(async)]
 pub fn bill_crate_post(state: State<'_, AppState>, terms: CratePost) -> Result<String, String> {
-    with(&state, "estimate", |trial| {
+    crate::with_post(&state, "bill", |trial| {
         let mode = crate::billing::payment_mode(&terms.mode)?;
         trial.bill_crate_post_in(&terms.paid, mode)
     })

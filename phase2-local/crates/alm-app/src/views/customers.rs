@@ -220,7 +220,11 @@ fn ledger(
             OpeningLedgerKind::Opening => "Opening Balance".to_owned(),
             OpeningLedgerKind::Transaction(CustomerLedgerKind::Bill { draft_id, invoice }) => {
                 let (review, _) = fixture.current_sale(role, *draft_id)?;
-                format!("Bill #{invoice} ({} items)", review.draft().lines().len())
+                // The bill opens from the ledger (HTML L7399-7404).
+                format!(
+                    r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft_id}" data-from="customers">Bill #{invoice} ({} items)</button>"#,
+                    review.draft().lines().len()
+                )
             }
             OpeningLedgerKind::Transaction(CustomerLedgerKind::Receipt { mode }) => match mode {
                 ReceiptMode::Cash => "Payment (Cash)".to_owned(),

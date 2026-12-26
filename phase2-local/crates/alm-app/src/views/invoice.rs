@@ -48,7 +48,7 @@ pub fn invoice_screen(view: &InvoiceView<'_>) -> String {
         ""
     };
     html += &format!(
-        r#"<div class="row no-print" style="gap:9px;margin-bottom:10px;flex-wrap:wrap"><button class="btn" type="button" data-action="invoice_close">Close</button><button class="btn" type="button" data-action="print" data-title="{title}">🖨️ Print</button><button class="btn" type="button" data-action="print" data-title="{title}">📄 Save PDF</button><button class="btn wa" type="button" data-action="open_url" data-command="bill_whatsapp_url" data-id="{id}">💬 WhatsApp</button><button class="btn" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{next}</div><div id="printable">{}</div>"#,
+        r#"<div class="row no-print" style="gap:9px;margin-bottom:10px;flex-wrap:wrap"><button class="btn" type="button" data-action="invoice_close">Close</button><button class="btn" type="button" data-action="print" data-title="{title}">🖨️ Print</button><button class="btn" type="button" data-action="print" data-title="{title}">📄 Save PDF</button><button class="btn wa" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}" data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">💬 WhatsApp</button><button class="btn" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{next}</div><div id="printable">{}</div>"#,
         view.html
     );
     html

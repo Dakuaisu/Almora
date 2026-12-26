@@ -156,6 +156,11 @@ impl crate::Trial {
         match outcome {
             Outcome::Sale(receipt) => {
                 self.open_saved_bill(draft);
+                self.message = format!(
+                    "Bill #{} confirmed {}.",
+                    receipt.invoice,
+                    self.authority_name()
+                );
                 Ok(receipt.invoice)
             }
             Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_) => {
@@ -176,8 +181,45 @@ pub struct Post {
 impl crate::Trial {
     /// After a bill posts, the saved bill opens with Next Bill (HTML `showInvoice(saved, true)`).
     pub(crate) fn open_saved_bill(&mut self, id: alm_core::DraftId) {
+        self.open_bill_after(id, true, None);
+    }
+
+    /// The saved bill opens once the command's render finds it (`fresh`: just posted, with Next
+    /// Bill); Close returns to `from`.
+    pub(crate) fn open_bill_after(
+        &mut self,
+        id: alm_core::DraftId,
+        fresh: bool,
+        from: Option<&'static str>,
+    ) {
         self.print_view = Some(id.to_string());
-        self.invoice_fresh = true;
+        self.invoice_fresh = fresh;
+        self.invoice_from = from;
+        self.invoice_pending = true;
+    }
+
+    /// The screen after a post: the saved bill, or, when the connection was lost after the
+    /// authority took the bill and this device does not hold it yet, `previous` with the posted
+    /// message, so nobody enters the bill again.
+    pub(crate) fn after_post(&mut self, previous: &str) -> Result<String, String> {
+        if std::mem::take(&mut self.invoice_pending) {
+            self.refresh()?;
+            let role = self.role();
+            let mode = self.prefs.balance_mode();
+            let held = self
+                .print_view
+                .as_deref()
+                .and_then(|text| alm_core::DraftId::parse(text).ok())
+                .is_some_and(|id| self.posted.bill_preview(role, id, mode).is_ok());
+            if held {
+                return self.render("estimate");
+            }
+            self.print_view = None;
+            self.invoice_fresh = false;
+            self.message
+                .push_str(" The bill appears here when the connection is back.");
+        }
+        self.render(previous)
     }
 
     /// DEC-034: posts the saved bill (a Manager's, when online) through the same idempotent
@@ -238,7 +280,7 @@ impl crate::Trial {
 
 #[tauri::command(async)]
 pub fn bill_post(state: State<'_, AppState>, terms: Post) -> Result<String, String> {
-    with(&state, "estimate", |trial| {
+    crate::with_post(&state, "bill", |trial| {
         trial
             .bill_post_in(&terms.paid, payment_mode(&terms.mode)?)
             .map(drop)
@@ -265,11 +307,7 @@ pub fn sale_prepare(state: State<'_, AppState>, terms: Terms) -> Result<String, 
 #[tauri::command(async)]
 pub fn sale_confirm(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
     let id = id.value();
-    with(&state, "estimate", |trial| {
-        let invoice = trial.sale_confirm(id)?;
-        trial.message = format!("Bill #{invoice} confirmed {}.", trial.authority_name());
-        Ok(())
-    })
+    crate::with_post(&state, "sales", |trial| trial.sale_confirm(id).map(drop))
 }
 
 #[tauri::command(async)]
@@ -329,11 +367,12 @@ pub fn sale_edit_keep(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
+/// Save Changes opens the saved bill (HTML L4190-4194); the dialog's other buttons stay on Sales.
 pub fn sale_edit_save(
     state: State<'_, AppState>,
     terms: std::collections::HashMap<String, String>,
 ) -> Result<String, String> {
-    with(&state, "sales", |trial| trial.sale_edit_save(terms))
+    crate::with_post(&state, "sales", |trial| trial.sale_edit_save(terms))
 }
 
 #[tauri::command(async)]

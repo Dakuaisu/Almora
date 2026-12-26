@@ -67,6 +67,8 @@ pub struct LocalAuthority {
     journal: Option<PathBuf>,
     clock: fn() -> u64,
     lose_next: bool,
+    /// Pulls still to answer `Unavailable` (a connection lost after a command was accepted).
+    offline_pulls: std::sync::atomic::AtomicU32,
     /// The role the authority currently grants this device's account (`None`: revoked).
     granted: Option<Role>,
     /// The device and account the next commands come from (a server reads them from the
@@ -116,6 +118,7 @@ impl LocalAuthority {
             journal: None,
             clock: system_clock,
             lose_next: false,
+            offline_pulls: std::sync::atomic::AtomicU32::new(0),
             granted: Some(Role::Owner),
             caller: (String::new(), String::new()),
             callers: Default::default(),
@@ -256,6 +259,12 @@ impl LocalAuthority {
     /// Simulates a lost response: the next command commits but its reply is dropped.
     pub const fn lose_next_response(&mut self) {
         self.lose_next = true;
+    }
+
+    /// Simulates a connection lost after a command was answered: the next `pulls` pulls are
+    /// `Unavailable`.
+    pub fn fail_next_pulls(&mut self, pulls: u32) {
+        *self.offline_pulls.get_mut() = pulls;
     }
 
     /// The simulation's fixture, for screens and actions not yet routed through the trait.

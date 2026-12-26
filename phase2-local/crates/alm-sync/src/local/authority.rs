@@ -169,6 +169,16 @@ impl SalesAuthority for LocalAuthority {
     }
 
     fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
+        use std::sync::atomic::Ordering;
+        if self
+            .offline_pulls
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(AuthorityError::Unavailable);
+        }
         // The authority answers with the role it grants now, never more than asked for.
         let role = self.gate(role, Capability::Pull)?;
         let requested = role;

@@ -82,7 +82,7 @@ fn customers_render_core_balances_totals_and_ledger() {
     assert!(html.contains(r#"<td class="num neg">₹70</td>"#));
     assert!(html.contains(r#"<td class="num neg">₹251</td>"#));
     assert!(html.contains(
-        "<td>Bill #1 (1 items)</td><td class=\"num\">₹121</td><td class=\"num pos\">₹20</td>"
+        "\" data-from=\"customers\">Bill #1 (1 items)</button></td><td class=\"num\">₹121</td><td class=\"num pos\">₹20</td>"
     ));
     assert!(html.contains("<td>Payment (Online)</td><td class=\"num\"></td><td class=\"num pos\">₹31</td><td class=\"num neg\">₹70</td>"));
     let due = CustomersState {

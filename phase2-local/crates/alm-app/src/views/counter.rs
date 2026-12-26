@@ -139,7 +139,7 @@ pub fn counter_screen(
         let _ = write!(
             html,
             // `showInvoice(s)` (HTML L2431): the saved bill.
-            r#"<button class="rbill" type="button" data-action="print_open" data-q="estimate" data-id="{}"><span class="rav">{}</span><span style="flex:1;min-width:0"><div class="rnm">{}</div><div class="rsub">#{} · {when}</div></span><span class="tag {tag}">{label}</span></button>"#,
+            r#"<button class="rbill" type="button" data-action="print_open" data-q="estimate" data-id="{}" data-from="counter"><span class="rav">{}</span><span style="flex:1;min-width:0"><div class="rnm">{}</div><div class="rsub">#{} · {when}</div></span><span class="tag {tag}">{label}</span></button>"#,
             row.bill.draft_id,
             esc(&initials(name)),
             esc(name),

@@ -136,6 +136,10 @@ pub(crate) struct Trial {
     pub(crate) print_view: Option<String>,
     /// The estimate view was opened by posting its bill: Next Bill is offered.
     pub(crate) invoice_fresh: bool,
+    /// The screen the saved bill was opened from, which Close returns to.
+    pub(crate) invoice_from: Option<&'static str>,
+    /// A command just saved a bill: its saved bill opens once this device holds it.
+    pub(crate) invoice_pending: bool,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
 }
@@ -273,6 +277,8 @@ impl Trial {
             restored: None,
             print_view: None,
             invoice_fresh: false,
+            invoice_from: None,
+            invoice_pending: false,
             legacy: None,
         };
         trial.reconnect()?;

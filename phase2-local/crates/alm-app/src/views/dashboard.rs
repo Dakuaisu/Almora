@@ -378,7 +378,7 @@ fn band(
             .map_err(refusal)?;
         let from = match (row.draft_id, row.invoice) {
             (Some(draft), invoice) => format!(
-                r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft}">#{}</button>"#,
+                r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft}" data-from="dashboard">#{}</button>"#,
                 invoice.map_or_else(String::new, |n| n.to_string())
             ),
             (None, _) => r#"<span class="muted">Opening balance</span>"#.to_owned(),

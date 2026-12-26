@@ -141,6 +141,23 @@ fn with<T>(
     })
 }
 
+/// As [`with`], for a command that posts a bill: the saved bill opens after it, or, while this
+/// device does not hold the bill yet, `previous` (the screen it was posted from).
+fn with_post(
+    state: &State<'_, AppState>,
+    previous: &str,
+    change: impl FnOnce(&mut Trial) -> Result<(), String>,
+) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut trial = state.lock()?;
+        change(&mut trial)?;
+        trial.after_post(previous)
+    }))
+    .unwrap_or_else(|_| {
+        Err("The command stopped unexpectedly. Check its status before retrying.".into())
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let rehearsal = shop_day::Run::from_launch().expect("invalid offline rehearsal launch");
@@ -245,6 +262,7 @@ pub fn run() {
                 outputs::platform::open_url,
                 reminders::customer_reminder_url,
                 reminders::bill_whatsapp_url,
+                reminders::bill_chat_url,
                 reminders::po_whatsapp_url,
                 outputs::export::export_file,
                 outputs::export::print_open,

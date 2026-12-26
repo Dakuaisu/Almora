@@ -157,6 +157,7 @@ fn every_registered_command_uses_the_guarded_state() {
         assert!(
             function.contains("state.lock()")
                 || function.contains("with(&state")
+                || function.contains("with_post(&state")
                 || function.contains("lock(&state"),
             "state not checked: {name}"
         );

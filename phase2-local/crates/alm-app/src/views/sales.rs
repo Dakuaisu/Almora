@@ -172,7 +172,7 @@ fn sales_screen_inner(
                 },
                 // View, then the Owner's Undo (HTML L6141-6149).
                 format!(
-                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button>{}"#,
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">View</button>{}"#,
                     if role == Role::Owner {
                         format!(
                             r#" <button class="btn sm" data-action="sale_restore_open" data-id="{id}">↩ Undo</button>"#
@@ -200,7 +200,7 @@ fn sales_screen_inner(
                 "",
                 String::new(),
                 format!(
-                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="open_url" data-command="bill_whatsapp_url" data-id="{id}">WA</button>{edit} <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button>"#
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}" data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">WA</button>{edit} <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button>"#
                 ),
             )
         };
@@ -216,7 +216,7 @@ fn sales_screen_inner(
         };
         let _ = write!(
             html,
-            r#"<tr style="{style}"><td>{}</td><td><b>#{}</b>{tag}</td><td>{}</td><td class="muted">{} items · {} pkt</td><td><span class="tag {mode_class}">{mode}</span></td><td class="num">{}</td><td class="num {balance_class}">{balance}</td><td class="num">{action}</td></tr>"#,
+            r#"<tr style="{style}"><td>{}</td><td><b>#{}</b>{tag}</td><td><button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">{}</button></td><td class="muted">{} items · {} pkt</td><td><span class="tag {mode_class}">{mode}</span></td><td class="num">{}</td><td class="num {balance_class}">{balance}</td><td class="num">{action}</td></tr>"#,
             row.date.display(),
             row.invoice,
             esc(&row.customer),

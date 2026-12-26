@@ -173,13 +173,19 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
         r#"<button class="btn" type="button" data-action="invoice_close">Close</button>"#,
         r#"data-action="print" data-title="Estimate-1-Synthetic Customer">🖨️ Print</button>"#,
         r#"data-action="print" data-title="Estimate-1-Synthetic Customer">📄 Save PDF</button>"#,
-        r#"data-command="bill_whatsapp_url" data-id=""#,
+        r#"<button class="btn wa" type="button" data-action="share_file" data-command="bill_image_share" data-id=""#,
+        r#"data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">💬 WhatsApp</button>"#,
         r#"data-command="bill_image_share" data-id=""#,
         r#"<button class="btn primary" type="button" data-action="bill_fresh">＋ Next Bill</button>"#,
         r#"<div id="printable">"#,
     ] {
         assert!(html.contains(control), "{control}\n{html}");
     }
+    // waInvoice shares the picture; when it can only save it, the customer's chat opens.
+    assert_eq!(
+        trial.bill_chat_url(id).unwrap(),
+        "https://wa.me/919876543210"
+    );
     let url = trial.bill_whatsapp_url(id).unwrap();
     let text = "*ALM Enterprises (synthetic)*\n\n----------------------\n*Estimate #1*  (30-Apr-2025)\nParty: Synthetic Customer\n\nSynthetic Lime  ×2 = ₹241\nLoading/Delivery: ₹0\n----------------------\n*Bill Amount: ₹241*\nPaid: ₹41\n*Balance Due: ₹200*\n\nThank you! 🙏";
     let mut expected = String::from("https://wa.me/919876543210?text=");
@@ -195,7 +201,7 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
     // Sales: View, the image and WA for any bill; Close goes back where it came from.
     let sales = trial.render("sales").unwrap();
     assert!(sales.contains(&format!(
-        r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="open_url" data-command="bill_whatsapp_url" data-id="{id}">WA</button>"#
+        r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}" data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">WA</button>"#
     )), "{sales}");
     trial.print_view = Some(id.to_string());
     trial.invoice_fresh = false;
@@ -227,6 +233,7 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
             .unwrap()
             .starts_with("https://wa.me/?text=*ALM%20Enterprises")
     );
+    assert_eq!(trial.bill_chat_url(walk_in).unwrap(), "", "no chat to open");
 
     // A Manager shares bills too (DEC-034), and its own post opens the saved bill.
     trial.set_owner(false).unwrap();
@@ -307,4 +314,153 @@ fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
             .unwrap()
             .contains("po_whatsapp_url")
     );
+}
+
+/// The connection drops after the authority took the bill: the device does not hold it yet, so
+/// the screen it was posted from shows the posted message and says when the bill appears, for
+/// Owner review, a Manager's Post and a crate bill's Post.
+#[test]
+fn a_bill_posted_while_the_connection_drops_says_it_posted_and_appears_later() {
+    const LATER: &str = "The bill appears here when the connection is back.";
+    let root = Root::new("posted-offline");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    // Owner review.
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), NonZeroU32::new(2).unwrap())
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            CUSTOMER,
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.authority.fail_next_pulls(1_000);
+    let invoice = trial.sale_confirm(serial).unwrap();
+    let html = trial.after_post("sales").unwrap();
+    assert!(!html.contains("Not found"), "{html}");
+    assert!(
+        html.contains(&format!("Bill #{invoice} confirmed")),
+        "{html}"
+    );
+    assert!(html.contains(LATER));
+    assert!(!trial.invoice_fresh && trial.print_view.is_none());
+    // Back online, Sales lists it.
+    trial.authority.fail_next_pulls(0);
+    assert!(
+        trial
+            .render("sales")
+            .unwrap()
+            .contains(&format!("<b>#{invoice}</b>"))
+    );
+
+    // A Manager's Post.
+    trial.set_owner(false).unwrap();
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.walk_in_total().unwrap();
+    trial.authority.fail_next_pulls(1_000);
+    let invoice = trial.bill_post(&total.to_rupee_text()).unwrap();
+    let html = trial.after_post("bill").unwrap();
+    assert!(
+        html.contains(&format!("Bill #{invoice} posted ✓")) && html.contains(LATER),
+        "{html}"
+    );
+    trial.authority.fail_next_pulls(0);
+    // Online, a post opens the saved bill.
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.walk_in_total().unwrap();
+    trial.bill_post(&total.to_rupee_text()).unwrap();
+    assert!(
+        trial
+            .after_post("bill")
+            .unwrap()
+            .contains("data-action=\"invoice_close\"")
+    );
+}
+
+/// The saved bill's Close goes back to where it was opened (HTML `showInvoice` over the screen):
+/// Counter, Dashboard, Customers (whose ledger it closes) or Sales; Edit Bill's Save Changes
+/// opens it too (L4190-4194).
+#[test]
+fn the_saved_bill_opens_from_each_list_and_closes_back_to_it() {
+    let root = Root::new("saved-bill-from");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = post(&mut trial, "0");
+    let link = |from: &str| {
+        format!(r#"data-action="print_open" data-q="estimate" data-id="{id}" data-from="{from}""#)
+    };
+    assert!(trial.render("counter").unwrap().contains(&link("counter")));
+    assert!(trial.render("sales").unwrap().contains(&format!(
+        r#"<td><button class="list-link" type="button" {}>Synthetic Customer</button></td>"#,
+        link("sales")
+    )));
+    trial.customers.open = Some(CUSTOMER.into());
+    assert!(
+        trial
+            .render("customers")
+            .unwrap()
+            .contains(&link("customers"))
+    );
+    trial.dash_detail = crate::views::DashDetail::parse("d15");
+    assert!(
+        trial
+            .render("dashboard")
+            .unwrap()
+            .contains(&link("dashboard"))
+    );
+    trial.dash_detail = None;
+    for from in ["counter", "dashboard", "customers", "sales"] {
+        trial.print_view = Some(id.to_string());
+        trial.invoice_fresh = false;
+        trial.invoice_from = match from {
+            "counter" => Some("counter"),
+            "dashboard" => Some("dashboard"),
+            "customers" => Some("customers"),
+            _ => Some("sales"),
+        };
+        assert_eq!(trial.invoice_close_tab(), from);
+    }
+    trial.invoice_from = None;
+    assert_eq!(
+        trial.invoice_close_tab(),
+        "sales",
+        "a bill opened from elsewhere"
+    );
+    trial.invoice_fresh = true;
+    assert_eq!(
+        trial.invoice_close_tab(),
+        "bill",
+        "after posting: the fresh New Bill"
+    );
+    trial.invoice_fresh = false;
+
+    // Save Changes opens the saved bill, without Next Bill.
+    trial.sale_edit_open(id).unwrap();
+    trial
+        .sale_edit_save(
+            [
+                ("id", id.to_string()),
+                ("qty_0", "3".into()),
+                ("rate_0", "120.50".into()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+        )
+        .unwrap();
+    let html = trial.after_post("sales").unwrap();
+    assert!(html.contains("data-action=\"invoice_close\""), "{html}");
+    assert!(!html.contains("Next Bill"));
+    assert_eq!(trial.invoice_close_tab(), "sales");
 }

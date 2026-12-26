@@ -8,7 +8,7 @@ const { runInNewContext } = require("node:vm");
 const glue = readFileSync(join(__dirname, "../ui/glue.js"), "utf8");
 const png = { name: "Bill-42.png", mime: "image/png", bytes: [137, 80, 78, 71, 0, 255] };
 
-function harness({ navigator = {}, android, output = png, denied = false, saved = "/app/outputs/Bill-42.png" } = {}) {
+function harness({ navigator = {}, android, output = png, denied = false, saved = "/app/outputs/Bill-42.png", reply } = {}) {
   const calls = [];
   const notes = [];
   let click;
@@ -36,6 +36,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     if (command === "start") return "";
     calls.push({ command, args: JSON.parse(JSON.stringify(args)) });
     if (denied) throw new Error("access denied");
+    if (reply) return reply(command, args);
     return args.webShare ? output : saved;
   };
   runInNewContext(glue, {
@@ -239,4 +240,58 @@ test("a refused WhatsApp link opens nothing and says why", async () => {
   assert.deepEqual(opened, []);
   assert.equal(h.calls.length, 1);
   assert.equal(h.notes[0].role, "alert");
+});
+
+test("a bill's WhatsApp shares the picture where files can be shared", async () => {
+  let shared;
+  const h = harness({ navigator: {
+    canShare: () => true,
+    share: async (data) => { shared = data; },
+  } });
+  await h.ready;
+  await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url", fallback: "bill_whatsapp_url" });
+  assert.equal(shared.files[0].name, png.name);
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share"]);
+});
+
+test("where it can only save the picture, the customer's chat opens to attach it in", async () => {
+  const chat = "https://wa.me/919876543210";
+  const h = harness({ reply: (command) => (command === "bill_chat_url" ? chat : command === "open_url" ? null : "/app/outputs/Bill-42.png") });
+  await h.ready;
+  await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url", fallback: "bill_whatsapp_url" });
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_chat_url", "open_url"]);
+  assert.deepEqual(h.calls[2].args, { url: chat });
+  assert.equal(h.notes[0].textContent, "Bill image saved — attach it in the WhatsApp chat that opened");
+});
+
+test("with no valid mobile the saved picture opens no chat", async () => {
+  const h = harness({ reply: (command) => (command === "bill_chat_url" ? "" : "/app/outputs/Bill-42.png") });
+  await h.ready;
+  await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url" });
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_chat_url"]);
+  assert.equal(h.notes[0].textContent, "Bill image saved");
+});
+
+test("when no picture can be made the bill goes as text", async () => {
+  const text = "https://wa.me/?text=*Shop*";
+  const h = harness({ reply: (command) => {
+    if (command === "bill_image_share") throw new Error("image failed");
+    return command === "bill_whatsapp_url" ? text : null;
+  } });
+  await h.ready;
+  await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url", fallback: "bill_whatsapp_url" });
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_whatsapp_url", "open_url"]);
+  assert.deepEqual(h.calls[2].args, { url: text });
+});
+
+test("a link too long for Windows is opened as its chat and the message is copied", async () => {
+  const copied = [];
+  const h = harness({
+    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
+    reply: (command) => (command === "open_url" ? "*Rate List*\nLime — ₹120.5" : "https://wa.me/?text=long"),
+  });
+  await h.ready;
+  await h.click({ action: "open_url", command: "rate_whatsapp_url" });
+  assert.deepEqual(copied, ["*Rate List*\nLime — ₹120.5"]);
+  assert.equal(h.notes[0].textContent, "The message is copied: paste it in the WhatsApp chat that opened.");
 });

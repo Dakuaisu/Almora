@@ -43,6 +43,18 @@ impl Trial {
         Ok(whatsapp::chat_url(&mobile, Some(&text)))
     }
 
+    /// `waInvoice`'s chat (L4770-4772): the customer's, when they have a valid mobile; else none
+    /// (`""`).
+    pub(crate) fn bill_chat_url(&self, id: alm_core::DraftId) -> Result<String, String> {
+        let (_, mobile) = self.bill_text(id)?;
+        let number = whatsapp::clean_phone(&mobile);
+        Ok(if number.is_empty() {
+            String::new()
+        } else {
+            format!("https://wa.me/91{number}")
+        })
+    }
+
     /// `waPO`'s text: the order to its supplier, found by ID when the name still matches, else
     /// by name (HTML L6807-6808).
     pub(crate) fn po_whatsapp_url(&self, number: u64) -> Result<String, String> {
@@ -125,6 +137,11 @@ pub fn customer_reminder_url(state: State<'_, AppState>, id: String) -> Result<S
 #[tauri::command(async)]
 pub fn bill_whatsapp_url(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
     state.lock()?.bill_whatsapp_url(id.value())
+}
+
+#[tauri::command(async)]
+pub fn bill_chat_url(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
+    state.lock()?.bill_chat_url(id.value())
 }
 
 #[tauri::command(async)]

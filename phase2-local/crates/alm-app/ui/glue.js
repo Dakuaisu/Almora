@@ -83,6 +83,17 @@ async function copy(command, copied) {
   }
 }
 
+// Opens a wa.me link Rust built and checked; on Windows a link too long to open whole opens
+// its chat, and the message Rust hands back is copied for the person to paste.
+async function openLink(url) {
+  if (window.AlmAndroid) return window.AlmAndroid.openUrl(url);
+  const paste = await invoke("open_url", { url });
+  if (paste) {
+    await navigator.clipboard.writeText(paste);
+    note("The message is copied: paste it in the WhatsApp chat that opened.");
+  }
+}
+
 async function act(element, submitter) {
   const action = element.dataset.action;
   const data = element.dataset;
@@ -152,8 +163,22 @@ async function act(element, submitter) {
       }
       const path = webShare ? await invoke(data.command, { ...args, webShare: false }) : output;
       if (path == null) return;
+      if (data.chat) {
+        // waInvoice: the image is saved and the customer's chat opens to attach it in.
+        const chat = await invoke(data.chat, { id: args.id });
+        if (chat) await openLink(chat);
+        return note("Bill image saved" + (chat ? " — attach it in the WhatsApp chat that opened" : ""));
+      }
       return note("Saved " + path);
     } catch (error) {
+      if (data.fallback) {
+        // No image could be made: the bill goes as text, as waInvoice's last branch.
+        try {
+          return await openLink(await invoke(data.fallback, { id: data.id || "0" }));
+        } catch (fallbackError) {
+          return note(String(fallbackError), true);
+        }
+      }
       return note(String(error), true);
     }
   }
@@ -161,9 +186,7 @@ async function act(element, submitter) {
     // Rust builds the wa.me link (for the row's data-id, if any) and checks it again before
     // opening; nothing else is opened.
     try {
-      const url = await invoke(data.command, data.id !== undefined ? { id: data.id } : {});
-      if (window.AlmAndroid) return window.AlmAndroid.openUrl(url);
-      return await invoke("open_url", { url });
+      return await openLink(await invoke(data.command, data.id !== undefined ? { id: data.id } : {}));
     } catch (error) {
       return note(String(error), true);
     }
@@ -175,6 +198,7 @@ async function act(element, submitter) {
   if (data.owner) args.owner = data.owner === "true";
   if (data.period) args.period = data.period;
   if (data.q !== undefined) args.q = data.q;
+  if (data.from) args.from = data.from;
   return run(action, args, element);
 }
 

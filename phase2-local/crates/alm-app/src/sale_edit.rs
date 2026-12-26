@@ -453,6 +453,7 @@ impl Trial {
                 if let Outcome::Sale(receipt) = outcome {
                     self.message = format!("Bill #{} saved ✓", receipt.invoice);
                 }
+                self.open_bill_after(id, false, Some("sales"));
                 Ok(())
             }
         }

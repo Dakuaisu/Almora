@@ -157,3 +157,35 @@ fn whatsapp_handoff_accepts_an_encoded_link() {
     assert!(!super::whatsapp_link("http://wa.me/"));
     assert!(!super::whatsapp_link("https://example.test/"));
 }
+
+#[test]
+fn a_link_too_long_for_windows_opens_the_chat_and_hands_back_the_message() {
+    use super::paste_instead;
+    let short = "https://wa.me/919876543210?text=Dear%20A%20%26%20B";
+    assert_eq!(paste_instead(short, true), None);
+    let text = format!("*Rate List*\n{}", "Synthetic Lime — ₹120.5\n".repeat(60));
+    let mut long = String::from("https://wa.me/?text=");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            long.push(char::from(byte));
+        } else {
+            long.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    assert!(long.len() > 2_083);
+    assert_eq!(
+        paste_instead(&long, true),
+        Some(("https://wa.me/".to_owned(), text.clone()))
+    );
+    let to_chat = long.replacen("wa.me/?", "wa.me/919876543210?", 1);
+    assert_eq!(
+        paste_instead(&to_chat, true),
+        Some(("https://wa.me/919876543210".to_owned(), text))
+    );
+    // Elsewhere the link opens whole; a long link with no text is opened as it is.
+    assert_eq!(paste_instead(&long, false), None);
+    assert_eq!(
+        paste_instead(&format!("https://wa.me/{}", "9".repeat(2_100)), true),
+        None
+    );
+}
