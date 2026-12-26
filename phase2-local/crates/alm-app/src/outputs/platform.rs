@@ -70,34 +70,51 @@ pub fn bill_image_share(
     )
 }
 
-/// Opens a WhatsApp link in the desktop browser; only wa.me links are accepted. On Windows a
-/// link too long for `url.dll` opens the chat alone, and the message comes back for the page to
-/// copy, so the person pastes it.
-#[tauri::command(async)]
-pub fn open_url(state: State<'_, AppState>, url: String) -> Result<Option<String>, String> {
-    let trial = state.lock()?;
+/// A link too long to open whole here: its chat, and the message for the page to copy before
+/// the chat opens (a browser taking the focus makes the clipboard refuse the write).
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct LinkPaste {
+    pub chat: String,
+    pub text: String,
+}
+
+fn checked_link(trial: &crate::Trial, url: &str) -> Result<(), String> {
     if trial.rehearsal.is_some() {
         return Err("External links are disabled during the offline shop day.".into());
     }
-    if !whatsapp_link(&url) {
+    if !whatsapp_link(url) {
         return Err("Only WhatsApp links can be opened.".into());
     }
-    let (target, paste) = match paste_instead(&url, cfg!(target_os = "windows")) {
-        Some((chat, text)) => (chat, Some(text)),
-        None => (url, None),
-    };
+    Ok(())
+}
+
+/// On Windows a link too long for `url.dll` is split into its chat and its message; opens
+/// nothing.
+#[tauri::command(async)]
+pub fn link_paste(state: State<'_, AppState>, url: String) -> Result<Option<LinkPaste>, String> {
+    let trial = state.lock()?;
+    checked_link(&trial, &url)?;
+    Ok(paste_instead(&url, cfg!(target_os = "windows"))
+        .map(|(chat, text)| LinkPaste { chat, text }))
+}
+
+/// Opens a WhatsApp link in the desktop browser; only wa.me links are accepted.
+#[tauri::command(async)]
+pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
+    let trial = state.lock()?;
+    checked_link(&trial, &url)?;
     #[cfg(target_os = "macos")]
     std::process::Command::new("open")
-        .arg(&target)
+        .arg(&url)
         .spawn()
         .map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
     std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", &target])
+        .args(["url.dll,FileProtocolHandler", &url])
         .spawn()
         .map_err(|e| e.to_string())?;
-    let _ = &target;
-    Ok(paste)
+    let _ = &url;
+    Ok(())
 }
 
 /// The longest link opened whole on Windows: `url.dll` takes links of up to 2,083 characters

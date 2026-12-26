@@ -189,3 +189,21 @@ fn a_link_too_long_for_windows_opens_the_chat_and_hands_back_the_message() {
         None
     );
 }
+
+/// `link_paste` opens nothing and accepts only the wa.me links `open_url` would open.
+#[test]
+fn link_paste_checks_the_link_and_opens_nothing() {
+    let root = Root::new("link-paste");
+    let state = owner(&root);
+    let paste = |url: &str| {
+        super::link_paste(
+            State::for_test(&state, "link_paste").unwrap(),
+            url.to_owned(),
+        )
+    };
+    assert_eq!(paste("https://wa.me/919876543210?text=Dear%20A"), Ok(None));
+    assert_eq!(
+        paste("https://example.com/?text=a"),
+        Err("Only WhatsApp links can be opened.".to_owned())
+    );
+}

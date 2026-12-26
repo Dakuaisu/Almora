@@ -213,11 +213,12 @@ test("cancelling the save fallback after an unsupported backup share is silent",
 
 test("a WhatsApp button asks Rust for its row's wa.me link and opens only that", async () => {
   const link = "https://wa.me/919876543210";
-  const h = harness({ saved: link });
+  const h = harness({ reply: (command) => (command === "supplier_whatsapp_url" ? link : null) });
   await h.ready;
   await h.click({ action: "open_url", command: "supplier_whatsapp_url", id: "3" });
   assert.deepEqual(h.calls, [
     { command: "supplier_whatsapp_url", args: { id: "3" } },
+    { command: "link_paste", args: { url: link } },
     { command: "open_url", args: { url: link } },
   ]);
 });
@@ -256,11 +257,14 @@ test("a bill's WhatsApp shares the picture where files can be shared", async () 
 
 test("where it can only save the picture, the customer's chat opens to attach it in", async () => {
   const chat = "https://wa.me/919876543210";
-  const h = harness({ reply: (command) => (command === "bill_chat_url" ? chat : command === "open_url" ? null : "/app/outputs/Bill-42.png") });
+  const h = harness({ reply: (command) => {
+    if (command === "bill_chat_url") return chat;
+    return command === "open_url" || command === "link_paste" ? null : "/app/outputs/Bill-42.png";
+  } });
   await h.ready;
   await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url", fallback: "bill_whatsapp_url" });
-  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_chat_url", "open_url"]);
-  assert.deepEqual(h.calls[2].args, { url: chat });
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_chat_url", "link_paste", "open_url"]);
+  assert.deepEqual(h.calls[3].args, { url: chat });
   assert.equal(h.notes[0].textContent, "Bill image saved — attach it in the WhatsApp chat that opened");
 });
 
@@ -280,18 +284,45 @@ test("when no picture can be made the bill goes as text", async () => {
   } });
   await h.ready;
   await h.click({ action: "share_file", command: "bill_image_share", id: "42", chat: "bill_chat_url", fallback: "bill_whatsapp_url" });
-  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_whatsapp_url", "open_url"]);
-  assert.deepEqual(h.calls[2].args, { url: text });
+  assert.deepEqual(h.calls.map((c) => c.command), ["bill_image_share", "bill_whatsapp_url", "link_paste", "open_url"]);
+  assert.deepEqual(h.calls[3].args, { url: text });
 });
 
-test("a link too long for Windows is opened as its chat and the message is copied", async () => {
-  const copied = [];
+test("a link too long for Windows: the message is copied first, then its chat opens", async () => {
+  const order = [];
+  const paste = { chat: "https://wa.me/", text: "*Rate List*\nLime — ₹120.5" };
   const h = harness({
-    navigator: { clipboard: { writeText: async (text) => copied.push(text) } },
-    reply: (command) => (command === "open_url" ? "*Rate List*\nLime — ₹120.5" : "https://wa.me/?text=long"),
+    navigator: { clipboard: { writeText: async (text) => order.push(["copy", text]) } },
+    reply: (command, args) => {
+      order.push([command, args.url]);
+      if (command === "link_paste") return paste;
+      return command === "open_url" ? null : "https://wa.me/?text=long";
+    },
   });
   await h.ready;
   await h.click({ action: "open_url", command: "rate_whatsapp_url" });
-  assert.deepEqual(copied, ["*Rate List*\nLime — ₹120.5"]);
+  // Chromium refuses a clipboard write once the opened browser has taken the focus.
+  assert.deepEqual(order, [
+    ["rate_whatsapp_url", undefined],
+    ["link_paste", "https://wa.me/?text=long"],
+    ["copy", paste.text],
+    ["open_url", paste.chat],
+  ]);
   assert.equal(h.notes[0].textContent, "The message is copied: paste it in the WhatsApp chat that opened.");
+});
+
+test("when the message cannot be copied no chat opens and it says so", async () => {
+  const h = harness({
+    navigator: { clipboard: { writeText: async () => { throw new Error("Document is not focused."); } } },
+    reply: (command) => (command === "link_paste" ? { chat: "https://wa.me/", text: "long" } : "https://wa.me/?text=long"),
+  });
+  await h.ready;
+  await h.click({ action: "open_url", command: "rate_whatsapp_url" });
+  assert.deepEqual(h.calls.map((c) => c.command), ["rate_whatsapp_url", "link_paste"]);
+  assert.equal(h.notes.length, 1);
+  assert.equal(h.notes[0].role, "alert");
+  assert.equal(
+    h.notes[0].textContent,
+    "This message is too long to open in WhatsApp here, and it could not be copied: Error: Document is not focused.",
+  );
 });

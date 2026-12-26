@@ -83,15 +83,20 @@ async function copy(command, copied) {
   }
 }
 
-// Opens a wa.me link Rust built and checked; on Windows a link too long to open whole opens
-// its chat, and the message Rust hands back is copied for the person to paste.
+// Opens a wa.me link Rust built and checked. On Windows a link too long to open whole comes
+// back from Rust as its chat and message: the message is copied before the chat opens, since a
+// browser taking the focus makes the clipboard refuse the write.
 async function openLink(url) {
   if (window.AlmAndroid) return window.AlmAndroid.openUrl(url);
-  const paste = await invoke("open_url", { url });
-  if (paste) {
-    await navigator.clipboard.writeText(paste);
-    note("The message is copied: paste it in the WhatsApp chat that opened.");
+  const paste = await invoke("link_paste", { url });
+  if (!paste) return invoke("open_url", { url });
+  try {
+    await navigator.clipboard.writeText(paste.text);
+  } catch (error) {
+    return note("This message is too long to open in WhatsApp here, and it could not be copied: " + String(error), true);
   }
+  await invoke("open_url", { url: paste.chat });
+  note("The message is copied: paste it in the WhatsApp chat that opened.");
 }
 
 async function act(element, submitter) {

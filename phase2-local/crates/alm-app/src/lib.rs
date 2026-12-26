@@ -260,6 +260,7 @@ pub fn run() {
                 billing::sale_edit_item_search,
                 outputs::platform::bill_image_share,
                 outputs::platform::open_url,
+                outputs::platform::link_paste,
                 reminders::customer_reminder_url,
                 reminders::bill_whatsapp_url,
                 reminders::bill_chat_url,
