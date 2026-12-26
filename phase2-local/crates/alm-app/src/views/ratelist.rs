@@ -23,13 +23,22 @@ pub fn ratelist_screen(
         Err(error) => return Err(error),
     };
     let mut html = String::from(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Brands</div><div class="row" style="gap:6px;flex-wrap:wrap">"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Brands</div><div class="row" style="margin-bottom:12px;flex-wrap:wrap">"#,
     );
     let mut brands = BTreeSet::new();
     let mut probe = RateListSelection::default();
     for row in fixture.rate_list_rows(role, &mut probe)? {
         brands.insert(row.brand);
     }
+    let _ = write!(
+        html,
+        r#"<button class="{}" type="button" data-action="rate_brand" data-q="">All Brands</button>"#,
+        if selection.brands.is_empty() {
+            "pill on"
+        } else {
+            "pill"
+        }
+    );
     for brand in &brands {
         let on = if selection.brands.contains(brand) {
             "pill on"
@@ -38,34 +47,65 @@ pub fn ratelist_screen(
         };
         let _ = write!(
             html,
-            r#"<button class="{on}" data-action="rate_brand" data-q="{0}" aria-label="Filter {0}">{0}</button> <button class="btn sm" data-action="rate_group" data-q="{0}" aria-label="Tick all {0}">✓ all</button>"#,
+            r#"<button class="{on}" type="button" data-action="rate_brand" data-q="{0}" aria-label="Filter {0}">{0}</button>"#,
             esc(brand)
         );
     }
+    let (ticked, total) = fixture.rate_list_count(role, selection)?;
     let _ = write!(
         html,
-        r#"</div></div><form class="row" style="margin-bottom:12px" data-action="rate_search" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}"></div><button class="btn" type="submit">Search</button></form><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th></th><th>Brand</th><th>Item</th><th>Pack</th><th class="num">Our Rate</th></tr></thead><tbody>"#,
-        esc(&selection.query)
+        r#"</div><div class="row" style="margin-bottom:10px"><form class="search" style="flex:1;min-width:180px" data-action="rate_search" data-payload="terms"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item or brand…" aria-label="Search rate list" value="{}"></form><button class="btn sm" type="button" data-action="rate_shown" data-q="on">✓ Select shown</button><button class="btn sm" type="button" data-action="rate_shown" data-q="off">✕ Clear shown</button><span style="font-weight:700;white-space:nowrap"><span class="{}">{ticked}</span> of {total} selected</span></div><div style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius)">"#,
+        esc(&selection.query),
+        if ticked > 0 { "pos" } else { "neg" },
     );
+    if rows.is_empty() {
+        html += r#"<div class="empty" style="padding:26px">No items match</div>"#;
+    }
+    let mut groups: Vec<(&str, Vec<&alm_core::confirmation::rate_list::RateListRow>)> = Vec::new();
     for row in &rows {
-        let tick = if row.selected { "☑" } else { "☐" };
+        match groups.iter_mut().find(|(brand, _)| *brand == row.brand) {
+            Some((_, members)) => members.push(row),
+            None => groups.push((&row.brand, vec![row])),
+        }
+    }
+    for (brand, members) in &groups {
+        let on = members.iter().filter(|row| row.selected).count();
         let _ = write!(
             html,
-            r#"<tr><td><button class="btn sm" data-action="rate_toggle" data-id="{}" aria-label="Tick {}">{tick}</button></td><td class="muted">{}</td><td><b>{}</b></td><td class="muted">{}</td><td class="num">{}</td></tr>"#,
-            row.product,
-            esc(&row.item),
-            esc(&row.brand),
-            esc(&row.item),
-            // `((p.packSize || "") + " " + (p.uom || "")).trim() || "—"`.
-            esc(if row.pack.is_empty() {
-                "—"
+            r#"<div class="row" style="justify-content:space-between;padding:7px 10px;background:var(--bg2);border-bottom:1px solid var(--line);position:sticky;top:0"><b>{0}</b><span class="row" style="gap:8px"><span class="muted" style="font-size:12px">{on} / {1}</span><button class="btn sm" type="button" data-action="rate_group" data-q="{0}">{2}</button></span></div>"#,
+            esc(brand),
+            members.len(),
+            if on == members.len() {
+                "Clear all"
             } else {
-                &row.pack
-            }),
-            money_r(row.rate)
+                "Select all"
+            }
         );
+        for row in members {
+            let _ = write!(
+                html,
+                r#"<div class="row" style="display:flex;align-items:center;gap:10px;padding:6px 11px;border-bottom:1px solid var(--line2){}"><button class="btn sm" type="button" data-action="rate_toggle" data-id="{}" aria-pressed="{}" aria-label="Tick {}">{}</button><span style="flex:1">{}</span><span class="muted" style="font-size:12px;min-width:82px;text-align:right">{}</span><b style="min-width:74px;text-align:right">{}</b></div>"#,
+                if row.selected {
+                    ";background:var(--good-bg)"
+                } else {
+                    ""
+                },
+                row.product,
+                row.selected,
+                esc(&row.item),
+                if row.selected { "☑" } else { "☐" },
+                esc(&row.item),
+                // `((p.packSize || "") + " " + (p.uom || "")).trim() || "—"`.
+                esc(if row.pack.is_empty() {
+                    "—"
+                } else {
+                    &row.pack
+                }),
+                money_r(row.rate)
+            );
+        }
     }
-    html += "</tbody></table></div>";
+    html += "</div></div>";
     if fixture
         .rate_list_text(role, selection, business, today)?
         .is_none()

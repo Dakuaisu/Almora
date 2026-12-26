@@ -199,7 +199,7 @@ fn products_save_pack_size_unit_and_mrp_and_show_them_on_the_list_and_outputs() 
     let picker = trial.render("ratelist").unwrap();
     assert!(
         picker
-            .contains(r#"<td><b>Synthetic Six Pack</b></td><td class="muted">500 ml Bottle</td>"#),
+            .contains(r#"<span style="flex:1">Synthetic Six Pack</span><span class="muted" style="font-size:12px;min-width:82px;text-align:right">500 ml Bottle</span>"#),
         "the picker's Pack: {picker}"
     );
     let po = trial.po_print_html(1).unwrap();

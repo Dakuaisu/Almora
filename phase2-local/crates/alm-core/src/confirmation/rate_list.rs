@@ -141,6 +141,40 @@ impl ConfirmationFixture {
         Ok(())
     }
 
+    /// "✓ Select shown" (`on`) and "✕ Clear shown": every row the brand filter and the search
+    /// show (HTML L11358-11371).
+    pub fn rate_list_select_shown(
+        &self,
+        role: Role,
+        selection: &mut RateListSelection,
+        on: bool,
+    ) -> Result<(), ProductEntryError> {
+        for row in self.rate_list_rows(role, selection)? {
+            if on {
+                selection.selected.insert(row.product.value());
+            } else {
+                selection.selected.remove(&row.product.value());
+            }
+        }
+        Ok(())
+    }
+
+    /// The count line: how many products are ticked, of every product (`rateChosen().length`
+    /// of `DB.products.length`).
+    pub fn rate_list_count(
+        &self,
+        role: Role,
+        selection: &mut RateListSelection,
+    ) -> Result<(usize, usize), ProductEntryError> {
+        let rows = self.rate_rows(role)?;
+        selection.sync(&rows);
+        let ticked = rows
+            .iter()
+            .filter(|(id, ..)| selection.selected.contains(&id.value()))
+            .count();
+        Ok((ticked, rows.len()))
+    }
+
     /// Ticked products by brand ('Other' when blank) and the header subtitle rule (≤ 3 brands
     /// and fewer than all), shared by the text and print outputs.
     #[allow(clippy::type_complexity)]

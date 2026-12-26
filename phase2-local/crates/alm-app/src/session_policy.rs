@@ -76,7 +76,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "reports_movement" | "reports_date" => C::Reports,
         "reorder_copy_text" => C::Reorder,
         "rate_copy_text" | "rate_whatsapp_url" | "rate_brand" | "rate_group" | "rate_search"
-        | "rate_toggle" => C::RateList,
+        | "rate_toggle" | "rate_shown" => C::RateList,
         "godown_copy_text" | "godown_item_search" | "godown_filter" => C::Godown,
         "godown_save" => C::SaveGodown,
         "gst_item_search"

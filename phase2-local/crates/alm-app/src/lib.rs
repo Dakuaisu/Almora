@@ -60,6 +60,8 @@ mod products;
 mod products_pack_tests;
 mod purchases;
 mod quantity_display;
+#[cfg(test)]
+mod rate_select_tests;
 mod receipts;
 mod refusals;
 mod reminders;
@@ -338,6 +340,7 @@ pub fn run() {
                 file_pick::file_pick,
                 file_pick::file_picked,
                 commands::rate_brand,
+                commands::rate_shown,
                 commands::rate_group,
                 commands::rate_search,
                 commands::rate_toggle,

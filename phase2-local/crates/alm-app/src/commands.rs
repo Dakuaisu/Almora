@@ -75,8 +75,25 @@ pub fn reports_date(state: State<'_, AppState>, terms: ReportDate) -> Result<Str
 pub fn rate_brand(state: State<'_, AppState>, q: String) -> Result<String, String> {
     with(&state, "ratelist", |trial| {
         trial.require(alm_core::permissions::Capability::RateList)?;
-        trial.rates.toggle_brand_filter(&q);
+        // "All Brands" clears the filter.
+        if q.is_empty() {
+            trial.rates.brands.clear();
+        } else {
+            trial.rates.toggle_brand_filter(&q);
+        }
         Ok(())
+    })
+}
+
+/// "✓ Select shown" (`on`) and "✕ Clear shown".
+#[tauri::command(async)]
+pub fn rate_shown(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "ratelist", |trial| {
+        let role = trial.require(alm_core::permissions::Capability::RateList)?;
+        trial
+            .posted
+            .rate_list_select_shown(role, &mut trial.rates, q == "on")
+            .map_err(refusal)
     })
 }
 

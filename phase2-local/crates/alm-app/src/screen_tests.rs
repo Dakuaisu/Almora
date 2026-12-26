@@ -874,7 +874,7 @@ fn rate_list_renders_core_rows_ticks_and_text_and_denies_the_manager() {
     assert!(
         html.contains(
             // DEC-039: the picker shows each product's Pack (L11451).
-            r#"<td class="muted">Other</td><td><b>Synthetic Lime</b></td><td class="muted">600 ml Crate</td><td class="num">₹121</td>"#
+            r#"<span style="flex:1">Synthetic Lime</span><span class="muted" style="font-size:12px;min-width:82px;text-align:right">600 ml Crate</span><b style="min-width:74px;text-align:right">₹121</b>"#
         ),
         "{html}"
     );
