@@ -33,6 +33,9 @@ pub(crate) struct SaleEdit {
     /// Paid Now and the loading charge as typed: a box keeps what is typed.
     pub(crate) paid: String,
     pub(crate) loading: String,
+    /// A customer name typed that names no listed customer; `edit.customer` keeps the last one
+    /// that did, since the bill's totals need a listed customer.
+    pub(crate) typed_customer: Option<String>,
     /// "Discard changes?" is asked: the copy was closed by Esc or the backdrop unsaved.
     pub(crate) asking: bool,
 }
@@ -42,6 +45,7 @@ impl SaleEdit {
         self.edit != self.opened
             || self.paid != self.opened.paid.to_rupee_text()
             || self.loading != self.opened.loading_rate.to_rupee_text()
+            || self.typed_customer.is_some()
     }
 
     /// The price the rate box of ordinary line `index` shows.
@@ -136,6 +140,7 @@ impl Trial {
             paid: opened.paid.to_rupee_text(),
             loading: opened.loading_rate.to_rupee_text(),
             opened,
+            typed_customer: None,
             asking: false,
         })
     }
@@ -173,45 +178,31 @@ impl Trial {
             .ok_or_else(|| "No bill is open for editing.".into())
     }
 
-    /// The customer a listed choice names; an edit never makes a bill a walk-in (DEC-038).
-    fn listed_customer(&self, id: &str) -> Option<DraftCustomer> {
-        match self.manager_customers() {
-            Some(names) => names
-                .iter()
-                .find(|c| c.id == id)
-                .map(|c| (c.id.clone(), c.name.clone())),
-            None => self
-                .directory
-                .customers(self.drafting())
-                .find(|c| c.id == id)
-                .map(|c| (c.id.clone(), c.name.clone())),
-        }
-        .map(|(id, name)| DraftCustomer::Selected {
-            id: alm_core::DraftCustomerId::new(id),
-            name,
-        })
-    }
-
     /// Applies the dialog's fields: `strict` (Save) refuses what live typing passes over.
     fn sale_edit_apply(
         &mut self,
         terms: &HashMap<String, String>,
         strict: bool,
     ) -> Result<(), String> {
-        let chosen = field(terms, "customer")
-            .filter(|id| !id.is_empty())
-            .map(|id| self.listed_customer(id).ok_or("Select a listed customer."));
-        let chosen = match chosen {
-            Some(Err(error)) if strict => return Err(error.into()),
-            Some(Ok(customer)) => Some(customer),
-            _ => None,
-        };
+        let id = field(terms, "customer").unwrap_or_default();
+        let typed = field(terms, "customer_q");
+        // Listed customers only: an edit never makes a bill a walk-in (DEC-038).
+        let chosen =
+            (typed.is_some() || !id.is_empty()).then(|| self.box_customer(id, typed, false));
+        if strict && matches!(chosen, Some(None)) {
+            return Err("Select a listed customer.".into());
+        }
         let copy = self.sale_edit_copy()?;
         let fail = |strict: bool, message: &str| -> Result<(), String> {
             if strict { Err(message.into()) } else { Ok(()) }
         };
-        if let Some(customer) = chosen {
-            copy.edit.customer = customer;
+        match chosen {
+            Some(Some(customer)) => {
+                copy.edit.customer = customer;
+                copy.typed_customer = None;
+            }
+            Some(None) => copy.typed_customer = typed.map(str::to_owned),
+            None => {}
         }
         if let Some(text) = field(terms, "date") {
             match text.parse() {
@@ -547,7 +538,9 @@ impl Trial {
             return None;
         }
         let copy = self.bill_edit.as_ref()?;
-        let DraftCustomer::Selected { id, .. } = &copy.edit.customer else {
+        let (None, DraftCustomer::Selected { id, .. }) =
+            (&copy.typed_customer, &copy.edit.customer)
+        else {
             return None;
         };
         let balance = self.customer_balance_for_picker(id.value()).minor_units();

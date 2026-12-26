@@ -616,3 +616,119 @@ fn editing_a_posted_bill_leaves_the_new_bill_draft_untouched() {
     assert_eq!(sale(&mut trial, id).total, Money::from_minor_units(6_250));
     assert_eq!(trial.current, building);
 }
+
+/// Review 5: a name typed over the bill's customer names the customer Save keeps; a name that
+/// names no one stays in the box, and Save refuses it.
+#[test]
+fn a_name_typed_over_the_customer_in_edit_bill_names_the_customer_saved() {
+    let root = Root::new("edit-typed-customer");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = post(&mut trial, 2, "50");
+    let bill = id.to_string();
+    let fields = |intent: &str, customer: &str, typed: &str| {
+        map(&[
+            ("id", &bill),
+            ("intent", intent),
+            ("customer", customer),
+            ("customer_q", typed),
+            ("date", DATE),
+            ("mode", "Cash"),
+            ("loading", "0.00"),
+            ("paid", "50.00"),
+            ("unit_0", "Packet"),
+            ("rate_0", "120.50"),
+            ("qty_0", "2"),
+        ])
+    };
+    let save = |customer: &str, typed: &str| fields("save", customer, typed);
+    let refused = "Select a listed customer.";
+    let dues = |trial: &Trial| {
+        (
+            trial.authority.customer_due(CUSTOMER),
+            trial.authority.customer_due(MARKET),
+        )
+    };
+    let due = Money::from_minor_units(19_100);
+    let nothing = Money::from_minor_units(0);
+    assert_eq!(dues(&trial), (due, nothing));
+    trial.sale_edit_open(id).unwrap();
+
+    for picked in [CUSTOMER, ""] {
+        assert_eq!(
+            trial.sale_edit_save(save(picked, "Bina")).unwrap_err(),
+            refused,
+            "an unlisted name"
+        );
+    }
+    let mut typing = fields("save", CUSTOMER, "Bina");
+    typing.insert("qty_0".into(), "3".into());
+    typing.insert("_changed".into(), "qty_0".into());
+    let body = trial.sale_edit_live(&typing).unwrap();
+    has_all(
+        &body,
+        &[
+            r#"value="Bina"><input type="hidden" name="customer" value="">"#,
+            "<b>₹361.50</b>",
+        ],
+    );
+    assert!(!body.contains("No old balance"), "{body}");
+    trial.sale_edit_save(fields("dismiss", "", "Bina")).unwrap();
+    assert!(dialog(&mut trial).unwrap().contains("Discard changes?"));
+    trial.sale_edit_keep().unwrap();
+    assert!(
+        dialog(&mut trial)
+            .unwrap()
+            .contains(r#"value="Bina"><input type="hidden" name="customer" value="">"#)
+    );
+
+    // An edit never makes a bill a walk-in (DEC-038).
+    assert_eq!(
+        trial
+            .sale_edit_save(save(CUSTOMER, alm_core::confirmation::WALK_IN))
+            .unwrap_err(),
+        refused
+    );
+
+    // A second listed "Synthetic Market", as legacy data can hold (the authority adds none).
+    trial
+        .posted
+        .fixture
+        .register_customer(
+            Role::Owner,
+            &alm_core::DraftCustomerId::new("twin-market".to_owned()),
+        )
+        .unwrap();
+    let mut twin = trial.directory.customers[1].clone();
+    assert_eq!(twin.id, MARKET);
+    twin.id = "twin-market".into();
+    trial.directory.customers.push(twin);
+    for picked in ["", CUSTOMER] {
+        assert_eq!(
+            trial
+                .sale_edit_save(save(picked, "Synthetic Market"))
+                .unwrap_err(),
+            refused,
+            "two customers of one name"
+        );
+    }
+    let body = trial
+        .sale_edit_live(&fields("save", MARKET, "Synthetic Market"))
+        .unwrap();
+    assert!(
+        body.contains(
+            r#"value="Synthetic Market"><input type="hidden" name="customer" value="batch1-market">"#
+        ),
+        "the id's own name: {body}"
+    );
+    assert_eq!(dues(&trial), (due, nothing), "nothing saved yet");
+    trial
+        .sale_edit_save(save(MARKET, "Synthetic Market"))
+        .unwrap();
+    assert_eq!(dues(&trial), (nothing, due));
+
+    trial.sale_edit_open(id).unwrap();
+    trial
+        .sale_edit_save(save(MARKET, " Synthetic Customer "))
+        .unwrap();
+    assert_eq!(dues(&trial), (due, nothing), "a different listed name");
+}

@@ -234,10 +234,11 @@ pub fn sale_edit_body(view: &SaleEditView<'_>) -> String {
 
 fn header(html: &mut String, view: &SaleEditView<'_>) {
     let copy = view.copy;
-    let (id, name) = match &copy.edit.customer {
-        DraftCustomer::Selected { id, name } => (id.value(), name.as_str()),
-        DraftCustomer::Typed(name) => ("", name.as_str()),
-        DraftCustomer::Unassigned => ("", ""),
+    let (id, name) = match (&copy.typed_customer, &copy.edit.customer) {
+        (Some(typed), _) => ("", typed.as_str()),
+        (None, DraftCustomer::Selected { id, name }) => (id.value(), name.as_str()),
+        (None, DraftCustomer::Typed(name)) => ("", name.as_str()),
+        (None, DraftCustomer::Unassigned) => ("", ""),
     };
     // `custBalance`, whole rupees (L3510).
     let note = match view.old.map(BalanceSide::whole) {
