@@ -112,7 +112,7 @@ impl ConfirmationFixture {
     ///
     /// # Errors
     /// Denies Managers and rejects stale or invalid reviews, request conflicts, already
-    /// posted drafts, stock shortages, and overflow before any mutation.
+    /// posted drafts and overflow before any mutation.
     pub fn confirm_with_creation_key(
         &mut self,
         role: Role,

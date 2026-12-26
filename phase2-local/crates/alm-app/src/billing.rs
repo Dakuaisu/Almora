@@ -172,7 +172,7 @@ pub struct Post {
 impl crate::Trial {
     /// DEC-034: posts the saved bill (a Manager's, when online) through the same idempotent
     /// `post_sale` path as the Owner's review: each line at the selling rate this device holds,
-    /// each crate row at its copied rate. The authority re-checks prices, stock and terms; stale
+    /// each crate row at its copied rate. The authority re-checks prices and terms; stale
     /// terms send the bill back for review. Only this explicit action posts a draft.
     #[cfg(test)]
     pub(crate) fn bill_post(&mut self, paid: &str) -> Result<u64, String> {

@@ -411,7 +411,7 @@ pub struct CrateSaleTerms<'a> {
 ///
 /// # Errors
 /// Denies Managers; rejects unknown customers or templates, piece components without
-/// checkout terms, paid amounts above the total, stock shortages and already posted drafts.
+/// checkout terms, paid amounts above the total and already posted drafts.
 pub fn sell_crate(
     authority: &mut ConfirmationFixture,
     directory: &BillingDirectory,

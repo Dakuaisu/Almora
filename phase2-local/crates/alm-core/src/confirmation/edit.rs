@@ -273,8 +273,8 @@ impl ConfirmationFixture {
     /// A second edit is allowed.
     ///
     /// # Errors
-    /// Denies Managers; rejects missing, cancelled or checkout bills, a line count change,
-    /// negative rates and stock shortages, all before mutation.
+    /// Denies Managers; rejects missing, cancelled or checkout bills, a line count change and
+    /// negative rates, all before mutation.
     pub fn edit_posted_lines(
         &mut self,
         role: Role,

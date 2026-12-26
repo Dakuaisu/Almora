@@ -63,7 +63,7 @@ impl ConfirmationFixture {
     /// from, the rest by FIFO from what is left, and removes the Reason.
     ///
     /// # Errors
-    /// Denies a Manager (DEC-034); `InsufficientStock` when a product no longer holds the pieces.
+    /// Denies a Manager (DEC-034); never refused for stock (DEC-041).
     pub fn undo_cancel_sale(&mut self, role: Role, id: DraftId) -> Result<(), ConfirmationError> {
         self.set_cancelled(role, id, false, None)
     }

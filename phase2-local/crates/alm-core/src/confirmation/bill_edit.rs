@@ -148,8 +148,8 @@ impl ConfirmationFixture {
     /// # Errors
     /// Denies a role without the matrix row; `StaleReview` when the bill changed since
     /// `edit.revision` or a new line's current price is not the price sent; rejects walk-in,
-    /// cancelled and unknown bills, a walk-in or unlisted customer, a negative payment, a crate
-    /// row without its rate, and stock shortages, all before any change.
+    /// cancelled and unknown bills, a walk-in or unlisted customer, a negative payment and a
+    /// crate row without its rate, all before any change.
     pub fn edit_bill(
         &mut self,
         role: Role,
