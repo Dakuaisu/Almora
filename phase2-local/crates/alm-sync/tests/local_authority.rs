@@ -644,6 +644,93 @@ fn pull_uses_the_hosted_row_format() {
     assert!(!wire.to_string().contains("dev_state"));
 }
 
+/// DEC-041: stock below zero round-trips for both roles; a Manager's rows carry no shortage.
+#[test]
+fn stock_below_zero_travels_in_the_hosted_row_format() {
+    let mut authority = seeded();
+    let round_trip = |authority: &LocalAuthority, role: Role| {
+        let batch = authority.pull(role, None).unwrap();
+        let wire = alm_sync::wire::encode_batch(&batch);
+        assert_eq!(alm_sync::wire::decode_batch(&wire, role), Ok(batch));
+        wire
+    };
+    for role in [Role::Owner, Role::Manager] {
+        let text = round_trip(&authority, role).to_string();
+        for key in ["count_short", "shorts", "next_short"] {
+            assert!(
+                !text.contains(key),
+                "{key} in a {role:?} pull with no shortage"
+            );
+        }
+    }
+    let sale = Intent::PostSale(sale(&authority, 1, 53));
+    authority
+        .submit(Role::Manager, &request("below-sale"), &sale)
+        .unwrap();
+    let count = Intent::CountStock {
+        product: 2,
+        counted: -2,
+        fridge: None,
+        date: day(),
+        reason: Some("count".into()),
+        note: None,
+        on_hand: 40,
+        loose: Some(0),
+        on_hand_pieces: Some(40),
+        pack: Some(1),
+    };
+    authority
+        .submit(Role::Manager, &request("below-count"), &count)
+        .unwrap();
+
+    let wire = round_trip(&authority, Role::Owner);
+    let rows = &wire["rows"];
+    let on_hand = |product: u64| {
+        rows["stock"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["product"] == product)
+            .map(|r| r["on_hand"].clone())
+    };
+    assert_eq!(
+        (on_hand(1), on_hand(2)),
+        (Some((-3).into()), Some((-2).into()))
+    );
+    let book = &rows["owner"]["book"];
+    let product = |id: u64| {
+        book["products"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        (product(1)["stock"].clone(), product(1)["piece_qty"].clone()),
+        ((-3).into(), (-3).into())
+    );
+    assert!(product(1)["count_short"].is_null());
+    assert_eq!(product(2)["count_short"], 2);
+    assert_eq!(book["settings"]["next_short"], 1);
+    assert_eq!(
+        book["sales"][0]["shorts"],
+        serde_json::json!([[0, 1, 3, 1, 7_000, 0, ["371000", "1", 53]]])
+    );
+
+    let manager = round_trip(&authority, Role::Manager);
+    let text = manager.to_string();
+    for word in ["shorts", "cost", "lots", "allocations"] {
+        assert!(!text.contains(word), "{word} in a Manager pull");
+    }
+    let products = manager["rows"]["manager"]["book"]["products"]
+        .as_array()
+        .unwrap();
+    let lime = products.iter().find(|p| p["id"] == 1).unwrap();
+    assert_eq!(lime["piece_qty"], -3, "the Manager sees the same stock");
+}
+
 /// The reconciliation report for each synthetic legacy file, against what the authority holds
 /// after the import (read back through a pull): every difference is explained by a quarantined
 /// record except the numbering, where the authority's live series would reissue legacy numbers

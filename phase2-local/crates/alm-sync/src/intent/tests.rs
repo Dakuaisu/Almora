@@ -260,6 +260,42 @@ fn count_codec_preserves_old_lines_and_round_trips_exact_reviews() {
     assert_eq!(Intent::parse(&intent.canonical()), Some(intent));
 }
 
+#[test]
+fn a_count_below_zero_round_trips_its_signs() {
+    let text = "count product=9 counted=-3 fridge=~ date=2025-07-03 reason=count note=~ onhand=-4 loose=3 pieces=-19 pack=6";
+    let intent = Intent::parse(text).unwrap();
+    assert_eq!(intent.canonical(), text);
+    assert!(matches!(
+        intent,
+        Intent::CountStock {
+            counted: -3,
+            on_hand: -4,
+            loose: Some(3),
+            on_hand_pieces: Some(-19),
+            pack: Some(6),
+            ..
+        }
+    ));
+    let (function, terms) = crate::wire::command(&intent);
+    assert_eq!(function, "count_stock");
+    assert_eq!(
+        terms,
+        serde_json::json!({"product_id": 9, "counted": -3, "fridge": null, "date": "2025-07-03",
+            "reason": "count", "note": null, "on_hand": -4, "loose_piece_qty": 3,
+            "on_hand_piece_qty": -19, "pack_size": 6})
+    );
+    for bad in [
+        text.replace("counted=-3", "counted=+3"),
+        text.replace("counted=-3", "counted=-03"),
+        text.replace("onhand=-4", "onhand=-0"),
+        text.replace("pieces=-19", "pieces=+19"),
+        text.replace("loose=3", "loose=-3"),
+        text.replace("pack=6", "pack=-6"),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
+}
+
 /// A walk-in sale's request text and wire terms are the typed-customer forms the codec always
 /// had: queued walk-in requests replay byte for byte, and no customer ID is sent.
 #[test]
