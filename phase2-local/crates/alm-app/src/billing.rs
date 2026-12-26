@@ -196,6 +196,7 @@ impl crate::Trial {
         self.invoice_fresh = fresh;
         self.invoice_from = from;
         self.invoice_pending = true;
+        self.invoice_stale = None;
     }
 
     /// The screen after a post: the saved bill, or, when the connection was lost after the
@@ -206,11 +207,15 @@ impl crate::Trial {
             self.refresh()?;
             let role = self.role();
             let mode = self.prefs.balance_mode();
+            let stale = self.invoice_stale.take();
             let held = self
                 .print_view
                 .as_deref()
                 .and_then(|text| alm_core::DraftId::parse(text).ok())
-                .is_some_and(|id| self.posted.bill_preview(role, id, mode).is_ok());
+                .is_some_and(|id| {
+                    self.posted.bill_preview(role, id, mode).is_ok()
+                        && stale.is_none_or(|from| self.posted.sale_revision(role, id) != Ok(from))
+                });
             if held {
                 return self.render("estimate");
             }

@@ -437,6 +437,7 @@ impl Trial {
             "pick" => Ok(()),
             _ => {
                 let (id, edit) = self.sale_edit_terms()?;
+                let from = edit.revision;
                 let outcome = self
                     .send(&Intent::EditBill {
                         draft: id,
@@ -454,6 +455,7 @@ impl Trial {
                     self.message = format!("Bill #{} saved ✓", receipt.invoice);
                 }
                 self.open_bill_after(id, false, Some("sales"));
+                self.invoice_stale = Some(from);
                 Ok(())
             }
         }

@@ -503,3 +503,37 @@ fn reminders_and_the_udhaar_list_use_whole_rupees() {
         "{html}"
     );
 }
+
+/// Save Changes while the connection drops: the device still holds the bill as it was, so it
+/// is not opened under "Bill #N saved ✓" (its Print and WhatsApp would send the old amounts).
+#[test]
+fn an_edit_saved_while_the_connection_drops_does_not_open_the_old_bill() {
+    const LATER: &str = "The bill appears here when the connection is back.";
+    let root = Root::new("edit-offline");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = post(&mut trial, "0");
+    trial.sale_edit_open(id).unwrap();
+    trial.authority.fail_next_pulls(1_000);
+    trial
+        .sale_edit_save(
+            [
+                ("id", id.to_string()),
+                ("qty_0", "3".into()),
+                ("rate_0", "120.50".into()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+        )
+        .unwrap();
+    let html = trial.after_post("sales").unwrap();
+    assert!(!html.contains("data-action=\"invoice_close\""), "{html}");
+    assert!(html.contains(LATER), "{html}");
+    assert!(trial.print_view.is_none());
+    // Back online, the edited bill opens.
+    trial.authority.fail_next_pulls(0);
+    trial.open_bill_after(id, false, Some("sales"));
+    let html = trial.after_post("sales").unwrap();
+    assert!(html.contains("data-action=\"invoice_close\""), "{html}");
+    assert!(html.contains("₹361.50"), "the edited amount: {html}");
+}

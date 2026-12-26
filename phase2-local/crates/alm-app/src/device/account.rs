@@ -69,6 +69,7 @@ impl Trial {
         self.invoice_fresh = false;
         self.invoice_from = None;
         self.invoice_pending = false;
+        self.invoice_stale = None;
         self.legacy = None;
         self.stock = Default::default();
         self.order = Default::default();

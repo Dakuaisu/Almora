@@ -737,6 +737,7 @@ fn switching_account_or_role_closes_this_rounds_dialogs_and_lists() {
         trial.invoice_fresh = true;
         trial.invoice_from = Some("sales");
         trial.invoice_pending = true;
+        trial.invoice_stale = Some(1);
         trial.stock.log = true;
         trial.order.query = "soap".into();
     };
@@ -746,7 +747,7 @@ fn switching_account_or_role_closes_this_rounds_dialogs_and_lists() {
         assert_eq!(trial.cash_notes, Default::default());
         assert!(trial.dash_detail.is_none());
         assert!(!trial.invoice_fresh && !trial.invoice_pending);
-        assert!(trial.invoice_from.is_none());
+        assert!(trial.invoice_from.is_none() && trial.invoice_stale.is_none());
         assert!(!trial.stock.log);
         assert!(trial.order.query.is_empty());
     };

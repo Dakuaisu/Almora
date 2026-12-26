@@ -140,6 +140,8 @@ pub(crate) struct Trial {
     pub(crate) invoice_from: Option<&'static str>,
     /// A command just saved a bill: its saved bill opens once this device holds it.
     pub(crate) invoice_pending: bool,
+    /// The revision an edit was saved from: a held bill still at it is not the saved one yet.
+    pub(crate) invoice_stale: Option<u64>,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
 }
@@ -279,6 +281,7 @@ impl Trial {
             invoice_fresh: false,
             invoice_from: None,
             invoice_pending: false,
+            invoice_stale: None,
             legacy: None,
         };
         trial.reconnect()?;
