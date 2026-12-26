@@ -151,18 +151,32 @@ impl Trial {
         let role = self.require(alm_core::permissions::Capability::NewBill)?;
         let template = terms.remove("template").unwrap_or_default();
         let changed = terms.remove("_changed").unwrap_or_default();
+        let products = self.builder_products()?;
         let mut builder = self.crate_builder.take().ok_or("No crate is open.")?;
         if let Some(name) = terms.remove("name") {
             builder.name = name;
         }
         for (i, row) in builder.rows.iter_mut().enumerate() {
             if let Some(item) = terms.remove(&format!("product_q_{i}")) {
-                let product = terms.remove(&format!("product_{i}")).unwrap_or_default();
-                // Typing over a picked item drops it (HTML L10236-10239).
-                row.product = if item.trim().is_empty() {
+                let picked = terms.remove(&format!("product_{i}")).unwrap_or_default();
+                // Typing over a picked item drops it (HTML L10236-10239); a typed name is the
+                // product of exactly that name (`prodByItem`), else none.
+                let typed = item.trim();
+                let name_of = |id: &str| {
+                    products
+                        .iter()
+                        .find(|p| p.id.to_string() == id)
+                        .map(|p| p.item.as_str())
+                };
+                row.product = if typed.is_empty() {
                     String::new()
+                } else if name_of(&picked) == Some(typed) {
+                    picked
                 } else {
-                    product
+                    products
+                        .iter()
+                        .find(|p| p.item == typed)
+                        .map_or_else(String::new, |p| p.id.to_string())
                 };
                 row.item = item;
             }
@@ -174,7 +188,9 @@ impl Trial {
             }
         }
         if let Some(price) = terms.remove("price") {
-            if changed == "price" {
+            // Typed whenever it differs from the price last shown, also when it is sent before
+            // its live update (`priceTouched`).
+            if changed == "price" || price != builder.price {
                 builder.touched = true;
             }
             builder.price = price;

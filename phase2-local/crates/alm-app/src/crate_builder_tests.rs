@@ -270,3 +270,72 @@ fn a_manager_builds_a_crate_and_posts_it_and_an_unchanged_saved_crate_stays_a_cr
     );
     assert!(estimate.contains("Crate: Manager Crate"), "{estimate}");
 }
+
+/// A price typed and sent at once (Enter before the live update) is the price, and an item
+/// typed over a picked one is found by its exact name or refused (HTML L10236, `prodByItem`).
+#[test]
+fn a_typed_price_sent_at_once_is_kept_and_a_typed_over_item_is_not_the_picked_one() {
+    let root = Root::new("crate-builder-typed");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    new_bill(&mut trial);
+    trial.bill_crate_build(None).unwrap();
+    trial
+        .bill_crate_builder(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("product_0", "1"),
+            ("qty_0", "6"),
+            ("unit_0", "Piece"),
+            ("intent", "pick"),
+        ]))
+        .unwrap();
+    let suggested = trial.crate_builder.as_ref().unwrap().price.clone();
+    assert_ne!(suggested, "250");
+    // No live update came: the form's own fields carry the typed price.
+    trial
+        .bill_crate_builder(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("product_0", "1"),
+            ("qty_0", "6"),
+            ("unit_0", "Piece"),
+            ("price", "250"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let draft = &trial.current.as_ref().unwrap().0;
+    assert_eq!(
+        draft.crate_rows()[0]
+            .rate()
+            .map(alm_core::Money::minor_units),
+        Some(25_000)
+    );
+
+    // Soda typed over the picked Lime, not chosen from the list: the Soda, by its name.
+    trial.bill_crate_build(None).unwrap();
+    trial
+        .bill_crate_builder(map(&[
+            ("product_q_0", "Synthetic Soda"),
+            ("product_0", "1"),
+            ("qty_0", "2"),
+            ("unit_0", "Case"),
+            ("price", "100"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let draft = &trial.current.as_ref().unwrap().0;
+    assert_eq!(
+        draft.crate_rows()[1].components()[0].product,
+        alm_core::ProductId::new(2)
+    );
+    // A name no product has is refused, whatever ID the box held.
+    trial.bill_crate_build(None).unwrap();
+    assert_eq!(
+        trial.bill_crate_builder(map(&[
+            ("product_q_0", "Synthetic Lim"),
+            ("product_0", "1"),
+            ("qty_0", "2"),
+            ("unit_0", "Case"),
+            ("intent", "save"),
+        ])),
+        Err("Unknown item: Synthetic Lim".into())
+    );
+}
