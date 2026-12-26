@@ -70,3 +70,33 @@ fn the_adjust_log_lists_every_correction_newest_first_for_the_owner() {
     };
     assert!(!alm_core::permissions::allows(Role::Manager, capability));
 }
+
+/// Item 12: ±Pkt and Change are `fmtN` packets (L8269-8275): 15 pieces lost from 6-packs are
+/// -2.5, not "-3 + 3pc", which reads as a bigger loss.
+#[test]
+fn the_adjust_log_writes_packets_as_the_html_does() {
+    let root = Root::new("adjust-log-packets");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let six = crate::products_pack_tests::sell_four_pieces_of_a_new_pack(&mut trial, "6");
+    let open = trial.posted.open_physical_count(Role::Owner, six).unwrap();
+    assert_eq!((open.on_hand_pieces, open.pack), (26, 6));
+    trial
+        .stock_count(&crate::stock::Count {
+            product: six.value().to_string(),
+            on_hand: open.on_hand.to_string(),
+            on_hand_pieces: open.on_hand_pieces.to_string(),
+            pack: open.pack.to_string(),
+            counted: "1".into(),
+            loose: "5".into(),
+            fridge: String::new(),
+            reason: "damage".into(),
+            note: String::new(),
+        })
+        .unwrap();
+    trial.stock.log = true;
+    let html = trial.render("stock").unwrap();
+    assert!(
+        html.contains(r#"<td>Synthetic Six Pack</td><td class="num neg">-2.5</td><td class="num muted">4.33 → 1.83</td>"#),
+        "{html}"
+    );
+}

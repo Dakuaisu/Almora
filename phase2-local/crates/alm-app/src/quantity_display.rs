@@ -47,6 +47,18 @@ fn packet_parts(numerator: u128, denominator: u128) -> String {
     }
 }
 
+/// HTML `fmtN` of pieces as packets, signed: `Math.round(n * 100) / 100`, so a half rounds up.
+pub(crate) fn signed_packets(pieces: i64, pieces_per_packet: NonZeroU64) -> String {
+    // Display only, as `packet_parts`.
+    let hundredths = (pieces as f64 / pieces_per_packet.get() as f64 * 100.0 + 0.5).floor();
+    let text = packet_parts(hundredths.abs() as u128, 100);
+    if hundredths < 0.0 {
+        format!("-{text}")
+    } else {
+        text
+    }
+}
+
 /// A count of pieces, not below zero, displayed as whole packets and loose pieces.
 pub(crate) fn magnitude_label(pieces: u64, pieces_per_packet: NonZeroU64) -> String {
     let size = pieces_per_packet.get();
@@ -76,7 +88,7 @@ pub(crate) fn stock_label(pieces: i64, pieces_per_packet: NonZeroU64) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{indian_digits, packet_quantity, stock_label};
+    use super::{indian_digits, packet_quantity, signed_packets, stock_label};
     use std::num::NonZeroU64;
 
     fn pack(size: u64) -> NonZeroU64 {
@@ -149,5 +161,18 @@ mod tests {
         ] {
             assert_eq!(stock_label(pieces, pack(size)), expected);
         }
+    }
+
+    #[test]
+    fn signed_packets_round_as_fmtn() {
+        let pack = |n| NonZeroU64::new(n).unwrap();
+        assert_eq!(signed_packets(-15, pack(6)), "-2.5");
+        assert_eq!(signed_packets(26, pack(6)), "4.33");
+        assert_eq!(signed_packets(11, pack(6)), "1.83");
+        // `Math.round` takes a half up: -12.5 hundredths is -12.
+        assert_eq!(signed_packets(-1, pack(8)), "-0.12");
+        assert_eq!(signed_packets(1, pack(8)), "0.13");
+        assert_eq!(signed_packets(150_000, pack(1)), "1,50,000");
+        assert_eq!(signed_packets(-3, pack(1)), "-3");
     }
 }

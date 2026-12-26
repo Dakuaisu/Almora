@@ -11,7 +11,7 @@ use alm_core::{ProductId, Role};
 
 use super::{denied, kpi, money_r};
 use crate::gst_print::{esc, indian_digits};
-use crate::quantity_display::stock_label;
+use crate::quantity_display::{signed_packets, stock_label};
 
 #[derive(Clone, Debug, Default)]
 pub struct StockState {
@@ -59,25 +59,22 @@ pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
         html += r#"<tr><td colspan="6"><div class="empty">No adjustments yet</div></td></tr>"#;
     }
     for (date, _, item, count, pieces) in rows.into_iter().take(300) {
-        // Exact pieces where the count recorded them ("9 + 3pc"), else whole packets.
-        let (from, to, delta) = match pieces {
-            Some((from, to, pack)) => {
-                let pack = NonZeroU64::new(u64::from(pack)).unwrap_or(NonZeroU64::MIN);
-                (
-                    stock_label(from, pack),
-                    stock_label(to, pack),
-                    (to - from, stock_label(to - from, pack)),
-                )
-            }
-            None => {
-                let one = NonZeroU64::MIN;
-                (
-                    stock_label(count.from, one),
-                    stock_label(count.to, one),
-                    (count.delta, stock_label(count.delta, one)),
-                )
-            }
+        // `fmtN` packets (L8269-8275): 15 pieces of 6-packs are -2.5. Counts from before
+        // pieces were recorded are whole packets.
+        let (from, to, delta, pack) = match pieces {
+            Some((from, to, pack)) => (
+                from,
+                to,
+                to - from,
+                NonZeroU64::new(u64::from(pack)).unwrap_or(NonZeroU64::MIN),
+            ),
+            None => (count.from, count.to, count.delta, NonZeroU64::MIN),
         };
+        let (from, to, delta) = (
+            signed_packets(from, pack),
+            signed_packets(to, pack),
+            (delta, signed_packets(delta, pack)),
+        );
         let (class, sign) = if delta.0 > 0 {
             ("pos", "+")
         } else {
