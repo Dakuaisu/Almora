@@ -2417,3 +2417,318 @@ fn cancel_and_edit_any_bill() {
     assert!(p.owner("restore the edited bill", &restore(2)).is_some());
     p.finish();
 }
+
+/// DEC-041: bills beyond the stock post in both for either role, short at the buy price:
+/// Packet and Piece lines of a pack of six, crates, a mixed bill, a walk-in and a whole-bill
+/// edit. Receipts (the Owner's and a Manager's) cover the oldest shortage first, a count's
+/// before a bill's; a count goes below zero (-3 + 3pc); cancel, restore and line edits move the
+/// same pieces before and after a cover, and pieces an edit gives back cover other bills.
+/// Pcs/Packet changes only at zero; a first declaration converts a shortage.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn selling_more_than_stock() {
+    use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine, ProductLabel};
+    use alm_core::projection::ProjectionSnapshot;
+    use alm_core::{DraftId, DraftLine, ProductId, SaleUnit};
+    use differential::script::{day, remaining, rs};
+    use std::num::{NonZeroU32, NonZeroUsize};
+    const SIX: u64 = 9;
+    let Some(mut p) = Pair::new("beyond_stock") else {
+        return;
+    };
+    let n = |v: u32| NonZeroU32::new(v).unwrap();
+    let pieces = |p: &Pair, product: u64| {
+        p.core()
+            .owner
+            .unwrap()
+            .book
+            .products
+            .into_iter()
+            .find(|x| x.id == product)
+            .unwrap()
+            .piece_qty
+    };
+    let item = "Synthetic Six Pack";
+    let Intent::SaveProduct(terms) = product_pack(SIX, true, item, 6_000, 6) else {
+        unreachable!("a product")
+    };
+    p.owner(
+        "pack of six with an MRP",
+        &Intent::SaveProduct(alm_sync::ProductTerms {
+            label: Some(ProductLabel {
+                pack_size: "500 ml".into(),
+                uom: "Bottle".into(),
+                mrp: Some(rs(1_250)),
+            }),
+            ..terms
+        }),
+    );
+    let po = created(p.owner(
+        "po",
+        &purchase(
+            "Synthetic Wholesale",
+            "2025-07-01",
+            &[(item, Some(SIX), 30, 3_000)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive two",
+        &receive(&core, po, Some("2025-07-01"), "2025-07-01", &[(2, 3_000)]),
+    );
+    let six_mix: &[(u64, u32, bool)] = &[(SIX, 3, true), (LIME, 1, false)];
+    let template = created(p.owner("six mix", &crate_terms(None, "Six Mix", 9_000, six_mix)));
+    let core = p.core();
+    let bill = |draft: u64, lines: &'static [(u64, u32)]| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines,
+        date: "2025-07-02",
+        paid: 0,
+        loading: 0,
+    };
+    let piece = |draft: u64, quantity: u32| {
+        let Intent::PostSale(mut sale) = sale(&core, &bill(draft, &[(SIX, 1)])) else {
+            unreachable!("a sale")
+        };
+        sale.draft.replace_line(
+            NonZeroUsize::MIN,
+            DraftLine::new(ProductId::new(SIX), n(quantity)).with_unit(SaleUnit::Piece),
+        );
+        sale.prices = vec![rs(1_250)];
+        Intent::PostSale(sale)
+    };
+    assert!(
+        p.run(
+            Role::Manager,
+            "three packets against two",
+            &sale(&core, &bill(1, &[(SIX, 3)]))
+        )
+        .is_some()
+    );
+    assert!(p.owner("four pieces against none", &piece(2, 4)).is_some());
+    let lime = u32::try_from(on_hand(&core, LIME)).unwrap() + 2;
+    let walk_in = [(LIME, lime)];
+    let sell = |id: u64| {
+        core.products
+            .iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .sell
+            .minor_units()
+    };
+    assert!(
+        p.run(
+            Role::Manager,
+            "a walk-in beyond the stock",
+            &sale(
+                &core,
+                &Bill {
+                    to: For::Typed(alm_core::confirmation::WALK_IN),
+                    lines: &walk_in,
+                    paid: sell(LIME) * i64::from(lime),
+                    ..bill(3, &[])
+                }
+            )
+        )
+        .is_some()
+    );
+    assert!(
+        p.run(
+            Role::Manager,
+            "crates beyond the stock",
+            &crate_sale(4, template, 2, CUSTOMER, 0, 9_000, six_mix)
+        )
+        .is_some()
+    );
+    let soda = [(SODA, u32::try_from(on_hand(&core, SODA)).unwrap() + 1)];
+    assert!(
+        p.owner(
+            "a mixed bill beyond the stock",
+            &mixed_sale(
+                &core,
+                &Bill {
+                    lines: &soda,
+                    ..bill(5, &[])
+                },
+                &[(Some("Six Mix"), 9_000, 1, six_mix)]
+            )
+        )
+        .is_some()
+    );
+    assert_eq!(
+        (pieces(&p, SIX), pieces(&p, LIME), pieces(&p, SODA)),
+        (-19, -5, -1)
+    );
+    let core = p.core();
+    p.owner(
+        "receive one: the oldest shortage first",
+        &receive(&core, po, Some("2025-07-03"), "2025-07-03", &[(1, 3_200)]),
+    );
+    assert_eq!(pieces(&p, SIX), -13);
+    let count_six = |core: &ProjectionSnapshot, counted: i64, loose: u32| {
+        let book = &core.owner.as_ref().unwrap().book;
+        let six = book.products.iter().find(|x| x.id == SIX).unwrap();
+        Intent::CountStock {
+            product: SIX,
+            counted,
+            fridge: None,
+            date: day("2025-07-03"),
+            reason: Some("count".into()),
+            note: None,
+            on_hand: on_hand(core, SIX),
+            loose: Some(loose),
+            on_hand_pieces: Some(six.piece_qty),
+            pack: Some(six.pack_size),
+        }
+    };
+    let core = p.core();
+    assert!(
+        p.run(
+            Role::Manager,
+            "a count below zero: -3 + 3pc",
+            &count_six(&core, -3, 3)
+        )
+        .is_some()
+    );
+    assert_eq!(pieces(&p, SIX), -15);
+    let core = p.core();
+    assert!(
+        p.owner(
+            "a bill on the count's shortage",
+            &sale(&core, &bill(6, &[(SIX, 1)]))
+        )
+        .is_some()
+    );
+    let id = DraftId::new;
+    let cancel = |draft: u64| Intent::CancelSale {
+        draft: id(draft),
+        reason: None,
+    };
+    let restore = |draft: u64| Intent::RestoreSale { draft: id(draft) };
+    let edit = |draft: u64, quantity: u32| Intent::EditSale {
+        draft: id(draft),
+        lines: vec![(quantity, 6_000)],
+    };
+    for (role, step, intent, after) in [
+        (Role::Manager, "cancel before the cover", cancel(2), -17),
+        (Role::Owner, "restore before the cover", restore(2), -21),
+        (Role::Manager, "edit up beyond the stock", edit(1, 5), -33),
+        (
+            Role::Manager,
+            "edit down: the pieces given back cover others",
+            edit(1, 2),
+            -15,
+        ),
+    ] {
+        assert!(p.run(role, step, &intent).is_some(), "{step}");
+        assert_eq!(pieces(&p, SIX), after, "{step}");
+    }
+    assert!(
+        p.owner(
+            "Pcs/Packet refused below zero",
+            &product_pack(SIX, false, item, 6_000, 12)
+        )
+        .is_none()
+    );
+    let core = p.core();
+    let goods = Intent::ReceiveGoods {
+        po,
+        date: Some(day("2025-07-04")),
+        today: day("2025-07-04"),
+        lines: vec![2],
+        remaining: remaining(&core, po),
+    };
+    assert!(
+        p.run(Role::Manager, "a Manager's receipt covers some", &goods)
+            .is_some()
+    );
+    assert_eq!(pieces(&p, SIX), -3);
+    let core = p.core();
+    p.owner(
+        "receive ten: all covered and more",
+        &receive(&core, po, Some("2025-07-05"), "2025-07-05", &[(10, 2_900)]),
+    );
+    assert_eq!(pieces(&p, SIX), 57);
+    let core = p.core();
+    assert!(
+        p.run(Role::Manager, "a count up", &count_six(&core, 10, 0))
+            .is_some()
+    );
+    assert_eq!(pieces(&p, SIX), 60);
+    for (role, step, intent, after) in [
+        (Role::Manager, "cancel after the cover", cancel(6), 66),
+        (Role::Owner, "restore after the cover", restore(6), 60),
+        (Role::Manager, "edit up after the cover", edit(6, 3), 48),
+        (Role::Owner, "edit down after the cover", edit(6, 1), 60),
+    ] {
+        assert!(p.run(role, step, &intent).is_some(), "{step}");
+        assert_eq!(pieces(&p, SIX), after, "{step}");
+    }
+    let whole = {
+        let shop = p.local.fixture();
+        let (review, receipt) = shop.current_sale(Role::Owner, id(5)).unwrap();
+        let draft = review.draft();
+        let mut lines: Vec<EditedLine> = draft
+            .lines()
+            .iter()
+            .zip(review.unit_prices())
+            .enumerate()
+            .map(|(index, (line, price))| EditedLine {
+                keep: Some(index),
+                line: *line,
+                price: *price,
+            })
+            .collect();
+        lines[0].line = DraftLine::new(ProductId::new(SODA), n(60));
+        lines.push(EditedLine {
+            keep: None,
+            line: DraftLine::new(ProductId::new(SIX), n(5)).with_unit(SaleUnit::Piece),
+            price: rs(1_250),
+        });
+        Intent::EditBill {
+            draft: id(5),
+            edit: Box::new(BillEdit {
+                revision: shop.sale_revision(Role::Owner, id(5)).unwrap(),
+                customer: draft.customer().clone(),
+                date: draft.bill_date().unwrap(),
+                mode: review.mode(),
+                paid: receipt.received.unwrap(),
+                loading_rate: review.loading_rate(),
+                lines,
+                crates: draft
+                    .crate_rows()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| EditedCrate {
+                        keep: Some(index),
+                        row: row.clone(),
+                    })
+                    .collect(),
+            }),
+        }
+    };
+    assert!(
+        p.run(Role::Manager, "a whole-bill edit beyond the stock", &whole)
+            .is_some()
+    );
+    assert_eq!((pieces(&p, SODA), pieces(&p, SIX)), (-20, 55));
+    let core = p.core();
+    p.owner("count to zero", &count_six(&core, 0, 0));
+    assert!(
+        p.owner(
+            "Pcs/Packet at zero",
+            &product_pack(SIX, false, item, 6_000, 12)
+        )
+        .is_some()
+    );
+    assert!(
+        p.owner(
+            "a first declaration while short",
+            &product_pack(SODA, false, "Synthetic Soda", 6_250, 12)
+        )
+        .is_some()
+    );
+    assert_eq!(pieces(&p, SODA), -240);
+    p.finish();
+}
