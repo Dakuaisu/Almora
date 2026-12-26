@@ -44,7 +44,7 @@ pub fn gst_form(
     f: &GstBillFields,
 ) -> Result<String, GstBillError> {
     let mut html = String::from(
-        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-lines"><div class="card">"#,
+        r#"<div style="max-width:1050px;margin:0 auto"><div class="help" style="margin-bottom:10px">Fill this GST bill yourself. It is not linked to stock or customer credit — it only produces a GST tax invoice to print or save as PDF.</div><form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-lines"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><div class="card">"#,
     );
     let _ = write!(
         html,

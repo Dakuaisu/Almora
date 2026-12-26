@@ -85,7 +85,13 @@ impl ConfirmationFixture {
         rows.reverse();
         Ok(PurchaseOrderList {
             open: rows.iter().filter(|row| row.status.can_receive()).count(),
-            suppliers: self.purchases.suppliers.len(),
+            // `DB.suppliers.length`: a deleted supplier is gone from the list.
+            suppliers: self
+                .purchases
+                .suppliers
+                .iter()
+                .filter(|supplier| !supplier.deleted)
+                .count(),
             rows,
         })
     }

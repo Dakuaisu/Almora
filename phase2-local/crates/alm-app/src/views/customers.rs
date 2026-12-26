@@ -211,9 +211,26 @@ fn ledger(
             String::new()
         }
     );
+    // The opening as saved, so a Save that changes nothing keeps it (`editCustomer` fills its
+    // Opening Balance box, L7226) rather than clearing it.
+    let (opening_amount, opening_date) = ledger
+        .entries
+        .iter()
+        .find(|entry| entry.kind == OpeningLedgerKind::Opening)
+        .map_or_else(Default::default, |entry| {
+            let paise = entry.debit.minor_units() - entry.credit.minor_units();
+            let sign = if paise < 0 { "-" } else { "" };
+            (
+                format!(
+                    "{sign}{}",
+                    alm_core::Money::from_minor_units(paise.abs()).to_rupee_text()
+                ),
+                entry.date.map_or_else(String::new, |date| date.to_string()),
+            )
+        });
     let _ = write!(
         html,
-        r#"<form class="row" data-action="customer_opening" data-payload="terms"><input type="hidden" name="customer" value="{}"><label>Opening Balance ₹ <input class="inp num" name="amount" inputmode="decimal" placeholder="0"></label><label>Opening date <input class="inp" type="date" name="date"></label><button class="btn sm" type="submit">Save opening</button></form><div class="help">Opening balance = old udhaar before using this app (customer owes you); enter a negative amount for an advance.</div>"#,
+        r#"<form class="row" data-action="customer_opening" data-payload="terms"><input type="hidden" name="customer" value="{}"><label>Opening Balance ₹ <input class="inp num" name="amount" inputmode="decimal" placeholder="0" value="{opening_amount}"></label><label>Opening date <input class="inp" type="date" name="date" value="{opening_date}"></label><button class="btn sm" type="submit">Save opening</button></form><div class="help">Opening balance = old udhaar before using this app (customer owes you); enter a negative amount for an advance.</div>"#,
         esc(id)
     );
     html += r#"<div class="sectit" style="margin-top:8px">Ledger</div><div class="tbl-wrap" style="max-height:40vh"><table><thead><tr><th>Date</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>"#;

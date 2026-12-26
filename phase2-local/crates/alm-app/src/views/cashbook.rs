@@ -171,7 +171,7 @@ fn entry_form(
         " readonly"
     };
     let mut html = format!(
-        r#"<form data-action="cash_entry" data-payload="terms" data-live="cash_live" data-target="cash-system"><input type="hidden" name="id" value="{}"><div class="field"><label>Date <input class="inp" type="date" name="date" value="{date}"{fixed} required></label></div>"#,
+        r#"<form data-action="cash_entry" data-payload="terms" data-live="cash_live" data-target="cash-system"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Date <input class="inp" type="date" name="date" value="{date}"{fixed} required></label></div>"#,
         view.editing.map_or_else(String::new, |id| id.to_string())
     );
     html += &cash_system_card(view.fixture, view.role, entry)?;

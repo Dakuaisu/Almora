@@ -153,6 +153,8 @@ fn reason(text: &str) -> Option<&'static str> {
         alm_core::confirmation::WALK_IN_ITEMS_ONLY
     } else if text.contains("customer") {
         "Pick a customer"
+    } else if text.contains("order date") {
+        "Pick the order date"
     } else if text.contains("date") {
         "Pick the bill date"
     } else if text.contains("stale") {
@@ -179,9 +181,11 @@ pub(crate) fn user_message(debug: &str) -> String {
                 escaped = true;
             } else if ch == '"' {
                 let text = quoted.take().unwrap_or_default();
+                // An authority code with its bare token ("ALM05 invalid_terms") is no words.
+                let code = text.starts_with("ALM") && text.split_whitespace().count() == 2;
                 if let Some(message) = wording(&text).or_else(|| reason(&text)) {
                     found = Some(message.to_owned());
-                } else if text.contains(' ') && !text.contains(['{', '}', ':']) {
+                } else if text.contains(' ') && !text.contains(['{', '}', ':']) && !code {
                     found = Some(text);
                 }
             } else {

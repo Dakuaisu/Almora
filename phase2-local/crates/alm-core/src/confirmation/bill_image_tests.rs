@@ -117,7 +117,7 @@ fn latest_mode_and_manager_denial() {
 #[test]
 fn pack_mrp_savings_and_customer_contact_follow_bill_image_canvas() {
     let f = posted();
-    let details = directory().bill_image_details("Synthetic Customer", [ProductId::new(1)]);
+    let details = directory().bill_image_details("Synthetic Customer", None, [ProductId::new(1)]);
     assert_eq!(details.customer_mobile, "90000 00001");
     assert_eq!(details.customer_address, "12 Synthetic Lane, Kanpur");
     assert_eq!(details.lines[0].pack, "600 ml Crate");
@@ -213,4 +213,26 @@ fn a_shop_mobile_that_is_not_set_prints_no_mob_label() {
     // The full invoice closes the gap the label left; the canvas keeps its fixed layout.
     let blank_invoice = f.invoice_image(req, &blank, None, true, &measure).unwrap();
     assert!(blank_invoice.height < invoice.height);
+}
+
+/// The contact comes from the bill's listed customer by id (the HTML's `cid`), so a namesake's
+/// mobile never reaches the bill or its WhatsApp chat.
+#[test]
+fn the_customer_contact_is_the_listed_customer_by_id() {
+    let mut dir = directory();
+    let mut twin = dir.customers[0].clone();
+    twin.id = "batch1-twin".into();
+    twin.mobile = "90000 09999".into();
+    dir.customers.insert(0, twin);
+    let by_name = dir.bill_image_details("Synthetic Customer", None, [ProductId::new(1)]);
+    assert_eq!(
+        by_name.customer_mobile, "90000 09999",
+        "the first of that name"
+    );
+    let by_id = dir.bill_image_details(
+        "Synthetic Customer",
+        Some("batch1-customer"),
+        [ProductId::new(1)],
+    );
+    assert_eq!(by_id.customer_mobile, "90000 00001");
 }

@@ -410,3 +410,20 @@ fn refused_commands_and_rendered_screens_show_no_type_names() {
         assert_clean(error, error);
     }
 }
+
+/// K: the authority's "Pick the order date" is not "Pick the bill date", and a bare code such
+/// as "ALM05 invalid_terms" is never shown as if it were words.
+#[test]
+fn an_order_date_and_a_bare_authority_code_read_right() {
+    assert_eq!(
+        user_message(r#"Rejected("invalid_terms: Pick the order date")"#),
+        "Pick the order date"
+    );
+    for code in ["ALM05 invalid_terms", "ALM08 invalid_state"] {
+        assert_eq!(
+            user_message(&format!(r#"Rejected("{code}")"#)),
+            super::FALLBACK,
+            "{code}"
+        );
+    }
+}

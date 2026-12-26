@@ -334,7 +334,10 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         None,
     )
     .expect("today");
-    assert!(html.contains("bills ₹0 · receipts ₹31"));
+    // The sub-line's amounts are masked with privacy on.
+    assert!(html.contains(
+        r#"bills <span class="priv">₹0</span> · receipts <span class="priv">₹31</span>"#
+    ));
     assert!(html.contains(r#"<span>Online</span><b class="priv">₹31</b>"#));
 
     let manager = views::dashboard_screen(

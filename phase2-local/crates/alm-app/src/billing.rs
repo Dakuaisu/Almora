@@ -155,6 +155,14 @@ impl crate::Trial {
         self.reviewed = None;
         match outcome {
             Outcome::Sale(receipt) => {
+                // `DRAFT = null`: New Bill starts fresh behind the saved bill (L3980).
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|(current, _)| current.id() == draft)
+                {
+                    self.current = None;
+                }
                 self.open_saved_bill(draft);
                 self.message = format!(
                     "Bill #{} confirmed {}.",

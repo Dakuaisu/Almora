@@ -44,7 +44,7 @@ pub use customers::{CustomersState, customers_screen};
 pub use dashboard::{DashDetail, dashboard_screen};
 pub use drafts::{ReviewView, posting_review, review_screen};
 pub use godown::godown_screen;
-pub use gst::gst_screen;
+pub use gst::{gst_screen, print_page};
 pub(crate) use gst_sales::gst_lines;
 pub use gst_sales::gst_sales_screen;
 pub use invoice::{InvoiceView, invoice_screen};

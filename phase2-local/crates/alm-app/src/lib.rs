@@ -81,6 +81,8 @@ mod sale_edit_tests;
 mod scale_tests;
 #[cfg(test)]
 mod screen_tests;
+#[cfg(test)]
+mod second_audit_tests;
 mod session_policy;
 #[cfg(test)]
 mod session_policy_tests;

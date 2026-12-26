@@ -67,18 +67,33 @@ impl Trial {
             .into_iter()
             .find(|row| row.selection.number == number)
             .ok_or("Purchase order not found")?;
+        let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
         let mut html = None;
         self.posted
             .print_purchase_order(
                 PurchaseOutputRequest {
                     selection: row.selection,
-                    business: business(),
+                    business: business_of(&profile),
                     products: &displays,
                 },
                 &mut |doc| html = Some(doc.html),
             )
             .map_err(|error| error.to_string())?;
         html.ok_or_else(|| "Purchase order unavailable.".into())
+    }
+}
+
+/// The printed order's shop details from Settings' Business Profile (`DB.meta`), each blank
+/// field falling back to the synthetic seller.
+pub(crate) fn business_of(
+    profile: &alm_core::synthetic_read_model::BusinessProfile,
+) -> PurchaseBusiness<'_> {
+    let [name, _, address, mobile] =
+        profile.header([crate::SELLER.name, "", crate::SELLER.address, ""]);
+    PurchaseBusiness {
+        name,
+        address,
+        mobile,
     }
 }
 

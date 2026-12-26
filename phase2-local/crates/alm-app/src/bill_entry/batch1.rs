@@ -203,7 +203,9 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
         "0 bills · 0 pkt · avg <span class=\"priv\">₹0</span> per bill · last month <span class=\"priv\">₹0</span>"
     ));
     assert!(dashboard.contains(r#"<div class="help">01-May-2025 to 02-May-2025</div>"#));
-    assert!(dashboard.contains("bills ₹0 · receipts ₹31"));
+    assert!(dashboard.contains(
+        "bills <span class=\"priv\">₹0</span> · receipts <span class=\"priv\">₹31</span>"
+    ));
     assert!(dashboard.contains(
         r#"<div class="sl">Receivables</div><div class="sv"><span class="priv">₹0</span>"#
     ));

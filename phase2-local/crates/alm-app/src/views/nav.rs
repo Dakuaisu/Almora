@@ -80,6 +80,8 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
         ),
         "gst" => ("GST invoice", "Standalone synthetic invoice"),
         "rateprint" => ("Rate List", "Print or save as PDF"),
+        "estimate" => ("Estimate", "The saved bill: print, save as PDF or send"),
+        "poprint" => ("Purchase Order", "Print or save as PDF"),
         "gstsales" => (
             "GST Sales",
             "Standalone GST tax invoices — does NOT change stock or customer balance",

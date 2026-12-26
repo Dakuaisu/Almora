@@ -884,3 +884,29 @@ test("Back closes a dialog, goes back a screen at a time, and says no on the fir
   assert.equal(h.window.almBack(), false);
   assert.deepEqual(screens().slice(-2), ["sales", "reports"]);
 });
+
+// K: typing over a picked name drops the pick's hidden id (the HTML's autocomplete does), so a
+// payment or bill never goes to the customer picked before; the visible fields stay.
+test("typing in a search box after a pick clears the hidden fields the pick filled", async () => {
+  const h = harness({ receipt_customer_search: "<button data-fill>opt</button>" });
+  await tick(0);
+  const boxes = {
+    customer: { type: "hidden", value: "" },
+    customer_q: { type: "text", value: "Ann" },
+    address: { type: "text", value: "" },
+  };
+  const form = { tagName: "FORM", dataset: {}, elements: { namedItem: (name) => boxes[name] } };
+  const { input, buttons: [option], click } = searchWidget(h, {
+    name: "customer_q", value: "Ann", dataset: { search: "receipt_customer_search" },
+  }, ["customer=c-ann&customer_q=Ann%20Rao&address=Lane%201"], form);
+  const autobox = input.closest(".autobox");
+  input.closest = (s) => (s === ".autobox" ? autobox : s === "form" ? form : null);
+  h.ids.view.listeners.input({ target: input });
+  await tick(200);
+  await click(option);
+  assert.equal(boxes.customer.value, "c-ann");
+  input.value = "Bina";
+  h.ids.view.listeners.input({ target: input });
+  assert.equal(boxes.customer.value, "", "the earlier pick's id is dropped");
+  assert.equal(boxes.address.value, "Lane 1", "a visible field it filled stays as shown");
+});

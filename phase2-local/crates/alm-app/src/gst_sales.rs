@@ -105,6 +105,12 @@ impl Trial {
                 .fill_gst_customer(&self.posted, form, &pick)
                 .map_err(|_| "Select a saved customer.".to_owned())?,
             "fill" => self.posted.fill_gst_lines(role, form).map_err(warn)?,
+            fill if fill.starts_with("fill:") => {
+                let index = fill["fill:".len()..]
+                    .parse()
+                    .map_err(|_| "Unknown line.".to_owned())?;
+                self.posted.fill_gst_line(role, form, index).map_err(warn)?;
+            }
             "save" => {
                 let lines = form
                     .lines

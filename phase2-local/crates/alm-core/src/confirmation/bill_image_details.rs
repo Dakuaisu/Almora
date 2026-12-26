@@ -15,10 +15,13 @@ pub struct BillImageDetails {
 }
 
 impl BillingDirectory {
-    /// Details for a bill to `customer` (by name, as the bill shows it) over `products`.
+    /// Details for a bill to `customer` over `products`: the contact of the listed customer
+    /// `customer_id` (by id, as the HTML's `cid`, so a namesake's number is never used), else of
+    /// the first customer of that name.
     pub fn bill_image_details(
         &self,
         customer: &str,
+        customer_id: Option<&str>,
         products: impl IntoIterator<Item = ProductId>,
     ) -> BillImageDetails {
         let lines = products
@@ -35,7 +38,10 @@ impl BillingDirectory {
                     })
             })
             .collect();
-        let contact = self.customers.iter().find(|c| c.name == customer);
+        let contact = match customer_id {
+            Some(id) => self.customers.iter().find(|c| c.id == id),
+            None => self.customers.iter().find(|c| c.name == customer),
+        };
         BillImageDetails {
             lines,
             customer_mobile: contact.map_or_else(String::new, |c| c.mobile.to_owned()),

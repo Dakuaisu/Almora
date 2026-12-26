@@ -406,10 +406,13 @@ function pick(option) {
   const form = option.closest("form");
   if (document.activeElement === option) search.input.focus();
   collapseSearch();
+  const hidden = [];
   for (const [name, value] of new URLSearchParams(option.dataset.fill)) {
     const box = form.elements.namedItem(name);
     if (box) box.value = value;
+    if (box?.type === "hidden") hidden.push(name);
   }
+  search.input.dataset.picked = hidden.join(",");
   if (option.dataset.submit) {
     // A temporary hidden intent: act() reads the fields synchronously before it awaits.
     const intent = document.createElement("input");
@@ -423,10 +426,26 @@ function pick(option) {
   }
 }
 
+// Typing over a picked name drops the pick's hidden fields (its id), as the HTML's autocomplete
+// does: a payment or bill never goes to the one picked before. Visible fields stay as shown.
+function dropPick(input) {
+  const picked = input.dataset.picked;
+  if (!picked) return;
+  delete input.dataset.picked;
+  const form = input.closest?.("form");
+  for (const name of picked.split(",")) {
+    const box = form?.elements.namedItem(name);
+    if (box) box.value = "";
+  }
+}
+
 function onInput(event) {
   markGuarded(event);
   const input = event.target;
-  if (input.dataset.search) return startSearch(input, { delay: 150 });
+  if (input.dataset.search) {
+    dropPick(input);
+    return startSearch(input, { delay: 150 });
+  }
   const form = input.closest("form[data-live]");
   if (!form) return;
   edits.set(form, (edits.get(form) || 0) + 1);

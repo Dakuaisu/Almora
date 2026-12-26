@@ -250,23 +250,24 @@ impl Trial {
             "rateprint" => {
                 let role = self.require(alm_core::permissions::Capability::RateList)?;
                 let today = self.today()?;
+                // `rateListHTML`'s header: the saved name, tagline and mobile (L11507).
+                let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
+                let [name, tagline, _, mobile] = profile.header([SELLER.name, "", "", ""]);
                 let html = self
                     .posted
-                    .rate_list_html(
-                        role,
-                        &mut self.rates,
-                        (SELLER.name, SELLER.address, ""),
-                        today,
-                    )
+                    .rate_list_html(role, &mut self.rates, (name, tagline, mobile), today)
                     .map_err(refusal)?
                     .ok_or("Tick at least one item first")?;
-                views::gst_screen(&html, "Rate List").replace(
-                    "Standalone GST tax invoice — not linked to stock or dues.",
-                    "Rate list for the ticked items.",
-                )
+                views::print_page(&html, "Rate List", "Rate list for the ticked items.", false)
             }
             "gst" if !self.owner => views::denied("GST invoice"),
             "gst" => {
+                let profile = self
+                    .shop
+                    .business_profile(Role::Owner)
+                    .map_err(refusal)?
+                    .clone();
+                let seller = gst_print::Seller::of(&profile);
                 let mut page = Err("GST bill missing".to_owned());
                 self.posted
                     .emit_gst_bill(Role::Owner, self.gst_view, &mut |invoice| {
@@ -276,7 +277,7 @@ impl Trial {
                             "GST-Invoice-{}",
                             number.trim_start_matches("ALM/").replace('/', "-")
                         );
-                        page = gst_print::invoice_html(invoice, &SELLER).map(|html| (html, title));
+                        page = gst_print::invoice_html(invoice, &seller).map(|html| (html, title));
                     })
                     .map_err(refusal)?;
                 let (html, title) = page?;
@@ -324,9 +325,11 @@ impl Trial {
                     .and_then(|text| text.parse::<u64>().ok())
                     .ok_or("No purchase order selected.")?;
                 let html = self.po_print_html(number)?;
-                views::gst_screen(&html, &format!("PO-{number:03}")).replace(
-                    "Standalone GST tax invoice — not linked to stock or dues.",
+                views::print_page(
+                    &html,
+                    &format!("PO-{number:03}"),
                     "Purchase order for the supplier.",
+                    false,
                 )
             }
             "bill" => self.render_bill()?,

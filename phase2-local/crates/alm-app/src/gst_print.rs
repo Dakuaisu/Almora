@@ -10,12 +10,28 @@ use format::rupees_words;
 pub use format::{esc, fmt_rupees, inr};
 use parts::{header, hsn_row, row, tax_rows};
 
-/// The seller block (`DB.meta`); synthetic until the business profile is ported.
+/// The seller block (`DB.meta`).
 pub struct Seller<'a> {
     pub name: &'a str,
     pub address: &'a str,
     pub fssai: &'a str,
     pub gstin: &'a str,
+}
+
+impl<'a> Seller<'a> {
+    /// Settings' Business Profile, each blank field falling back to the synthetic seller.
+    pub fn of(profile: &'a alm_core::synthetic_read_model::BusinessProfile) -> Self {
+        let pick = |own: &'a str, other: &'static str| {
+            if own.trim().is_empty() { other } else { own }
+        };
+        let synthetic = crate::SELLER;
+        Self {
+            name: pick(&profile.name, synthetic.name),
+            address: pick(&profile.address, synthetic.address),
+            fssai: pick(&profile.fssai, synthetic.fssai),
+            gstin: pick(&profile.gstin, synthetic.gstin),
+        }
+    }
 }
 
 pub(super) const B: &str = "border:1px solid #c2c8d2";

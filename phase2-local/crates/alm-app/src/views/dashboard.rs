@@ -135,16 +135,15 @@ pub fn dashboard_screen(
         ),
         None => stat("Profit", "Unavailable", "estimated from FIFO cost"),
     };
-    html += &stat_with(
-        "Collected",
-        &money_r(cur.collected),
-        &format!(
-            "{}% of what you billed · bills {} · receipts {}",
-            insights.collection_rate,
-            money_r(cur.bill_paid),
-            money_r(cur.receipts)
-        ),
-        &chip(insights.collected_delta),
+    // The amounts in the sub-line are masked with privacy on, as every ₹ figure is.
+    let _ = write!(
+        html,
+        r#"<div class="stat"><div class="sl">Collected</div><div class="sv"><span class="priv">{}</span>{}</div><div class="ss">{}% of what you billed · bills <span class="priv">{}</span> · receipts <span class="priv">{}</span></div></div>"#,
+        money_r(cur.collected),
+        chip(insights.collected_delta),
+        insights.collection_rate,
+        money_r(cur.bill_paid),
+        money_r(cur.receipts)
     );
     // A tappable card (HTML `stat(…, udhaarBreakdown)`).
     let _ = write!(

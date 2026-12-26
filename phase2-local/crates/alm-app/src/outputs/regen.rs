@@ -27,10 +27,12 @@ pub(crate) fn regenerate(
     let estimate = store
         .archived_estimate_html(role, &id, today, mode)
         .map_err(refusal)?;
+    let profile = store.business_profile(role).map_err(refusal)?.clone();
+    let seller = crate::gst_print::Seller::of(&profile);
     let mut gst_html = Err("GST bill missing".to_owned());
     store
         .emit_standalone_gst(role, gst, &mut |invoice| {
-            gst_html = crate::gst_print::invoice_html(invoice, &crate::SELLER);
+            gst_html = crate::gst_print::invoice_html(invoice, &seller);
         })
         .map_err(refusal)?;
     let po = store

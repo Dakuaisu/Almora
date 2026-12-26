@@ -63,9 +63,11 @@ impl Trial {
                 lines: &lines,
             },
         };
-        let mut details = self
-            .directory
-            .bill_image_details(&bill.customer, bill.lines.iter().map(|line| line.product));
+        let mut details = self.directory.bill_image_details(
+            &bill.customer,
+            self.bill_customer_id(role, id).as_deref(),
+            bill.lines.iter().map(|line| line.product),
+        );
         // DEC-039: each line's Pack, MRP and pack as it was sold; a bill posted before these
         // were recorded shows none.
         details.lines = self
@@ -95,6 +97,21 @@ impl Trial {
 
     /// The bill as WhatsApp text (`waText`) at the device's balance preference, with the
     /// customer's mobile as the directory holds it (`""` for a walk-in or a typed name).
+    /// The listed customer a posted bill is to, if any.
+    fn bill_customer_id(&self, role: alm_core::Role, id: DraftId) -> Option<String> {
+        match self
+            .posted
+            .current_sale(role, id)
+            .ok()?
+            .0
+            .draft()
+            .customer()
+        {
+            alm_core::DraftCustomer::Selected { id, .. } => Some(id.value().to_owned()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn bill_text(&self, id: DraftId) -> Result<(String, String), String> {
         let role = self.require(alm_core::permissions::Capability::ShareBill)?;
         let mode = self.prefs.balance_mode();
@@ -126,9 +143,11 @@ impl Trial {
                 lines: &lines,
             },
         };
-        let mut details = self
-            .directory
-            .bill_image_details(&bill.customer, bill.lines.iter().map(|line| line.product));
+        let mut details = self.directory.bill_image_details(
+            &bill.customer,
+            self.bill_customer_id(role, id).as_deref(),
+            bill.lines.iter().map(|line| line.product),
+        );
         details.lines = self
             .posted
             .posted_bill_image_lines(role, id)
@@ -201,10 +220,12 @@ impl Trial {
         id: alm_core::confirmation::GstBillId,
     ) -> Result<String, String> {
         let role = self.require_owner()?;
+        let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
+        let seller = crate::gst_print::Seller::of(&profile);
         let mut page = Err("GST bill missing".to_owned());
         self.posted
             .emit_gst_bill(role, id, &mut |invoice| {
-                page = crate::gst_print::invoice_html(invoice, &crate::SELLER);
+                page = crate::gst_print::invoice_html(invoice, &seller);
             })
             .map_err(refusal)?;
         page

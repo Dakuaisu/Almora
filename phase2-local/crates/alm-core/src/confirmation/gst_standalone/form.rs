@@ -236,8 +236,28 @@ impl ConfirmationFixture {
         role: Role,
         fields: &mut GstBillFields,
     ) -> Result<(), GstBillError> {
-        for line in &mut fields.lines {
-            if line.item.trim().is_empty() {
+        self.fill_gst_lines_where(role, fields, |_| true)
+    }
+
+    /// `fillGstItem` for the line whose item was just picked (L5661-5664): the other lines keep
+    /// what was typed in them.
+    pub fn fill_gst_line(
+        &self,
+        role: Role,
+        fields: &mut GstBillFields,
+        index: usize,
+    ) -> Result<(), GstBillError> {
+        self.fill_gst_lines_where(role, fields, |i| i == index)
+    }
+
+    fn fill_gst_lines_where(
+        &self,
+        role: Role,
+        fields: &mut GstBillFields,
+        picked: impl Fn(usize) -> bool,
+    ) -> Result<(), GstBillError> {
+        for (index, line) in fields.lines.iter_mut().enumerate() {
+            if line.item.trim().is_empty() || !picked(index) {
                 continue;
             }
             let fill = self.fill_gst_item(role, &line.item, line.product)?;
@@ -375,6 +395,31 @@ mod tests {
         }];
         fixture.fill_gst_lines(Role::Owner, &mut fields).unwrap();
         fields
+    }
+
+    /// A picked item fills its own line (`fillGstItem` L5220-5231, L5661-5664): another line
+    /// keeps the HSN and GST % typed in it.
+    #[test]
+    fn a_picked_item_fills_only_its_line() {
+        let fixture = fixture().unwrap();
+        let mut fields = bill(&fixture, "Synthetic Buyer A");
+        fields.lines[0].hsn = "99999999".into();
+        fields.lines[0].gst = "5".into();
+        fields.lines.push(GstLineFields {
+            item: "Synthetic Lime".into(),
+            quantity: "1".into(),
+            ..GstLineFields::blank()
+        });
+        fixture.fill_gst_line(Role::Owner, &mut fields, 1).unwrap();
+        assert_eq!(
+            (fields.lines[0].hsn.as_str(), fields.lines[0].gst.as_str()),
+            ("99999999", "5")
+        );
+        assert!(
+            fields.lines[1].product.is_some(),
+            "the picked line is filled"
+        );
+        assert!(!fields.lines[1].rate.is_empty());
     }
 
     #[test]
