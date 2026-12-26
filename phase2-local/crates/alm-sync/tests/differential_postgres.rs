@@ -2792,6 +2792,14 @@ fn supplier_contacts() {
     p.owner("delete unquoted", &Intent::DeleteSupplier { id: plain });
     p.owner("add deleted again", &add("diff & sons", "9", "Back"));
     p.owner(
+        "po names a supplier in other case",
+        &purchase(
+            "DIFF & sons",
+            "2025-05-04",
+            &[("Synthetic Orange", Some(3), 2, 2_900)],
+        ),
+    );
+    p.owner(
         "po lists the deleted",
         &purchase(
             "Plain Traders",
@@ -2889,6 +2897,71 @@ fn product_tax_and_costs() {
             costs(Some(6_100), Some(3_900)),
         ),
     );
+    // The bill sold from the opening stock keeps its cost through a cancel, a restore and an
+    // edit that takes one more packet at the new opening cost.
+    let bill_id = alm_core::DraftId::new(1);
+    p.owner(
+        "cancel after the cost change",
+        &Intent::CancelSale {
+            draft: bill_id,
+            reason: None,
+        },
+    );
+    p.owner("restore", &Intent::RestoreSale { draft: bill_id });
+    let edit = {
+        use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine};
+        let shop = p.local.fixture();
+        let (review, receipt) = shop.current_sale(Role::Owner, bill_id).unwrap();
+        let draft = review.draft();
+        let mut lines: Vec<EditedLine> = draft
+            .lines()
+            .iter()
+            .zip(review.unit_prices())
+            .enumerate()
+            .map(|(index, (line, price))| EditedLine {
+                keep: Some(index),
+                line: *line,
+                price: *price,
+            })
+            .collect();
+        lines[0].line = alm_core::DraftLine::new(
+            alm_core::ProductId::new(LIME),
+            std::num::NonZeroU32::new(4).unwrap(),
+        );
+        Intent::EditBill {
+            draft: bill_id,
+            edit: Box::new(BillEdit {
+                revision: shop.sale_revision(Role::Owner, bill_id).unwrap(),
+                customer: draft.customer().clone(),
+                date: draft.bill_date().unwrap(),
+                mode: review.mode(),
+                paid: receipt.received.unwrap(),
+                loading_rate: review.loading_rate(),
+                lines,
+                crates: draft
+                    .crate_rows()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| EditedCrate {
+                        keep: Some(index),
+                        row: row.clone(),
+                    })
+                    .collect(),
+            }),
+        }
+    };
+    p.owner("edit one more packet", &edit);
+    p.owner(
+        "cancel the edited bill",
+        &Intent::CancelSale {
+            draft: bill_id,
+            reason: None,
+        },
+    );
+    p.owner(
+        "restore the edited bill",
+        &Intent::RestoreSale { draft: bill_id },
+    );
     p.finish();
 }
 
@@ -2932,5 +3005,111 @@ fn cash_day_notes() {
     p.owner("another close", &noted(None, "2025-04-30", "Bread", ""));
     let last = p.core().cash_days.last().unwrap().id;
     p.owner("delete", &Intent::DeleteCashDay { id: last });
+    p.finish();
+}
+
+/// A crate built on the bill (`openCrateBuilder`) alone on it posts through `post_sale` with one
+/// crate row and no item line, for the Owner and a Manager: edits with the same contents at
+/// another price and with other contents, a cancel and a restore.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn one_off_crate_bills() {
+    use alm_core::confirmation::{BillEdit, EditedCrate};
+    use alm_core::{CrateComponent, CrateRow, DraftId, ProductId, SaleUnit};
+    use std::num::NonZeroU32;
+    let Some(mut p) = Pair::new("one_off_crate_bills") else {
+        return;
+    };
+    let n = |v: u32| NonZeroU32::new(v).unwrap();
+    let row = |crates: u32, lime: u32, soda: u32, rate: i64| {
+        CrateRow::new(
+            n(crates),
+            vec![
+                CrateComponent::new(ProductId::new(LIME), n(lime), SaleUnit::Case),
+                CrateComponent::new(ProductId::new(SODA), n(soda), SaleUnit::Piece),
+            ],
+        )
+        .with_price(
+            "Built Crate".into(),
+            alm_core::Money::from_minor_units(rate),
+        )
+    };
+    let post = |p: &Pair, draft: u64, crate_row: CrateRow| {
+        let core = p.core();
+        let Intent::PostSale(mut sale) = sale(
+            &core,
+            &Bill {
+                draft,
+                to: For::Customer(CUSTOMER),
+                lines: &[(LIME, 1)],
+                date: "2025-04-30",
+                paid: 0,
+                loading: 0,
+            },
+        ) else {
+            unreachable!()
+        };
+        let mut only = alm_core::ProvisionalDraft::new(sale.draft.id(), Vec::new())
+            .with_customer(sale.draft.customer().clone())
+            .with_bill_date(sale.draft.bill_date());
+        only.add_crate_row(crate_row);
+        sale.draft = only;
+        sale.prices = Vec::new();
+        Intent::PostSale(sale)
+    };
+    let edit = |p: &Pair, draft: u64, keep: Option<usize>, crate_row: CrateRow| {
+        let shop = p.local.fixture();
+        let id = DraftId::new(draft);
+        let (review, receipt) = shop.current_sale(Role::Owner, id).unwrap();
+        let d = review.draft();
+        Intent::EditBill {
+            draft: id,
+            edit: Box::new(BillEdit {
+                revision: shop.sale_revision(Role::Owner, id).unwrap(),
+                customer: d.customer().clone(),
+                date: d.bill_date().unwrap(),
+                mode: review.mode(),
+                paid: receipt.received.unwrap(),
+                loading_rate: review.loading_rate(),
+                lines: Vec::new(),
+                crates: vec![EditedCrate {
+                    keep,
+                    row: crate_row,
+                }],
+            }),
+        }
+    };
+    let owner = post(&p, 61, row(1, 2, 3, 26_000));
+    p.owner("owner posts a built crate", &owner);
+    let manager = post(&p, 62, row(2, 1, 4, 18_000));
+    assert!(
+        p.run(Role::Manager, "a manager posts one", &manager)
+            .is_some()
+    );
+    let priced = edit(&p, 61, Some(0), row(1, 2, 3, 24_000));
+    p.owner("same contents, another price", &priced);
+    let changed = edit(&p, 62, None, row(2, 2, 2, 20_000));
+    assert!(p.run(Role::Manager, "other contents", &changed).is_some());
+    let cancel = |draft: u64| Intent::CancelSale {
+        draft: DraftId::new(draft),
+        reason: None,
+    };
+    assert!(
+        p.run(Role::Manager, "a manager cancels", &cancel(62))
+            .is_some()
+    );
+    p.owner("the owner cancels", &cancel(61));
+    p.owner(
+        "restore",
+        &Intent::RestoreSale {
+            draft: DraftId::new(62),
+        },
+    );
+    p.owner(
+        "restore",
+        &Intent::RestoreSale {
+            draft: DraftId::new(61),
+        },
+    );
     p.finish();
 }

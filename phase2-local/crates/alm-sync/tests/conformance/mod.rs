@@ -2613,6 +2613,131 @@ pub fn crate_only_bill<A: SalesAuthority>(a: &mut A) {
     assert_eq!(stock_of(&state(a).1, product), Some(on_hand - 5));
 }
 
+fn one_off_crate(w: &World, draft: u64, crates: u32, per_crate: u32, rate: i64) -> Intent {
+    let Intent::PostSale(mut sale) = sale(w, draft, 1, w.sell) else {
+        unreachable!("a sale")
+    };
+    let mut only = alm_core::ProvisionalDraft::new(sale.draft.id(), Vec::new())
+        .with_customer(sale.draft.customer().clone())
+        .with_bill_date(sale.draft.bill_date());
+    only.add_crate_row(one_off_row(w, crates, per_crate, rate));
+    sale.draft = only;
+    sale.prices = Vec::new();
+    Intent::PostSale(sale)
+}
+
+fn one_off_row(w: &World, crates: u32, per_crate: u32, rate: i64) -> alm_core::CrateRow {
+    alm_core::CrateRow::new(
+        std::num::NonZeroU32::new(crates).unwrap(),
+        vec![alm_core::CrateComponent::new(
+            ProductId::new(w.product),
+            std::num::NonZeroU32::new(per_crate).unwrap(),
+            alm_core::SaleUnit::Case,
+        )],
+    )
+    .with_price("Built Crate".into(), money(rate))
+}
+
+/// A crate built on the bill (HTML `openCrateBuilder`), alone on it, is not a saved crate: it
+/// posts through `post_sale` with one crate row and no item line, by a Manager here, and is
+/// edited with other contents and price, cancelled by the Manager and restored by the Owner.
+pub fn one_off_crate_bill<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let (product, on_hand) = (w.product, w.on_hand);
+    let outcome = exercise(
+        a,
+        "oneoff",
+        &one_off_crate(&w, 195, 2, 2, 23_000),
+        &one_off_crate(&w, 195, 3, 2, 23_000),
+        None,
+        Some(&paying_below_zero(one_off_crate(&w, 196, 1, 1, 100))),
+        |s| sale_of(s, 195).is_some() && stock_of(s, product) == Some(on_hand - 4),
+    );
+    let Outcome::Sale(receipt) = outcome else {
+        panic!("a sale receipt")
+    };
+    assert_eq!((receipt.quantity, receipt.total), (4, money(46_000)));
+    let bill = sale_of(&state(a).1, 195).unwrap().clone();
+    assert_eq!(
+        (bill.lines, bill.items.as_slice()),
+        (1, &["Built Crate".to_owned()][..])
+    );
+    // Edit Bill: a kept crate row keeps its contents; other contents (3 packets a crate) at
+    // another price make it a new row in its place, as the builder sends it.
+    let edit = Intent::EditBill {
+        draft: DraftId::new(195),
+        edit: Box::new(alm_core::confirmation::BillEdit {
+            revision: 0,
+            customer: DraftCustomer::Selected {
+                id: DraftCustomerId::new(w.customer.0.clone()),
+                name: w.customer.1.clone(),
+            },
+            date: day(),
+            mode: alm_core::confirmation::PaymentMode::Cash,
+            paid: money(0),
+            loading_rate: money(0),
+            lines: Vec::new(),
+            crates: vec![alm_core::confirmation::EditedCrate {
+                keep: None,
+                row: one_off_row(&w, 2, 3, 31_000),
+            }],
+        }),
+    };
+    assert_eq!(
+        a.submit(Role::Manager, &req("oneoff", "edit"), &edit)
+            .map(|o| matches!(o, Outcome::Sale(_))),
+        Ok(true)
+    );
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, product), Some(on_hand - 6));
+    assert_eq!(sale_of(&s, 195).map(|x| x.total), Some(money(62_000)));
+    assert_eq!(
+        a.submit(
+            Role::Manager,
+            &req("oneoff", "cancel"),
+            &Intent::CancelSale {
+                draft: DraftId::new(195),
+                reason: None,
+            },
+        ),
+        Ok(Outcome::Done)
+    );
+    assert_eq!(stock_of(&state(a).1, product), Some(on_hand));
+    setup(
+        a,
+        "oneoff",
+        "restore",
+        &Intent::RestoreSale {
+            draft: DraftId::new(195),
+        },
+    );
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, product), Some(on_hand - 6));
+    assert_eq!(sale_of(&s, 195).map(|x| x.total), Some(money(62_000)));
+    // The kept row at another price per crate.
+    let Intent::EditBill { draft, mut edit } = edit else {
+        unreachable!()
+    };
+    edit.revision = s
+        .owner
+        .as_ref()
+        .unwrap()
+        .book
+        .sales
+        .iter()
+        .find(|x| x.draft == DraftId::new(195))
+        .unwrap()
+        .edits;
+    edit.crates = vec![alm_core::confirmation::EditedCrate {
+        keep: Some(0),
+        row: one_off_row(&w, 2, 3, 30_000),
+    }];
+    setup(a, "oneoff", "price", &Intent::EditBill { draft, edit });
+    let (_, s) = state(a);
+    assert_eq!(stock_of(&s, product), Some(on_hand - 6));
+    assert_eq!(sale_of(&s, 195).map(|x| x.total), Some(money(60_000)));
+}
+
 /// The default reorder level: a later product saved with a blank level takes it.
 pub fn set_reorder_default<A: SalesAuthority>(a: &mut A) {
     exercise(
@@ -3513,7 +3638,7 @@ macro_rules! conformance_tests {
             record_receipt, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
             selling_more_than_stock
