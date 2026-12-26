@@ -13,7 +13,8 @@
 --
 -- A bill keeps the cost it was sold at: each piece a line takes from a lot now records its cost
 -- (`sale_line_lots.cost_minor`) when the pieces are taken or their number changes, as the core's
--- allocation records do, and the book and the line-only edits read it from there rather than
+-- allocation records do (a first Pcs/Packet declaration converts the pieces and keeps their
+-- cost), and the book and the line-only edits read it from there rather than
 -- from the lot, whose opening cost can now change. Rows from before are costed at their lot's
 -- cost, which could not change until now.
 
@@ -29,6 +30,12 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+    -- A first Pcs/Packet declaration (`checkout_pack_sync`) converts the pieces with their
+    -- pack: the same goods at the cost they were sold at, whatever the lot costs now.
+    if tg_op = 'UPDATE' and new.pack_size is distinct from old.pack_size then
+        new.cost_minor := old.cost_minor;
+        return new;
+    end if;
     select case when l.unit_cost_minor is not null then
             div(2 * new.piece_qty::numeric * l.unit_cost_minor + l.pack_size,
                 2 * l.pack_size)::bigint end

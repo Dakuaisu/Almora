@@ -222,6 +222,17 @@ impl ConfirmationFixture {
         self.catalog.configure_pack(product, terms.pack, first)?;
         if first {
             self.purchases.configure_first_pack(product, terms.pack);
+            // The bills' lines take the new pack with their converted pieces, as the
+            // authority's `checkout_pack_sync` rewrites `sale_lines.pack_size`.
+            for (review, _, _) in self.current_sales.values_mut() {
+                if let Some(packs) = review.line_packs.as_mut() {
+                    for (line, pack) in review.draft.lines().iter().zip(packs.iter_mut()) {
+                        if line.product_id() == product {
+                            *pack = terms.pack;
+                        }
+                    }
+                }
+            }
         }
         self.checkout_products.insert(product.value(), terms);
         self.terms_revision = revision;
