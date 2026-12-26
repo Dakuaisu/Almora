@@ -1545,9 +1545,9 @@ fn payment_on_a_bill_through_rest() {
 }
 
 /// Cancel with a Reason, Undo and Edit Bill on the whole bill through REST: the Reason is stored
-/// and pulled with the bill, Undo without the stock it needs is refused in the app's words
-/// (DEC-041 is pending), a save from a copy older than another device's edit is refused, and a
-/// Manager edits and cancels but does not undo.
+/// and pulled with the bill, Undo without the stock it needs takes stock below zero (DEC-041), a
+/// save from a copy older than another device's edit is refused, and a Manager edits and cancels
+/// but does not undo.
 #[test]
 #[ignore = "requires disposable local PostgREST and synthetic tokens"]
 #[allow(clippy::too_many_lines)]
@@ -1794,4 +1794,141 @@ fn cancel_restore_and_edit_any_bill_through_rest() {
             format!("bill-cancel #{first} Synthetic Market ₹833 — wrong customer"),
         ]
     );
+}
+
+/// DEC-041 through REST: the Owner's review, a Manager's Post, a crate bill, a walk-in, Edit
+/// Bill and a count all go below the stock; both roles' Stock shows it, and a Manager's pull
+/// holds no cost or shortage.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn bills_beyond_the_stock_post_through_rest() {
+    use crate::dec041_tests::{confirm, on_hand, saved};
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-beyond-stock");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let (lime, soda) = (on_hand(&mut trial, 1), on_hand(&mut trial, 2));
+    let first = saved(&mut trial, 1, u32::try_from(lime + 3).unwrap());
+    confirm(&mut trial);
+    assert_eq!(on_hand(&mut trial, 1), -3, "the Owner's review");
+    trial
+        .send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Soda Pair".into(),
+            price: Money::from_minor_units(12_000),
+            components: vec![(2, 2, false)],
+        }))
+        .unwrap();
+
+    trial.set_owner(false).unwrap();
+    saved(&mut trial, 1, 2);
+    trial.bill_post("0").unwrap();
+    assert_eq!(on_hand(&mut trial, 1), -5, "a Manager's Post");
+    let template = trial
+        .bill_crates()
+        .into_iter()
+        .find(|(_, name)| name == "Soda Pair")
+        .unwrap()
+        .0;
+    let crates = u32::try_from(soda / 2 + 10).unwrap();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_crate_add(template, std::num::NonZeroU32::new(crates).unwrap())
+        .unwrap();
+    trial
+        .bill_header(crate::bill_entry::Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            crate::bill_entry::HeaderIntent::Save,
+        ))
+        .unwrap();
+    trial.bill_crate_post("0").unwrap();
+    let below = soda - 2 * i64::from(crates);
+    assert!(below < 0);
+    assert_eq!(on_hand(&mut trial, 2), below, "a crate bill");
+    crate::walk_in_tests::walk_in_bill(&mut trial, 10);
+    let total = trial.walk_in_total().unwrap();
+    trial.bill_post(&total.to_rupee_text()).unwrap();
+    assert_eq!(on_hand(&mut trial, 1), -15, "a walk-in");
+    let bill = first.to_string();
+    trial.sale_edit_open(first).unwrap();
+    trial
+        .sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", "save"),
+            ("qty_0", &(lime + 10).to_string()),
+            ("rate_0", "120.50"),
+            ("paid", "0.00"),
+        ]))
+        .unwrap();
+    assert_eq!(on_hand(&mut trial, 1), -22, "Edit Bill");
+    let count = trial
+        .posted
+        .open_physical_count(Role::Manager, alm_core::ProductId::new(2))
+        .unwrap();
+    trial
+        .stock_count(&crate::stock::Count {
+            product: "2".into(),
+            on_hand: below.to_string(),
+            on_hand_pieces: count.on_hand_pieces.to_string(),
+            pack: count.pack.to_string(),
+            counted: (below - 5).to_string(),
+            loose: String::new(),
+            fridge: String::new(),
+            reason: "count".into(),
+            note: String::new(),
+        })
+        .unwrap();
+    assert_eq!(on_hand(&mut trial, 2), below - 5, "a count below zero");
+    let statuses: Vec<_> = trial
+        .outbox
+        .entries()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.status)
+        .collect();
+    assert!(
+        statuses.iter().all(|s| *s == OutboxStatus::Confirmed),
+        "{statuses:?}"
+    );
+    let stock = trial.render("stock").unwrap();
+    for part in [">-22</td>".to_owned(), format!(">{}</td>", below - 5)] {
+        assert!(stock.contains(&part), "{part}: {stock}");
+    }
+    let stored = trial.projected().unwrap();
+    assert!(
+        stored.snapshot.owner.is_none(),
+        "a Manager pulls no Owner book"
+    );
+    let book = &stored.snapshot.manager.as_ref().unwrap().book;
+    assert!(
+        book.sales
+            .iter()
+            .all(|s| s.shorts.is_empty() && s.cost.is_none() && s.allocations.is_empty()),
+        "a Manager pulls no cost or shortage"
+    );
+
+    trial.set_owner(true).unwrap();
+    let stock = trial.render("stock").unwrap();
+    assert!(
+        stock.contains(">-22</td>") && stock.contains(r#"<span class="tag out">OUT</span>"#),
+        "{stock}"
+    );
+    let book = trial.projected().unwrap().snapshot.owner.unwrap().book;
+    let product = |id: u64| book.products.iter().find(|p| p.id == id).unwrap();
+    assert_eq!((product(1).piece_qty, product(2).count_short), (-22, 5));
+    assert!(book.sales.iter().any(|s| !s.shorts.is_empty()));
 }

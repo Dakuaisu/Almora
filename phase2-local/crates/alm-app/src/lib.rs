@@ -25,6 +25,8 @@ mod customers;
 mod dec039_tests;
 #[cfg(test)]
 mod dec040_tests;
+#[cfg(test)]
+mod dec041_tests;
 mod dev_authority;
 mod device;
 mod device_log;
