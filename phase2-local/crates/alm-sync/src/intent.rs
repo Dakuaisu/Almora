@@ -237,6 +237,12 @@ pub struct ProductTerms {
     pub pack: Option<std::num::NonZeroU32>,
     /// Pack Size, Unit and MRP (DEC-039); `None` (a request from before them) leaves them.
     pub label: Option<alm_core::confirmation::ProductLabel>,
+    /// GST %, Cess % and HSN / SAC, each `None` for automatic; `None` (a request from before
+    /// them) leaves them.
+    pub tax: Option<alm_core::confirmation::ProductTaxOverrides>,
+    /// Avg Cost and Opening Stock Cost (Owner only, DEC-034); `None` (a request from before
+    /// them) leaves both.
+    pub costs: Option<alm_core::confirmation::ProductCosts>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

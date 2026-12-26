@@ -914,6 +914,8 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
             reviewed: None,
             pack: NonZeroU32::new(pack),
             label: None,
+            tax: None,
+            costs: None,
         })
     };
     let book = |a: &LocalAuthority| {

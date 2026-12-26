@@ -107,6 +107,42 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
                 }
                 None => None,
             },
+            tax: match f.get("tax") {
+                Some(tax) => {
+                    let [gst, cess, hsn] = tax.split(':').collect::<Vec<_>>()[..] else {
+                        return None;
+                    };
+                    let rate = |t: &str| match t {
+                        NONE => Some(None),
+                        t => t.parse().ok().map(Some),
+                    };
+                    Some(alm_core::confirmation::ProductTaxOverrides {
+                        gst_rate: rate(gst)?,
+                        cess: rate(cess)?,
+                        hsn: match hsn {
+                            NONE => None,
+                            hsn => Some(unescape(hsn)?),
+                        },
+                    })
+                }
+                None => None,
+            },
+            costs: match f.get("costs") {
+                Some(costs) => {
+                    let [average, opening] = costs.split(':').collect::<Vec<_>>()[..] else {
+                        return None;
+                    };
+                    let cost = |t: &str| match t {
+                        NONE => Some(None),
+                        t => Some(Some(parse_money(t).filter(|m| m.minor_units() >= 0)?)),
+                    };
+                    Some(alm_core::confirmation::ProductCosts {
+                        average: cost(average)?,
+                        opening: cost(opening)?,
+                    })
+                }
+                None => None,
+            },
         }),
         "productdel" => Intent::DeleteProduct { id: f.num("id")? },
         "supplier" => Intent::AddSupplier {

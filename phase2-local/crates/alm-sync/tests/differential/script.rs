@@ -182,6 +182,8 @@ pub fn product(
         reviewed: was.map(|(b, s)| (rs(b), rs(s))),
         pack: None,
         label: None,
+        tax: None,
+        costs: None,
     })
 }
 

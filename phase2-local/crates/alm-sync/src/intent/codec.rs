@@ -75,7 +75,7 @@ fn list<T>(items: &[T], item: impl Fn(&T) -> Vec<String>) -> String {
 pub(super) fn encode(intent: &Intent) -> Option<String> {
     Some(match intent {
         Intent::SaveProduct(p) => format!(
-            "product id={} new={} item={} brand={} buy={} sell={} reorder={} was={}{}{}",
+            "product id={} new={} item={} brand={} buy={} sell={} reorder={} was={}{}{}{}{}",
             p.id,
             u8::from(p.new),
             escape(&p.item),
@@ -92,6 +92,18 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
                 escape(&l.pack_size),
                 escape(&l.uom),
                 opt(l.mrp, money)
+            )),
+            // Omitted for a save from before GST %, Cess % and HSN, and before the costs.
+            p.tax.as_ref().map_or_else(String::new, |t| format!(
+                " tax={}:{}:{}",
+                opt(t.gst_rate, |r| r.to_string()),
+                opt(t.cess, |r| r.to_string()),
+                opt(t.hsn.as_deref(), escape)
+            )),
+            p.costs.map_or_else(String::new, |c| format!(
+                " costs={}:{}",
+                opt(c.average, money),
+                opt(c.opening, money)
             ))
         ),
         Intent::DeleteProduct { id } => format!("productdel id={id}"),

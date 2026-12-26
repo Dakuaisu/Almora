@@ -50,7 +50,7 @@ pub use legacy::{LegacyStage, legacy_card};
 pub use nav::{session_header, tabs};
 pub use order::{OrderState, order_screen};
 pub use payment::{PAY_TOTALS, PaymentView, payment_fields, payment_totals};
-pub use products::{ProductsState, product_form, products_screen};
+pub use products::{ProductExtra, ProductsState, product_form, products_screen};
 pub use purchases::purchases_screen;
 pub use ratelist::ratelist_screen;
 pub use receipt::{receipt_customer_options, receipt_screen};

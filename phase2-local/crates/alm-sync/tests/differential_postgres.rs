@@ -2801,3 +2801,93 @@ fn supplier_contacts() {
     );
     p.finish();
 }
+
+/// Products' GST %, Cess %, HSN, Avg Cost and Opening Stock Cost (HTML `editProduct`), then
+/// receipts that blend from the typed average, a cleared average, a sale from the revalued
+/// opening stock, and a refused negative cost.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn product_tax_and_costs() {
+    use alm_core::confirmation::{ProductCosts, ProductTaxOverrides};
+    let Some(mut p) = Pair::new("product_tax_and_costs") else {
+        return;
+    };
+    let save = |p: &Pair, tax: ProductTaxOverrides, costs: ProductCosts| {
+        let core = p.core();
+        let sell = core.products.iter().find(|r| r.id == LIME).unwrap().sell;
+        let buy = core
+            .owner
+            .as_ref()
+            .unwrap()
+            .buy_rates
+            .iter()
+            .find(|(id, _)| *id == LIME)
+            .unwrap()
+            .1;
+        let Intent::SaveProduct(mut terms) = product(
+            LIME,
+            false,
+            "Synthetic Lime",
+            buy.minor_units(),
+            sell.minor_units(),
+            Some((buy.minor_units(), sell.minor_units())),
+        ) else {
+            unreachable!()
+        };
+        terms.tax = Some(tax);
+        terms.costs = Some(costs);
+        Intent::SaveProduct(terms)
+    };
+    let tax = ProductTaxOverrides {
+        gst_rate: Some(500),
+        cess: Some(1_200),
+        hsn: Some(" 22021010 ".into()),
+    };
+    let costs = |average: Option<i64>, opening: Option<i64>| ProductCosts {
+        average: average.map(alm_core::Money::from_minor_units),
+        opening: opening.map(alm_core::Money::from_minor_units),
+    };
+    let first = save(&p, tax.clone(), costs(Some(5_000), Some(4_500)));
+    p.owner("tax and costs", &first);
+    let refused = save(&p, tax.clone(), costs(Some(-1), None));
+    p.owner("negative average", &refused);
+    let po = created(p.owner(
+        "po",
+        &purchase(
+            "Synthetic Wholesale",
+            "2025-05-03",
+            &[("Synthetic Lime", Some(LIME), 10, 8_000)],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive blends from the typed average",
+        &receive(&core, po, Some("2025-05-04"), "2025-05-05", &[(4, 8_000)]),
+    );
+    let cleared = save(&p, ProductTaxOverrides::default(), costs(Some(0), None));
+    p.owner("blank tax, average cleared", &cleared);
+    let core = p.core();
+    p.owner(
+        "receive starts from the buy price",
+        &receive(&core, po, Some("2025-05-05"), "2025-05-05", &[(6, 0)]),
+    );
+    let core = p.core();
+    let bill = Bill {
+        draft: 1,
+        to: For::Customer(CUSTOMER),
+        lines: &[(LIME, 3)],
+        date: "2025-05-05",
+        paid: 0,
+        loading: 0,
+    };
+    p.owner("sell from the opening stock", &sale(&core, &bill));
+    p.owner(
+        "average again",
+        &save(
+            &p,
+            ProductTaxOverrides::default(),
+            costs(Some(6_100), Some(3_900)),
+        ),
+    );
+    p.finish();
+}

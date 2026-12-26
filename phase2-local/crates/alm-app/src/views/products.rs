@@ -20,6 +20,18 @@ pub struct ProductsState {
     pub pack: Option<String>,
     /// MRP as last typed, for the same reason.
     pub mrp: Option<String>,
+    /// GST %, Cess %, HSN, Avg Cost and Opening Stock Cost as shown or last typed.
+    pub extra: ProductExtra,
+}
+
+/// The form's GST %, Cess %, HSN / SAC, Avg Cost and Opening Stock Cost boxes, as text.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ProductExtra {
+    pub gst: String,
+    pub cess: String,
+    pub hsn: String,
+    pub avg: String,
+    pub opening: String,
 }
 
 pub fn products_screen(
@@ -34,7 +46,12 @@ pub fn products_screen(
     };
     let mut html = String::new();
     if let Some(form) = &state.form {
-        html += &edit_form(form, state.pack.as_deref(), state.mrp.as_deref());
+        html += &edit_form(
+            form,
+            state.pack.as_deref(),
+            state.mrp.as_deref(),
+            &state.extra,
+        );
     }
     let _ = write!(
         html,
@@ -64,7 +81,7 @@ pub fn products_screen(
         };
         let _ = write!(
             html,
-            r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="muted">{} {} × {}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num"><span>{} pkt</span>{low}</td><td class="num"><button class="btn sm" data-action="product_edit" data-id="{}" aria-label="Edit {}">✎</button></td></tr>"#,
+            r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="muted">{} {} × {}</td><td class="num">{}</td><td class="num">{}<div class="muted" style="font-size:10px">avg {}</div></td><td class="num">{}</td><td class="num">{}</td><td class="num"><span>{} pkt</span>{low}</td><td class="num"><button class="btn sm" data-action="product_edit" data-id="{}" aria-label="Edit {}">✎</button></td></tr>"#,
             esc(&row.item),
             esc(&row.brand),
             esc(&row.label.pack_size),
@@ -75,6 +92,12 @@ pub fn products_screen(
                 .piece_rate()
                 .map_or_else(|| "—".to_owned(), |mrp| format!("₹{}", fmt_rupees(mrp))),
             money_r(row.buy),
+            // `avgCostOf(p)`: the average, else the buy price.
+            money_r(
+                fixture
+                    .product_costs(role, row.product)
+                    .map_or(row.buy, |(avg, _)| avg)
+            ),
             money_r(row.sell),
             row.margin_percent.as_deref().unwrap_or("—"),
             stock_label(row.stock.pieces, row.stock.pack.into()),
@@ -86,11 +109,21 @@ pub fn products_screen(
 }
 
 /// The edit card alone, so a live price preview can replace just this fragment.
-pub fn product_form(form: &ProductEntry, pack: Option<&str>, mrp: Option<&str>) -> String {
-    edit_form(form, pack, mrp)
+pub fn product_form(
+    form: &ProductEntry,
+    pack: Option<&str>,
+    mrp: Option<&str>,
+    extra: &ProductExtra,
+) -> String {
+    edit_form(form, pack, mrp, extra)
 }
 
-fn edit_form(form: &ProductEntry, pack: Option<&str>, mrp: Option<&str>) -> String {
+fn edit_form(
+    form: &ProductEntry,
+    pack: Option<&str>,
+    mrp: Option<&str>,
+    extra: &ProductExtra,
+) -> String {
     let pricing = form.pricing();
     let reorder = form
         .reorder_level
@@ -115,7 +148,7 @@ fn edit_form(form: &ProductEntry, pack: Option<&str>, mrp: Option<&str>) -> Stri
         )
     };
     format!(
-        r#"<div class="card" id="product-form" style="margin-bottom:14px"><h3>🥤 Product</h3><form data-action="product_save" data-payload="terms" data-live="product_preview" data-target="product-form"><div class="f2"><div><label>Item name * <input class="inp" id="product-item" name="item" value="{}"></label></div><div><label>Company / Brand <input class="inp" id="product-brand" name="brand" value="{}"></label></div></div><div class="f3"><div><label>Pack Size <input class="inp" id="product-pack-size" name="pack_size" value="{}"></label></div><div><label>Unit <input class="inp" id="product-uom" name="uom" value="{}"></label></div><div><label>Pcs/Packet <input class="inp num" id="product-pack" name="pack" inputmode="numeric" value="{pack}"></label></div></div><div class="f3"><div><label>Buy Rate ₹ <input class="inp num" id="product-buy" name="buy" inputmode="decimal" value="{}"></label></div><div><label>Margin ₹ <input class="inp num" id="product-margin" name="margin" inputmode="decimal" value="{}"></label></div><div><label>Sell Rate ₹ <input class="inp num" id="product-sell" name="sell" inputmode="decimal" value="{}"></label></div></div><div class="f2"><div><label>MRP ₹ <input class="inp num" id="product-mrp" name="mrp" inputmode="decimal" value="{mrp}"></label></div><div><label>Reorder level (pkt) <input class="inp num" id="product-reorder" name="reorder" inputmode="numeric" value="{reorder}"></label></div></div><div class="row" style="justify-content:flex-end">{delete}<button class="btn" type="button" data-action="product_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form></div>"#,
+        r#"<div class="card" id="product-form" style="margin-bottom:14px"><h3>🥤 Product</h3><form data-action="product_save" data-payload="terms" data-live="product_preview" data-target="product-form"><div class="f2"><div><label>Item Name * <input class="inp" id="product-item" name="item" value="{}"></label></div><div><label>Company/Brand <input class="inp" id="product-brand" name="brand" value="{}"></label></div></div><div class="f3"><div><label>Pack Size <input class="inp" id="product-pack-size" name="pack_size" value="{}"></label></div><div><label>Unit <input class="inp" id="product-uom" name="uom" value="{}"></label></div><div><label>Pcs/Packet <input class="inp num" id="product-pack" name="pack" inputmode="numeric" value="{pack}"></label></div></div><div class="f3"><div><label>MRP ₹ <input class="inp num" id="product-mrp" name="mrp" inputmode="decimal" value="{mrp}"></label></div><div><label>Last Buy Price ₹ <input class="inp num" id="product-buy" name="buy" inputmode="decimal" value="{}"></label></div><div><label>Avg Cost ₹ <input class="inp num" id="product-avg" name="avg" inputmode="decimal" value="{avg}"></label></div></div><div class="f3"><div><label>Opening Stock Cost ₹ (FIFO) <input class="inp num" id="product-opening" name="opening" inputmode="decimal" value="{opening}" placeholder="auto (avg cost)"></label></div><div></div><div></div></div><div class="f3"><div><label>Margin ₹ <input class="inp num" id="product-margin" name="margin" inputmode="decimal" value="{}"></label></div><div><label>Sell Rate ₹ <input class="inp num" id="product-sell" name="sell" inputmode="decimal" value="{}"></label></div><div><label>Reorder Level (pkt) <input class="inp num" id="product-reorder" name="reorder" inputmode="numeric" value="{reorder}"></label></div></div><div class="f3"><div><label>GST % (blank = auto) <input class="inp num" id="product-gst" name="gst" inputmode="decimal" value="{gst}" placeholder="auto"></label></div><div><label>Cess % (blank = auto) <input class="inp num" id="product-cess" name="cess" inputmode="decimal" value="{cess}" placeholder="auto"></label></div><div><label>HSN / SAC (blank = auto) <input class="inp" id="product-hsn" name="hsn" value="{hsn}" placeholder="auto"></label></div></div><div class="help">Sell Rate = Last Buy Price + Margin. Margin % is figured from the Last Buy Price. Avg Cost auto-updates on goods receipt (weighted average) and is kept for reference only. GST/Cess/HSN left blank are auto by category (40% aerated · 5% juice/water/snacks/dairy · 18% soda).</div><div class="row" style="justify-content:flex-end">{delete}<button class="btn" type="button" data-action="product_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form></div>"#,
         esc(&form.item),
         esc(&form.brand),
         esc(&label.pack_size),
@@ -123,5 +156,10 @@ fn edit_form(form: &ProductEntry, pack: Option<&str>, mrp: Option<&str>) -> Stri
         pricing.buy().to_rupee_text(),
         pricing.margin().to_rupee_text(),
         pricing.sell().to_rupee_text(),
+        avg = esc(&extra.avg),
+        opening = esc(&extra.opening),
+        gst = esc(&extra.gst),
+        cess = esc(&extra.cess),
+        hsn = esc(&extra.hsn),
     )
 }

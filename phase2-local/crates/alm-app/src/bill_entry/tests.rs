@@ -232,6 +232,7 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
             pack_size: String::new(),
             uom: String::new(),
             mrp: String::new(),
+            ..Default::default()
         })
         .unwrap();
     trial.render("bill").unwrap();

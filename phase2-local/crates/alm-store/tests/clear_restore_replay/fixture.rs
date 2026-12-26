@@ -48,6 +48,7 @@ pub(super) fn marked_records() -> Records {
             on_hand: 6,
             reorder: 3,
             inventory: None,
+            ..Default::default()
         }],
         customers: vec![Customer {
             name: "marked customer".into(),

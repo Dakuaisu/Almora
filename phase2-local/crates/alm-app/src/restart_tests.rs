@@ -32,6 +32,7 @@ fn product_form(item: &str, buy: &str, sell: &str) -> crate::products::Form {
         pack_size: String::new(),
         uom: String::new(),
         mrp: String::new(),
+        ..Default::default()
     }
 }
 

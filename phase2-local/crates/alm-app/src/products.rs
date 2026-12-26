@@ -10,7 +10,7 @@ pub struct Filter {
     brand: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 pub struct Form {
     pub item: String,
     pub brand: String,
@@ -28,12 +28,60 @@ pub struct Form {
     pub uom: String,
     #[serde(default)]
     pub mrp: String,
+    /// GST % and Cess % (blank = auto), HSN / SAC (blank = auto), Avg Cost and Opening Stock
+    /// Cost (the HTML's `gstr`, `cessr`, `hsnr`, `avgc`, `openc`).
+    /// Absent from a form that does not show them: the save leaves them as they are.
+    #[serde(default)]
+    pub gst: Option<String>,
+    #[serde(default)]
+    pub cess: Option<String>,
+    #[serde(default)]
+    pub hsn: Option<String>,
+    #[serde(default)]
+    pub avg: Option<String>,
+    #[serde(default)]
+    pub opening: Option<String>,
     /// The price box the user typed in, sent by live forms (`_changed`).
     #[serde(default, rename = "_changed")]
     pub changed: String,
 }
 
+const PERCENT: &str = "GST % and Cess % must be percentages (0 or more), or blank.";
+const COSTS: &str = "Costs must be amounts in rupees (0 or more), or blank.";
+
+fn cost(text: &str) -> Result<Option<alm_core::Money>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    alm_core::Money::parse_rupees(text)
+        .map(Some)
+        .map_err(|_| COSTS.to_owned())
+}
+
 impl Trial {
+    /// The form's GST %, Cess %, HSN, Avg Cost and Opening Stock Cost as stored.
+    pub(crate) fn product_extra(
+        &self,
+        entry: &alm_core::confirmation::ProductEntry,
+    ) -> Result<crate::views::ProductExtra, String> {
+        use alm_core::confirmation::percent_text;
+        let role = self.require_owner()?;
+        let (id, new) = entry.target();
+        let (avg, opening) = if new {
+            (entry.pricing().buy(), None)
+        } else {
+            self.posted.product_costs(role, id).map_err(refusal)?
+        };
+        Ok(crate::views::ProductExtra {
+            gst: entry.tax.gst_rate.map_or_else(String::new, percent_text),
+            cess: entry.tax.cess.map_or_else(String::new, percent_text),
+            hsn: entry.tax.hsn.clone().unwrap_or_default(),
+            avg: avg.to_rupee_text(),
+            opening: opening.map_or_else(String::new, |m| m.to_rupee_text()),
+        })
+    }
+
     pub(crate) fn product_save(&mut self, form: &Form) -> Result<(), String> {
         let role = self.require_owner()?;
         let mut entry = self.products.form.clone().ok_or("No product is open.")?;
@@ -55,6 +103,35 @@ impl Trial {
             mrp: None,
         });
         entry.apply_mrp(&form.mrp).map_err(failed)?;
+        let percent = |text: Option<&String>| {
+            alm_core::confirmation::parse_percent(text.map_or("", String::as_str))
+                .ok_or_else(|| PERCENT.to_owned())
+        };
+        // `gstr.value.trim() === "" ? null : …`, `hsnr.value.trim() || null` (OPEN-012: HSN is
+        // free text, as in the HTML).
+        let tax = if form.gst.is_some() || form.cess.is_some() || form.hsn.is_some() {
+            entry.tax = alm_core::confirmation::ProductTaxOverrides {
+                gst_rate: percent(form.gst.as_ref())?,
+                cess: percent(form.cess.as_ref())?,
+                hsn: form
+                    .hsn
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|hsn| !hsn.is_empty())
+                    .map(str::to_owned),
+            };
+            Some(entry.tax.clone())
+        } else {
+            None
+        };
+        let costs = if form.avg.is_some() || form.opening.is_some() {
+            Some(alm_core::confirmation::ProductCosts {
+                average: cost(form.avg.as_deref().unwrap_or(""))?,
+                opening: cost(form.opening.as_deref().unwrap_or(""))?,
+            })
+        } else {
+            None
+        };
         let (id, new) = entry.target();
         let reviewed = if new {
             None
@@ -78,6 +155,8 @@ impl Trial {
             reviewed,
             pack: entry.packet_quantity,
             label: entry.label.clone(),
+            tax,
+            costs,
         }))?;
         self.products.form = None;
         self.products.pack = None;
@@ -105,16 +184,36 @@ impl Trial {
         label.uom.clone_from(&form.uom);
         let pack = self.products.pack.insert(form.pack.clone());
         let mrp = self.products.mrp.insert(form.mrp.clone());
+        let extra = crate::views::ProductExtra {
+            gst: form.gst.clone().unwrap_or_default(),
+            cess: form.cess.clone().unwrap_or_default(),
+            hsn: form.hsn.clone().unwrap_or_default(),
+            avg: form.avg.clone().unwrap_or_default(),
+            opening: form.opening.clone().unwrap_or_default(),
+        };
+        self.products.extra.clone_from(&extra);
         let changed = match form.changed.as_str() {
             "buy" => PriceField::Buy,
             "margin" => PriceField::Margin,
             "sell" => PriceField::Sell,
-            _ => return Ok(crate::views::product_form(entry, Some(pack), Some(mrp))),
+            _ => {
+                return Ok(crate::views::product_form(
+                    entry,
+                    Some(pack),
+                    Some(mrp),
+                    &extra,
+                ));
+            }
         };
         entry
             .preview_prices(&form.buy, &form.margin, &form.sell, changed)
             .map_err(|_| "Enter prices in rupees (up to two decimals).".to_owned())?;
-        Ok(crate::views::product_form(entry, Some(pack), Some(mrp)))
+        Ok(crate::views::product_form(
+            entry,
+            Some(pack),
+            Some(mrp),
+            &extra,
+        ))
     }
 }
 
@@ -148,6 +247,7 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
             uom: "ml".into(),
             ..Default::default()
         });
+        trial.products.extra = trial.product_extra(&entry)?;
         trial.products.form = Some(entry);
         trial.products.pack = None;
         trial.products.mrp = None;
@@ -160,7 +260,9 @@ pub fn product_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
     let id = ProductId::new(id.value());
     with(&state, "products", |trial| {
         let role = trial.require_owner()?;
-        trial.products.form = Some(trial.posted.open_product_entry(role, id).map_err(refusal)?);
+        let entry = trial.posted.open_product_entry(role, id).map_err(refusal)?;
+        trial.products.extra = trial.product_extra(&entry)?;
+        trial.products.form = Some(entry);
         trial.products.pack = None;
         trial.products.mrp = None;
         Ok(())

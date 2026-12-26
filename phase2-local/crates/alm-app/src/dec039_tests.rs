@@ -36,6 +36,7 @@ fn form(pack: &str, mrp: &str) -> crate::products::Form {
         pack_size: " 500 ml ".into(),
         uom: "Bottle".into(),
         mrp: mrp.into(),
+        ..Default::default()
     }
 }
 

@@ -561,6 +561,7 @@ fn products_render_core_prices_margins_and_hide_them_from_the_manager() {
         pack_size: String::new(),
         uom: String::new(),
         mrp: String::new(),
+        ..Default::default()
     };
     trial.product_save(&form).unwrap();
     let row = trial
@@ -575,7 +576,7 @@ fn products_render_core_prices_margins_and_hide_them_from_the_manager() {
     );
     assert_eq!(row.margin_percent.as_deref(), Some("172.1%"));
     let html = trial.render("products").unwrap();
-    assert!(html.contains(r#"<td class="num">₹70</td><td class="num">₹191</td><td class="num">172.1%</td><td class="num"><span>50 pkt</span> <span class="tag low">low</span>"#), "{html}");
+    assert!(html.contains(r#"<td class="num">₹70<div class="muted" style="font-size:10px">avg ₹70</div></td><td class="num">₹191</td><td class="num">172.1%</td><td class="num"><span>50 pkt</span> <span class="tag low">low</span>"#), "{html}");
     assert!(html.contains(r#"value="Synthetic Co">Synthetic Co</button>"#));
     trial.products.form = Some(
         trial
@@ -954,6 +955,7 @@ fn products_margin_preview_comes_from_core() {
         pack_size: String::new(),
         uom: String::new(),
         mrp: String::new(),
+        ..Default::default()
     };
     let html = trial
         .product_preview(&form("38", "24.50", "62.50", "buy"))
@@ -1286,6 +1288,8 @@ fn newly_received_products_are_billable_by_either_role() {
             reviewed: None,
             pack: None,
             label: None,
+            tax: None,
+            costs: None,
         }))
         .unwrap();
     let Outcome::Created(po) = trial
@@ -1706,6 +1710,7 @@ fn product_live_preview_keeps_the_typed_name_brand_and_reorder_level() {
             pack_size: String::new(),
             uom: String::new(),
             mrp: String::new(),
+            ..Default::default()
         })
         .unwrap();
     for kept in [

@@ -24,6 +24,7 @@ fn stocked_product(trial: &mut Trial, sell: &str) -> ProductId {
             pack_size: String::new(),
             uom: String::new(),
             mrp: String::new(),
+            ..Default::default()
         })
         .unwrap();
     trial

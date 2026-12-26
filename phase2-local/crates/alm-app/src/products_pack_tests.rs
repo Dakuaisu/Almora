@@ -31,6 +31,7 @@ pub(crate) fn form(pack: &str) -> crate::products::Form {
         pack_size: String::new(),
         uom: String::new(),
         mrp: String::new(),
+        ..Default::default()
     }
 }
 

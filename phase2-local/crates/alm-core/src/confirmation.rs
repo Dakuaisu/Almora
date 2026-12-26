@@ -62,11 +62,11 @@ use catalog::Catalog;
 pub use catalog::{
     DailyMovementError, DailyMovementRow, DailyPieceMovementRow, MRP_INVALID, MovementRange,
     PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, PhysicalCount, PhysicalCountError,
-    PhysicalCountInput, PieceMovementError, PriceField, ProductEntry, ProductEntryError,
-    ProductLabel, ProductList, ProductListRow, ProductPriceInput, ProductPricing,
-    ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus, ResolvedProductTax,
-    StockCountMovement, StockCountReason, StockList, StockListRow, StockLotRow, StockLots,
-    StockLotsError, StockQuantity, StockStatus,
+    PhysicalCountInput, PieceMovementError, PriceField, ProductCosts, ProductEntry,
+    ProductEntryError, ProductLabel, ProductList, ProductListRow, ProductPriceInput,
+    ProductPricing, ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus,
+    ResolvedProductTax, StockCountMovement, StockCountReason, StockList, StockListRow, StockLotRow,
+    StockLots, StockLotsError, StockQuantity, StockStatus, parse_percent, percent_text,
 };
 pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, ProductTerms};
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};

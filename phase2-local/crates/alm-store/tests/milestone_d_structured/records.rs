@@ -117,6 +117,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
         on_hand: 5,
         reorder: 5,
         inventory: None,
+        ..Default::default()
     }];
     products.extend(rate_list::catalog());
     let records = Records {

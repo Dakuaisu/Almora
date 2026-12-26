@@ -152,6 +152,14 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 terms["label"] = json!({"pack_size": label.pack_size, "uom": label.uom,
                     "mrp_minor": label.mrp.map(Money::minor_units)});
             }
+            // Only a save that carries them names GST %, Cess %, HSN and the costs.
+            if let Some(tax) = &p.tax {
+                terms["tax"] = json!({"gst_rate": tax.gst_rate, "cess": tax.cess, "hsn": tax.hsn});
+            }
+            if let Some(costs) = p.costs {
+                terms["costs"] = json!({"avg_minor": costs.average.map(Money::minor_units),
+                    "opening_minor": costs.opening.map(Money::minor_units)});
+            }
             ("save_product", terms)
         }
         Intent::DeleteProduct { id } => ("delete_product", json!({"id": id})),

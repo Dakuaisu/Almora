@@ -17,6 +17,7 @@ use piece_accounting::default_pack;
 mod receiving;
 
 mod pricing;
+mod product_costs;
 mod product_delete;
 mod product_entry;
 mod product_list;
@@ -37,6 +38,7 @@ pub use physical_count::{
 };
 pub use piece_accounting::StockQuantity;
 pub use pricing::{ProductPriceInput, ProductPricing};
+pub use product_costs::{ProductCosts, parse_percent, percent_text};
 use product_entry::ProductDetails;
 pub use product_entry::{
     MRP_INVALID, PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, ProductEntry,

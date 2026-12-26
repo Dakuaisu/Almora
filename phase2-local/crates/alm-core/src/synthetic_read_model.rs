@@ -170,7 +170,7 @@ pub struct Records {
     pub receipts: Vec<Receipt>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Product {
     pub item: String,
@@ -188,6 +188,18 @@ pub struct Product {
     /// Exact stock for new live backups; older archives keep their original packet fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inventory: Option<ArchivedInventory>,
+    /// Avg Cost, Opening Stock Cost, GST %, Cess % and HSN when set (Owner backups only);
+    /// absent from archives made before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_cost_minor: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_cost_minor: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gst_basis_points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cess_basis_points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hsn: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

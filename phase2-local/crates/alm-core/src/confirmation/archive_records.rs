@@ -63,7 +63,20 @@ impl ConfirmationFixture {
             .into_iter()
             .map(|row| {
                 let label = self.catalog.label(row.product).cloned().unwrap_or_default();
+                let tax = self.catalog.product_tax(row.product);
                 Product {
+                    avg_cost_minor: self
+                        .purchases
+                        .average_cost(row.product)
+                        .map(Money::minor_units),
+                    opening_cost_minor: self
+                        .product_costs(role, row.product)
+                        .ok()
+                        .and_then(|(_, opening)| opening)
+                        .map(Money::minor_units),
+                    gst_basis_points: tax.as_ref().and_then(|t| t.gst_rate),
+                    cess_basis_points: tax.as_ref().and_then(|t| t.cess),
+                    hsn: tax.and_then(|t| t.hsn),
                     reorder: levels
                         .get(&row.product.value())
                         .copied()

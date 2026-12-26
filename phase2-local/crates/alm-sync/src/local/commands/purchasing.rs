@@ -39,10 +39,27 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 error.warning_text().map_or_else(|| rejected(error), said)
             };
             entry.apply_text(&text).map_err(failed)?;
+            if p.costs.is_some_and(|c| {
+                [c.average, c.opening]
+                    .into_iter()
+                    .flatten()
+                    .any(|m| m.minor_units() < 0)
+            }) {
+                return Err(said(
+                    "Costs must be amounts in rupees (0 or more), or blank.",
+                ));
+            }
             entry.packet_quantity = p.pack;
             // DEC-039: a save from before Pack Size, Unit and MRP leaves them as they are.
             entry.label.clone_from(&p.label);
+            // A save from before GST %, Cess % and HSN leaves them as they are.
+            if let Some(tax) = &p.tax {
+                entry.tax.clone_from(tax);
+            }
             fixture.save_product_entry(ROLE, &entry).map_err(failed)?;
+            if let Some(costs) = p.costs {
+                fixture.set_product_costs(ROLE, id, costs).map_err(failed)?;
+            }
             Ok(Outcome::Done)
         }
         Intent::DeleteProduct { id } => {

@@ -47,6 +47,8 @@ mod manager_tests;
 mod navigation;
 mod order;
 mod outputs;
+#[cfg(test)]
+mod product_tax_tests;
 mod products;
 #[cfg(test)]
 mod products_pack_tests;

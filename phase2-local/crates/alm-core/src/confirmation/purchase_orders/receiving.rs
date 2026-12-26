@@ -44,6 +44,32 @@ pub(super) struct PurchaseCost {
     pub(super) average: Money,
 }
 
+impl super::PurchaseBook {
+    /// The running average receipt cost, when one is kept.
+    pub(in crate::confirmation) fn average_cost(&self, id: ProductId) -> Option<Money> {
+        self.costs
+            .iter()
+            .find(|c| c.product == id)
+            .map(|c| c.average)
+    }
+
+    /// Products' Avg Cost: the average later receipts blend from.
+    pub(in crate::confirmation) fn set_average(&mut self, id: ProductId, average: Money) {
+        match self.costs.iter_mut().find(|c| c.product == id) {
+            Some(cost) => cost.average = average,
+            None => self.costs.push(PurchaseCost {
+                product: id,
+                average,
+            }),
+        }
+    }
+
+    /// A blank or 0 Avg Cost: no average is kept, so the buy price stands in (`avgCostOf`).
+    pub(in crate::confirmation) fn clear_average(&mut self, id: ProductId) {
+        self.costs.retain(|c| c.product != id);
+    }
+}
+
 impl PurchaseCost {
     pub(super) const fn product(&self) -> ProductId {
         self.product

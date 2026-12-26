@@ -81,6 +81,8 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             )),
             pack: None,
             label: None,
+            tax: None,
+            costs: None,
         }),
         Intent::SetSupplierPrices {
             product: 3,
@@ -209,6 +211,8 @@ fn product_codec_keeps_older_saves_without_a_pack_and_round_trips_pcs_per_packet
         reviewed: None,
         pack: None,
         label: None,
+        tax: None,
+        costs: None,
     });
     let text = older.canonical();
     assert!(!text.contains("pack="), "{text}");
@@ -720,4 +724,62 @@ fn supplier_requests_keep_earlier_adds_and_round_trip_contacts_edits_and_deletes
         Intent::DeleteSupplier { id: 0 }.capability(),
         alm_core::permissions::Capability::DeleteSupplier
     );
+}
+
+/// GST %, Cess %, HSN and the costs: a save from before them keeps its text and terms; with
+/// them they round-trip, blank (automatic) is `~`, and the terms name them only when sent.
+#[test]
+fn product_codec_keeps_older_saves_and_round_trips_tax_and_costs() {
+    let older = "product id=3 new=0 item=Six brand=Co buy=3000 sell=6000 reorder=~ was=~ pack=6 label=500%20ml:Bottle:1250";
+    let parsed = Intent::parse(older).unwrap();
+    let Intent::SaveProduct(terms) = &parsed else {
+        panic!("{parsed:?}");
+    };
+    assert_eq!((terms.tax.as_ref(), terms.costs), (None, None));
+    assert_eq!(parsed.canonical(), older, "replayed byte for byte");
+    let (_, json) = crate::wire::command(&parsed);
+    assert!(
+        json.get("tax").is_none() && json.get("costs").is_none(),
+        "{json}"
+    );
+
+    let mut full = terms.clone();
+    full.tax = Some(alm_core::confirmation::ProductTaxOverrides {
+        gst_rate: Some(1_250),
+        cess: None,
+        hsn: Some("2202: 99".into()),
+    });
+    full.costs = Some(alm_core::confirmation::ProductCosts {
+        average: Some(Money::from_minor_units(5_050)),
+        opening: None,
+    });
+    let intent = Intent::SaveProduct(full.clone());
+    let text = intent.canonical();
+    assert_eq!(
+        text,
+        format!("{older} tax=1250:~:2202%3A%2099 costs=5050:~")
+    );
+    assert_eq!(Intent::parse(&text), Some(intent.clone()));
+    let (function, json) = crate::wire::command(&intent);
+    assert_eq!(function, "save_product");
+    assert_eq!(
+        (&json["tax"], &json["costs"]),
+        (
+            &serde_json::json!({"gst_rate": 1250, "cess": null, "hsn": "2202: 99"}),
+            &serde_json::json!({"avg_minor": 5050, "opening_minor": null})
+        )
+    );
+    full.tax = Some(alm_core::confirmation::ProductTaxOverrides::default());
+    full.costs = Some(alm_core::confirmation::ProductCosts::default());
+    let blank = Intent::SaveProduct(full);
+    assert!(blank.canonical().ends_with(" tax=~:~:~ costs=~:~"));
+    assert_eq!(Intent::parse(&blank.canonical()), Some(blank.clone()));
+    for bad in [
+        format!("{older} tax=1:2"),
+        format!("{older} tax=x:~:~"),
+        format!("{older} costs=-1:~"),
+        format!("{older} costs=1"),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
 }

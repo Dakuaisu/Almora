@@ -470,6 +470,8 @@ pub fn loose_pieces_and_typed_rates<A: SalesAuthority>(a: &mut A) {
             reviewed: Some((w.buy, w.sell)),
             pack: None,
             label: Some(label(mrp)),
+            tax: None,
+            costs: None,
         })
     };
     exercise(
@@ -1175,6 +1177,8 @@ fn product(id: u64, new: bool, item: &str, sell: i64) -> ProductTerms {
         reviewed: None,
         pack: None,
         label: None,
+        tax: None,
+        costs: None,
     }
 }
 
@@ -1208,6 +1212,8 @@ pub fn edit_product<A: SalesAuthority>(a: &mut A) {
             reviewed: Some(reviewed),
             pack: None,
             label: None,
+            tax: None,
+            costs: None,
         })
     };
     let current = (w.buy, w.sell);
@@ -1226,6 +1232,110 @@ pub fn edit_product<A: SalesAuthority>(a: &mut A) {
                 .iter()
                 .any(|p| p.id == w.product && p.sell == money(target))
         },
+    );
+}
+
+/// Products' GST %, Cess %, HSN, Avg Cost and Opening Stock Cost (HTML `editProduct`), Owner
+/// only: the overrides and costs land in the Owner book, blank is automatic or leaves the
+/// opening stock's cost, and a negative cost is refused with nothing changed.
+pub fn product_tax_and_costs<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::{ProductCosts, ProductTaxOverrides};
+    let w = world(a);
+    let save = |tax: ProductTaxOverrides, costs: ProductCosts| {
+        Intent::SaveProduct(ProductTerms {
+            id: w.product,
+            new: false,
+            item: w.item.clone(),
+            brand: w.brand.clone(),
+            buy: w.buy,
+            sell: w.sell,
+            reorder: Some(6),
+            reviewed: Some((w.buy, w.sell)),
+            pack: None,
+            label: None,
+            tax: Some(tax),
+            costs: Some(costs),
+        })
+    };
+    let tax = ProductTaxOverrides {
+        gst_rate: Some(1_250),
+        cess: Some(100),
+        hsn: Some("2202 99".into()),
+    };
+    let costs = ProductCosts {
+        average: Some(money(4_321)),
+        opening: Some(money(2_222)),
+    };
+    let product = |s: &ProjectionSnapshot| {
+        s.owner
+            .as_ref()
+            .unwrap()
+            .book
+            .products
+            .iter()
+            .find(|p| p.id == w.product)
+            .cloned()
+            .unwrap()
+    };
+    let average = |s: &ProjectionSnapshot| {
+        s.owner
+            .as_ref()
+            .unwrap()
+            .book
+            .purchasing
+            .costs
+            .iter()
+            .find(|(id, _)| *id == w.product)
+            .map(|(_, avg)| *avg)
+    };
+    exercise(
+        a,
+        "product-tax",
+        &save(tax.clone(), costs),
+        &save(tax.clone(), ProductCosts::default()),
+        None,
+        Some(&save(
+            tax.clone(),
+            ProductCosts {
+                average: Some(money(-1)),
+                opening: None,
+            },
+        )),
+        |s| average(s) == Some(money(4_321)),
+    );
+    let (_, s) = state(a);
+    let details = product(&s).details.unwrap();
+    assert_eq!(
+        (details.gst_rate, details.cess, details.hsn.as_deref()),
+        (Some(1_250), Some(100), Some("2202 99"))
+    );
+    let opening: Vec<_> = product(&s)
+        .lots
+        .iter()
+        .filter(|lot| lot.date.is_none() && lot.piece_qty > 0)
+        .map(|lot| lot.unit_cost)
+        .collect();
+    assert!(!opening.is_empty() && opening.iter().all(|c| *c == Some(money(2_222))));
+
+    // Blank: automatic tax, no average (the buy price stands in), the opening cost left.
+    let blank = save(ProductTaxOverrides::default(), ProductCosts::default());
+    assert_eq!(
+        a.submit(Role::Owner, &req("product-tax", "blank"), &blank),
+        Ok(Outcome::Done)
+    );
+    let (_, s) = state(a);
+    let details = product(&s).details.unwrap();
+    assert_eq!(
+        (details.gst_rate, details.cess, details.hsn),
+        (None, None, None)
+    );
+    assert_eq!(average(&s), None);
+    assert!(
+        product(&s)
+            .lots
+            .iter()
+            .filter(|lot| lot.date.is_none() && lot.piece_qty > 0)
+            .all(|lot| lot.unit_cost == Some(money(2_222)))
     );
 }
 
@@ -3324,7 +3434,7 @@ macro_rules! conformance_tests {
             $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
             record_receipt, save_cash_day,
-            delete_cash_day, add_product, edit_product, delete_product, add_supplier, supplier_contacts,
+            delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,
