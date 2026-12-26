@@ -67,6 +67,7 @@ async function show(pending) {
     view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
     nav.replaceChildren(screen.content);
+    forgetOnNewSession(view.querySelector("#screen-session"));
     remember(screen.dataset.tab);
     document.getElementById("ttl").textContent = screen.dataset.title;
     document.getElementById("tsub").textContent = screen.dataset.subtitle;
@@ -94,11 +95,24 @@ async function show(pending) {
 // false and the app goes to the background, keeping what is open on it.
 const visited = [];
 let current = null;
+let sessionSeen = null;
 function remember(tab) {
   if (!tab || tab === current) return;
-  if (current) visited.push(current);
+  // Drawing the screen just left is going back to it: Close on a saved bill shows the list it
+  // was opened from, and the bill is not one to come back to (a dialog in the HTML).
+  if (visited[visited.length - 1] === tab) visited.pop();
+  else if (current) visited.push(current);
   if (visited.length > 50) visited.shift();
   current = tab;
+}
+// DEC-034: the screens visited belong to the session and role (`#screen-session` names both, on
+// every screen); a sign-in, sign-out, account switch or role change starts with none.
+function forgetOnNewSession(line) {
+  const account = line?.dataset.account ?? null;
+  if (account === sessionSeen) return;
+  sessionSeen = account;
+  visited.length = 0;
+  current = null;
 }
 window.almBack = () => {
   if (openSearch) {

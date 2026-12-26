@@ -823,34 +823,64 @@ test("an error while a dialog is open shows inside the dialog, else at the top o
 // the screen before this one comes back; on the first screen it says no, so the app goes to the
 // background instead of closing with an order cart open.
 test("Back closes a dialog, goes back a screen at a time, and says no on the first", async () => {
-  const h = harness({ screen: (args) => `tab:${args.tab}`, supplier_close: "tab:suppliers" });
+  const h = harness({
+    screen: (args) => `tab:${args.tab}|acct:trial · Owner`,
+    supplier_close: "tab:suppliers|acct:trial · Owner",
+    print_open: "tab:estimate|acct:trial · Owner",
+    invoice_close: "tab:sales|acct:trial · Owner",
+    switch_account: "tab:counter|acct:trial-b · Manager",
+  });
   await tick(0);
   let shown = "";
   Object.defineProperty(h.view, "innerHTML", { set(html) { shown = html; }, get() { return shown; } });
-  h.view.querySelector = (s) => (s === "#screen-nav" ? { content: {}, dataset: { tab: shown.slice(4) } } : null);
-  const go = async (tab) => {
-    const button = element({ dataset: { action: "screen", tab } });
+  const part = (key) => shown.split("|").find((p) => p.startsWith(key))?.slice(key.length);
+  h.view.querySelector = (s) => {
+    if (s === "#screen-nav") return { content: {}, dataset: { tab: part("tab:") } };
+    if (s === "#screen-session") return { dataset: { account: part("acct:"), authority: "", dot: "" } };
+    return null;
+  };
+  const press = async (action, data = {}) => {
+    const button = element({ dataset: { action, ...data } });
     button.closest = (s) => (s.includes("button[data-action]") ? button : null);
     await h.ids.app.listeners.click({ target: button });
     await tick(0);
+  };
+  const go = (tab) => press("screen", { tab });
+  const back = async () => {
+    const answer = h.window.almBack();
+    await tick(0);
+    return answer;
   };
   const screens = () => h.calls.filter((c) => c.command === "screen").map((c) => c.args.tab);
   await go("counter");
   await go("sales");
   await go("order");
-  assert.equal(h.window.almBack(), true);
-  await tick(0);
-  assert.equal(h.window.almBack(), true);
-  await tick(0);
+  assert.equal(await back(), true);
+  assert.equal(await back(), true);
   assert.deepEqual(screens(), ["counter", "sales", "order", "sales", "counter"]);
   assert.equal(h.window.almBack(), false, "the first screen: the app goes to the background");
+
+  // The saved bill is a dialog in the HTML: once Close shows Sales again, Back shows Counter.
+  await go("sales");
+  await press("print_open", { q: "estimate", id: "1" });
+  await press("invoice_close");
+  assert.equal(await back(), true);
+  assert.deepEqual(screens().slice(-1), ["counter"], "not the bill Close just closed");
+  assert.equal(h.window.almBack(), false);
 
   // A dialog: Back takes Esc's path, and the screen stays.
   const close = element({ dataset: { action: "supplier_close" } });
   h.ids.overlay.querySelector = (selector) => (selector === ".modal .x[data-action]" ? close : null);
   h.ids.overlay.classList.add("show");
-  assert.equal(h.window.almBack(), true);
-  await tick(0);
+  assert.equal(await back(), true);
   assert.deepEqual(h.calls.slice(-1).map((c) => c.command), ["supplier_close"]);
-});
+  h.ids.overlay.classList.remove("show");
 
+  // DEC-034: the history belongs to the session and role. After an account switch Back sends
+  // the app to the background instead of walking the Manager through the Owner's screens.
+  await go("sales");
+  await go("reports");
+  await press("switch_account");
+  assert.equal(h.window.almBack(), false);
+  assert.deepEqual(screens().slice(-2), ["sales", "reports"]);
+});
