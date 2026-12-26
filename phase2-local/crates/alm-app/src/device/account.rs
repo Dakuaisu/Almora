@@ -59,9 +59,16 @@ impl Trial {
         self.cash_form = None;
         self.gst_form = None;
         self.customers = crate::views::CustomersState::default();
+        self.suppliers = crate::views::SuppliersState::default();
+        self.cash_notes = Default::default();
+        self.dash_detail = None;
+        self.crate_builder = None;
         self.sales_filter = crate::views::Filter::default();
         self.restored = None;
         self.print_view = None;
+        self.invoice_fresh = false;
+        self.invoice_from = None;
+        self.invoice_pending = false;
         self.legacy = None;
         self.stock = Default::default();
         self.order = Default::default();

@@ -722,3 +722,39 @@ fn a_manager_picks_customers_from_the_names_its_device_pulled() {
             .is_err()
     );
 }
+
+/// Switching account or role leaves none of this round's screens behind: an Owner's half-built
+/// crate would otherwise open on a Manager's New Bill.
+#[test]
+fn switching_account_or_role_closes_this_rounds_dialogs_and_lists() {
+    let root = Root::new("reset-round");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let dirty = |trial: &mut Trial| {
+        trial.bill_crate_build(None).unwrap();
+        trial.suppliers.form = Some(Default::default());
+        trial.cash_notes.goods = "Onions".into();
+        trial.dash_detail = crate::views::DashDetail::parse("receivables");
+        trial.invoice_fresh = true;
+        trial.invoice_from = Some("sales");
+        trial.invoice_pending = true;
+        trial.stock.log = true;
+        trial.order.query = "soap".into();
+    };
+    let clean = |trial: &Trial| {
+        assert!(trial.crate_builder.is_none());
+        assert!(trial.suppliers.form.is_none() && trial.suppliers.delete.is_none());
+        assert_eq!(trial.cash_notes, Default::default());
+        assert!(trial.dash_detail.is_none());
+        assert!(!trial.invoice_fresh && !trial.invoice_pending);
+        assert!(trial.invoice_from.is_none());
+        assert!(!trial.stock.log);
+        assert!(trial.order.query.is_empty());
+    };
+    dirty(&mut trial);
+    trial.switch_account("trial-b").unwrap();
+    clean(&trial);
+    dirty(&mut trial);
+    trial.set_owner(false).unwrap();
+    clean(&trial);
+    assert!(!trial.render("bill").unwrap().contains("crate-builder"));
+}
