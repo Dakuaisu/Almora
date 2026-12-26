@@ -3008,6 +3008,168 @@ fn product_tax_and_costs() {
     p.finish();
 }
 
+/// DEC-035: bills sold before a product's first Pcs/Packet keep the pack they were sold with (a
+/// Piece line, a Packet-only bill and a crate of loose pieces, each at ₹2 loading a packet): the
+/// book reports it, a date-only edit moves nothing, 2 pieces to 3 take 6 of the new pack, the
+/// crate twice over takes 12, and a cancel and Undo. Mirrors alm-core `tests/as_sold_packs.rs`.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn first_pack_after_sales() {
+    use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine};
+    use alm_core::{CrateComponent, CrateRow, DraftId, DraftLine, ProductId, SaleUnit};
+    use std::num::NonZeroU32;
+    let Some(mut p) = Pair::new("first_pack_after_sales") else {
+        return;
+    };
+    let n = |v: u32| NonZeroU32::new(v).unwrap();
+    let bill = |draft: u64, packets: u32| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines: if packets == 3 {
+            &[(LIME, 3)]
+        } else {
+            &[(LIME, 1)]
+        },
+        date: "2025-04-30",
+        paid: 0,
+        loading: 200,
+    };
+    let loose = |crates: u32| {
+        CrateRow::new(
+            n(crates),
+            vec![CrateComponent::new(
+                ProductId::new(LIME),
+                n(2),
+                SaleUnit::Piece,
+            )],
+        )
+        .with_price("Loose Two".into(), alm_core::Money::from_minor_units(2_500))
+    };
+    let pieces = |quantity: u32| {
+        DraftLine::new(ProductId::new(LIME), n(quantity))
+            .with_unit(SaleUnit::Piece)
+            .with_rate(Some(alm_core::Money::from_minor_units(1_000)))
+    };
+    let core = p.core();
+    let Intent::PostSale(mut piece) = sale(&core, &bill(1, 1)) else {
+        unreachable!()
+    };
+    piece
+        .draft
+        .replace_line(std::num::NonZeroUsize::MIN, pieces(2));
+    piece.prices = vec![alm_core::Money::from_minor_units(1_000)];
+    p.owner("2 pieces with loading", &Intent::PostSale(piece));
+    p.owner("3 packets with loading", &sale(&core, &bill(2, 3)));
+    let Intent::PostSale(mut crated) = sale(&core, &bill(3, 1)) else {
+        unreachable!()
+    };
+    let mut only = alm_core::ProvisionalDraft::new(crated.draft.id(), Vec::new())
+        .with_customer(crated.draft.customer().clone())
+        .with_bill_date(crated.draft.bill_date())
+        .with_loading_rate(crated.draft.loading_rate());
+    only.add_crate_row(loose(1));
+    crated.draft = only;
+    crated.prices = Vec::new();
+    p.owner("a crate of two loose pieces", &Intent::PostSale(crated));
+    let sell = p
+        .core()
+        .products
+        .iter()
+        .find(|r| r.id == LIME)
+        .unwrap()
+        .sell
+        .minor_units();
+    assert!(
+        p.owner(
+            "first Pcs/Packet after the sales",
+            &product_pack(LIME, false, "Synthetic Lime", sell, 6)
+        )
+        .is_some()
+    );
+    let edit = |p: &Pair, draft: u64| {
+        let shop = p.local.fixture();
+        let id = DraftId::new(draft);
+        let (review, receipt) = shop.current_sale(Role::Owner, id).unwrap();
+        let d = review.draft();
+        BillEdit {
+            revision: shop.sale_revision(Role::Owner, id).unwrap(),
+            customer: d.customer().clone(),
+            date: d.bill_date().unwrap(),
+            mode: review.mode(),
+            paid: receipt.received.unwrap(),
+            loading_rate: review.loading_rate(),
+            lines: d
+                .lines()
+                .iter()
+                .zip(review.unit_prices())
+                .enumerate()
+                .map(|(index, (line, price))| EditedLine {
+                    keep: Some(index),
+                    line: *line,
+                    price: *price,
+                })
+                .collect(),
+            crates: d
+                .crate_rows()
+                .iter()
+                .enumerate()
+                .map(|(index, row)| EditedCrate {
+                    keep: Some(index),
+                    row: row.clone(),
+                })
+                .collect(),
+        }
+    };
+    let send = |p: &mut Pair, step: &str, draft: u64, edit: BillEdit| {
+        p.owner(
+            step,
+            &Intent::EditBill {
+                draft: DraftId::new(draft),
+                edit: Box::new(edit),
+            },
+        )
+    };
+    let stock = |p: &Pair| {
+        p.core()
+            .owner
+            .unwrap()
+            .book
+            .products
+            .into_iter()
+            .find(|x| x.id == LIME)
+            .unwrap()
+            .piece_qty
+    };
+    let declared = stock(&p);
+    for draft in 1..=3 {
+        let mut dated = edit(&p, draft);
+        dated.date = alm_core::BillDate::new(2025, 5, 1).unwrap();
+        send(&mut p, "only the date", draft, dated);
+    }
+    assert_eq!(stock(&p), declared, "a date-only edit moves nothing");
+    let mut more = edit(&p, 1);
+    more.lines[0].line = pieces(3);
+    send(&mut p, "2 pieces to 3", 1, more);
+    let mut twice = edit(&p, 3);
+    twice.crates[0].row = loose(2);
+    send(&mut p, "the crate twice over", 3, twice);
+    assert_eq!(stock(&p), declared - 6 - 12);
+    p.owner(
+        "cancel",
+        &Intent::CancelSale {
+            draft: DraftId::new(1),
+            reason: None,
+        },
+    );
+    p.owner(
+        "restore",
+        &Intent::RestoreSale {
+            draft: DraftId::new(1),
+        },
+    );
+    p.finish();
+}
+
 /// Cash Book notes (HTML `goodsDesc`, `miscDesc`): a close with notes, an edit from before them
 /// that keeps them, one that changes and clears them, a Manager's close of today with a note,
 /// and a delete.

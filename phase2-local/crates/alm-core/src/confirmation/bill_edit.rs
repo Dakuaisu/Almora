@@ -177,16 +177,6 @@ impl ConfirmationFixture {
         let (review, keeps, packs) = self.edited_review(id, &original, edit, true)?;
         let amounts = review.amounts()?;
         let demands = review.piece_demands_with_packs(&packs)?;
-        let lines: Vec<_> = demands
-            .iter()
-            .zip(&keeps)
-            .map(|(demand, keep)| EditedDemand {
-                keep: *keep,
-                product: demand.product().value(),
-                pieces: demand.pieces(),
-                pack: demand.pack(),
-            })
-            .collect();
         let posted = original.draft.lines().len()
             + original
                 .draft
@@ -194,6 +184,24 @@ impl ConfirmationFixture {
                 .iter()
                 .map(|row| row.components().len())
                 .sum::<usize>();
+        let was = original.piece_demands_with_packs(&self.catalog.sale_packs(id, posted)?)?;
+        let lines: Vec<_> = demands
+            .iter()
+            .zip(&keeps)
+            .map(|(demand, keep)| EditedDemand {
+                keep: *keep,
+                product: demand.product().value(),
+                pieces: match keep {
+                    Some(old) => super::piece_demand::kept_pieces(
+                        self.catalog.line_pieces(id, *old),
+                        was[*old].pieces(),
+                        demand.pieces(),
+                    ),
+                    None => demand.pieces(),
+                },
+                pack: demand.pack(),
+            })
+            .collect();
         let catalog = self.catalog.stage_bill_edit(id, posted, &lines)?;
         let (DraftCustomer::Selected { id: before, .. }, DraftCustomer::Selected { id: after, .. }) =
             (original.draft.customer(), review.draft.customer())
@@ -312,6 +320,9 @@ impl ConfirmationFixture {
         let mut lines = Vec::with_capacity(edit.lines.len());
         let mut prices = Vec::new();
         let mut packs = Vec::new();
+        // The pack each line was sold with (DEC-035), for the review's amounts; `packs` are the
+        // lots' current ones, for its pieces.
+        let mut sold_packs = Vec::new();
         for edited in &edit.lines {
             if edited.price.minor_units() < 0 {
                 return Err(ConfirmationError::InvalidAmount);
@@ -331,7 +342,16 @@ impl ConfirmationFixture {
                             .with_unit(line.unit())
                             .with_rate(posted.rate()),
                     );
-                    packs.push(self.kept_pack(id, original, old, line, authority)?);
+                    let pack = self.kept_pack(id, original, old, line, authority)?;
+                    packs.push(pack);
+                    sold_packs.push(
+                        original
+                            .line_packs
+                            .as_ref()
+                            .and_then(|packs| packs.get(old))
+                            .copied()
+                            .unwrap_or(pack),
+                    );
                 }
                 None => {
                     match line.rate() {
@@ -345,7 +365,9 @@ impl ConfirmationFixture {
                         None => {}
                     }
                     lines.push(line);
-                    packs.push(self.component_pack(line.product_id(), line.unit())?);
+                    let pack = self.component_pack(line.product_id(), line.unit())?;
+                    packs.push(pack);
+                    sold_packs.push(pack);
                 }
             }
             keeps.push(edited.keep);
@@ -357,6 +379,7 @@ impl ConfirmationFixture {
             .with_loading_rate(edit.loading_rate);
         let mut kept_crates = BTreeSet::new();
         let mut crate_packs = Vec::new();
+        let mut sold_crate_packs = Vec::new();
         let starts: Vec<usize> = old_crates
             .iter()
             .scan(old_lines.len(), |next, row| {
@@ -383,19 +406,30 @@ impl ConfirmationFixture {
                     for (offset, component) in row.components().iter().enumerate() {
                         let index = starts[old] + offset;
                         keeps.push(Some(index));
-                        crate_packs.push(self.kept_crate_pack(
+                        let pack = self.kept_crate_pack(
                             id,
                             original,
                             index,
                             component.product,
                             authority,
-                        )?);
+                        )?;
+                        crate_packs.push(pack);
+                        sold_crate_packs.push(
+                            original
+                                .crate_packs
+                                .as_ref()
+                                .and_then(|packs| packs.get(index - old_lines.len()))
+                                .copied()
+                                .unwrap_or(pack),
+                        );
                     }
                 }
                 None => {
                     for component in row.components() {
                         keeps.push(None);
-                        crate_packs.push(self.component_pack(component.product, component.unit)?);
+                        let pack = self.component_pack(component.product, component.unit)?;
+                        crate_packs.push(pack);
+                        sold_crate_packs.push(pack);
                     }
                 }
             }
@@ -404,7 +438,9 @@ impl ConfirmationFixture {
         }
         super::posting::validate_bill(&draft)?;
         let ordinary = draft.lines().len();
-        let line_packs = draft.has_piece_lines().then(|| packs.clone());
+        // Piece lines freeze their packs; so does a line whose pack a declaration converted.
+        let line_packs =
+            (draft.has_piece_lines() || sold_packs != packs).then(|| sold_packs.clone());
         let checkout = (original.checkout.is_some() && ordinary == 0).then(|| CheckoutTerms {
             lines: Vec::new(),
             loading_rate: edit.loading_rate,
@@ -418,7 +454,7 @@ impl ConfirmationFixture {
             payment: ProposedPayment::Named(edit.paid),
             payment_mode: edit.mode,
             checkout,
-            crate_packs: (!edit.crates.is_empty()).then_some(crate_packs),
+            crate_packs: (!edit.crates.is_empty()).then_some(sold_crate_packs),
             line_packs,
         };
         Ok((review, keeps, demand_packs))

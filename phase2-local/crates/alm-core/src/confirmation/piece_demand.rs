@@ -53,6 +53,18 @@ impl PieceDemand {
     }
 }
 
+/// A kept line's pieces after an edit: what it holds now, scaled from `was` (its posted quantity
+/// as pieces at its current pack) to `now`. A first Pcs/Packet declaration multiplied what bills
+/// hold, so counting the quantity alone would give pieces back (DEC-035). As the authority's
+/// `alm_private.kept_pieces`.
+pub(in crate::confirmation) fn kept_pieces(held: u32, was: u32, now: u32) -> u32 {
+    let scaled = u64::from(held) * u64::from(now);
+    if held == 0 || was == 0 || scaled % u64::from(was) != 0 {
+        return now;
+    }
+    u32::try_from(scaled / u64::from(was)).unwrap_or(now)
+}
+
 impl Review {
     /// Converts ordinary lines followed by crate components to piece demands.
     ///

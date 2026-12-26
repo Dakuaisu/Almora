@@ -219,18 +219,38 @@ impl ConfirmationFixture {
             .checked_add(1)
             .ok_or(ConfirmationError::Overflow)?;
         let first = !self.checkout_products.contains_key(&product.value());
+        // DEC-035: a sale keeps the pack it was made with. A first declaration converts the
+        // pieces bills hold; a bill of Packet lines records each line's pack as sold, as the
+        // authority's `sale_lines.sold_pack` (Piece bills froze theirs at review).
+        let sold: Vec<_> = if first {
+            self.current_sales
+                .iter()
+                .filter(|(_, (review, ..))| review.line_packs.is_none())
+                .filter_map(|(&id, (review, ..))| {
+                    let lines = review.draft.lines();
+                    let packs: Vec<_> = (0..lines.len())
+                        .map(|i| {
+                            self.catalog
+                                .sale_line_pack(id, i)
+                                .unwrap_or(NonZeroU32::MIN)
+                        })
+                        .collect();
+                    lines
+                        .iter()
+                        .zip(&packs)
+                        .any(|(line, pack)| line.product_id() == product && *pack != terms.pack)
+                        .then_some((id, packs))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.catalog.configure_pack(product, terms.pack, first)?;
         if first {
             self.purchases.configure_first_pack(product, terms.pack);
-            // The bills' lines take the new pack with their converted pieces, as the
-            // authority's `checkout_pack_sync` rewrites `sale_lines.pack_size`.
-            for (review, _, _) in self.current_sales.values_mut() {
-                if let Some(packs) = review.line_packs.as_mut() {
-                    for (line, pack) in review.draft.lines().iter().zip(packs.iter_mut()) {
-                        if line.product_id() == product {
-                            *pack = terms.pack;
-                        }
-                    }
+            for (id, packs) in sold {
+                if let Some((review, ..)) = self.current_sales.get_mut(&id) {
+                    review.line_packs = Some(packs);
                 }
             }
         }

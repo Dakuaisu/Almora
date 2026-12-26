@@ -2039,3 +2039,102 @@ fn suppliers_are_added_renamed_and_deleted_through_rest() {
     );
     assert!(trial.projected().unwrap().snapshot.suppliers.is_empty());
 }
+
+/// DEC-035 on a device that pulls the bill from SQL: a Piece line sold with ₹2 loading a packet
+/// before the product's first Pcs/Packet keeps its pack, so after the declaration the bill opens
+/// at ₹24.00 with the same image and WhatsApp text, its stock and cost stay, and an edit of only
+/// the date moves nothing.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn a_bill_sold_before_the_first_pcs_per_packet_keeps_its_pack_through_rest() {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-as-sold");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    a_bill_sold_before_the_first_pcs_per_packet(&mut trial);
+}
+
+/// The scenario above, on whichever authority `trial` posts to.
+pub(crate) fn a_bill_sold_before_the_first_pcs_per_packet(trial: &mut Trial) {
+    use crate::dec039_tests::{apply, pieces, row};
+    use alm_core::confirmation::BalanceMode;
+    trial.set_owner(true).unwrap();
+    // A product with no Pcs/Packet declared: a piece is a packet.
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+    trial
+        .product_save(&crate::products_pack_tests::form(""))
+        .unwrap();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial.bill_add(id, std::num::NonZeroU32::MIN).unwrap();
+    apply(trial, &row("1", "2", "Piece", "10", "rate"));
+    trial
+        .bill_header(crate::bill_entry::Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            Some("2"),
+            crate::bill_entry::HeaderIntent::Save,
+        ))
+        .unwrap();
+    let draft = trial.current.as_ref().unwrap().0.id();
+    trial.bill_post("0").unwrap();
+    let held = pieces(trial, id);
+    let shown = |trial: &mut Trial| {
+        trial.refresh().unwrap();
+        let preview = trial
+            .posted
+            .bill_preview(Role::Owner, draft, BalanceMode::AsOnBillDate)
+            .unwrap();
+        let book = trial.projected().unwrap().snapshot.owner.unwrap().book;
+        let sale = book.sales.into_iter().find(|s| s.draft == draft).unwrap();
+        (
+            preview,
+            trial.bill_whatsapp_url(draft).unwrap(),
+            trial.bill_image(draft).unwrap().1,
+            (sale.total, sale.cost, sale.line_packs),
+        )
+    };
+    let before = shown(trial);
+    assert_eq!(before.0.total, Money::from_minor_units(2_400));
+
+    trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, id).unwrap());
+    trial
+        .product_save(&crate::products_pack_tests::form("6"))
+        .unwrap();
+    assert_eq!(
+        pieces(trial, id),
+        held * 6,
+        "the same stock in pieces of six"
+    );
+    let after = shown(trial);
+    assert_eq!(after, before, "the bill as it was sold, from SQL");
+    assert_eq!(
+        after.3.2,
+        Some(vec![1]),
+        "SQL reports the pack it was sold with"
+    );
+
+    trial.sale_edit_open(draft).unwrap();
+    trial
+        .sale_edit_save(map(&[("id", &draft.to_string()), ("date", "2025-05-01")]))
+        .unwrap();
+    assert_eq!(
+        pieces(trial, id),
+        held * 6,
+        "a date-only edit moves nothing"
+    );
+    let edited = shown(trial);
+    assert_eq!(edited.0.total, Money::from_minor_units(2_400));
+    assert_eq!(edited.3, before.3);
+}

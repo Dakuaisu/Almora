@@ -368,7 +368,12 @@ impl ConfirmationFixture {
         let moves: Vec<_> = before
             .iter()
             .zip(&after)
-            .map(|(old, new)| (old.product().value(), old.pieces(), new.pieces()))
+            .enumerate()
+            .map(|(index, (old, new))| {
+                let held = self.catalog.line_pieces(id, index);
+                let to = super::piece_demand::kept_pieces(held, old.pieces(), new.pieces());
+                (old.product().value(), held, to)
+            })
             .collect();
         let catalog = self.catalog.stage_line_edit(id, &moves)?;
         let movement = self

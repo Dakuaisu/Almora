@@ -625,3 +625,12 @@ fn a_listed_customers_other_balances_are_whole_rupees() {
     let options = trial.sale_edit_customer_search("Synthetic Cus");
     assert!(options.contains("9876543210"), "{options}");
 }
+
+/// Review 3, point 1 on this device's own authority: the bill keeps the pack it was sold with
+/// through the product's first Pcs/Packet (the REST test runs the same against SQL).
+#[test]
+fn a_bill_sold_before_the_first_pcs_per_packet_keeps_its_pack() {
+    let root = Root::new("as-sold-local");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    crate::rest_e2e::a_bill_sold_before_the_first_pcs_per_packet(&mut trial);
+}
