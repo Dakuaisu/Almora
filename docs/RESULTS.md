@@ -4596,3 +4596,5 @@ Otherwise the test changes widen stock figures from `u32` to `i64`. No test was 
 **Owner questions:**
 1. Make the core follow SQL for a Piece line's pack after a first Pcs/Packet declaration, or the other way round?
 2. Should Reports' movement tables write figures below zero as Stock does ("-4 + 2pc") rather than as minus and magnitude ("−3 + 4pc")?
+
+**Hosted (2026-12-26):** `20261227000000_selling_more_than_stock` was applied in one transaction with its ledger row. `hosted_check.sh` matched 50/50. pgTAP passed 896/896 across 26 files, each rolled back, with row counts identical before and after.
