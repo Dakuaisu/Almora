@@ -13,6 +13,8 @@
 //! randomized`; a failure prints its seed and step.
 #![forbid(unsafe_code)]
 
+#[path = "randomized/beyond_stock.rs"]
+mod beyond_stock;
 mod conformance;
 mod differential;
 mod pg_authority;
@@ -827,8 +829,19 @@ fn randomized_bills_agree_between_core_and_sql_and_add_up() {
     run_bills(true);
 }
 
-fn run_bills(with_sql: bool) {
-    let seeds: Vec<u64> = match std::env::var("ALM_RANDOM_SEED") {
+#[test]
+fn bills_beyond_the_stock_match_the_model_locally() {
+    beyond_stock::run(false);
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn bills_beyond_the_stock_match_the_model_in_core_and_sql() {
+    beyond_stock::run(true);
+}
+
+fn seeds() -> Vec<u64> {
+    match std::env::var("ALM_RANDOM_SEED") {
         Ok(seed) => vec![
             seed.trim_start_matches("0x")
                 .parse::<u64>()
@@ -836,7 +849,11 @@ fn run_bills(with_sql: bool) {
                 .expect("ALM_RANDOM_SEED"),
         ],
         Err(_) => SEEDS.to_vec(),
-    };
+    }
+}
+
+fn run_bills(with_sql: bool) {
+    let seeds = seeds();
     let all_seeds = seeds.len() == SEEDS.len();
     let mut moved_restores = 0;
     for seed in seeds {
