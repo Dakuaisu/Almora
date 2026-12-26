@@ -7,7 +7,6 @@ use alm_core::{BillDate, Role};
 use super::report_movement_state::{MovementMode, ReportsState};
 use super::{denied, reports_screen};
 use crate::gst_print::esc;
-use crate::quantity_display::magnitude_label;
 
 pub struct ReportsView<'a> {
     pub fixture: &'a ConfirmationFixture,
@@ -155,13 +154,10 @@ fn movement(view: &ReportsView<'_>) -> Result<String, String> {
     Ok(html)
 }
 
+/// Below zero as the Stock screen and the HTML's `stockLabel` write it: −22 pieces of a 6-pack
+/// read "-4 + 2pc".
 fn signed(pieces: i64, pack: std::num::NonZeroU32) -> String {
-    let value = magnitude_label(pieces.unsigned_abs(), pack.into());
-    if pieces < 0 {
-        format!("−{value}")
-    } else {
-        value
-    }
+    crate::quantity_display::stock_label(pieces, pack.into())
 }
 
 fn render_row(html: &mut String, row: &DailyPieceMovementRow<'_>, register: bool) {

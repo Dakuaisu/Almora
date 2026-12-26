@@ -257,7 +257,8 @@ fn stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost
     let movement = trial.render("reports").unwrap();
     let listed = row(&movement, "<tr><td>Synthetic Lime</td>");
     assert!(
-        listed.ends_with("<td class=\"num\"><b>−3</b></td>"),
+        // J2 (2): below zero as Stock and the HTML's `stockLabel` write it.
+        listed.ends_with("<td class=\"num\"><b>-3</b></td>"),
         "{listed}"
     );
     trial.reports.change("overview", day()).unwrap();

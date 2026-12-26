@@ -24,8 +24,9 @@ impl SignedTotal {
 
     fn display(&self) -> Result<String, ConfirmationError> {
         match self.positive.cmp(&self.negative) {
+            // `fmtN` of a negative total: "-3.5", as the HTML writes it.
             std::cmp::Ordering::Less => Ok(format!(
-                "−{}",
+                "-{}",
                 packet_ratio(self.negative.checked_sub(self.positive)?)
             )),
             std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
