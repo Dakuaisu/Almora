@@ -120,6 +120,7 @@ fn dashboard_renders_daily_and_monthly_frozen_piece_totals() {
         Role::Owner,
         day(30),
         DashboardPeriod::Today,
+        None,
     )
     .unwrap();
     assert!(today.matches("0.33 pkt").count() >= 2, "{today}");
@@ -129,6 +130,7 @@ fn dashboard_renders_daily_and_monthly_frozen_piece_totals() {
         Role::Owner,
         day(30),
         DashboardPeriod::Month,
+        None,
     )
     .unwrap();
     assert!(month.matches("0.5 pkt").count() >= 2, "{month}");
@@ -142,6 +144,7 @@ fn dashboard_renders_daily_and_monthly_frozen_piece_totals() {
         Role::Manager,
         day(30),
         DashboardPeriod::Month,
+        None,
     )
     .unwrap();
     assert!(!denied.contains("Packets Sold"), "{denied}");

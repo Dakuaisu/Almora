@@ -160,6 +160,7 @@ impl Trial {
                 "Crate bill #{} posted: {} packets ✓",
                 receipt.invoice, receipt.quantity
             );
+            self.open_saved_bill(draft.id());
         }
         self.current = None;
         Ok(())
@@ -201,7 +202,7 @@ pub fn bill_crate_remove(
 
 #[tauri::command(async)]
 pub fn bill_crate_post(state: State<'_, AppState>, terms: CratePost) -> Result<String, String> {
-    with(&state, "bill", |trial| {
+    with(&state, "estimate", |trial| {
         let mode = crate::billing::payment_mode(&terms.mode)?;
         trial.bill_crate_post_in(&terms.paid, mode)
     })

@@ -149,11 +149,15 @@ impl crate::Trial {
             .reviewed
             .clone()
             .ok_or("Review the sale before confirming.")?;
+        let draft = sale.draft.id();
         let outcome = self.send(&Intent::PostSale(sale))?;
         self.posting.invalidate();
         self.reviewed = None;
         match outcome {
-            Outcome::Sale(receipt) => Ok(receipt.invoice),
+            Outcome::Sale(receipt) => {
+                self.open_saved_bill(draft);
+                Ok(receipt.invoice)
+            }
             Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_) => {
                 Err("Unexpected outcome.".into())
             }
@@ -170,6 +174,12 @@ pub struct Post {
 }
 
 impl crate::Trial {
+    /// After a bill posts, the saved bill opens with Next Bill (HTML `showInvoice(saved, true)`).
+    pub(crate) fn open_saved_bill(&mut self, id: alm_core::DraftId) {
+        self.print_view = Some(id.to_string());
+        self.invoice_fresh = true;
+    }
+
     /// DEC-034: posts the saved bill (a Manager's, when online) through the same idempotent
     /// `post_sale` path as the Owner's review: each line at the selling rate this device holds,
     /// each crate row at its copied rate. The authority re-checks prices and terms; stale
@@ -197,6 +207,7 @@ impl crate::Trial {
             paid.trim()
         })
         .map_err(|_| "Enter the amount paid in rupees.")?;
+        let id = draft.id();
         let sale = SaleIntent {
             date: draft.bill_date().ok_or("Enter a valid bill date.")?,
             paid,
@@ -207,6 +218,7 @@ impl crate::Trial {
         match self.send(&Intent::PostSale(sale)) {
             Ok(Outcome::Sale(receipt)) => {
                 self.current = None;
+                self.open_saved_bill(id);
                 self.message = format!("Bill #{} posted ✓", receipt.invoice);
                 Ok(receipt.invoice)
             }
@@ -226,7 +238,7 @@ impl crate::Trial {
 
 #[tauri::command(async)]
 pub fn bill_post(state: State<'_, AppState>, terms: Post) -> Result<String, String> {
-    with(&state, "bill", |trial| {
+    with(&state, "estimate", |trial| {
         trial
             .bill_post_in(&terms.paid, payment_mode(&terms.mode)?)
             .map(drop)
@@ -253,7 +265,7 @@ pub fn sale_prepare(state: State<'_, AppState>, terms: Terms) -> Result<String, 
 #[tauri::command(async)]
 pub fn sale_confirm(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
     let id = id.value();
-    with(&state, "sales", |trial| {
+    with(&state, "estimate", |trial| {
         let invoice = trial.sale_confirm(id)?;
         trial.message = format!("Bill #{invoice} confirmed {}.", trial.authority_name());
         Ok(())

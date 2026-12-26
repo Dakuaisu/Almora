@@ -11,7 +11,7 @@ use crate::{Trial, refusal};
 
 pub mod export;
 pub mod platform;
-mod purchase;
+pub(crate) mod purchase;
 #[cfg(test)]
 mod regen;
 
@@ -91,6 +91,60 @@ impl Trial {
             )
             .map_err(refusal)?;
         Ok((format!("Bill-{}.png", bill.invoice), image))
+    }
+
+    /// The bill as WhatsApp text (`waText`) at the device's balance preference, with the
+    /// customer's mobile as the directory holds it (`""` for a walk-in or a typed name).
+    pub(crate) fn bill_text(&self, id: DraftId) -> Result<(String, String), String> {
+        let role = self.require(alm_core::permissions::Capability::ShareBill)?;
+        let mode = self.prefs.balance_mode();
+        let bill = self.posted.bill_preview(role, id, mode).map_err(refusal)?;
+        let labels: Vec<String> = bill
+            .lines
+            .iter()
+            .map(|line| {
+                line.label
+                    .clone()
+                    .unwrap_or_else(|| line.product.to_string())
+            })
+            .collect();
+        let lines: Vec<_> = bill
+            .lines
+            .iter()
+            .zip(&labels)
+            .map(|(line, label)| EstimateLineDisplay {
+                product: line.product,
+                label,
+            })
+            .collect();
+        let request = EstimateRequest {
+            role,
+            draft_id: id,
+            balance_mode: mode,
+            display: EstimateDisplay {
+                today: self.today()?,
+                lines: &lines,
+            },
+        };
+        let mut details = self
+            .directory
+            .bill_image_details(&bill.customer, bill.lines.iter().map(|line| line.product));
+        details.lines = self
+            .posted
+            .posted_bill_image_lines(role, id)
+            .map_err(refusal)?;
+        self.posted
+            .bill_image_extras(role, id, &mut details)
+            .map_err(refusal)?;
+        let party = party(
+            Some(self.shop.business_profile(role).map_err(refusal)?),
+            &details,
+        );
+        let text = self
+            .posted
+            .bill_whatsapp_text(request, &party, details.loading_rate)
+            .map_err(refusal)?;
+        Ok((text, details.customer_mobile.clone()))
     }
 
     /// The live estimate (print document) at the device's balance preference.

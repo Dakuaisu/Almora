@@ -77,7 +77,7 @@ pub fn purchases_screen(
         let id = row.id.index();
         let print = if owner {
             format!(
-                r#"<button class="btn sm" data-action="print_open" data-q="poprint" data-id="{}">🖨 Print</button> "#,
+                r#"<button class="btn sm" data-action="print_open" data-q="poprint" data-id="{0}">🖨 Print</button> <button class="btn sm wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{0}">💬 WhatsApp</button> "#,
                 row.selection.number
             )
         } else {

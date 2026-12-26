@@ -297,6 +297,7 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         Role::Owner,
         day(),
         DashboardPeriod::Month,
+        None,
     )
     .expect("dashboard");
     assert!(html.contains(
@@ -313,7 +314,7 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
     assert!(html.contains(
         r#"<div class="sl">Collected</div><div class="sv"><span class="priv">₹20</span>"#
     ));
-    assert!(html.contains(r#"<div class="sl">Receivables</div><div class="sv"><span class="priv">₹321</span></div><div class="ss">2 customers owe</div>"#));
+    assert!(html.contains(r#"<button class="stat tapme" type="button" data-action="dash_detail" data-q="receivables"><div class="sl">Receivables</div><div class="sv"><span class="priv">₹321</span></div><div class="ss">2 customers owe · tap for the list</div></button>"#));
     assert!(html.contains(&format!(
         r#"<span class="al">0–15 days</span><span class="av priv">{}</span>"#,
         money_r(ageing.d15)
@@ -327,6 +328,7 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         Role::Owner,
         next,
         DashboardPeriod::Today,
+        None,
     )
     .expect("today");
     assert!(html.contains("bills ₹0 · receipts ₹31"));
@@ -338,6 +340,7 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         Role::Manager,
         day(),
         DashboardPeriod::Month,
+        None,
     )
     .expect("denial");
     assert!(manager.contains("role=\"alert\""));
@@ -1594,6 +1597,7 @@ fn dashboard_ports_deltas_rates_packets_top_lists_and_svg_charts() {
         Role::Owner,
         day(),
         DashboardPeriod::Month,
+        None,
     )
     .unwrap();
     for part in [
@@ -1617,6 +1621,7 @@ fn dashboard_ports_deltas_rates_packets_top_lists_and_svg_charts() {
         Role::Manager,
         day(),
         DashboardPeriod::Month,
+        None,
     )
     .unwrap();
     assert!(!manager.contains("margin") && !manager.contains("<svg"));

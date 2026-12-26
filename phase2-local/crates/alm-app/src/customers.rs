@@ -39,6 +39,7 @@ pub fn customer_open(state: State<'_, AppState>, id: String) -> Result<String, S
             .customer(&trial.posted, &id)
             .map_err(refusal)?;
         trial.customers.open = Some(id);
+        trial.dash_detail = None;
         Ok(())
     })
 }

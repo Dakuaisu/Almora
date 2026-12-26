@@ -170,13 +170,17 @@ fn sales_screen_inner(
                         esc(reason)
                     )
                 },
-                if role == Role::Owner {
-                    format!(
-                        r#"<button class="btn sm" data-action="sale_restore_open" data-id="{id}">Undo</button>"#
-                    )
-                } else {
-                    String::new()
-                },
+                // View, then the Owner's Undo (HTML L6141-6149).
+                format!(
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button>{}"#,
+                    if role == Role::Owner {
+                        format!(
+                            r#" <button class="btn sm" data-action="sale_restore_open" data-id="{id}">↩ Undo</button>"#
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
             )
         } else {
             // The core edits named bills only: a walk-in keeps its full payment.
@@ -196,7 +200,7 @@ fn sales_screen_inner(
                 "",
                 String::new(),
                 format!(
-                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">🖨 Estimate</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button>{edit} <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button>"#
+                    r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="open_url" data-command="bill_whatsapp_url" data-id="{id}">WA</button>{edit} <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button>"#
                 ),
             )
         };

@@ -92,7 +92,17 @@ pub fn customers_screen(
         let (class, balance) = side(*balance_side);
         let _ = write!(
             html,
-            r#"<tr><td>{name}</td><td class="muted">{mobile}</td><td class="muted">{address}</td><td class="num{class}">{balance}</td><td class="num">{ledger}<button class="btn sm" data-action="customer_edit" data-id="{id}" aria-label="Edit customer">✎</button></td></tr>"#,
+            r#"<tr><td>{name}</td><td class="muted">{mobile}</td><td class="muted">{address}</td><td class="num{class}">{balance}</td><td class="num">{ledger}{remind}<button class="btn sm" data-action="customer_edit" data-id="{id}" aria-label="Edit customer">✎</button></td></tr>"#,
+            // `c.mobile && b > 0` (HTML L7180).
+            remind = if !customer.mobile.is_empty() && customer.balance.minor_units() > 0 {
+                format!(
+                    r#"<button class="btn sm wa" type="button" data-action="open_url" data-command="customer_reminder_url" data-id="{}" aria-label="Remind {}">Remind</button> "#,
+                    esc(&customer.id),
+                    esc(&customer.name)
+                )
+            } else {
+                String::new()
+            },
             // DEC-034: the ledger stays the Owner's.
             ledger = if role == Role::Owner {
                 format!(
@@ -143,7 +153,12 @@ pub fn customers_screen(
                     format!("{mobile} · {}", c.address())
                 },
             );
-        html += &ledger(fixture, role, (&row.id, &row.name), &contact)?;
+        let remind = projected
+            .customers
+            .iter()
+            .find(|c| c.id == row.id)
+            .is_some_and(|c| !c.mobile.is_empty() && c.balance.minor_units() > 0);
+        html += &ledger(fixture, role, (&row.id, &row.name), &contact, remind)?;
     }
     Ok(html)
 }
@@ -172,6 +187,7 @@ fn ledger(
     role: Role,
     (id, name): (&str, &str),
     contact: &str,
+    remind: bool,
 ) -> Result<String, ConfirmationError> {
     let ledger = fixture.customer_ledger_with_opening(role, &DraftCustomerId::new(id.into()))?;
     let (class, balance) = match BalanceSide::of(ledger.closing)? {
@@ -182,7 +198,16 @@ fn ledger(
         }
     };
     let mut html = format!(
-        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn sm" data-action="screen" data-tab="receipt">💵 Receive Payment</button></div>"#
+        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn sm" data-action="screen" data-tab="receipt">💵 Receive Payment</button>{}</div>"#,
+        // `c.mobile && bal > 0` (HTML L7363).
+        if remind {
+            format!(
+                r#"<button class="btn wa sm" type="button" data-action="open_url" data-command="customer_reminder_url" data-id="{}">💬 Send Reminder</button>"#,
+                esc(id)
+            )
+        } else {
+            String::new()
+        }
     );
     let _ = write!(
         html,

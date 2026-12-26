@@ -51,10 +51,12 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "sale_edit_keep"
         | "sale_edit_customer_search"
         | "sale_edit_item_search" => C::EditSale,
-        "bill_image_share" | "open_url" => C::ShareBill,
+        "bill_image_share" | "open_url" | "bill_whatsapp_url" => C::ShareBill,
+        "customer_reminder_url" => C::Customers,
+        "po_whatsapp_url" => C::PrintPurchaseOrder,
         "export_file" => C::Export,
         // The PO print view is checked again for its own row (`PrintPurchaseOrder`).
-        "print_open" => C::PrintEstimate,
+        "print_open" | "invoice_balance" | "invoice_close" => C::PrintEstimate,
         "print_page" => C::PrintBill,
         "settings_profile" => C::Settings,
         "backup_create" | "backup_restore" | "backup_share" => C::Backup,
@@ -65,7 +67,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "customer_opening" => C::SaveOpening,
         "cash_entry" | "cash_new" | "cash_close" | "cash_live" => C::CashBook,
         "cash_edit" => C::EditCashDay,
-        "dash_period" => C::Dashboard,
+        "dash_period" | "dash_detail" | "dash_detail_close" => C::Dashboard,
         "reports_movement" | "reports_date" => C::Reports,
         "reorder_copy_text" => C::Reorder,
         "rate_copy_text" | "rate_whatsapp_url" | "rate_brand" | "rate_group" | "rate_search"

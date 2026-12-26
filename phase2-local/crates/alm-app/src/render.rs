@@ -61,6 +61,7 @@ impl Trial {
                 self.role(),
                 self.today()?,
                 self.dash_period,
+                self.dash_detail,
             )?,
             "reorder" => views::reorder_screen(&self.posted, self.role()).map_err(refusal)?,
             "stock" => {
@@ -287,10 +288,33 @@ impl Trial {
                     .and_then(|text| DraftId::parse(text).ok())
                     .ok_or("No bill selected.")?;
                 let html = self.estimate_html(id)?;
-                views::gst_screen(&html, &format!("Estimate-{}", id.value())).replace(
-                    "Standalone GST tax invoice — not linked to stock or dues.",
-                    "Estimate (not a tax invoice).",
-                )
+                let role = self.require(alm_core::permissions::Capability::PrintEstimate)?;
+                let mode = self.prefs.balance_mode();
+                let bill = self.posted.bill_preview(role, id, mode).map_err(refusal)?;
+                let balance = if bill.can_toggle {
+                    let at = |mode| {
+                        self.posted
+                            .bill_preview(role, id, mode)
+                            .map(|preview| preview.balance)
+                            .map_err(refusal)
+                    };
+                    Some((
+                        mode,
+                        at(alm_core::confirmation::BalanceMode::AsOnBillDate)?,
+                        at(alm_core::confirmation::BalanceMode::Latest)?,
+                    ))
+                } else {
+                    None
+                };
+                views::invoice_screen(&views::InvoiceView {
+                    id,
+                    invoice: bill.invoice,
+                    customer: &bill.customer,
+                    date: bill.date,
+                    html: &html,
+                    fresh: self.invoice_fresh,
+                    balance,
+                })
             }
             "poprint" => {
                 let number = self

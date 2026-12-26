@@ -208,7 +208,7 @@ fn undo_asks_first_restores_the_bill_and_is_the_owners_alone() {
     let listed = row(&mut trial, 1);
     assert!(
         listed.contains(&format!(
-            r#"data-action="sale_restore_open" data-id="{id}">Undo</button>"#
+            r#"data-action="sale_restore_open" data-id="{id}">↩ Undo</button>"#
         )),
         "{listed}"
     );

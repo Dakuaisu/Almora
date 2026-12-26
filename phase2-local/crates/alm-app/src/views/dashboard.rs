@@ -5,7 +5,10 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::owner_billing::{BillingDirectory, CustomerFilter};
-use alm_core::confirmation::{ConfirmationFixture, DashboardError, DashboardPeriod, Delta};
+use alm_core::confirmation::{
+    AgeingBucket, ConfirmationFixture, CustomerLedgerKind, DashboardError, DashboardPeriod, Delta,
+    OpeningLedgerKind,
+};
 use alm_core::{BillDate, Role};
 
 use super::{denied, money_r};
@@ -23,6 +26,42 @@ fn chip(delta: Delta) -> String {
         _ => "",
     };
     format!(r#"<span class="delta {class}">{arrow}{text}</span>"#)
+}
+
+/// The list a Dashboard card opens (HTML `udhaarBreakdown` L3252, `udhaarAgeDetail` L2581).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DashDetail {
+    Receivables,
+    Band(AgeingBucket),
+}
+
+const BANDS: [(AgeingBucket, &str, &str); 4] = [
+    (AgeingBucket::D15, "d15", "0–15 days"),
+    (AgeingBucket::D30, "d30", "16–30 days"),
+    (AgeingBucket::D60, "d60", "31–60 days"),
+    (AgeingBucket::Old, "old", "60+ days"),
+];
+
+impl DashDetail {
+    pub fn parse(q: &str) -> Option<Self> {
+        if q == "receivables" {
+            return Some(Self::Receivables);
+        }
+        BANDS
+            .iter()
+            .find(|(_, key, _)| *key == q)
+            .map(|(bucket, ..)| Self::Band(*bucket))
+    }
+}
+
+fn whatsapp(id: &str, mobile: &str) -> String {
+    if mobile.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"<button class="btn wa sm" type="button" data-action="open_url" data-command="customer_reminder_url" data-id="{}">WA</button>"#,
+        esc(id)
+    )
 }
 
 fn stat(label: &str, value: &str, sub: &str) -> String {
@@ -43,6 +82,7 @@ pub fn dashboard_screen(
     role: Role,
     today: BillDate,
     period: DashboardPeriod,
+    detail: Option<DashDetail>,
 ) -> Result<String, String> {
     let dashboard = match fixture.dashboard(role, today, period) {
         Ok(dashboard) => dashboard,
@@ -106,10 +146,12 @@ pub fn dashboard_screen(
         ),
         &chip(insights.collected_delta),
     );
-    html += &stat(
-        "Receivables",
-        &money_r(book.receivable),
-        &format!("{} customers owe", book.debtors),
+    // A tappable card (HTML `stat(…, udhaarBreakdown)`).
+    let _ = write!(
+        html,
+        r#"<button class="stat tapme" type="button" data-action="dash_detail" data-q="receivables"><div class="sl">Receivables</div><div class="sv"><span class="priv">{}</span></div><div class="ss">{} customers owe · tap for the list</div></button>"#,
+        money_r(book.receivable),
+        book.debtors
     );
     html += &stat_with(
         "Packets Sold",
@@ -149,10 +191,11 @@ pub fn dashboard_screen(
     for row in top {
         let _ = write!(
             html,
-            r#"<div class="mini"><button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button><b class="neg priv">{}</b></div>"#,
+            r#"<div class="mini"><button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button><span class="row" style="gap:8px"><b class="neg priv">{}</b>{}</span></div>"#,
             esc(&row.customer.id),
             esc(&row.customer.name),
-            money_r(row.balance)
+            money_r(row.balance),
+            whatsapp(&row.customer.id, &row.customer.mobile)
         );
     }
     html += r#"</div></div><div class="split" style="margin-top:16px;grid-template-columns:1fr 1fr"><div class="card"><div class="sectit">How old is the udhaar</div>"#;
@@ -160,17 +203,24 @@ pub fn dashboard_screen(
     if ageing.rows.is_empty() {
         html += r#"<div class="empty">Nothing outstanding 🎉</div>"#;
     } else {
-        for (band, value) in [
-            ("0–15 days", ageing.d15),
-            ("16–30 days", ageing.d30),
-            ("31–60 days", ageing.d60),
-            ("60+ days", ageing.old),
-        ] {
-            let _ = write!(
-                html,
-                r#"<div class="agerow"><span class="al">{band}</span><span class="av priv">{}</span></div>"#,
-                money_r(value)
-            );
+        for ((_, key, band), value) in BANDS
+            .iter()
+            .zip([ageing.d15, ageing.d30, ageing.d60, ageing.old])
+        {
+            // An empty band has nothing to open (`val > 0.5`).
+            if value.minor_units() > 50 {
+                let _ = write!(
+                    html,
+                    r#"<button class="agerow tapme" type="button" title="See who owes this — {band}" data-action="dash_detail" data-q="{key}"><span class="al">{band}</span><span class="av priv">{}</span></button>"#,
+                    money_r(value)
+                );
+            } else {
+                let _ = write!(
+                    html,
+                    r#"<div class="agerow"><span class="al">{band}</span><span class="av priv">{}</span></div>"#,
+                    money_r(value)
+                );
+            }
         }
     }
     let _ = write!(
@@ -201,5 +251,171 @@ pub fn dashboard_screen(
             money_r(*total)
         );
     }
-    Ok(html + "</div></div></div>")
+    html += "</div></div></div>";
+    match detail {
+        Some(DashDetail::Receivables) => html += &receivables(fixture, &book)?,
+        Some(DashDetail::Band(bucket)) => html += &band(fixture, directory, &ageing, bucket)?,
+        None => {}
+    }
+    Ok(html)
+}
+
+fn last_payment(fixture: &ConfirmationFixture, id: &str) -> Result<Option<BillDate>, String> {
+    let ledger = fixture
+        .customer_ledger_with_opening(Role::Owner, &alm_core::DraftCustomerId::new(id.into()))
+        .map_err(refusal)?;
+    Ok(ledger
+        .entries
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                OpeningLedgerKind::Transaction(CustomerLedgerKind::Receipt { .. })
+            )
+        })
+        .filter_map(|e| e.date)
+        .max_by_key(BillDate::to_string))
+}
+
+/// `udhaarBreakdown`: everyone with a running balance, largest first.
+fn receivables(
+    fixture: &ConfirmationFixture,
+    book: &alm_core::confirmation::owner_billing::CustomerBook,
+) -> Result<String, String> {
+    let mut rows: Vec<_> = book
+        .rows
+        .iter()
+        .filter(|r| r.balance.minor_units() != 0)
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.balance.minor_units()));
+    let mut html = String::from(
+        r#"<div class="help" style="margin-bottom:8px">Everyone with a running balance — tap a name for the full ledger, WA to send a reminder.</div><div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Customer</th><th>Mobile</th><th>Last payment</th><th class="num">Balance</th><th class="num">Actions</th></tr></thead><tbody>"#,
+    );
+    if rows.is_empty() {
+        html += r#"<tr><td colspan="5"><div class="empty">No pending udhaar 🎉</div></td></tr>"#;
+    }
+    let (mut owe, mut receivable, mut advances) = (0, 0_i64, 0_i64);
+    for row in &rows {
+        let paise = row.balance.minor_units();
+        let balance = if paise > 0 {
+            owe += 1;
+            receivable += paise;
+            format!(r#"<span class="neg">{}</span>"#, money_r(row.balance))
+        } else {
+            advances -= paise;
+            format!(
+                r#"<span class="pos">{} adv</span>"#,
+                money_r(alm_core::Money::from_minor_units(-paise))
+            )
+        };
+        let paid = last_payment(fixture, &row.customer.id)?
+            .map_or_else(|| "never".to_owned(), BillDate::display);
+        let _ = write!(
+            html,
+            r#"<tr><td><button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button></td><td class="muted">{}</td><td class="muted">{paid}</td><td class="num" style="font-weight:800">{balance}</td><td class="num">{}</td></tr>"#,
+            esc(&row.customer.id),
+            esc(&row.customer.name),
+            esc(&row.customer.mobile),
+            if paise > 0 {
+                whatsapp(&row.customer.id, &row.customer.mobile)
+            } else {
+                String::new()
+            }
+        );
+    }
+    let _ = write!(
+        html,
+        r#"</tbody></table></div><div class="row" style="justify-content:flex-end;gap:18px;margin-top:12px;font-weight:800;font-size:15px"><span class="muted">{owe} customers owe</span>{}<span class="neg">Total udhaar {}</span></div>"#,
+        if advances > 0 {
+            format!(
+                r#"<span class="pos">Advances {}</span>"#,
+                money_r(alm_core::Money::from_minor_units(advances))
+            )
+        } else {
+            String::new()
+        },
+        money_r(alm_core::Money::from_minor_units(receivable))
+    );
+    Ok(super::modal(
+        "⏳",
+        "Udhaar — full list",
+        "dash_detail_close",
+        true,
+        &html,
+    ))
+}
+
+/// `udhaarAgeDetail`: the open amounts of one age band, oldest first.
+fn band(
+    fixture: &ConfirmationFixture,
+    directory: &BillingDirectory,
+    ageing: &alm_core::confirmation::AgeingReport,
+    bucket: AgeingBucket,
+) -> Result<String, String> {
+    let label = BANDS
+        .iter()
+        .find(|(b, ..)| *b == bucket)
+        .map_or("", |(.., label)| *label);
+    let mut rows: Vec<_> = ageing.rows.iter().filter(|r| r.bucket == bucket).collect();
+    rows.sort_by_key(|r| {
+        (
+            std::cmp::Reverse(r.age),
+            std::cmp::Reverse(r.due.minor_units()),
+        )
+    });
+    let mut html = format!(
+        r#"<div class="help" style="margin-bottom:9px">Every unpaid amount that has been outstanding {}. Payments always clear the oldest bill first, so these are what is genuinely still open. Tap a name for the ledger, a bill number to reprint it, or WA to send a reminder.</div><div class="tbl-wrap" style="max-height:54vh"><table><thead><tr><th>Customer</th><th>Mobile</th><th>From</th><th>Dated</th><th class="num">Age</th><th class="num">Amount</th><th class="num">Remind</th></tr></thead><tbody>"#,
+        label.to_lowercase()
+    );
+    if rows.is_empty() {
+        html += r#"<tr><td colspan="7"><div class="empty">Nothing in this band</div></td></tr>"#;
+    }
+    let mut total = 0_i64;
+    for row in &rows {
+        total += row.due.minor_units();
+        let customer = directory
+            .customer(fixture, row.customer_id.value())
+            .map_err(refusal)?;
+        let from = match (row.draft_id, row.invoice) {
+            (Some(draft), invoice) => format!(
+                r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft}">#{}</button>"#,
+                invoice.map_or_else(String::new, |n| n.to_string())
+            ),
+            (None, _) => r#"<span class="muted">Opening balance</span>"#.to_owned(),
+        };
+        let _ = write!(
+            html,
+            r#"<tr><td><button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button></td><td class="muted">{}</td><td>{from}</td><td class="muted">{}</td><td class="num muted">{}</td><td class="num" style="font-weight:700">{}</td><td class="num">{}</td></tr>"#,
+            esc(&customer.id),
+            esc(&customer.name),
+            if customer.mobile.is_empty() {
+                "—".to_owned()
+            } else {
+                esc(&customer.mobile)
+            },
+            row.date
+                .map_or_else(|| "before this app".to_owned(), BillDate::display),
+            if row.date.is_some() {
+                format!("{} days", row.age)
+            } else {
+                String::new()
+            },
+            money_r(row.due),
+            whatsapp(&customer.id, &customer.mobile)
+        );
+    }
+    let _ = write!(
+        html,
+        r#"</tbody></table></div><div class="row" style="justify-content:flex-end;gap:18px;margin-top:12px;font-weight:800;font-size:15px"><span class="muted">{} {}</span><span class="neg">Total {}</span></div>"#,
+        rows.len(),
+        if rows.len() == 1 { "item" } else { "items" },
+        money_r(alm_core::Money::from_minor_units(total))
+    );
+    Ok(super::modal(
+        "⏳",
+        &format!("Udhaar — {label}"),
+        "dash_detail_close",
+        true,
+        &html,
+    ))
 }

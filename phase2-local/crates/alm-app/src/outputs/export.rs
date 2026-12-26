@@ -52,6 +52,32 @@ pub fn print_open(state: State<'_, AppState>, id: String, q: String) -> Result<S
             alm_core::permissions::Capability::PrintEstimate
         })?;
         trial.print_view = Some(id);
+        trial.invoice_fresh = false;
+        trial.dash_detail = None;
+        Ok(())
+    })
+}
+
+/// "Balance to print" on the saved bill: this device's balance preference, as the HTML's
+/// `setInvLive` keeps it.
+#[tauri::command(async)]
+pub fn invoice_balance(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    let mode = match q.as_str() {
+        "latest" => alm_core::confirmation::BalanceMode::Latest,
+        "bill" => alm_core::confirmation::BalanceMode::AsOnBillDate,
+        _ => return Err("Unknown balance.".into()),
+    };
+    crate::with(&state, "estimate", |trial| {
+        trial.settings_preference(alm_core::preferences::Preference::Balance(mode))
+    })
+}
+
+/// Close on the saved bill: back to New Bill after posting it, else to Sales.
+#[tauri::command(async)]
+pub fn invoice_close(state: State<'_, AppState>) -> Result<String, String> {
+    let fresh = state.lock()?.invoice_fresh;
+    crate::with(&state, if fresh { "bill" } else { "sales" }, |trial| {
+        trial.invoice_fresh = false;
         Ok(())
     })
 }

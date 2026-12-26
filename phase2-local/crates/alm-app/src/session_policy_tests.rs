@@ -112,6 +112,7 @@ fn every_registered_command_uses_the_guarded_state() {
         include_str!("gst_sales.rs"),
         include_str!("products.rs"),
         include_str!("suppliers.rs"),
+        include_str!("reminders.rs"),
         include_str!("order.rs"),
         include_str!("purchases.rs"),
         include_str!("crates.rs"),

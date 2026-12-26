@@ -54,6 +54,7 @@ mod purchases;
 mod quantity_display;
 mod receipts;
 mod refusals;
+mod reminders;
 mod render;
 #[cfg(test)]
 mod report_movement_tests;
@@ -85,6 +86,8 @@ mod trial;
 mod views;
 #[cfg(test)]
 mod walk_in_tests;
+#[cfg(test)]
+mod whatsapp_tests;
 
 #[cfg(test)]
 use std::num::NonZeroU32;
@@ -223,8 +226,13 @@ pub fn run() {
                 billing::sale_edit_item_search,
                 outputs::platform::bill_image_share,
                 outputs::platform::open_url,
+                reminders::customer_reminder_url,
+                reminders::bill_whatsapp_url,
+                reminders::po_whatsapp_url,
                 outputs::export::export_file,
                 outputs::export::print_open,
+                outputs::export::invoice_balance,
+                outputs::export::invoice_close,
                 settings::settings_profile,
                 settings::settings_theme,
                 settings::settings_balance,
@@ -245,6 +253,8 @@ pub fn run() {
                 cashbook::cash_close,
                 cashbook::cash_live,
                 commands::dash_period,
+                commands::dash_detail,
+                commands::dash_detail_close,
                 commands::reports_movement,
                 commands::reports_date,
                 copy::reorder_copy_text,

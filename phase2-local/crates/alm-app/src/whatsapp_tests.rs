@@ -1,0 +1,310 @@
+//! WhatsApp as the HTML opens it (`waReminder` L5846, `waText` L4459, `waInvoice` L4768, `waPO`
+//! L6806) and the saved bill after posting (`showInvoice` L4360). Each test checks the exact link
+//! Rust gives the page; nothing is opened.
+use std::num::NonZeroU32;
+
+use alm_core::confirmation::owner_billing::CustomerContact;
+use alm_core::{DraftId, Money, ProductId, Role};
+use alm_sync::{Intent, PurchaseLineTerms, PurchaseOrderTerms};
+
+use crate::Trial;
+use crate::bill_entry::{Header, HeaderIntent};
+use crate::billing::Terms;
+use crate::billing_tests::day;
+use crate::screen_tests::Root;
+
+const CUSTOMER: &str = "batch1-customer";
+
+fn mobile(trial: &mut Trial, mobile: &str) {
+    trial
+        .send(&Intent::SaveCustomer(CustomerContact {
+            id: Some(CUSTOMER.into()),
+            name: "Synthetic Customer".into(),
+            mobile: mobile.into(),
+            addr1: String::new(),
+            addr2: String::new(),
+        }))
+        .unwrap();
+}
+
+/// The Owner reviews and confirms 2 Synthetic Lime (₹120.50) for the Synthetic Customer.
+fn post(trial: &mut Trial, paid: &str) -> DraftId {
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), NonZeroU32::new(2).unwrap())
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            CUSTOMER,
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: paid.into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    id
+}
+
+#[test]
+fn reminders_go_to_the_customer_from_customers_the_ledger_and_the_dashboard() {
+    let root = Root::new("wa-reminders");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    post(&mut trial, "0");
+    mobile(&mut trial, "");
+    let html = trial.render("customers").unwrap();
+    assert!(
+        !html.contains(&format!(
+            r#"data-command="customer_reminder_url" data-id="{CUSTOMER}""#
+        )),
+        "no Remind without a mobile"
+    );
+    // A mobile without ten digits shows Remind, which warns as the HTML does and opens nothing.
+    mobile(&mut trial, "12345");
+    assert!(
+        trial
+            .render("customers")
+            .unwrap()
+            .contains("Remind</button>")
+    );
+    assert_eq!(
+        trial.customer_reminder_url(CUSTOMER),
+        Err("No valid mobile for Synthetic Customer".into())
+    );
+    mobile(&mut trial, "+91 98765-43210");
+    let expected = "https://wa.me/919876543210?text=Dear%20Synthetic%20Customer%2C%0AThis%20is%20a%20gentle%20reminder%20from%20*ALM%20Enterprises%20(synthetic)*.%0AYour%20pending%20balance%20is%20*%E2%82%B9241*.%0AKindly%20clear%20at%20your%20convenience.%20Thank%20you!%20%F0%9F%99%8F";
+    assert_eq!(trial.customer_reminder_url(CUSTOMER).unwrap(), expected);
+
+    let remind = format!(
+        r#"data-action="open_url" data-command="customer_reminder_url" data-id="{CUSTOMER}""#
+    );
+    let html = trial.render("customers").unwrap();
+    assert!(
+        html.contains(&format!(
+            r#"<button class="btn sm wa" type="button" {remind} aria-label="Remind Synthetic Customer">Remind</button>"#
+        )),
+        "{html}"
+    );
+    trial.customers.open = Some(CUSTOMER.into());
+    let html = trial.render("customers").unwrap();
+    assert!(html.contains(&format!(
+        r#"<button class="btn wa sm" type="button" {remind}>💬 Send Reminder</button>"#
+    )));
+    trial.customers.open = None;
+
+    let html = trial.render("dashboard").unwrap();
+    assert!(html.contains(&format!(
+        r#"<button class="btn wa sm" type="button" {remind}>WA</button>"#
+    )));
+    trial.dash_detail = crate::views::DashDetail::parse("receivables");
+    let html = trial.render("dashboard").unwrap();
+    assert!(
+        html.contains(r#"aria-label="Udhaar — full list""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"<th>Customer</th><th>Mobile</th><th>Last payment</th><th class="num">Balance</th><th class="num">Actions</th>"#));
+    assert!(html.contains(r#"<td class="muted">+91 98765-43210</td><td class="muted">never</td><td class="num" style="font-weight:800"><span class="neg">₹241</span></td>"#), "{html}");
+    assert!(html.contains("Total udhaar ₹"));
+    trial.dash_detail = crate::views::DashDetail::parse("d15");
+    let html = trial.render("dashboard").unwrap();
+    assert!(
+        html.contains(r#"aria-label="Udhaar — 0–15 days""#),
+        "{html}"
+    );
+    assert!(html.contains("Every unpaid amount that has been outstanding 0–15 days."));
+    assert!(html.contains(r#"<th>Customer</th><th>Mobile</th><th>From</th><th>Dated</th><th class="num">Age</th><th class="num">Amount</th><th class="num">Remind</th>"#));
+    assert!(html.contains(&remind));
+
+    // A Manager reminds from Customers with the balance its book holds; no Dashboard.
+    trial.dash_detail = None;
+    trial.set_owner(false).unwrap();
+    assert_eq!(trial.customer_reminder_url(CUSTOMER).unwrap(), expected);
+    assert!(
+        trial
+            .render("customers")
+            .unwrap()
+            .contains("Remind</button>")
+    );
+    assert!(
+        !trial
+            .render("dashboard")
+            .unwrap()
+            .contains("customer_reminder_url")
+    );
+
+    // Paid up: no Remind.
+    trial.set_owner(true).unwrap();
+    trial
+        .send(&Intent::RecordReceipt {
+            customer: CUSTOMER.into(),
+            date: day(),
+            amount: Money::from_minor_units(24_100),
+            online: false,
+        })
+        .unwrap();
+    assert!(
+        !trial
+            .render("customers")
+            .unwrap()
+            .contains("Remind</button>")
+    );
+}
+
+#[test]
+fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting() {
+    let root = Root::new("wa-bill");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    mobile(&mut trial, "9876543210");
+    let id = post(&mut trial, "41");
+    // The saved bill opens straight after posting, with Next Bill.
+    assert_eq!(trial.print_view.as_deref(), Some(id.to_string().as_str()));
+    let html = trial.render("estimate").unwrap();
+    for control in [
+        r#"<button class="btn" type="button" data-action="invoice_close">Close</button>"#,
+        r#"data-action="print" data-title="Estimate-1-Synthetic Customer">🖨️ Print</button>"#,
+        r#"data-action="print" data-title="Estimate-1-Synthetic Customer">📄 Save PDF</button>"#,
+        r#"data-command="bill_whatsapp_url" data-id=""#,
+        r#"data-command="bill_image_share" data-id=""#,
+        r#"<button class="btn primary" type="button" data-action="bill_fresh">＋ Next Bill</button>"#,
+        r#"<div id="printable">"#,
+    ] {
+        assert!(html.contains(control), "{control}\n{html}");
+    }
+    let url = trial.bill_whatsapp_url(id).unwrap();
+    let text = "*ALM Enterprises (synthetic)*\n\n----------------------\n*Estimate #1*  (30-Apr-2025)\nParty: Synthetic Customer\n\nSynthetic Lime  ×2 = ₹241\nLoading/Delivery: ₹0\n----------------------\n*Bill Amount: ₹241*\nPaid: ₹41\n*Balance Due: ₹200*\n\nThank you! 🙏";
+    let mut expected = String::from("https://wa.me/919876543210?text=");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            expected.push(char::from(byte));
+        } else {
+            expected.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    assert_eq!(url, expected);
+
+    // Sales: View, the image and WA for any bill; Close goes back where it came from.
+    let sales = trial.render("sales").unwrap();
+    assert!(sales.contains(&format!(
+        r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="open_url" data-command="bill_whatsapp_url" data-id="{id}">WA</button>"#
+    )), "{sales}");
+    trial.print_view = Some(id.to_string());
+    trial.invoice_fresh = false;
+    let html = trial.render("estimate").unwrap();
+    assert!(!html.contains("Next Bill"));
+    // Balance to print, for a customer with a running balance.
+    assert!(html.contains("Balance to print:"), "{html}");
+    assert!(
+        html.contains("What they owed on 30-Apr-2025 — ₹200"),
+        "{html}"
+    );
+
+    // A walk-in has no mobile: the text goes to a chat the person picks, as in the HTML.
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let walk_in = trial.current.as_ref().unwrap().0.id();
+    let total = trial.walk_in_total().unwrap();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: total.to_rupee_text(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    assert!(
+        trial
+            .bill_whatsapp_url(walk_in)
+            .unwrap()
+            .starts_with("https://wa.me/?text=*ALM%20Enterprises")
+    );
+
+    // A Manager shares bills too (DEC-034), and its own post opens the saved bill.
+    trial.set_owner(false).unwrap();
+    assert_eq!(trial.bill_whatsapp_url(id).unwrap(), expected);
+    crate::walk_in_tests::walk_in_bill(&mut trial, 1);
+    let total = trial.walk_in_total().unwrap();
+    trial.bill_post(&total.to_rupee_text()).unwrap();
+    assert!(trial.invoice_fresh);
+    let html = trial.render("estimate").unwrap();
+    assert!(html.contains("＋ Next Bill"));
+    assert!(
+        !html.contains("Balance to print:"),
+        "a walk-in has no running balance"
+    );
+}
+
+#[test]
+fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
+    let root = Root::new("wa-po");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let order = |trial: &mut Trial, supplier: &str| {
+        trial
+            .send(&Intent::SavePurchaseOrder(PurchaseOrderTerms {
+                supplier: Some((None, supplier.into())),
+                date: Some(day()),
+                note: String::new(),
+                lines: vec![PurchaseLineTerms {
+                    product: Some(2),
+                    item: "Synthetic Soda".into(),
+                    ordered: 1_200,
+                    rate: Money::from_minor_units(3_600),
+                }],
+            }))
+            .unwrap();
+    };
+    order(&mut trial, "Synthetic Depot");
+    let number = trial.posted.purchase_order_list(Role::Owner).unwrap().rows[0]
+        .selection
+        .number;
+    let html = trial.render("purchases").unwrap();
+    assert!(html.contains(&format!(
+        r#"<button class="btn sm wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{number}">💬 WhatsApp</button>"#
+    )), "{html}");
+    let text = "https://wa.me/?text=*Order%20%E2%80%94%20ALM%20Enterprises%20(synthetic)*%20(30-Apr-2025)%0A%0ASynthetic%20Soda%20%E2%80%94%201%2C200%20cases%0A";
+    assert_eq!(
+        trial.po_whatsapp_url(number).unwrap(),
+        text,
+        "no mobile: no number"
+    );
+
+    let depot = trial
+        .posted
+        .purchase_suppliers(Role::Owner)
+        .unwrap()
+        .iter()
+        .find(|s| s.name == "Synthetic Depot")
+        .unwrap()
+        .id
+        .index();
+    trial
+        .send(&Intent::EditSupplier {
+            id: depot as u64,
+            name: "Synthetic Depot".into(),
+            mobile: "09876543210".into(),
+            note: String::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        trial.po_whatsapp_url(number).unwrap(),
+        text.replace("wa.me/?", "wa.me/919876543210?")
+    );
+
+    trial.set_owner(false).unwrap();
+    assert!(trial.po_whatsapp_url(number).is_err());
+    assert!(
+        !trial
+            .render("purchases")
+            .unwrap()
+            .contains("po_whatsapp_url")
+    );
+}

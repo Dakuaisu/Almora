@@ -94,6 +94,8 @@ pub(crate) struct Trial {
     pub(crate) suppliers: views::SuppliersState,
     pub(crate) cash_form: Option<(ManualCashBookDraft, Option<u64>)>,
     pub(crate) dash_period: alm_core::confirmation::DashboardPeriod,
+    /// The list a Dashboard card opened, if any.
+    pub(crate) dash_detail: Option<views::DashDetail>,
     pub(crate) reports: views::ReportsState,
     pub(crate) stock: views::StockState,
     pub(crate) godown_query: String,
@@ -128,6 +130,8 @@ pub(crate) struct Trial {
     pub(crate) restored: Option<(String, alm_store::synthetic_read_model::Store)>,
     /// The bill or PO number shown on the estimate / PO print views.
     pub(crate) print_view: Option<String>,
+    /// The estimate view was opened by posting its bill: Next Bill is offered.
+    pub(crate) invoice_fresh: bool,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
 }
@@ -237,6 +241,7 @@ impl Trial {
             suppliers: views::SuppliersState::default(),
             cash_form: None,
             dash_period: alm_core::confirmation::DashboardPeriod::Month,
+            dash_detail: None,
             reports: views::ReportsState::default(),
             stock: views::StockState::default(),
             godown_query: String::new(),
@@ -261,6 +266,7 @@ impl Trial {
             device_id: crate::dev_authority::device_id(device_root)?,
             restored: None,
             print_view: None,
+            invoice_fresh: false,
             legacy: None,
         };
         trial.reconnect()?;

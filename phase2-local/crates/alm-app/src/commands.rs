@@ -7,7 +7,30 @@ use crate::{AppState, gst_print, ipc, refusal, with};
 // otherwise blocks Android's input thread and triggers an ANR.
 #[tauri::command(async)]
 pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String> {
-    with(&state, &tab, |_| Ok(()))
+    with(&state, &tab, |trial| {
+        // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal.
+        trial.dash_detail = None;
+        Ok(())
+    })
+}
+
+/// Opens the list a Dashboard card or age band shows.
+#[tauri::command(async)]
+pub fn dash_detail(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    let detail = crate::views::DashDetail::parse(&q).ok_or("Unknown list.")?;
+    with(&state, "dashboard", |trial| {
+        trial.require_owner()?;
+        trial.dash_detail = Some(detail);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn dash_detail_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "dashboard", |trial| {
+        trial.dash_detail = None;
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
