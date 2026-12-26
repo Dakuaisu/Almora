@@ -280,12 +280,13 @@ fn adjust(
         on_hand_pieces = count.on_hand_pieces,
         pack = count.pack,
     );
-    Ok(super::modal(
+    Ok(super::guarded_modal(
         "🔧",
         &format!("Adjust — {name}"),
         "stock_adjust_close",
         false,
         &body,
+        "stock_adjust",
     ))
 }
 

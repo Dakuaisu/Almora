@@ -65,11 +65,12 @@ pub fn crate_builder(view: &BuilderView<'_>) -> String {
     } else {
         "Build a Crate"
     };
-    super::modal(
+    super::guarded_modal(
         "📦",
         title,
         "bill_crate_builder_close",
         true,
         &crate_builder_body(view),
+        "crate_builder",
     )
 }

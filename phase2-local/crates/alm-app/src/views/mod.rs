@@ -71,5 +71,5 @@ pub use stock::{StockState, stock_screen};
 pub use suppliers::{SuppliersState, suppliers_screen};
 pub use widgets::{
     CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, PASSWORD_INPUT, SearchOption, URL_INPUT, denied,
-    kpi, modal, money_r, notice, search_options,
+    guarded_modal, kpi, modal, money_r, notice, search_options,
 };

@@ -180,7 +180,7 @@ fn customer_form(form: &alm_core::confirmation::owner_billing::CustomerContact) 
     } else {
         "Add Customer"
     };
-    super::modal("👤", title, "customer_close", true, &body)
+    super::guarded_modal("👤", title, "customer_close", true, &body, "customer")
 }
 
 fn ledger(

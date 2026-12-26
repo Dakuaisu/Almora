@@ -759,3 +759,54 @@ fn switching_account_or_role_closes_this_rounds_dialogs_and_lists() {
     clean(&trial);
     assert!(!trial.render("bill").unwrap().contains("crate-builder"));
 }
+
+/// Item 10: the five forms the HTML guards (`modal(..., {guard: true})`) ask "Discard changes?"
+/// through one shared dialog; Edit Bill and Cancel Bill keep their own `data-dismiss`, and a
+/// dialog that is not a form is not guarded.
+#[test]
+fn the_htmls_guarded_forms_carry_the_discard_question() {
+    let root = Root::new("guarded-forms");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let guarded = |html: &str, key: &str| {
+        html.contains(&format!(r#" data-guard="{key}">"#))
+            && html.contains(r#"<template data-discard>"#)
+            && html.contains(r#"data-discard="no">Keep editing</button>"#)
+            && html.contains(r#"data-discard="yes">Discard changes</button>"#)
+    };
+    trial.supplier_edit("new").unwrap();
+    assert!(guarded(&trial.render("suppliers").unwrap(), "supplier"));
+    trial.suppliers = Default::default();
+    trial.customer_edit("new").unwrap();
+    assert!(guarded(&trial.render("customers").unwrap(), "customer"));
+    trial.customers = Default::default();
+    trial.cash_form = Some((
+        alm_core::confirmation::manual_cashbook::ManualCashBookDraft::new(
+            Some(day()),
+            alm_core::confirmation::manual_cashbook::CashBookAmounts::ZERO,
+        ),
+        None,
+    ));
+    assert!(guarded(&trial.render("expenses").unwrap(), "cash_entry"));
+    trial.cash_form = None;
+    trial.stock.adjust = Some(alm_core::ProductId::new(1));
+    assert!(guarded(&trial.render("stock").unwrap(), "stock_adjust"));
+    trial.stock.adjust = None;
+    trial.render("bill").unwrap();
+    trial.bill_crate_build(None).unwrap();
+    assert!(guarded(&trial.render("bill").unwrap(), "crate_builder"));
+    trial.crate_builder = None;
+
+    saved_draft(&mut trial, 7);
+    let serial = review(&mut trial);
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    trial.sale_edit_open(DraftId::new(7)).unwrap();
+    let edit = trial.render("sales").unwrap();
+    assert!(edit.contains("data-dismiss") && !edit.contains("data-guard"));
+    trial.sale_edit_close();
+    trial.customers.open = Some("batch1-customer".into());
+    assert!(
+        !trial.render("customers").unwrap().contains("data-guard"),
+        "the ledger"
+    );
+}

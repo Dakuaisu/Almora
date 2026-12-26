@@ -631,7 +631,8 @@ test("Esc and the backdrop press a dialog's data-dismiss control, after an open 
   assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start" && c !== "search"), []);
 });
 
-test("without data-dismiss the backdrop presses the dialog's close and Esc leaves it open", async () => {
+// Changed with item 10: Esc closes any dialog with nothing typed, as the HTML's dismissModal (L1597).
+test("without data-dismiss, Esc and the backdrop press the dialog's close", async () => {
   const h = harness({ sale_restore_close: "<p>sales</p>" });
   await tick(0);
   const close = element({ dataset: { action: "sale_restore_close" } });
@@ -639,11 +640,103 @@ test("without data-dismiss the backdrop presses the dialog's close and Esc leave
   h.ids.overlay.classList.add("show");
   const esc = { key: "Escape", target: element(), preventDefault() { this.prevented = true; } };
   h.ids.app.listeners.keydown(esc);
-  assert.equal(esc.prevented, undefined);
-  assert.deepEqual(h.calls.slice(1), []);
+  await tick(0);
+  assert.equal(esc.prevented, true);
+  assert.deepEqual(h.calls.slice(1).map((c) => c.command), ["sale_restore_close"]);
   h.ids.overlay.listeners.mousedown({ target: h.ids.overlay });
   await tick(0);
-  assert.deepEqual(h.calls.slice(1).map((c) => c.command), ["sale_restore_close"]);
+  assert.deepEqual(h.calls.slice(1).map((c) => c.command), ["sale_restore_close", "sale_restore_close"]);
+});
+
+// The HTML's guarded forms (`modal(..., {guard: true})`, L1536, L1573-1593): Rust marks the
+// dialog data-guard and renders the question in its <template data-discard>.
+function guardedDialog(h, key = "supplier") {
+  const shown = { question: null };
+  const close = element({ dataset: { action: `${key}_close` } });
+  close.closest = (s) => (s.includes("button[data-action]") ? close : null);
+  const answer = (value) => {
+    const button = element({ dataset: { discard: value } });
+    button.closest = (s) => (s === "button[data-discard]" ? button : null);
+    return button;
+  };
+  const question = element({ remove() { shown.question = null; } });
+  const template = { content: { cloneNode: () => question } };
+  const form = element({
+    dataset: { guard: key },
+    hidden: false,
+    querySelector: (s) => (s === "template[data-discard]" ? template : s === ".x[data-action]" ? close : null),
+  });
+  const mount = h.ids.modalmount;
+  mount.append = (node) => { shown.question = node; };
+  mount.querySelector = (s) => (s === ".modal[data-guard]" ? form : s === "[data-discard-question]" ? shown.question : null);
+  h.ids.overlay.querySelector = (s) => (s === ".modal .x[data-action]" ? close : null);
+  h.ids.view.querySelector = () => ({ content: {}, dataset: {} });
+  const body = element();
+  const field = element({ name: "name", dataset: {} });
+  field.closest = (s) => (s === ".modal[data-guard] .body" ? body : null);
+  const opener = element({ dataset: { action: `${key}_edit` } });
+  opener.closest = (s) => (s.includes("button[data-action]") ? opener : null);
+  const open = async () => { await h.ids.app.listeners.click({ target: opener }); await tick(0); };
+  const esc = async () => {
+    const event = { key: "Escape", target: element(), preventDefault() { this.prevented = true; } };
+    h.ids.app.listeners.keydown(event);
+    await tick(0);
+    return event;
+  };
+  const commands = () => h.calls.map((c) => c.command).filter((c) => c !== "start");
+  return { form, field, question, shown, yes: answer("yes"), no: answer("no"), open, esc, commands };
+}
+
+test("a guarded dialog with nothing typed closes on Esc", async () => {
+  const h = harness({});
+  await tick(0);
+  const d = guardedDialog(h);
+  await d.open();
+  assert.equal((await d.esc()).prevented, true);
+  assert.deepEqual(d.commands(), ["supplier_edit", "supplier_close"]);
+  assert.equal(d.shown.question, null);
+});
+
+test("once typed in, Esc and the backdrop ask; Keep editing goes back and Discard closes", async () => {
+  const h = harness({});
+  await tick(0);
+  const d = guardedDialog(h);
+  await d.open();
+  h.ids.overlay.listeners.input({ target: d.field });
+  await d.esc();
+  assert.equal(d.shown.question, d.question, "the question is shown");
+  assert.equal(d.form.hidden, true, "over the form, which keeps what was typed");
+  assert.deepEqual(d.commands(), ["supplier_edit"], "nothing is sent");
+  await d.esc();
+  assert.equal(d.shown.question, null, "Esc on the question keeps editing");
+  assert.equal(d.form.hidden, false);
+  h.ids.overlay.listeners.mousedown({ target: h.ids.overlay });
+  assert.equal(d.shown.question, d.question);
+  await h.ids.app.listeners.click({ target: d.no });
+  assert.equal(d.shown.question, null);
+  assert.deepEqual(d.commands(), ["supplier_edit"]);
+  h.ids.overlay.listeners.mousedown({ target: h.ids.overlay });
+  await h.ids.app.listeners.click({ target: d.yes });
+  await tick(0);
+  assert.equal(d.shown.question, null);
+  assert.deepEqual(d.commands(), ["supplier_edit", "supplier_close"]);
+});
+
+test("the dialog drawn again keeps its mark; another dialog starts clean", async () => {
+  const h = harness({});
+  await tick(0);
+  const d = guardedDialog(h, "crate_builder");
+  await d.open();
+  h.ids.app.listeners.change({ target: d.field });
+  await d.open();
+  await d.esc();
+  assert.equal(d.shown.question, d.question, "a full redraw of the same dialog still asks");
+  await d.esc();
+  d.form.dataset.guard = "customer";
+  await d.open();
+  await d.esc();
+  assert.equal(d.shown.question, null);
+  assert.deepEqual(d.commands().slice(-1), ["crate_builder_close"]);
 });
 
 test("a data-flush form sends its pending live edit before an action outside it", async () => {

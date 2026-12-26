@@ -24,6 +24,34 @@ function syncModal() {
   const modal = view.querySelector("#screen-modal");
   mount.replaceChildren(...(modal ? [modal.content] : []));
   overlay.classList.toggle("show", Boolean(modal));
+  const key = mount.querySelector(".modal[data-guard]")?.dataset.guard;
+  guarded = key ? { key, dirty: guarded?.key === key && guarded.dirty } : null;
+}
+
+// A dialog Rust marks data-guard (the HTML's `guard`) asks before Esc or the backdrop throws
+// away what was typed: the first edit, change or button press in its body marks it, the same
+// dialog drawn again keeps the mark, and its <template data-discard> holds the question.
+let guarded = null;
+function markGuarded(event) {
+  const target = event.target;
+  if (!guarded || !target.closest?.(".modal[data-guard] .body")) return;
+  if (event.type === "click" && !target.closest("button")) return;
+  guarded.dirty = true;
+}
+
+function askDiscard() {
+  const form = mount.querySelector(".modal[data-guard]");
+  form.hidden = true;
+  mount.append(form.querySelector("template[data-discard]").content.cloneNode(true));
+}
+
+function answerDiscard(discard) {
+  const question = mount?.querySelector("[data-discard-question]");
+  if (!question) return;
+  question.remove();
+  const form = mount.querySelector(".modal[data-guard]");
+  form.hidden = false;
+  if (discard) return act(form.querySelector(".x[data-action]"));
 }
 
 async function run(command, args, source) {
@@ -351,6 +379,7 @@ function pick(option) {
 }
 
 function onInput(event) {
+  markGuarded(event);
   const input = event.target;
   if (input.dataset.search) return startSearch(input, { delay: 150 });
   const form = input.closest("form[data-live]");
@@ -436,28 +465,32 @@ function onSearchKey(event) {
   highlight(search, Math.min(last, Math.max(0, next)));
 }
 
-// Closing by the dimmed backdrop presses the modal's own close button; a form that asks before
-// throwing away its changes (the HTML's `guard`) marks the control that asks with data-dismiss,
-// and Esc presses it too, once any open suggestion list has closed.
+// Esc and the dimmed backdrop close a dialog as its × does (the HTML's dismissModal), once any
+// open suggestion list has closed. A guarded dialog with something typed asks first; Edit Bill
+// and Cancel Bill mark the control that decides with data-dismiss. On the question, they keep
+// editing.
 function dismiss() {
+  if (mount?.querySelector("[data-discard-question]")) return answerDiscard(false);
   const ask = overlay.querySelector(".modal [data-dismiss]");
   if (ask) return ask.click();
+  if (guarded?.dirty) return askDiscard();
   const close = overlay.querySelector(".modal .x[data-action]");
-  if (close) act(close);
+  if (close) return act(close);
 }
 
 function onKey(event) {
   if (event.key === "Escape" && !event.isComposing && !openSearch && overlay?.classList.contains("show")) {
-    if (overlay.querySelector(".modal [data-dismiss]")) {
-      event.preventDefault();
-      return dismiss();
-    }
+    event.preventDefault();
+    return dismiss();
   }
   return onSearchKey(event);
 }
 
 function onClick(event) {
   dismissOutside(event.target);
+  const answer = event.target.closest?.("button[data-discard]");
+  if (answer?.dataset.discard !== undefined) return answerDiscard(answer.dataset.discard === "yes");
+  markGuarded(event);
   const option = event.target.closest("button[data-fill]");
   if (option) return pick(option);
   const opener = event.target.closest("button[data-search-open]");
@@ -500,6 +533,7 @@ if (overlay) {
 }
 
 app.addEventListener("change", (event) => {
+  markGuarded(event);
   const input = event.target;
   if (input.dataset.search) return;
   if (input.closest("form[data-live]")?.dataset.live === "gst_live") onInput(event);

@@ -200,7 +200,14 @@ fn entry_form(
         html += r#"<details style="margin-right:auto"><summary class="btn danger">Delete</summary><button class="btn danger" type="submit" name="intent" value="delete">Delete this entry</button></details>"#;
     }
     html += r#"<button class="btn" type="button" data-action="cash_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save</button></div></form>"#;
-    Ok(super::modal("📒", title, "cash_close", false, &html))
+    Ok(super::guarded_modal(
+        "📒",
+        title,
+        "cash_close",
+        false,
+        &html,
+        "cash_entry",
+    ))
 }
 
 /// The day-close card (`sysFor` / `updSys`), returned alone for live updates while typing.

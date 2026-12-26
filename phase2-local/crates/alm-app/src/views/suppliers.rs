@@ -152,5 +152,5 @@ fn supplier_form(form: &SupplierContact) -> String {
     } else {
         "Add Supplier"
     };
-    super::modal("🏭", title, "supplier_close", false, &body)
+    super::guarded_modal("🏭", title, "supplier_close", false, &body, "supplier")
 }

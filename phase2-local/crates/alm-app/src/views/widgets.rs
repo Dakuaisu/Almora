@@ -20,10 +20,35 @@ pub fn kpi(class: &str, label: &str, value: &str, sub: &str, icon: &str) -> Stri
 /// A modal as the HTML's modal() builds it (L1519–1560), delivered as `<template id="screen-modal">`
 /// for the glue to show; the × button carries the Rust command that closes it.
 pub fn modal(icon: &str, title: &str, close: &str, large: bool, body: &str) -> String {
+    dialog(icon, title, close, large, body, "")
+}
+
+const DISCARD_QUESTION: &str = r#"<template data-discard><div class="modal" role="dialog" aria-modal="true" aria-label="Discard changes?" data-discard-question><h3>⚠️ Discard changes?</h3><div class="body"><p class="help" style="line-height:1.6">This form has changes that are not saved yet.</p><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-discard="no">Keep editing</button><button class="btn danger" type="button" data-discard="yes">Discard changes</button></div></div></div></template>"#;
+
+/// A form as the HTML's `modal(..., {guard: true})` (L1536, L1573-1593): once something is
+/// typed or pressed in it, Esc or the backdrop asks "Discard changes?" (glue `data-guard`).
+/// `key` names the dialog, so it keeps its mark when drawn again.
+pub fn guarded_modal(
+    icon: &str,
+    title: &str,
+    close: &str,
+    large: bool,
+    body: &str,
+    key: &str,
+) -> String {
+    dialog(icon, title, close, large, body, key)
+}
+
+fn dialog(icon: &str, title: &str, close: &str, large: bool, body: &str, guard: &str) -> String {
     let size = if large { " lg" } else { "" };
     let title = esc(title);
+    let (guard, question) = if guard.is_empty() {
+        (String::new(), "")
+    } else {
+        (format!(r#" data-guard="{}""#, esc(guard)), DISCARD_QUESTION)
+    };
     format!(
-        r#"<template id="screen-modal"><div class="modal{size}" role="dialog" aria-modal="true" aria-label="{title}"><h3>{icon} {title}<button class="x" type="button" aria-label="Close" data-action="{close}" style="margin-left:auto">×</button></h3><div class="body">{body}</div></div></template>"#
+        r#"<template id="screen-modal"><div class="modal{size}" role="dialog" aria-modal="true" aria-label="{title}"{guard}><h3>{icon} {title}<button class="x" type="button" aria-label="Close" data-action="{close}" style="margin-left:auto">×</button></h3><div class="body">{body}</div>{question}</div></template>"#
     )
 }
 
