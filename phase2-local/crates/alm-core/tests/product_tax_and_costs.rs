@@ -206,3 +206,54 @@ fn opening_stock_cost_values_the_opening_stock_on_hand_and_blank_leaves_it() {
         Some(rs(after.minor_units() + 2 * 9_000))
     );
 }
+
+fn purchasing_buy(shop: &ConfirmationFixture) -> Money {
+    let book = shop.owner_book(OWNER, &ManualCashBook::default()).unwrap();
+    book.purchasing
+        .products
+        .iter()
+        .find(|(id, ..)| *id == LIME.value())
+        .map(|(_, _, buy)| *buy)
+        .unwrap()
+}
+
+/// The HTML has one buy price: a save that leaves it alone leaves the purchasing buy price
+/// alone too, as the authority does (`purchase_buy_minor` changes only with the Buy price).
+#[test]
+fn a_save_that_keeps_the_buy_price_leaves_the_purchasing_buy_price_alone() {
+    use alm_core::confirmation::ProductText;
+    let mut shop = shop();
+    let purchasing = purchasing_buy(&shop);
+    let mut entry = shop.open_product_entry(OWNER, LIME).unwrap();
+    let buy = entry.pricing().buy();
+    assert_ne!(buy, purchasing, "the seed's two buy prices differ");
+    let sell = entry.pricing().sell().to_rupee_text();
+    entry
+        .apply_text(&ProductText {
+            item: "Synthetic Lime",
+            brand: "Synthetic",
+            buy: &buy.to_rupee_text(),
+            sell: &sell,
+            reorder_level: "5",
+        })
+        .unwrap();
+    shop.save_product_entry(OWNER, &entry).unwrap();
+    assert_eq!(purchasing_buy(&shop), purchasing, "the Buy price was kept");
+
+    let mut entry = shop.open_product_entry(OWNER, LIME).unwrap();
+    entry
+        .apply_text(&ProductText {
+            item: "Synthetic Lime",
+            brand: "Synthetic",
+            buy: "71",
+            sell: &sell,
+            reorder_level: "5",
+        })
+        .unwrap();
+    shop.save_product_entry(OWNER, &entry).unwrap();
+    assert_eq!(
+        purchasing_buy(&shop),
+        rs(7_100),
+        "a changed Buy price follows"
+    );
+}

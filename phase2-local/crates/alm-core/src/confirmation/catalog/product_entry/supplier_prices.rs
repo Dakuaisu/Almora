@@ -63,8 +63,13 @@ impl ProductEntry {
 }
 
 impl ConfirmationFixture {
-    pub(super) fn save_product_entry_prices(&mut self, id: ProductId, form: &ProductEntry) {
-        if form.buy_edited {
+    pub(super) fn save_product_entry_prices(
+        &mut self,
+        id: ProductId,
+        form: &ProductEntry,
+        buy_changed: bool,
+    ) {
+        if form.buy_edited && buy_changed {
             self.purchases.set_registered_buy(id, form.pricing.buy());
         }
         self.purchases

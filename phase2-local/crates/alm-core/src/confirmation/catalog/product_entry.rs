@@ -412,6 +412,16 @@ impl ConfirmationFixture {
             label,
         };
         let terms = self.packet_terms(form)?;
+        // The HTML keeps one buy price: the purchasing one follows only a changed Buy price,
+        // as the authority's `purchase_buy_minor` does.
+        let buy_changed = match form.target {
+            Target::New(_) => true,
+            Target::Existing(id) => self
+                .catalog
+                .products
+                .get(&id.value())
+                .is_none_or(|product| product.pricing.buy() != form.pricing.buy()),
+        };
         match form.target {
             Target::New(id) => {
                 if self.catalog.products.contains_key(&id.value()) {
@@ -466,7 +476,7 @@ impl ConfirmationFixture {
                 Ok(())
             }
         }?;
-        self.save_product_entry_prices(id, form);
+        self.save_product_entry_prices(id, form, buy_changed);
         Ok(())
     }
 

@@ -10,6 +10,71 @@
 --     cost per packet of the opening stock still on hand (the lots with no receipt date);
 --     blank leaves it. Bills keep the cost they were sold at.
 -- A save without these keys, as every earlier device sends, changes neither.
+--
+-- A bill keeps the cost it was sold at: each piece a line takes from a lot now records its cost
+-- (`sale_line_lots.cost_minor`) when the pieces are taken or their number changes, as the core's
+-- allocation records do, and the book and the line-only edits read it from there rather than
+-- from the lot, whose opening cost can now change. Rows from before are costed at their lot's
+-- cost, which could not change until now.
+
+alter table public.sale_line_lots add column cost_minor bigint;
+
+update public.sale_line_lots a set cost_minor = case when l.unit_cost_minor is not null then
+        div(2 * a.piece_qty::numeric * l.unit_cost_minor + l.pack_size, 2 * l.pack_size)::bigint end
+    from public.product_lots l where l.id = a.lot_id;
+
+create function alm_private.sale_line_lot_cost()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+    select case when l.unit_cost_minor is not null then
+            div(2 * new.piece_qty::numeric * l.unit_cost_minor + l.pack_size,
+                2 * l.pack_size)::bigint end
+        into new.cost_minor
+        from public.product_lots l where l.id = new.lot_id;
+    return new;
+end;
+$$;
+
+create trigger sale_line_lot_cost
+    before insert or update of piece_qty on public.sale_line_lots
+    for each row execute function alm_private.sale_line_lot_cost();
+
+do $migration$
+declare
+    v_source text := pg_catalog.pg_get_functiondef('alm_private.crate_rows(jsonb)'::regprocedure);
+    v_seam text := $seam$                case when l.unit_cost_minor is not null then
+                    div(2 * a.piece_qty::numeric * l.unit_cost_minor + l.pack_size,
+                        2 * l.pack_size)::bigint end,$seam$;
+begin
+    if (length(v_source) - length(replace(v_source, v_seam, ''))) / length(v_seam) <> 1 then
+        raise exception 'product costs: crate_rows does not match';
+    end if;
+    execute replace(v_source, v_seam, $new$                a.cost_minor,$new$);
+end;
+$migration$;
+
+do $migration$
+declare
+    v_body text;
+    v_source text;
+    v_known text := $seam$            select case when coalesce(bool_and(l.unit_cost_minor is not null), true)
+                    then coalesce(sum(a.quantity * l.unit_cost_minor), 0)$seam$;
+begin
+    foreach v_body in array array['edit_sale_body', 'edit_crate_sale_body',
+        'edit_mixed_sale_packets_body'] loop
+        v_source := pg_catalog.pg_get_functiondef(
+            ('alm_private.' || v_body || '(text,jsonb)')::regprocedure);
+        if (length(v_source) - length(replace(v_source, v_known, ''))) / length(v_known) <> 1 then
+            raise exception 'product costs: % does not match', v_body;
+        end if;
+        execute replace(v_source, v_known, $new$            select case when coalesce(bool_and(a.cost_minor is not null), true)
+                    then coalesce(sum(a.cost_minor), 0)$new$);
+    end loop;
+end;
+$migration$;
 
 alter function alm_private.save_product_api(text, jsonb) rename to save_product_before_costs;
 
@@ -72,6 +137,7 @@ begin
 end;
 $$;
 
+revoke all on function alm_private.sale_line_lot_cost() from public, anon, authenticated;
 revoke all on function alm_private.save_product_before_costs(text, jsonb)
     from public, anon, authenticated;
 revoke all on function alm_private.save_product_api(text, jsonb) from public, anon, authenticated;
