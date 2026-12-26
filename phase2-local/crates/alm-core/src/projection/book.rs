@@ -266,12 +266,22 @@ pub struct BookOrder {
     pub lines: Vec<BookOrderLine>,
 }
 
+/// A supplier, written `[id, name]`, or `[id, name, mobile, note]` with `true` after a deleted
+/// one, so a book without contacts reads and writes as before.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BookSupplier {
+    pub id: u64,
+    pub name: String,
+    pub mobile: String,
+    pub note: String,
+    pub deleted: bool,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BookPurchasing {
     /// `(product, item, buy rate)` known to purchasing, in catalog order.
     pub products: Vec<(u64, String, Money)>,
-    /// `(id, name)`.
-    pub suppliers: Vec<(u64, String)>,
+    pub suppliers: Vec<BookSupplier>,
     /// The suppliers shown as price-comparison columns, in column order.
     pub price_suppliers: Vec<u64>,
     /// `(product, running average receipt cost)`.

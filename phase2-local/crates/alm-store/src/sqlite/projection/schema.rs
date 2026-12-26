@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS projected_cancel_reasons (
 ) STRICT;
 ";
 
+/// Suppliers' Mobile, Note / Area and deletion, by position, for the suppliers that have any.
+/// Owner only, as every supplier row is; created on older Owner files, which had none.
+pub(super) const SUPPLIER_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS owner_supplier_contacts (
+    position INTEGER PRIMARY KEY, mobile TEXT NOT NULL, note TEXT NOT NULL,
+    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1))
+) STRICT;
+";
+
 pub(super) const OWNER_BOOK_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS owner_buy_rates (product INTEGER PRIMARY KEY, buy INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS owner_supplier_prices (
@@ -161,7 +170,8 @@ const PROJECTED: [&str; 22] = [
     "projected_manager_loading",
 ];
 
-const OWNER_PROJECTED: [&str; 7] = [
+const OWNER_PROJECTED: [&str; 8] = [
+    "owner_supplier_contacts",
     "owner_sale_costs",
     "owner_stock_value",
     "owner_buy_rates",
@@ -202,7 +212,7 @@ pub(super) fn clear_rows(tx: &Transaction<'_>, role: Role) -> rusqlite::Result<(
     Ok(())
 }
 
-fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+pub(super) fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
         [table],

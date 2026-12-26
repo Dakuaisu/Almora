@@ -155,14 +155,18 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
             )
             .expect("seed customer");
     }
-    for (id, name) in &book.purchasing.suppliers {
+    for s in &book.purchasing.suppliers {
         client
             .execute(
-                "INSERT INTO public.suppliers (id, name, price_column) VALUES ($1, $2, $3)",
+                "INSERT INTO public.suppliers (id, name, price_column, mobile, note, deleted)
+                 VALUES ($1, $2, $3, $4, $5, $6)",
                 &[
-                    &sql_id(*id),
-                    name,
-                    &book.purchasing.price_suppliers.contains(id),
+                    &sql_id(s.id),
+                    &s.name,
+                    &book.purchasing.price_suppliers.contains(&s.id),
+                    &s.mobile,
+                    &s.note,
+                    &s.deleted,
                 ],
             )
             .expect("seed supplier");

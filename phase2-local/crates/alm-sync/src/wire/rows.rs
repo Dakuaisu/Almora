@@ -207,6 +207,9 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, Authorit
         .map(|r| ProjectedSupplier {
             id: number(&r["id"]),
             name: text(&r["name"]),
+            mobile: text(&r["mobile"]),
+            note: text(&r["note"]),
+            deleted: r["deleted"].as_bool().unwrap_or(false),
         })
         .collect();
     s.crates = list(&d["crates"])

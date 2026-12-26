@@ -270,6 +270,9 @@ impl ConfirmationFixture {
             snapshot.suppliers.push(ProjectedSupplier {
                 id: index(supplier.id.index())?,
                 name: supplier.name.clone(),
+                mobile: supplier.mobile.clone(),
+                note: supplier.note.clone(),
+                deleted: supplier.deleted,
             });
         }
         let grid = self

@@ -50,6 +50,12 @@ pub(super) fn write_books(
             "INSERT INTO projected_suppliers VALUES (?1, ?2, ?3)",
             rusqlite::params![position(i)?, signed(r.id)?, r.name],
         )?;
+        if !r.mobile.is_empty() || !r.note.is_empty() || r.deleted {
+            tx.execute(
+                "INSERT INTO owner_supplier_contacts VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![position(i)?, r.mobile, r.note, r.deleted],
+            )?;
+        }
     }
     for (i, r) in s.crates.iter().enumerate() {
         tx.execute(
@@ -110,11 +116,22 @@ pub(super) fn read_books(conn: &Connection) -> Result<ProjectionSnapshot, DraftS
         )?,
         suppliers: rows(
             conn,
-            "SELECT id, name FROM projected_suppliers ORDER BY position",
+            // A Manager file has no supplier rows and no contacts table.
+            if super::schema::table_exists(conn, "owner_supplier_contacts")? {
+                "SELECT s.id, s.name, coalesce(c.mobile, ''), coalesce(c.note, ''),
+                     coalesce(c.deleted, 0)
+                 FROM projected_suppliers s LEFT JOIN owner_supplier_contacts c USING (position)
+                 ORDER BY s.position"
+            } else {
+                "SELECT id, name, '', '', 0 FROM projected_suppliers ORDER BY position"
+            },
             |r| {
                 Ok(ProjectedSupplier {
                     id: id(r, 0)?,
                     name: r.get(1)?,
+                    mobile: r.get(2)?,
+                    note: r.get(3)?,
+                    deleted: r.get(4)?,
                 })
             },
         )?,

@@ -93,9 +93,11 @@ pub fn open_url(state: State<'_, AppState>, url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// A `wa.me` link whose text is `encodeURIComponent`d, as the HTML builds every one: besides
+/// `%`-escapes, only the characters that function leaves as they are.
 fn whatsapp_link(url: &str) -> bool {
     url.starts_with("https://wa.me/")
         && url
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b":/-._~%?=".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b":/-._~%?=!*'()".contains(&b))
 }

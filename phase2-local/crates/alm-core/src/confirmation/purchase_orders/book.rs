@@ -10,7 +10,7 @@ use super::{
 use crate::ProductId;
 use crate::confirmation::ConfirmationError;
 use crate::projection::book::{
-    BookOrder, BookOrderLine, BookOrderReceipt, BookPurchasing, BookReceiptInventory,
+    BookOrder, BookOrderLine, BookOrderReceipt, BookPurchasing, BookReceiptInventory, BookSupplier,
 };
 
 fn index(value: usize) -> Result<u64, ConfirmationError> {
@@ -36,7 +36,15 @@ impl PurchaseBook {
             suppliers: self
                 .suppliers
                 .iter()
-                .map(|s| Ok((index(s.id.0)?, s.name.clone())))
+                .map(|s| {
+                    Ok(BookSupplier {
+                        id: index(s.id.0)?,
+                        name: s.name.clone(),
+                        mobile: s.mobile.clone(),
+                        note: s.note.clone(),
+                        deleted: s.deleted,
+                    })
+                })
                 .collect::<Result<_, ConfirmationError>>()?,
             price_suppliers: self
                 .price_suppliers
@@ -121,10 +129,13 @@ impl PurchaseBook {
             suppliers: book
                 .suppliers
                 .iter()
-                .map(|(id, name)| {
+                .map(|s| {
                     Ok(SavedPurchaseSupplier {
-                        id: PurchaseSupplierId(position(*id)?),
-                        name: name.clone(),
+                        id: PurchaseSupplierId(position(s.id)?),
+                        name: s.name.clone(),
+                        mobile: s.mobile.clone(),
+                        note: s.note.clone(),
+                        deleted: s.deleted,
                     })
                 })
                 .collect::<Result<_, ConfirmationError>>()?,

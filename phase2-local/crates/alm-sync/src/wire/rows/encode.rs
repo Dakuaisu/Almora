@@ -55,8 +55,17 @@ fn encode_rows(s: &ProjectionSnapshot) -> Value {
                 "paytm": m(a.paytm), "phonepe": m(a.phonepe), "goods": m(a.goods),
                 "misc": m(a.misc), "salary": m(a.salary), "debt": m(a.debt)})
         }).collect::<Vec<_>>(),
-        "suppliers": s.suppliers.iter().map(|r| json!({"id": r.id, "name": r.name}))
-            .collect::<Vec<_>>(),
+        "suppliers": s.suppliers.iter().map(|r| {
+            let mut row = json!({"id": r.id, "name": r.name});
+            if !r.mobile.is_empty() || !r.note.is_empty() {
+                row["mobile"] = json!(r.mobile);
+                row["note"] = json!(r.note);
+            }
+            if r.deleted {
+                row["deleted"] = json!(true);
+            }
+            row
+        }).collect::<Vec<_>>(),
         "crates": s.crates.iter().map(|r| json!({"id": r.id, "name": r.name,
             "price": m(r.price), "components": r.components})).collect::<Vec<_>>(),
         "godown": s.godown.iter().map(|r| json!({"item": r.item, "cases": r.cases,

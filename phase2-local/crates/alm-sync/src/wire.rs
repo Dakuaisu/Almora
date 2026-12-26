@@ -155,7 +155,26 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             ("save_product", terms)
         }
         Intent::DeleteProduct { id } => ("delete_product", json!({"id": id})),
-        Intent::AddSupplier { name } => ("add_supplier", json!({"name": name})),
+        Intent::AddSupplier { name, mobile, note } => {
+            let mut terms = json!({"name": name});
+            if !mobile.is_empty() || !note.is_empty() {
+                terms["mobile"] = json!(mobile);
+                terms["note"] = json!(note);
+            }
+            ("add_supplier", terms)
+        }
+        // Edit and Delete go through `add_supplier` with the supplier's `id`, as an Edit Bill
+        // goes through `edit_sale`, so the permission matrix's SQL rows are unchanged.
+        Intent::EditSupplier {
+            id,
+            name,
+            mobile,
+            note,
+        } => (
+            "add_supplier",
+            json!({"id": id, "name": name, "mobile": mobile, "note": note}),
+        ),
+        Intent::DeleteSupplier { id } => ("add_supplier", json!({"id": id, "delete": true})),
         Intent::SetSupplierPrices { product, rates } => (
             "set_supplier_prices",
             json!({"product_id": product, "rates": rates.iter().map(|(s, r)|

@@ -31,7 +31,8 @@ pub use receive_form::{ReceiveForm, ReceiveFormError, ReceiveFormRow};
 pub use receiving::{ReceiveLine, ReceiveRequest, ReceiveResult};
 pub use supplier_book::{SupplierBookRow, parse_quote};
 pub use supplier_prices::{
-    SupplierPrice, SupplierPriceComparison, SupplierPriceEdit, SupplierPriceError, SupplierPriceRow,
+    SupplierContact, SupplierContactError, SupplierPrice, SupplierPriceComparison,
+    SupplierPriceEdit, SupplierPriceError, SupplierPriceRow,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,6 +80,14 @@ pub struct PurchaseDraft {
 pub struct SavedPurchaseSupplier {
     pub id: PurchaseSupplierId,
     pub name: String,
+    /// Mobile and Note / Area as typed on Suppliers (HTML `editSupplier`), trimmed.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub mobile: String,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub note: String,
+    /// Deleted from Suppliers: kept so its orders and quotes keep their supplier, never listed.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

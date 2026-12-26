@@ -138,6 +138,8 @@ fn batch2() {
         "supplier",
         &Intent::AddSupplier {
             name: "Batch Two Traders".into(),
+            mobile: String::new(),
+            note: String::new(),
         },
     ));
     p.owner(
@@ -2733,6 +2735,69 @@ fn selling_more_than_stock() {
             &product_pack(SIX, false, item, 6_000, 12)
         )
         .is_some()
+    );
+    p.finish();
+}
+
+/// Suppliers' Mobile and Note / Area, Edit with its rename and Delete (HTML `editSupplier`),
+/// with orders and quotes under the names, the refusals, and a purchase order that lists a
+/// deleted supplier again.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn supplier_contacts() {
+    let Some(mut p) = Pair::new("supplier_contacts") else {
+        return;
+    };
+    let add = |name: &str, mobile: &str, note: &str| Intent::AddSupplier {
+        name: name.into(),
+        mobile: mobile.into(),
+        note: note.into(),
+    };
+    let edit = |id: u64, name: &str, mobile: &str, note: &str| Intent::EditSupplier {
+        id,
+        name: name.into(),
+        mobile: mobile.into(),
+        note: note.into(),
+    };
+    let quote = |supplier: u64, rate: Option<i64>| Intent::SetSupplierPrices {
+        product: 3,
+        rates: vec![(supplier, rate.map(alm_core::Money::from_minor_units))],
+    };
+    let depot = created(p.owner("add", &add("Diff Depot", "+91 98765-43210", "Sadar")));
+    let plain = created(p.owner("add plain", &add("Plain Traders", "", "")));
+    p.owner("add blank", &add("  ", "1", ""));
+    p.owner("add taken", &add("diff DEPOT", "", ""));
+    p.owner(
+        "po",
+        &purchase(
+            "Diff Depot",
+            "2025-05-03",
+            &[("Synthetic Orange", Some(3), 4, 2_900)],
+        ),
+    );
+    p.owner("quote", &quote(depot, Some(2_800)));
+    p.owner("quote plain", &quote(plain, Some(2_700)));
+    p.owner("rename", &edit(depot, "Diff & Sons", "98111 22333", ""));
+    p.owner("rename taken", &edit(depot, "PLAIN traders", "", ""));
+    p.owner("rename blank", &edit(depot, " ", "", ""));
+    p.owner("edit unknown", &edit(99, "Nobody", "", ""));
+    p.owner(
+        "same name, new note",
+        &edit(plain, "Plain Traders", "", "Gate 2"),
+    );
+    p.owner("delete quoted", &Intent::DeleteSupplier { id: depot });
+    p.owner("delete again", &Intent::DeleteSupplier { id: depot });
+    p.owner("edit deleted", &edit(depot, "Back", "", ""));
+    p.owner("unquote plain", &quote(plain, None));
+    p.owner("delete unquoted", &Intent::DeleteSupplier { id: plain });
+    p.owner("add deleted again", &add("diff & sons", "9", "Back"));
+    p.owner(
+        "po lists the deleted",
+        &purchase(
+            "Plain Traders",
+            "2025-05-04",
+            &[("Synthetic Orange", Some(3), 1, 2_900)],
+        ),
     );
     p.finish();
 }

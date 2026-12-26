@@ -88,7 +88,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "stock_count" | "stock_adjust" | "stock_adjust_close" => C::CountStock,
         "products_filter" | "product_new" | "product_edit" | "product_save" | "product_close"
         | "product_delete" | "product_preview" => C::Products,
-        "supplier_add" => C::AddSupplier,
+        "supplier_edit" | "supplier_close" | "supplier_whatsapp_url" => C::Suppliers,
+        "supplier_save" => C::AddSupplier,
+        "supplier_delete_open" | "supplier_delete" => C::DeleteSupplier,
         "supplier_quotes" => C::SetSupplierPrices,
         "order_add"
         | "order_qty"

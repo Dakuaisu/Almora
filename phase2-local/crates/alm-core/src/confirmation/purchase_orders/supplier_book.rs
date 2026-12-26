@@ -13,6 +13,8 @@ impl PurchaseSupplierId {
 pub struct SupplierBookRow {
     pub id: PurchaseSupplierId,
     pub name: String,
+    pub mobile: String,
+    pub note: String,
     /// Purchase orders with at least one receipt (`poBought(po) > 0`).
     pub purchases: usize,
     /// Received quantity times receipt rate, summed over every receipt (`poBought`).
@@ -29,11 +31,11 @@ pub fn parse_quote(text: &str) -> Result<Option<Money>, crate::RupeesError> {
 }
 
 impl ConfirmationFixture {
-    /// Owner-only suppliers sorted by name.
+    /// Owner-only listed suppliers sorted by name.
     pub fn supplier_book(&self, role: Role) -> Result<Vec<SupplierBookRow>, PurchaseError> {
         owner(role)?;
         let mut rows = Vec::new();
-        for supplier in &self.purchases.suppliers {
+        for supplier in self.purchases.suppliers.iter().filter(|s| !s.deleted) {
             let mut purchases = 0;
             let mut bought = 0_i64;
             for order in self
@@ -63,6 +65,8 @@ impl ConfirmationFixture {
             rows.push(SupplierBookRow {
                 id: supplier.id,
                 name: supplier.name.clone(),
+                mobile: supplier.mobile.clone(),
+                note: supplier.note.clone(),
                 purchases,
                 bought: Money::from_minor_units(bought),
             });

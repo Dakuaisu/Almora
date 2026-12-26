@@ -111,7 +111,16 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
         "productdel" => Intent::DeleteProduct { id: f.num("id")? },
         "supplier" => Intent::AddSupplier {
             name: f.text("name")?,
+            mobile: f.get("mobile").map_or(Some(String::new()), unescape)?,
+            note: f.get("note").map_or(Some(String::new()), unescape)?,
         },
+        "supplieredit" => Intent::EditSupplier {
+            id: f.num("id")?,
+            name: f.text("name")?,
+            mobile: f.text("mobile")?,
+            note: f.text("note")?,
+        },
+        "supplierdel" => Intent::DeleteSupplier { id: f.num("id")? },
         "quotes" => Intent::SetSupplierPrices {
             product: f.num("product")?,
             rates: f.list("rates", |p| match p {

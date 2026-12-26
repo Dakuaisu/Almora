@@ -5,7 +5,10 @@ use super::{
     SavedPurchaseSupplier, owner,
 };
 
+mod contacts;
 mod rename;
+
+pub use contacts::{SupplierContact, SupplierContactError};
 
 #[cfg(test)]
 mod legacy_delete;
@@ -120,14 +123,24 @@ struct PriceSupplierColumns<'a> {
 }
 
 impl PurchaseBook {
+    /// The supplier a purchase order names, added when there is none (HTML L6729). A deleted
+    /// supplier of that name is listed again, with no mobile or note, as the HTML adds one.
     pub(super) fn supplier_id_or_insert(&mut self, name: &str) -> PurchaseSupplierId {
-        if let Some(supplier) = self.suppliers.iter().find(|supplier| supplier.name == name) {
+        if let Some(supplier) = self
+            .suppliers
+            .iter_mut()
+            .find(|supplier| supplier.name == name)
+        {
+            supplier.deleted = false;
             return supplier.id;
         }
         let id = PurchaseSupplierId(self.suppliers.len());
         self.suppliers.push(SavedPurchaseSupplier {
             id,
             name: name.to_owned(),
+            mobile: String::new(),
+            note: String::new(),
+            deleted: false,
         });
         id
     }
@@ -136,13 +149,19 @@ impl PurchaseBook {
         &mut self,
         name: &str,
     ) -> Option<SavedPurchaseSupplier> {
-        let name = name.trim();
-        if name.is_empty() || self.suppliers.iter().any(|supplier| supplier.name == name) {
-            return None;
+        self.add_supplier_contact(name, "", "")
+    }
+
+    /// Keeps the explicit price columns in supplier order, as the authority lists them.
+    pub(super) fn show_price_column(&mut self, id: PurchaseSupplierId) {
+        if !self.price_suppliers.contains(&id) {
+            let at = self
+                .price_suppliers
+                .iter()
+                .position(|s| s.0 > id.0)
+                .unwrap_or(self.price_suppliers.len());
+            self.price_suppliers.insert(at, id);
         }
-        let id = self.supplier_id_or_insert(name);
-        self.price_suppliers.push(id);
-        self.suppliers.get(id.0).cloned()
     }
 
     pub(in crate::confirmation) fn price_suppliers(&self) -> Vec<SavedPurchaseSupplier> {
@@ -169,6 +188,7 @@ impl PurchaseBook {
                 columns
                     .contacts
                     .iter()
+                    .filter(|supplier| !supplier.deleted)
                     .filter(|supplier| !columns.explicit.contains(&supplier.id)),
             )
             .filter(|supplier| names.insert(supplier.name.clone()))

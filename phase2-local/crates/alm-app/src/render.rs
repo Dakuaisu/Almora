@@ -82,7 +82,7 @@ impl Trial {
             }
             "products" => views::products_screen(&self.posted, self.role(), &self.products)
                 .map_err(refusal)?,
-            "suppliers" => views::suppliers_screen(&self.posted, self.role())?,
+            "suppliers" => views::suppliers_screen(&self.posted, self.role(), &self.suppliers)?,
             "order" => {
                 views::order_screen(&self.posted, self.role(), &self.order).map_err(refusal)?
             }

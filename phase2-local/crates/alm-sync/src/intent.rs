@@ -67,8 +67,22 @@ pub enum Intent {
     DeleteProduct {
         id: u64,
     },
+    /// Suppliers' Add Supplier; Mobile and Note / Area are empty in requests from before them.
     AddSupplier {
         name: String,
+        mobile: String,
+        note: String,
+    },
+    /// Suppliers' Edit Supplier: a new name renames its orders and quotes too.
+    EditSupplier {
+        id: u64,
+        name: String,
+        mobile: String,
+        note: String,
+    },
+    /// Suppliers' Delete: its orders and quotes stay.
+    DeleteSupplier {
+        id: u64,
     },
     /// One product row of supplier quotes: `(supplier index, rate or clear)`.
     SetSupplierPrices {
@@ -183,6 +197,8 @@ impl Intent {
             Self::SaveProduct(_) => C::SaveProduct,
             Self::DeleteProduct { .. } => C::DeleteProduct,
             Self::AddSupplier { .. } => C::AddSupplier,
+            Self::EditSupplier { .. } => C::EditSupplier,
+            Self::DeleteSupplier { .. } => C::DeleteSupplier,
             Self::SetSupplierPrices { .. } => C::SetSupplierPrices,
             Self::SavePurchaseOrder(_) => C::SavePurchaseOrder,
             Self::ReceivePurchaseOrder { .. } => C::ReceiveGoodsAtRates,

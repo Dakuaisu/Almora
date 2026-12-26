@@ -26,6 +26,8 @@ pub(super) fn multi_pack_trial(root: &Root) -> Trial {
     trial
         .send(&alm_sync::Intent::AddSupplier {
             name: "Synthetic count supplier".into(),
+            mobile: String::new(),
+            note: String::new(),
         })
         .unwrap();
     trial

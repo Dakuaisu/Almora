@@ -95,7 +95,28 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             ))
         ),
         Intent::DeleteProduct { id } => format!("productdel id={id}"),
-        Intent::AddSupplier { name } => format!("supplier name={}", escape(name)),
+        Intent::AddSupplier { name, mobile, note } => format!(
+            "supplier name={}{}",
+            escape(name),
+            // Nothing without a mobile or note, so a request from before them keeps its text.
+            if mobile.is_empty() && note.is_empty() {
+                String::new()
+            } else {
+                format!(" mobile={} note={}", escape(mobile), escape(note))
+            }
+        ),
+        Intent::EditSupplier {
+            id,
+            name,
+            mobile,
+            note,
+        } => format!(
+            "supplieredit id={id} name={} mobile={} note={}",
+            escape(name),
+            escape(mobile),
+            escape(note)
+        ),
+        Intent::DeleteSupplier { id } => format!("supplierdel id={id}"),
         Intent::SetSupplierPrices { product, rates } => format!(
             "quotes product={product} rates={}",
             list(rates, |(s, r)| vec![s.to_string(), opt(*r, money)])

@@ -47,6 +47,8 @@ pub enum Capability {
     SaveProduct,
     DeleteProduct,
     AddSupplier,
+    EditSupplier,
+    DeleteSupplier,
     SetSupplierPrices,
     SavePurchaseOrder,
     ReceiveGoods,
@@ -147,6 +149,8 @@ pub const MATRIX: &[Row] = &[
     row(C::SaveProduct, O, Limit::None, &["save_product"]),
     row(C::DeleteProduct, O, Limit::None, &["delete_product"]),
     row(C::AddSupplier, O, Limit::None, &["add_supplier"]),
+    row(C::EditSupplier, O, Limit::None, &["add_supplier"]),
+    row(C::DeleteSupplier, O, Limit::None, &["add_supplier"]),
     row(
         C::SetSupplierPrices,
         O,

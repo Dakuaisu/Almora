@@ -110,6 +110,9 @@ fn owner_snapshot() -> ProjectionSnapshot {
         suppliers: vec![ProjectedSupplier {
             id: 0,
             name: "Synthetic Wholesale".into(),
+            mobile: String::new(),
+            note: String::new(),
+            deleted: false,
         }],
         crates: vec![ProjectedCrate {
             id: 1,
@@ -671,4 +674,58 @@ fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_
     drop(store);
     let bytes = std::fs::read(file("manager")).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("shorts"));
+}
+
+#[test]
+fn a_projection_file_from_before_supplier_contacts_keeps_its_rows_and_then_stores_them() {
+    let root = Root::new("before-supplier-contacts");
+    let earlier = owner_snapshot();
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    store
+        .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
+        .unwrap();
+    drop(store);
+    let file = std::fs::read_dir(root.0.join("projections"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
+        .unwrap();
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("DROP TABLE owner_supplier_contacts;")
+        .unwrap();
+    drop(conn);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let kept = store
+        .load()
+        .unwrap()
+        .expect("the rows are kept, not rebuilt");
+    assert_eq!(kept.snapshot, earlier);
+
+    let mut later = earlier.clone();
+    later.suppliers.push(ProjectedSupplier {
+        id: 1,
+        name: "Synthetic Depot".into(),
+        mobile: "98765 43210".into(),
+        note: "Market Road".into(),
+        deleted: false,
+    });
+    later.suppliers.push(ProjectedSupplier {
+        id: 2,
+        name: "Synthetic Gone".into(),
+        mobile: String::new(),
+        note: String::new(),
+        deleted: true,
+    });
+    store
+        .apply(&batch(Role::Owner, 4, Some(later.clone())))
+        .unwrap();
+    assert_eq!(store.load().unwrap().unwrap().snapshot, later);
+    drop(store);
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    let stored: i64 = conn
+        .query_row("SELECT count(*) FROM owner_supplier_contacts", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, 2, "only the suppliers with a contact or a deletion");
 }

@@ -146,5 +146,14 @@ fn whatsapp_handoff_accepts_an_encoded_link() {
         "https://wa.me/?text=Order%20request%20%26%20thanks"
     ));
     assert!(!super::whatsapp_link("https://wa.me/?text=Order request"));
+    // encodeURIComponent leaves `*`, `!`, `'`, `(` and `)` as they are; the Rate List and
+    // reminder texts start with `*` (bold).
+    assert!(super::whatsapp_link(
+        "https://wa.me/919876543210?text=*Rate%20List*%20(1)!'"
+    ));
+    assert!(!super::whatsapp_link("https://wa.me/?text=a\"b"));
+    assert!(!super::whatsapp_link("https://wa.me/?text=a&b"));
+    assert!(!super::whatsapp_link("https://wa.me.example.test/"));
+    assert!(!super::whatsapp_link("http://wa.me/"));
     assert!(!super::whatsapp_link("https://example.test/"));
 }

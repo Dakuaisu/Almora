@@ -193,7 +193,16 @@ fn every_intent() -> Vec<Intent> {
         Intent::DeleteProduct { id: 90 },
         Intent::AddSupplier {
             name: "Matrix Traders".into(),
+            mobile: String::new(),
+            note: String::new(),
         },
+        Intent::EditSupplier {
+            id: 0,
+            name: "Matrix Renamed".into(),
+            mobile: "9".into(),
+            note: String::new(),
+        },
+        Intent::DeleteSupplier { id: 0 },
         Intent::SetSupplierPrices {
             product: 1,
             rates: vec![(0, Some(money(6_000)))],

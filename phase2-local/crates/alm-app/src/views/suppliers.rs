@@ -1,36 +1,85 @@
-//! Suppliers: ALM_Business_Manager.html L10362–10440 (VIEWS.suppliers) and L7835–7950
+//! Suppliers: ALM_Business_Manager.html L10362–10512 (VIEWS.suppliers, editSupplier) and L7835–7950
 //! (priceCompareModal, shown inline). Counts and amounts come from `supplier_book`; quotes, best
 //! supplier and highlighting from `compare_supplier_prices`.
 use std::fmt::Write as _;
 
 use alm_core::Role;
-use alm_core::confirmation::{ConfirmationFixture, PurchaseError};
+use alm_core::confirmation::{
+    ConfirmationFixture, PurchaseError, PurchaseSupplierId, SupplierContact,
+};
 
 use super::{denied, money_r};
 use crate::gst_print::esc;
 
-pub fn suppliers_screen(fixture: &ConfirmationFixture, role: Role) -> Result<String, String> {
+/// The Suppliers screen's dialogs: Add / Edit Supplier and Delete's question.
+#[derive(Clone, Debug, Default)]
+pub struct SuppliersState {
+    pub form: Option<SupplierContact>,
+    pub delete: Option<PurchaseSupplierId>,
+}
+
+pub fn suppliers_screen(
+    fixture: &ConfirmationFixture,
+    role: Role,
+    state: &SuppliersState,
+) -> Result<String, String> {
     let book = match fixture.supplier_book(role) {
         Ok(book) => book,
         Err(PurchaseError::AccessDenied) => return Ok(denied("Suppliers")),
         Err(error) => return Err(error.to_string()),
     };
     let mut html = String::from(
-        r#"<div class="tbl-wrap" style="max-height:62vh"><table><thead><tr><th>Supplier</th><th class="num">Purchases</th><th class="num">Total Bought</th></tr></thead><tbody>"#,
+        r#"<div class="tbl-wrap" style="max-height:62vh"><table><thead><tr><th>Supplier</th><th>Mobile</th><th>Note / Area</th><th class="num">Purchases</th><th class="num">Total Bought</th><th class="num">Actions</th></tr></thead><tbody>"#,
     );
     if book.is_empty() {
-        html += r#"<tr><td colspan="3"><div class="empty">🏭<br>No suppliers yet</div></td></tr>"#;
+        html += r#"<tr><td colspan="6"><div class="empty">🏭<br>No suppliers yet</div></td></tr>"#;
     }
     for row in &book {
+        let dash = |text: &str| {
+            if text.is_empty() {
+                "—".to_owned()
+            } else {
+                esc(text)
+            }
+        };
+        let whatsapp = if row.mobile.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"<button class="btn sm wa" type="button" data-action="open_url" data-command="supplier_whatsapp_url" data-id="{}" aria-label="WhatsApp {}">WA</button> "#,
+                row.id.index(),
+                esc(&row.name)
+            )
+        };
         let _ = write!(
             html,
-            r#"<tr><td><b>{}</b></td><td class="num">{}</td><td class="num">{}</td></tr>"#,
+            r#"<tr><td><b>{}</b></td><td class="muted">{}</td><td class="muted">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{whatsapp}<button class="btn sm" type="button" data-action="supplier_edit" data-id="{}" aria-label="Edit {}">✎</button></td></tr>"#,
             esc(&row.name),
+            dash(&row.mobile),
+            dash(&row.note),
             row.purchases,
-            money_r(row.bought)
+            money_r(row.bought),
+            row.id.index(),
+            esc(&row.name),
         );
     }
-    html += r#"</tbody></table></div><form class="row" style="margin:12px 0" data-action="supplier_add" data-payload="terms"><input class="inp" name="name" placeholder="Supplier name" aria-label="New supplier name" required><button class="btn primary" type="submit">＋ Add Supplier</button></form>"#;
+    html += "</tbody></table></div>";
+    if let Some(form) = &state.form {
+        html += &supplier_form(form);
+    } else if let Some(id) = state.delete
+        && let Some(row) = book.iter().find(|row| row.id == id)
+    {
+        html += &super::modal(
+            "⚠️",
+            &format!("Delete {}?", row.name),
+            "supplier_close",
+            false,
+            &format!(
+                r#"<p class="help" style="line-height:1.6">Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison.</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="supplier_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="supplier_delete" data-id="{}">Yes, continue</button></div>"#,
+                id.index()
+            ),
+        );
+    }
     let comparison = fixture
         .compare_supplier_prices(role, None)
         .map_err(crate::refusal)?;
@@ -79,4 +128,29 @@ pub fn suppliers_screen(fixture: &ConfirmationFixture, role: Role) -> Result<Str
         );
     }
     Ok(html + "</tbody></table></div></div>")
+}
+
+/// `editSupplier`: Name *, Mobile and Note / Area; an edit also offers Delete.
+fn supplier_form(form: &SupplierContact) -> String {
+    let id = form
+        .id
+        .map_or_else(|| "new".to_owned(), |id| id.index().to_string());
+    let delete = form.id.map_or_else(String::new, |id| {
+        format!(
+            r#"<button class="btn danger" type="button" style="margin-right:auto" data-action="supplier_delete_open" data-id="{}">Delete</button>"#,
+            id.index()
+        )
+    });
+    let body = format!(
+        r#"<form data-action="supplier_save" data-payload="terms"><input type="hidden" name="id" value="{id}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" autocomplete="off"></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}" autocomplete="off"></label></div><div><label>Note / Area <input class="inp" name="note" value="{}" autocomplete="off"></label></div></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px">{delete}<button class="btn" type="button" data-action="supplier_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
+        esc(&form.name),
+        esc(&form.mobile),
+        esc(&form.note),
+    );
+    let title = if form.id.is_some() {
+        "Edit Supplier"
+    } else {
+        "Add Supplier"
+    };
+    super::modal("🏭", title, "supplier_close", false, &body)
 }

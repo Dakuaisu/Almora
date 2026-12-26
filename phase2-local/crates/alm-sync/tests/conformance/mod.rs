@@ -1266,16 +1266,272 @@ pub fn add_supplier<A: SalesAuthority>(a: &mut A) {
         "supplier",
         &Intent::AddSupplier {
             name: "Conformance Traders".into(),
+            mobile: String::new(),
+            note: String::new(),
         },
         &Intent::AddSupplier {
             name: "Other Traders".into(),
+            mobile: String::new(),
+            note: String::new(),
         },
         None,
-        Some(&Intent::AddSupplier { name: " ".into() }),
+        Some(&Intent::AddSupplier {
+            name: " ".into(),
+            mobile: String::new(),
+            note: String::new(),
+        }),
         |s| s.suppliers.iter().any(|x| x.name == "Conformance Traders"),
     );
     let id = created(outcome);
     assert!(state(a).1.suppliers.iter().any(|x| x.id == id));
+}
+
+/// Suppliers' Mobile and Note / Area, Edit with its rename, and Delete (HTML `editSupplier`
+/// L10433-10512, `renameSupplierRefs` L757-774), Owner only; nothing changes on a refusal.
+pub fn supplier_contacts<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let add = |name: &str, mobile: &str, note: &str| Intent::AddSupplier {
+        name: name.into(),
+        mobile: mobile.into(),
+        note: note.into(),
+    };
+    let edit = |id: u64, name: &str, mobile: &str, note: &str| Intent::EditSupplier {
+        id,
+        name: name.into(),
+        mobile: mobile.into(),
+        note: note.into(),
+    };
+    let supplier =
+        |s: &ProjectionSnapshot, id: u64| s.suppliers.iter().find(|x| x.id == id).cloned().unwrap();
+    let book_entry = |s: &ProjectionSnapshot, id: u64| {
+        s.owner
+            .as_ref()
+            .unwrap()
+            .book
+            .purchasing
+            .suppliers
+            .iter()
+            .find(|x| x.id == id)
+            .cloned()
+            .unwrap()
+    };
+    let columns = |s: &ProjectionSnapshot| {
+        s.owner
+            .as_ref()
+            .unwrap()
+            .book
+            .purchasing
+            .price_suppliers
+            .clone()
+    };
+
+    let id = created(exercise(
+        a,
+        "supplier-contact",
+        &add("Contact Traders", " 98765 43210 ", "Sadar Bazar"),
+        &add("Contact Traders", "1", ""),
+        None,
+        Some(&add(" ", "98765 43210", "")),
+        |s| s.suppliers.iter().any(|x| x.name == "Contact Traders"),
+    ));
+    let before = state(a);
+    assert!(
+        matches!(
+            a.submit(
+                Role::Owner,
+                &req("supplier-contact", "taken"),
+                &add("contact TRADERS", "", "")
+            ),
+            Err(AuthorityError::Rejected(_))
+        ),
+        "a listed name, ignoring case"
+    );
+    assert_eq!(state(a), before);
+    let (_, s) = state(a);
+    let row = supplier(&s, id);
+    assert_eq!(
+        (row.mobile.as_str(), row.note.as_str(), row.deleted),
+        ("98765 43210", "Sadar Bazar", false)
+    );
+    assert_eq!(book_entry(&s, id).mobile, "98765 43210");
+    assert!(columns(&s).contains(&id));
+
+    // A purchase order and a quote under the name, then Edit renames both.
+    let po = created(
+        a.submit(
+            Role::Owner,
+            &req("supplier-contact", "po"),
+            &purchase(&w, Some("Contact Traders"), 4),
+        )
+        .unwrap(),
+    );
+    a.submit(
+        Role::Owner,
+        &req("supplier-contact", "quote"),
+        &Intent::SetSupplierPrices {
+            product: w.product,
+            rates: vec![(id, Some(money(2_222)))],
+        },
+    )
+    .unwrap();
+    let rename = edit(id, "Contact & Sons", "", "Old Market");
+    assert_eq!(
+        a.submit(
+            Role::Manager,
+            &req("supplier-contact", "edit-manager"),
+            &rename
+        ),
+        Err(AuthorityError::Denied)
+    );
+    let before = state(a);
+    for (n, refused) in [
+        edit(id, " ", "", ""),
+        edit(
+            id,
+            &supplier(&before.1, w.supplier).name.to_uppercase(),
+            "",
+            "",
+        ),
+        edit(99_999, "Nobody", "", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            matches!(
+                a.submit(
+                    Role::Owner,
+                    &req("supplier-contact", &format!("edit-refused-{n}")),
+                    &refused
+                ),
+                Err(AuthorityError::Rejected(_))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(state(a), before, "{refused:?} changed nothing");
+    }
+    assert_eq!(
+        a.submit(Role::Owner, &req("supplier-contact", "edit"), &rename),
+        Ok(Outcome::Done)
+    );
+    assert_eq!(
+        a.submit(Role::Owner, &req("supplier-contact", "edit"), &rename),
+        Ok(Outcome::Done),
+        "a retry replays"
+    );
+    let (_, s) = state(a);
+    let row = supplier(&s, id);
+    assert_eq!(
+        (row.name.as_str(), row.mobile.as_str(), row.note.as_str()),
+        ("Contact & Sons", "", "Old Market")
+    );
+    let owner = s.owner.as_ref().unwrap();
+    assert_eq!(
+        owner
+            .purchase_orders
+            .iter()
+            .find(|o| o.id == po)
+            .unwrap()
+            .supplier,
+        "Contact & Sons"
+    );
+    assert!(
+        owner
+            .supplier_prices
+            .contains(&(w.product, id, money(2_222)))
+    );
+    assert!(
+        owner
+            .book
+            .purchasing
+            .quotes
+            .iter()
+            .any(|(p, q)| *p == w.product
+                && q.contains(&("Contact & Sons".to_owned(), money(2_222))))
+    );
+
+    // Delete keeps the order and, while quoted, the price column.
+    let delete = Intent::DeleteSupplier { id };
+    assert_eq!(
+        a.submit(
+            Role::Manager,
+            &req("supplier-contact", "del-manager"),
+            &delete
+        ),
+        Err(AuthorityError::Denied)
+    );
+    assert_eq!(
+        a.submit(Role::Owner, &req("supplier-contact", "del"), &delete),
+        Ok(Outcome::Done)
+    );
+    let (_, s) = state(a);
+    let row = supplier(&s, id);
+    assert!(row.deleted && row.mobile.is_empty() && row.note.is_empty());
+    assert!(book_entry(&s, id).deleted);
+    assert!(columns(&s).contains(&id), "quoted: its column stays");
+    assert!(
+        s.owner
+            .as_ref()
+            .unwrap()
+            .purchase_orders
+            .iter()
+            .any(|o| o.id == po)
+    );
+    let before = state(a);
+    for (n, refused) in [delete.clone(), edit(id, "Again", "", "")]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(matches!(
+            a.submit(
+                Role::Owner,
+                &req("supplier-contact", &format!("gone-{n}")),
+                &refused
+            ),
+            Err(AuthorityError::Rejected(_))
+        ));
+        assert_eq!(state(a), before);
+    }
+
+    // Adding the name again lists the same supplier with the new contact.
+    assert_eq!(
+        a.submit(
+            Role::Owner,
+            &req("supplier-contact", "again"),
+            &add("contact & sons", "9", "")
+        ),
+        Ok(Outcome::Created(id))
+    );
+    let (_, s) = state(a);
+    let row = supplier(&s, id);
+    assert_eq!(
+        (row.name.as_str(), row.mobile.as_str(), row.deleted),
+        ("Contact & Sons", "9", false)
+    );
+
+    // Without quotes, a deleted supplier loses its column; a purchase order lists it again.
+    a.submit(
+        Role::Owner,
+        &req("supplier-contact", "unquote"),
+        &Intent::SetSupplierPrices {
+            product: w.product,
+            rates: vec![(id, None)],
+        },
+    )
+    .unwrap();
+    a.submit(Role::Owner, &req("supplier-contact", "del2"), &delete)
+        .unwrap();
+    let (_, s) = state(a);
+    assert!(!columns(&s).contains(&id));
+    a.submit(
+        Role::Owner,
+        &req("supplier-contact", "po2"),
+        &purchase(&w, Some("Contact & Sons"), 2),
+    )
+    .unwrap();
+    let (_, s) = state(a);
+    let row = supplier(&s, id);
+    assert_eq!((row.deleted, row.mobile.as_str()), (false, ""));
 }
 
 pub fn set_supplier_prices<A: SalesAuthority>(a: &mut A) {
@@ -3068,7 +3324,7 @@ macro_rules! conformance_tests {
             $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
             record_receipt, save_cash_day,
-            delete_cash_day, add_product, edit_product, delete_product, add_supplier,
+            delete_cash_day, add_product, edit_product, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, cancel_gst_bill, delete_gst_bill,

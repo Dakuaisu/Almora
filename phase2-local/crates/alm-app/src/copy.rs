@@ -152,7 +152,7 @@ impl Trial {
             .purchase_suppliers(role)
             .map_err(refusal)?
             .iter()
-            .filter(|s| s.name.to_lowercase().contains(&needle))
+            .filter(|s| !s.deleted && s.name.to_lowercase().contains(&needle))
             .take(40)
             .collect();
         let fills: Vec<_> = rows

@@ -158,8 +158,10 @@ async function act(element, submitter) {
     }
   }
   if (action === "open_url") {
+    // Rust builds the wa.me link (for the row's data-id, if any) and checks it again before
+    // opening; nothing else is opened.
     try {
-      const url = await invoke(data.command);
+      const url = await invoke(data.command, data.id !== undefined ? { id: data.id } : {});
       if (window.AlmAndroid) return window.AlmAndroid.openUrl(url);
       return await invoke("open_url", { url });
     } catch (error) {

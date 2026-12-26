@@ -54,6 +54,7 @@ mod sales_output;
 pub(crate) mod serde_pairs;
 #[cfg(feature = "test-support")]
 mod test_support;
+pub mod whatsapp;
 pub use crate::SaleUnit;
 pub use bill_edit::{BillEdit, BillEditAmounts, EditedCrate, EditedLine};
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
@@ -124,8 +125,9 @@ pub use purchase_orders::{
     PurchaseProductDisplay, PurchaseProgressLine, PurchaseReceipt, PurchaseSupplier,
     PurchaseSupplierContact, PurchaseSupplierId, PurchaseWhatsAppRequest, ReceiveForm,
     ReceiveFormError, ReceiveFormRow, ReceiveLine, ReceiveRequest, ReceiveResult,
-    SavedPurchaseLine, SavedPurchaseSupplier, SupplierBookRow, SupplierPrice,
-    SupplierPriceComparison, SupplierPriceEdit, SupplierPriceError, SupplierPriceRow, parse_quote,
+    SavedPurchaseLine, SavedPurchaseSupplier, SupplierBookRow, SupplierContact,
+    SupplierContactError, SupplierPrice, SupplierPriceComparison, SupplierPriceEdit,
+    SupplierPriceError, SupplierPriceRow, parse_quote,
 };
 pub use reporting::{CustomerRank, DeadStockRow, MonthlyProfit, ReportsError, dead_stock_cutoff};
 pub use sales_history::{

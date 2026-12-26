@@ -122,6 +122,11 @@ pub struct ProjectedProductTerms {
 pub struct ProjectedSupplier {
     pub id: u64,
     pub name: String,
+    /// Mobile and Note / Area; sent only when either is set.
+    pub mobile: String,
+    pub note: String,
+    /// Deleted from Suppliers; sent only when it is.
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

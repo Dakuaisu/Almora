@@ -209,3 +209,34 @@ test("cancelling the save fallback after an unsupported backup share is silent",
   assert.deepEqual(h.calls.map(({ args }) => args.webShare), [true, false]);
   assert.deepEqual(h.notes, []);
 });
+
+test("a WhatsApp button asks Rust for its row's wa.me link and opens only that", async () => {
+  const link = "https://wa.me/919876543210";
+  const h = harness({ saved: link });
+  await h.ready;
+  await h.click({ action: "open_url", command: "supplier_whatsapp_url", id: "3" });
+  assert.deepEqual(h.calls, [
+    { command: "supplier_whatsapp_url", args: { id: "3" } },
+    { command: "open_url", args: { url: link } },
+  ]);
+});
+
+test("a WhatsApp button without a row sends no ID, and Android opens the link itself", async () => {
+  const link = "https://wa.me/?text=*Rate%20List*";
+  const opened = [];
+  const h = harness({ saved: link, android: { openUrl: (url) => opened.push(url) } });
+  await h.ready;
+  await h.click({ action: "open_url", command: "rate_whatsapp_url" });
+  assert.deepEqual(h.calls, [{ command: "rate_whatsapp_url", args: {} }]);
+  assert.deepEqual(opened, [link]);
+});
+
+test("a refused WhatsApp link opens nothing and says why", async () => {
+  const opened = [];
+  const h = harness({ denied: true, android: { openUrl: (url) => opened.push(url) } });
+  await h.ready;
+  await h.click({ action: "open_url", command: "customer_reminder_url", id: "c1" });
+  assert.deepEqual(opened, []);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.notes[0].role, "alert");
+});

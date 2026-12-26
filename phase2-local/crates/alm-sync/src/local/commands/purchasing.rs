@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use alm_core::ProductId;
 use alm_core::confirmation::{
     ProductText, PurchaseDraft, PurchaseLine, PurchaseSupplier, ReceiveLine, ReceiveRequest,
-    SupplierPriceEdit,
+    SupplierContact, SupplierContactError, SupplierPriceEdit,
 };
 
 use super::{ROLE, State, check_remaining, index, order_id, rejected, said, supplier_id};
@@ -52,13 +52,49 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 .map_err(rejected)?;
             Ok(Outcome::Done)
         }
-        Intent::AddSupplier { name } => {
+        Intent::AddSupplier { name, mobile, note } => {
             let saved = state
                 .fixture
-                .add_comparison_supplier(ROLE, name)
-                .map_err(rejected)?
-                .ok_or_else(|| said("Enter a new supplier name."))?;
+                .save_supplier_contact(
+                    ROLE,
+                    &SupplierContact {
+                        id: None,
+                        name: name.clone(),
+                        mobile: mobile.clone(),
+                        note: note.clone(),
+                    },
+                )
+                .map_err(supplier_refusal)?;
             Ok(Outcome::Created(index(saved.id.index())?))
+        }
+        Intent::EditSupplier {
+            id,
+            name,
+            mobile,
+            note,
+        } => {
+            let id = supplier_id(state, *id)?;
+            state
+                .fixture
+                .save_supplier_contact(
+                    ROLE,
+                    &SupplierContact {
+                        id: Some(id),
+                        name: name.clone(),
+                        mobile: mobile.clone(),
+                        note: note.clone(),
+                    },
+                )
+                .map_err(supplier_refusal)?;
+            Ok(Outcome::Done)
+        }
+        Intent::DeleteSupplier { id } => {
+            let id = supplier_id(state, *id)?;
+            state
+                .fixture
+                .delete_supplier(ROLE, id)
+                .map_err(supplier_refusal)?;
+            Ok(Outcome::Done)
         }
         Intent::SetSupplierPrices { product, rates } => {
             for (supplier, rate) in rates {
@@ -181,5 +217,15 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             Ok(Outcome::Done)
         }
         _ => Err(AuthorityError::Invalid),
+    }
+}
+
+/// The same words as the SQL authority's `add_supplier`.
+fn supplier_refusal(error: SupplierContactError) -> AuthorityError {
+    match error {
+        SupplierContactError::NameRequired => said("Enter name"),
+        SupplierContactError::NameTaken => said("Enter a new supplier name."),
+        SupplierContactError::SupplierNotFound => said("Unknown supplier"),
+        SupplierContactError::AccessDenied => AuthorityError::Denied,
     }
 }

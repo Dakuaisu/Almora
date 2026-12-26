@@ -76,6 +76,8 @@ mod settings;
 mod settings_tests;
 mod shop_day;
 mod stock;
+#[cfg(test)]
+mod supplier_tests;
 mod suppliers;
 #[cfg(test)]
 mod total_invariant_tests;
@@ -278,7 +280,12 @@ pub fn run() {
                 products::product_close,
                 products::product_delete,
                 products::product_preview,
-                suppliers::supplier_add,
+                suppliers::supplier_edit,
+                suppliers::supplier_close,
+                suppliers::supplier_save,
+                suppliers::supplier_delete_open,
+                suppliers::supplier_delete,
+                suppliers::supplier_whatsapp_url,
                 suppliers::supplier_quotes,
                 order::order_add,
                 order::order_qty,

@@ -1932,3 +1932,110 @@ fn bills_beyond_the_stock_post_through_rest() {
     assert_eq!((product(1).piece_qty, product(2).count_short), (-22, 5));
     assert!(book.sales.iter().any(|s| !s.shorts.is_empty()));
 }
+
+/// Suppliers through REST: the Owner adds one with a Mobile and Note / Area, renames it with an
+/// order under its name, deletes it, and the pulled rows, the screen and the WA link follow;
+/// a Manager is refused and pulls no supplier.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn suppliers_are_added_renamed_and_deleted_through_rest() {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-suppliers");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let form = |id: &str, name: &str, mobile: &str, note: &str| {
+        serde_json::from_value::<crate::suppliers::SupplierForm>(serde_json::json!({
+            "id": id, "name": name, "mobile": mobile, "note": note
+        }))
+        .unwrap()
+    };
+    trial
+        .supplier_save(form("new", "REST Agencies", "98765 43210", "Sadar"))
+        .unwrap();
+    let stored = trial.projected().unwrap();
+    let row = stored
+        .snapshot
+        .suppliers
+        .iter()
+        .find(|s| s.name == "REST Agencies")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (row.mobile.as_str(), row.note.as_str()),
+        ("98765 43210", "Sadar")
+    );
+    let id = row.id.to_string();
+    assert_eq!(
+        trial.supplier_whatsapp_url(&id).unwrap(),
+        "https://wa.me/919876543210"
+    );
+    trial
+        .send(&alm_sync::Intent::SavePurchaseOrder(
+            alm_sync::PurchaseOrderTerms {
+                supplier: Some((None, "REST Agencies".into())),
+                date: Some(day()),
+                note: String::new(),
+                lines: vec![alm_sync::PurchaseLineTerms {
+                    product: None,
+                    item: "REST item".into(),
+                    ordered: 1,
+                    rate: Money::from_minor_units(100),
+                }],
+            },
+        ))
+        .unwrap();
+    trial
+        .supplier_save(form(&id, "REST & Sons", "", "Gate 2"))
+        .unwrap();
+    let html = trial.render("suppliers").unwrap();
+    assert!(
+        html.contains(r#"<td><b>REST &amp; Sons</b></td><td class="muted">—</td><td class="muted">Gate 2</td>"#),
+        "{html}"
+    );
+    assert!(
+        trial
+            .render("purchases")
+            .unwrap()
+            .contains("REST &amp; Sons")
+    );
+    trial.supplier_delete_open(&id).unwrap();
+    trial.supplier_delete(&id).unwrap();
+    assert!(
+        !trial
+            .render("suppliers")
+            .unwrap()
+            .contains("REST &amp; Sons</b>")
+    );
+    let stored = trial.projected().unwrap();
+    assert!(
+        stored
+            .snapshot
+            .suppliers
+            .iter()
+            .any(|s| s.name == "REST & Sons" && s.deleted)
+    );
+
+    trial.set_owner(false).unwrap();
+    assert!(
+        trial
+            .supplier_save(form("new", "Manager Traders", "", ""))
+            .is_err()
+    );
+    assert!(
+        trial
+            .send(&alm_sync::Intent::DeleteSupplier { id: 0 })
+            .is_err()
+    );
+    assert!(trial.projected().unwrap().snapshot.suppliers.is_empty());
+}

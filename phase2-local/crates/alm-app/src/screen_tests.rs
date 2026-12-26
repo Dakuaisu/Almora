@@ -633,7 +633,7 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
     let html = trial.render("suppliers").unwrap();
     assert!(html.contains(r#"<b class="pos">Synthetic Depot</b> @ ₹69"#));
     assert!(html.contains(
-        "<td><b>Synthetic Depot</b></td><td class=\"num\">0</td><td class=\"num\">₹0</td>"
+        "<td><b>Synthetic Depot</b></td><td class=\"muted\">—</td><td class=\"muted\">—</td><td class=\"num\">0</td><td class=\"num\">₹0</td>"
     ));
     let bad: HashMap<String, String> = [
         ("product".to_owned(), "1".to_owned()),
@@ -1201,6 +1201,8 @@ fn order_render_refreshes_rates_and_suggestions_and_keeps_cart_quantities() {
     let alm_sync::Outcome::Created(supplier) = trial
         .send(&alm_sync::Intent::AddSupplier {
             name: "<b>x</b> & co".into(),
+            mobile: String::new(),
+            note: String::new(),
         })
         .unwrap()
     else {

@@ -80,6 +80,8 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         Intent::SaveProduct(_)
         | Intent::DeleteProduct { .. }
         | Intent::AddSupplier { .. }
+        | Intent::EditSupplier { .. }
+        | Intent::DeleteSupplier { .. }
         | Intent::SetSupplierPrices { .. }
         | Intent::SavePurchaseOrder(_)
         | Intent::ReceivePurchaseOrder { .. }

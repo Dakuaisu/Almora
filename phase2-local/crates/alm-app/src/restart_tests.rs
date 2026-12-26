@@ -62,6 +62,8 @@ fn write_everything(trial: &mut Trial) -> ProductId {
     trial
         .send(&Intent::AddSupplier {
             name: "Synthetic Traders".into(),
+            mobile: String::new(),
+            note: String::new(),
         })
         .unwrap();
     let traders = trial

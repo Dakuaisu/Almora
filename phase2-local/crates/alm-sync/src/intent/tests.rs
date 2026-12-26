@@ -144,7 +144,11 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             deleted: Some(6),
         },
         Intent::DeleteProduct { id: 4 },
-        Intent::AddSupplier { name: "X Y".into() },
+        Intent::AddSupplier {
+            name: "X Y".into(),
+            mobile: String::new(),
+            note: String::new(),
+        },
         Intent::DeleteCrate { id: 1 },
         Intent::SetReorderDefault { level: 7 },
         Intent::RecordRestore,
@@ -654,4 +658,66 @@ fn a_whole_bill_edit_round_trips_its_text_and_names_its_revision() {
     ] {
         assert_eq!(Intent::parse(&bad), None, "{bad}");
     }
+}
+
+/// Suppliers (HTML `editSupplier`): an Add queued before Mobile and Note / Area keeps its text
+/// and terms byte for byte; Add with them, Edit and Delete round-trip and go to `add_supplier`.
+#[test]
+fn supplier_requests_keep_earlier_adds_and_round_trip_contacts_edits_and_deletes() {
+    let older = Intent::parse("supplier name=X%20Y").unwrap();
+    assert_eq!(
+        older,
+        Intent::AddSupplier {
+            name: "X Y".into(),
+            mobile: String::new(),
+            note: String::new(),
+        }
+    );
+    assert_eq!(older.canonical(), "supplier name=X%20Y");
+    let (function, terms) = crate::wire::command(&older);
+    assert_eq!(
+        (function, terms.to_string().as_str()),
+        ("add_supplier", r#"{"name":"X Y"}"#)
+    );
+    let cases = [
+        (
+            Intent::AddSupplier {
+                name: "Shree Agencies".into(),
+                mobile: "98765 43210".into(),
+                note: String::new(),
+            },
+            "supplier name=Shree%20Agencies mobile=98765%2043210 note=",
+            r#"{"mobile":"98765 43210","name":"Shree Agencies","note":""}"#,
+        ),
+        (
+            Intent::EditSupplier {
+                id: 3,
+                name: "Shree & Co".into(),
+                mobile: String::new(),
+                note: "Sadar Bazar".into(),
+            },
+            "supplieredit id=3 name=Shree%20%26%20Co mobile= note=Sadar%20Bazar",
+            r#"{"id":3,"mobile":"","name":"Shree & Co","note":"Sadar Bazar"}"#,
+        ),
+        (
+            Intent::DeleteSupplier { id: 3 },
+            "supplierdel id=3",
+            r#"{"delete":true,"id":3}"#,
+        ),
+    ];
+    for (intent, text, sent) in cases {
+        assert_eq!(intent.canonical(), text);
+        assert_eq!(Intent::parse(text), Some(intent.clone()));
+        let (function, terms) = crate::wire::command(&intent);
+        assert_eq!(
+            (function, terms.to_string().as_str()),
+            ("add_supplier", sent)
+        );
+    }
+    // Mobile and note are written together or not at all.
+    assert_eq!(Intent::parse("supplier name=X mobile= note="), None);
+    assert_eq!(
+        Intent::DeleteSupplier { id: 0 }.capability(),
+        alm_core::permissions::Capability::DeleteSupplier
+    );
 }

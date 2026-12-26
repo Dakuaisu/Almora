@@ -4,7 +4,7 @@ use super::{
     ActivityRow, BookAllocation, BookCashDay, BookCheckout, BookCrate, BookCrateRow, BookCrates,
     BookCustomer, BookCustomerRef, BookGodownRow, BookLot, BookOrder, BookOrderLine,
     BookOrderReceipt, BookPayment, BookProduct, BookProductDetails, BookPurchasing, BookReceipt,
-    BookReceiptInventory, BookSale, BookSaleLine, BookSettings, BookShort, OwnerBook,
+    BookReceiptInventory, BookSale, BookSaleLine, BookSettings, BookShort, BookSupplier, OwnerBook,
 };
 use crate::confirmation::{GstBill, PaymentMode, StockCountMovement, StockCountReason};
 use crate::{BillDate, Money};
@@ -447,7 +447,16 @@ fn encode_purchasing(p: &BookPurchasing) -> Value {
     json!({
         "products": p.products.iter().map(|(id, item, buy)| json!([id, item, m(*buy)]))
             .collect::<Vec<_>>(),
-        "suppliers": p.suppliers.iter().map(|(id, name)| json!([id, name])).collect::<Vec<_>>(),
+        "suppliers": p.suppliers.iter().map(|s| {
+            let mut row = vec![json!(s.id), json!(s.name)];
+            if s.deleted || !s.mobile.is_empty() || !s.note.is_empty() {
+                row.extend([json!(s.mobile), json!(s.note)]);
+            }
+            if s.deleted {
+                row.push(json!(true));
+            }
+            Value::Array(row)
+        }).collect::<Vec<_>>(),
         "price_suppliers": p.price_suppliers,
         "costs": p.costs.iter().map(|(id, avg)| json!([id, m(*avg)])).collect::<Vec<_>>(),
         "quotes": p.quotes.iter().map(|(id, q)| json!([id, q.iter()
@@ -473,7 +482,15 @@ fn decode_purchasing(p: &Value) -> R<BookPurchasing> {
         products: rows(&p["products"], |r| {
             Ok((number(&r[0]), text(&r[1]), money(&r[2])))
         })?,
-        suppliers: rows(&p["suppliers"], |r| Ok((number(&r[0]), text(&r[1]))))?,
+        suppliers: rows(&p["suppliers"], |r| {
+            Ok(BookSupplier {
+                id: number(&r[0]),
+                name: text(&r[1]),
+                mobile: text(&r[2]),
+                note: text(&r[3]),
+                deleted: flag(&r[4]),
+            })
+        })?,
         price_suppliers: list(&p["price_suppliers"]).iter().map(number).collect(),
         costs: rows(&p["costs"], |r| Ok((number(&r[0]), money(&r[1]))))?,
         quotes: rows(&p["quotes"], |r| {
