@@ -237,3 +237,28 @@ for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape
     }
   });
 }
+
+// J2 (3): the Rate List's actions as Rust renders them (views/nav.rs): no button is narrower than
+// its text; the bar scrolls when they do not all fit.
+const actionsFixture = `
+  <template id="screen-nav" data-title="Rate List" data-subtitle="Tick the brands and items you want, then print or send"></template>
+  <template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">🖨️ Print</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>
+`;
+const measureActions = `
+  setTimeout(() => {
+    const buttons = [...document.querySelectorAll("#top-actions .btn")]
+      .map((b) => ({text: b.textContent, client: b.clientWidth, content: b.scrollWidth, height: b.offsetHeight}));
+    document.getElementById("results").textContent = btoa(unescape(encodeURIComponent(JSON.stringify({buttons}))));
+  }, 100);
+`;
+
+for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape", 1280, 744]]) {
+  test(`tablet ${orientation}: the top actions keep their text inside them`, { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+    const { buttons } = inspect(width, height, actionsFixture, measureActions);
+    assert.equal(buttons.length, 4);
+    for (const button of buttons) {
+      assert.ok(button.content <= button.client, `${button.text}: ${button.content} > ${button.client}`);
+      assert.ok(button.height >= 48, `${button.text}: ${button.height}px high`);
+    }
+  });
+}

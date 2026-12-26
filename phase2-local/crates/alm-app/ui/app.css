@@ -18,6 +18,8 @@
 
 #main, #view, #top > div:first-child { min-width: 0; }
 #top-actions { display: flex; gap: 8px; min-width: 0; margin-left: auto; overflow-x: auto; }
+/* A button keeps its text's width; the bar scrolls when they do not all fit. */
+#top-actions > .btn { flex: none; white-space: nowrap; }
 .tbl-wrap { max-width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; }
 #view table:not(.tbl-wrap table), #modalmount table:not(.tbl-wrap table) {
   display: block;
