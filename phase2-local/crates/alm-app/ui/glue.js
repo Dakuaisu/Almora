@@ -285,7 +285,10 @@ const edits = new Map();
 async function live(form, input) {
   const command = form.dataset.live;
   const edit = edits.get(form);
-  const current = () => (command !== "gst_live" || form.isConnected) && edits.get(form) === edit;
+  // These forms are drawn again whole (a pick draws the bill again): a reply for the one drawn
+  // before would draw over the new page.
+  const redrawn = command === "gst_live" || command === "bill_header_live";
+  const current = () => (!redrawn || form.isConnected) && edits.get(form) === edit;
   if (!current()) return;
   // Typing still pending in another form goes first: this reply may draw that form again.
   if (timers.size) await sendEdits(form);
@@ -442,11 +445,16 @@ function dropPick(input) {
 function onInput(event) {
   markGuarded(event);
   const input = event.target;
+  // A box outside its form tag (New Bill's loading charge) names its form.
+  const form = input.form?.dataset.live !== undefined ? input.form : input.closest("form[data-live]");
   if (input.dataset.search) {
     dropPick(input);
-    return startSearch(input, { delay: 150 });
+    startSearch(input, { delay: 150 });
+    // A name typed in New Bill's header updates the bill as well. A search box in a form
+    // without data-flush, or inside the fragment its form draws (Edit Bill), sends nothing more.
+    const drawn = form && document.getElementById(form.dataset.target);
+    if (form?.dataset.flush === undefined || drawn?.contains(input)) return;
   }
-  const form = input.closest("form[data-live]");
   if (!form) return;
   edits.set(form, (edits.get(form) || 0) + 1);
   clearTimeout(timers.get(form)?.timer);

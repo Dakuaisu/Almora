@@ -302,7 +302,7 @@ fn header(html: &mut String, view: &BillView<'_>) {
     };
     let _ = write!(
         html,
-        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header"><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}{}</div>"#,
+        r#"<div class="card"><form id="bill-header" class="f3" data-action="bill_header" data-payload="header" data-live="bill_header_live" data-target="bill-body" data-flush><div class="autobox"><label for="bill-customer">Customer / Party</label><input id="bill-customer" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-customer-list" name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="{}"><input type="hidden" name="customer" value="{}">{}{}</div>"#,
         esc(name),
         esc(selected),
         search_popup("bill-customer-list", "Customer"),

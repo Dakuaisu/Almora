@@ -910,3 +910,106 @@ test("typing in a search box after a pick clears the hidden fields the pick fill
   assert.equal(boxes.customer.value, "", "the earlier pick's id is dropped");
   assert.equal(boxes.address.value, "Lane 1", "a visible field it filled stays as shown");
 });
+
+// Review 5: New Bill's header (data-live, data-flush, its fragment #bill-body outside it) sends
+// what is typed in its customer, date and loading boxes, so Post and the Owner review never
+// take the saved header for the one shown.
+function billHeader(h, values) {
+  const header = element({
+    tagName: "FORM", isConnected: true, values,
+    dataset: { action: "bill_header", payload: "header", live: "bill_header_live", target: "bill-body", flush: "" },
+  });
+  const body = element({ outerHTML: "old", contains: () => false });
+  h.document.getElementById = ((get) => (id) => (id === "bill-body" ? body : get(id)))(h.document.getElementById);
+  return { header, body };
+}
+
+test("a name typed over the customer Rust drew goes to Rust as typed, live and on Save", async () => {
+  const h = harness({ bill_customer_search: "", bill_header_live: '<div id="bill-body">new</div>', bill_header: "<p>bill</p>" });
+  await tick(0);
+  const values = { customer: "c-ann", customer_q: "Bina", date: "2025-05-01", loading: "0" };
+  const { header, body } = billHeader(h, values);
+  const { input } = searchWidget(h, {
+    name: "customer_q", value: "Bina", dataset: { search: "bill_customer_search" }, form: header,
+  }, [], header);
+  h.ids.view.listeners.input({ target: input });
+  await tick(320);
+  const sent = h.calls.filter((c) => c.command !== "start");
+  assert.deepEqual(sent.map((c) => c.command), ["bill_customer_search", "bill_header_live"]);
+  assert.deepEqual(sent[1].args, { header: { ...values, _changed: "customer_q" } }, "the id Rust drew stays beside the name");
+  assert.equal(body.outerHTML, '<div id="bill-body">new</div>');
+  header.values = { ...values, intent: "save" };
+  await h.view.listeners.submit({ target: header, preventDefault() {} });
+  assert.deepEqual(h.calls.at(-1), { command: "bill_header", args: { header: { ...values, intent: "save" } } });
+});
+
+for (const action of ["bill_post", "bill_crate_post", "screen"]) {
+  test(`a customer, date or loading charge typed just before ${action} goes first, once`, async () => {
+    const h = harness({ bill_customer_search: "", bill_header_live: '<div id="bill-body">new</div>' });
+    await tick(0);
+    const values = { customer: "c-ann", customer_q: "Ann Rao", date: "2025-05-01", loading: "0" };
+    const { header } = billHeader(h, values);
+    const { input: customer } = searchWidget(h, {
+      name: "customer_q", value: "Bina", dataset: { search: "bill_customer_search" }, form: header,
+    }, [], header);
+    const date = element({ name: "date", form: header });
+    // In #bill-body, outside the form tag: form="bill-header".
+    const loading = element({ name: "loading", form: header });
+    for (const [box, typed] of [[customer, { customer_q: "Bina" }], [date, { date: "2025-05-02" }], [loading, { loading: "5" }]]) {
+      h.calls.length = 0;
+      header.values = { ...values, ...typed };
+      h.ids.view.listeners.input({ target: box });
+      if (action === "screen") {
+        const review = element({ dataset: { action: "screen", tab: "review" } });
+        review.closest = (s) => (s.includes("button[data-action]") ? review : null);
+        await h.ids.app.listeners.click({ target: review });
+      } else {
+        const post = element({ tagName: "FORM", values: { paid: "0" }, dataset: { action, payload: "terms" } });
+        await h.view.listeners.submit({ target: post, preventDefault() {} });
+      }
+      await tick(300);
+      const sent = h.calls.filter((c) => !c.command.endsWith("_search"));
+      assert.deepEqual(sent.map((c) => c.command), ["bill_header_live", action], box.name);
+      assert.deepEqual(sent[0].args, { header: { ...header.values, _changed: box.name } }, box.name);
+    }
+  });
+}
+
+test("a header reply that comes back after the bill was drawn again is dropped", async () => {
+  const pending = [];
+  const h = harness({ bill_header_live: () => new Promise((done) => pending.push(done)) });
+  await tick(0);
+  const { header, body } = billHeader(h, { customer: "c-ann", customer_q: "Ann Rao", date: "2025-05-02", loading: "0" });
+  h.ids.view.listeners.input({ target: element({ name: "date", form: header }) });
+  await tick(270);
+  // A pick has submitted the header meanwhile, and the bill was drawn again.
+  header.isConnected = false;
+  pending[0]('<div id="bill-body">late</div>');
+  await tick(0);
+  assert.equal(body.outerHTML, "old");
+  header.isConnected = true;
+  h.ids.view.listeners.input({ target: element({ name: "date", form: header }) });
+  await tick(270);
+  pending[1]('<div id="bill-body">new</div>');
+  await tick(0);
+  assert.equal(body.outerHTML, '<div id="bill-body">new</div>');
+});
+
+test("a name typed in the GST form, the crate builder or Edit Bill sends only its search", async () => {
+  const h = harness({ gst_customer_search: "", bill_crate_item_search: "", sale_edit_customer_search: "" });
+  await tick(0);
+  const editBody = element({ contains: () => true });
+  h.document.getElementById = ((get) => (id) => (id === "edit-body" ? editBody : get(id)))(h.document.getElementById);
+  for (const [search, name, dataset] of [
+    ["gst_customer_search", "pick_q", { live: "gst_live", target: "gst-lines" }],
+    ["bill_crate_item_search", "product_q_0", { live: "bill_crate_live", target: "crate-builder" }],
+    ["sale_edit_customer_search", "customer_q", { live: "sale_edit_live", target: "edit-body", flush: "" }],
+  ]) {
+    const form = element({ tagName: "FORM", isConnected: true, values: { [name]: "Bi" }, dataset });
+    const { input } = searchWidget(h, { name, value: "Bi", dataset: { search }, form }, [], form);
+    h.ids.view.listeners.input({ target: input });
+    await tick(320);
+  }
+  assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"),
+    ["gst_customer_search", "bill_crate_item_search", "sale_edit_customer_search"]);
+});

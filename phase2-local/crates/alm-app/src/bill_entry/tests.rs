@@ -487,6 +487,13 @@ fn a_header_changed_after_the_save_leaves_the_bill_unsaved_for_every_post() {
         HeaderTyped::new("batch1-customer", name, date, loading)
     };
     let saved = |trial: &Trial| trial.current.as_ref().unwrap().1;
+    let html = trial.render("bill").unwrap();
+    for markup in [
+        r#"<form id="bill-header" class="f3" data-action="bill_header" data-payload="header" data-live="bill_header_live" data-target="bill-body" data-flush>"#,
+        r#"form="bill-header" name="loading""#,
+    ] {
+        assert!(html.contains(markup), "{markup}: {html}");
+    }
     for (owner, crates) in [(true, false), (false, false), (true, true), (false, true)] {
         trial.set_owner(owner).unwrap();
         trial.current = None;
