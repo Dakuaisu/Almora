@@ -657,8 +657,16 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
 fn order_planner_cart_po_and_paste_follow_core_without_stock() {
     let root = Root::new("order");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    // The HTML opens on Low / Out only; the Lime is not low.
+    assert!(
+        !trial
+            .render("order")
+            .unwrap()
+            .contains("<b>Synthetic Lime</b>")
+    );
+    trial.order.low_only = false;
     let html = trial.render("order").unwrap();
-    assert!(html.contains(r#"<td><b>Synthetic Lime</b></td><td class="num">50</td><td class="num">5</td><td class="num" style="font-weight:700;color:var(--accent)">1 pkt</td><td class="num">₹69</td><td>Synthetic Wholesale</td>"#), "{html}");
+    assert!(html.contains(r#"<td><b>Synthetic Lime</b><div class="muted" style="font-size:11px">best: Synthetic Wholesale @ ₹69</div></td><td class="num">50</td><td class="num">5</td><td class="num" style="font-weight:700;color:var(--accent)">1 pkt</td><td class="num">₹69</td>"#), "{html}");
     let line = |product: &str, qty: &str| crate::order::Line {
         product: product.into(),
         qty: qty.into(),
@@ -1175,10 +1183,10 @@ fn a_role_switch_discards_the_open_owner_stock_dialog() {
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
     trial.stock.lots = Some(alm_core::ProductId::new(1));
     assert!(trial.render("stock").unwrap().contains("stock_lots_close"));
-    trial.order.low_only = true;
+    trial.order.low_only = false;
     trial.godown_query = "previous account filter".into();
     trial.set_owner(false).unwrap();
-    assert!(trial.stock.lots.is_none() && !trial.order.low_only && trial.godown_query.is_empty());
+    assert!(trial.stock.lots.is_none() && trial.order.low_only && trial.godown_query.is_empty());
     let html = trial.render("stock").unwrap();
     assert!(html.contains("Synthetic Lime") && !html.contains("stock_lots_close"));
 }

@@ -50,6 +50,8 @@ mod legacy_import;
 mod manager_tests;
 mod navigation;
 mod order;
+#[cfg(test)]
+mod order_groups_tests;
 mod outputs;
 #[cfg(test)]
 mod product_tax_tests;
@@ -314,6 +316,9 @@ pub fn run() {
                 order::order_qty,
                 order::order_remove,
                 order::order_low,
+                order::order_mode,
+                order::order_search,
+                order::order_add_all,
                 order::order_checkout,
                 order::order_po,
                 order::order_discard,

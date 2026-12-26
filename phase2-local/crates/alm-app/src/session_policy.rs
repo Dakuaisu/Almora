@@ -103,6 +103,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "order_qty"
         | "order_remove"
         | "order_low"
+        | "order_mode"
+        | "order_search"
+        | "order_add_all"
         | "order_checkout"
         | "order_discard"
         | "order_supplier_search" => C::OrderPlanner,

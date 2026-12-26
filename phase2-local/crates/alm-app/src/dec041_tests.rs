@@ -234,9 +234,9 @@ fn stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost
     }
     trial.order.planner = None;
     let order = trial.render("order").unwrap();
-    let listed = row(&order, "<tr><td><b>Synthetic Lime</b></td>");
+    let listed = row(&order, "<tr><td><b>Synthetic Lime</b>");
     assert!(
-        listed.contains(r#"<td class="num">-3</td>"#)
+        listed.contains(r#"<td class="num neg">-3</td>"#)
             && listed.contains(&format!(">{} pkt</td>", 3 * lime + 3)),
         "{listed}"
     );

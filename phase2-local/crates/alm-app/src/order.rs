@@ -160,12 +160,69 @@ pub fn order_remove(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
 }
 
 #[tauri::command(async)]
-pub fn order_low(state: State<'_, AppState>) -> Result<String, String> {
+pub fn order_low(state: State<'_, AppState>, q: Option<String>) -> Result<String, String> {
     with(&state, "order", |trial| {
         trial.require_owner()?;
-        trial.order.low_only = !trial.order.low_only;
+        // "Low / Out only" and "All products" (an older page toggles).
+        trial.order.low_only = match q.as_deref() {
+            Some("on") => true,
+            Some("off") => false,
+            _ => !trial.order.low_only,
+        };
         Ok(())
     })
+}
+
+/// "🏷 By Brand" / "🏭 By Supplier" (`orderMode`).
+#[tauri::command(async)]
+pub fn order_mode(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "order", |trial| {
+        trial.require_owner()?;
+        trial.order.by_supplier = q == "supplier";
+        Ok(())
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct Search {
+    #[serde(default)]
+    q: String,
+}
+
+/// "Search item / brand…" (`orderQ2`).
+#[tauri::command(async)]
+pub fn order_search(state: State<'_, AppState>, terms: Search) -> Result<String, String> {
+    with(&state, "order", |trial| {
+        trial.require_owner()?;
+        trial.order.query = terms.q;
+        Ok(())
+    })
+}
+
+/// A group's "➕ Add all": every row shown in it that is not in the cart, at its suggestion.
+#[tauri::command(async)]
+pub fn order_add_all(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "order", |trial| trial.order_add_all(&q))
+}
+
+impl Trial {
+    pub(crate) fn order_add_all(&mut self, group: &str) -> Result<(), String> {
+        let role = self.require_owner()?;
+        self.planner()?;
+        let planner = self.order.planner.clone().ok_or("No order plan is open.")?;
+        let members: Vec<_> = crate::views::order_groups(&self.posted, &planner, &self.order)
+            .into_iter()
+            .find(|(name, _)| name == group)
+            .map(|(_, rows)| {
+                rows.into_iter()
+                    .map(|(row, _)| (row.product, None))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.planner()?.add_all(role, &members).map_err(refusal)?;
+        self.message = format!("{group} added to cart");
+        Ok(())
+    }
 }
 
 #[tauri::command(async)]

@@ -50,7 +50,7 @@ pub use gst_sales::gst_sales_screen;
 pub use invoice::{InvoiceView, invoice_screen};
 pub use legacy::{LegacyStage, legacy_card};
 pub use nav::{session_header, tabs};
-pub use order::{OrderState, order_screen};
+pub use order::{OrderState, order_groups, order_screen};
 pub use payment::{PAY_TOTALS, PaymentView, payment_fields, payment_totals};
 pub use products::{ProductExtra, ProductsState, product_form, products_screen};
 pub use purchases::purchases_screen;
