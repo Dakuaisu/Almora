@@ -123,13 +123,15 @@ struct PriceSupplierColumns<'a> {
 }
 
 impl PurchaseBook {
-    /// The supplier a purchase order names, added when there is none (HTML L6729). A deleted
-    /// supplier of that name is listed again, with no mobile or note, as the HTML adds one.
+    /// The supplier a purchase order names, added when there is none (HTML L6729). Names match
+    /// ignoring case, as the authority keeps them unique. A deleted supplier of that name is
+    /// listed again, with no mobile or note, as the HTML adds one.
     pub(super) fn supplier_id_or_insert(&mut self, name: &str) -> PurchaseSupplierId {
+        let wanted = name.to_lowercase();
         if let Some(supplier) = self
             .suppliers
             .iter_mut()
-            .find(|supplier| supplier.name == name)
+            .find(|supplier| supplier.name.to_lowercase() == wanted)
         {
             supplier.deleted = false;
             return supplier.id;

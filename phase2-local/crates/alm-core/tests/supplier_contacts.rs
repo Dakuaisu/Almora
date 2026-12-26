@@ -205,3 +205,23 @@ fn add_edit_rename_and_delete_keep_orders_quotes_and_columns_as_the_html() {
     assert!(!row.deleted && row.mobile.is_empty());
     assert_eq!(rows(&through_the_book(&shop).0), rows(&shop));
 }
+
+/// A purchase order names its supplier ignoring case, as the authority finds it
+/// (`lower(name) = lower(v_name)`): no second supplier is added.
+#[test]
+fn an_order_finds_its_supplier_ignoring_case() {
+    let mut shop = shop();
+    let before = shop.purchase_suppliers(OWNER).unwrap().len();
+    order(&mut shop, "synthetic WHOLESALE");
+    let suppliers = shop.purchase_suppliers(OWNER).unwrap();
+    assert_eq!(suppliers.len(), before, "no second supplier");
+    let order = shop.purchase_orders(OWNER).unwrap().last().unwrap();
+    assert_eq!(
+        suppliers[order.supplier_id.index()].name,
+        "Synthetic Wholesale"
+    );
+    assert_eq!(
+        order.supplier_name, "synthetic WHOLESALE",
+        "the order keeps the typed name"
+    );
+}
