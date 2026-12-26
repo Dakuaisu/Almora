@@ -4518,3 +4518,81 @@ The screenshots were looked at, and a script measured them: nothing leaves the v
 ### Hosted test project at 49 migrations (2026-12-26)
 
 `20261225000000_payment_on_a_bill` and `20261226000000_cancel_and_edit_any_bill` were each applied in one transaction with their ledger row. `hosted_check.sh` matched 49/49. pgTAP passed 813/813 across 24 files after the first and 855/855 across 25 files after the second, each file rolled back, with row counts identical before and after.
+
+## Selling more than the recorded stock
+
+Implements [DEC-041](DECISIONS.md#dec-041-selling-more-than-the-recorded-stock): a bill is never refused for lack of stock, for the Owner or a Manager, as in the HTML (`saveBill` L4022-4132 has no stock check). This settles owner question 2 of [Cancelling and editing any bill](#cancelling-and-editing-any-bill). Synthetic development data only.
+
+**Before this change:** a sale, a crate or mixed bill, a walk-in, a line edit, Edit Bill or an Undo that needed more than a product held was refused ("Not enough stock for this bill.", `InsufficientStock`, SQL `ALM04 insufficient_stock`), and a count could not go below zero.
+
+**The rule:**
+- Every way of billing posts beyond the stock: Owner review, a Manager's Post, crate and mixed bills, walk-ins, Piece lines, the line edit, Edit Bill and Undo, offline and through REST.
+- Pieces beyond the lots are short. The line holds them as a short entry, costed per packet as `fifoCostOf` costs a shortfall (L1290-1299): the buy price, else the newest lot's rate, else 0. The bill's cost is frozen with them.
+- Stock is the lots less what bills and counts are short, so it can be below zero. Nothing is short while a lot holds pieces.
+- A receipt, a count that raises stock, and pieces a cancel or an edit gives back cover the shortage at once: a count's own shortage first, then the bills' oldest first. A covered piece becomes the bill's piece of that lot, so a later cancel returns it there. The bill's cost does not change.
+- Cancel gives lot pieces back to their lots and short pieces back to the shortage. Undo takes back the same pieces where it can, the rest oldest lot first and then short, and keeps the cost. An edit gives back short pieces first, then the newest lots.
+- A count may be below zero, as the HTML's `adjustStock` (L8184) allows, down to −4,294,967,295 pieces; loose pieces stay 0 or more. What a count takes beyond the lots is the count's own shortage.
+- Below zero, packets round down as the HTML's `stockLabel` (L1151-1157): −15 pieces of a 6-pack read "-3 + 3pc". On hand at or below zero is OUT and counts as low (Products, Reorder, Counter). Reorder suggests reorder × 3 − on hand. Dead stock leaves out items at or below zero. A receipt's running average counts stock below zero as zero (`applyReceiptCost`).
+- Pcs/Packet still changes only at zero stock. A first declaration converts a shortage with the stock.
+- A Manager sees the same stock and no cost or shortage.
+
+**By layer:**
+- **Core:** `Product.stock` is signed; short entries and the count's own shortage are kept per line and per product (`catalog/shortage.rs`). `InsufficientStock` is gone. The book adds a product's `count_short`, a sale's `shorts` and `next_short`, each only when there is one, so a book without a shortage reads and writes as before. The Manager's book drops `shorts`.
+- **Request text and wire:** `count` carries signed counted, on-hand and piece figures. Earlier requests keep their text and terms byte for byte. Pulled stock rows read signed figures.
+- **Built-in simulation and `LocalAuthority`:** follow the core.
+- **SQL:** migration `20261227000000_selling_more_than_stock`:
+  - drops the non-negative checks on `products.piece_qty`, `products.stock` and `stock_counts.piece_qty`; adds `products.count_short_qty`, `authority_state.next_short` and `sale_line_shorts` (RLS on, no API grants);
+  - adds `short_unit`, `add_short`, `settle_shorts`, `settle_products` and `shortage_rows`; rewrites `allocate_pieces`, `release_pieces`, `allocate`, `release`, `take_lot_pieces`, `count_stock_api`, `set_sale_cancelled_body` and `count_quantity_label`; drops `require_stock`;
+  - patches by seam `product_piece_sync`, `receive_purchase_order_body`, `receive_purchase_order_api`, `edit_bill_body`, the three packet edit bodies, `edit_mixed_sale_body`, `checkout_pack_sync`, `pull_projection_api` and `manager_book`.
+
+  Each seam was checked to match exactly once in bodies read from a disposable database with all 49 earlier migrations. No earlier migration changed.
+- **Device files:** no schema change. A Manager file refuses rows that carry `shorts`.
+- **App:** stock labels take signed pieces, the count form accepts a count below zero, and "Not enough stock for this bill." is gone.
+
+**Found by the new differential and fixed:** a line's first in-place edit froze its unit cost from its current lots, which a cover had re-costed at the receipt's rate (core 511, SQL 500 paise a piece). It now freezes the cost as sold, as SQL does (`81d7d28`).
+
+**Found and not fixed (it exists on main):** when a product's Pcs/Packet is first declared after a bill with a Piece line holds it, SQL rewrites that bill's line pack and the core keeps the old one, so the book's `line_packs` differ ([12, 6] against [1, 6]). Stock and cost agree. The differential declares Pcs/Packet before the Piece line is added.
+
+**Tests:**
+- core `tests/selling_more_than_stock.rs` 8: no stock at all, lots then short at the newest lot's rate, a pack's loose lot then short at the buy price, a crate, receipts covering some, all and more (and the first edit after a cover), cancel, Undo and edits before a cover, counts through zero, and the book;
+- pgTAP `selling_more_than_stock` 37/37;
+- conformance `selling_more_than_stock`, and `legacy_import_below_zero` (a backup with stock below zero imports and its stock lines reconcile), on `LocalAuthority`, Postgres and REST;
+- differential `selling_more_than_stock`: a pack of six, Pieces, crates, a mixed bill, a walk-in, receipts by both roles, counts below zero, cancel, Undo, line and whole-bill edits before and after a cover, and Pcs/Packet;
+- randomized `bills_beyond_the_stock_match_the_model_*`: three seeds of 1,000 commands by both roles, each step checked against a model of its own (lots, stock, the count's shortage, each bill's pieces by lot, short pieces and frozen cost, the Stock value), locally and against Postgres;
+- request text 1, pulled rows 1, device projection file 1, `quantity_display` 1, and app `dec041_tests.rs` 2 (every way of billing for both roles; Stock, Lots, Adjust, Products, Reorder, Order Planner, Counter, Reports, Rate List, the workbook and the Manager's screens);
+- REST end to end `bills_beyond_the_stock_post_through_rest`, now in `server_checks.sh`.
+
+**Changed expectations.** Each test below expected a refusal for stock. It now checks the post below zero, or refuses on another ground so the refusal path is still tested:
+1. core `confirmation/tests.rs`: two tests renamed; the bill beyond the stock and the second of two competing bills post (stock −1 and −2).
+2. core `tests/any_bill.rs`: the restore refused for a short product now takes what is left and the rest short and keeps its cost; the edit refusals drop short stock; `consistent` checks the new stock rule; the randomized receipts are 1 to 40 packets instead of 1 to 4, so stock still recovers now that sales never fail.
+3. core `tests/edit.rs`: the Manager's append beyond the stock saves (stock −1, the third piece short); the Owner's second save of that edit is stale, as the bill changed.
+4. core `tests/edit/creation_key.rs` and `normal_creation_key.rs`: the failed save that must not assign a creation key fails by overflow (a price of `i64::MAX`) instead of stock.
+5. core `tests/fifo.rs`, `tests/multiline.rs` (2), `tests/named_payment.rs`, `owner_billing_tests.rs` (500 crates, on a copy) and `tests/l10_crate_fifo_replay.rs`: each posts short with its exact cost and stock.
+6. core `tests/l11_01_shortage.rs`: posts at −1. Its "correct the draft and reuse the request" recovery went with the refusal; a replay of the same request is checked instead.
+7. core `tests/l11_02.rs`: "-1" is a valid count; "-4294967296" is invalid; −4,294,967,295 is an endpoint; a sale of 8 against 7 on hand posts at −1 and the fridge figure stays display-only.
+8. store `confirmation_restart`: `checkout.rs` and `crate_checkout.rs` post the rest short; in `competing.rs` both bills for the last stock post, in both delivery orders; `walk_in.rs` rejects its walk-in as stale (the price changes to ₹1.26) instead of for stock.
+9. conformance: `post_sale`, `sell_crate`, `sell_piece_crate`, `mixed_sale_lifecycle` and `crate_only_bill` use a payment below zero as their definite rejection instead of a quantity beyond the stock; `cancel_any_bill`'s short restore succeeds at −1.
+10. `local_authority.rs`: the failed post pays −1 instead of selling 500 packets.
+11. differential: in `l10_crate_fifo`, `l10_mixed_bills` and `crate_only_bills` the former shortages post (drafts 701, 702 and 33) and are cancelled, and the edits beyond the stock save and are edited back; `l10_crate_fifo` now counts two active and one cancelled "Lime Twins" bills; in `cancel_and_edit_any_bill` the short restore succeeds.
+12. app: `undo_is_refused_while_the_stock_it_needs_is_sold` is now `undo_takes_stock_below_zero_when_the_stock_it_needs_is_sold` (−5); the REST any-bill test's Undo restores at −1; `refusals/tests.rs` loses `InsufficientStock` and uses "Unexpected reason {x}" as its unknown sample instead of "Insufficient stock {x}".
+13. pgTAP: `authority_commands`' rejected post pays −1 (ALM05) instead of 999 packets (ALM04); `post_sale` (plan 18) posts the 4 against 3 at −1, so the next invoice is 3; `piece_billing` posts the short sale at cost 60 and its cancel gives the pieces back; `cancel_and_edit_any_bill` (plan 44) restores short at −2 and saves the edit beyond the stock, and no longer checks `require_stock`'s privileges; `count_stock_loose_pieces` loses its two counts below zero from the invalid list.
+
+Otherwise the test changes widen stock figures from `u32` to `i64`. No test was deleted or ignored.
+
+**Looked at:** Stock (with Lots and Adjust), Products, Reorder, Order Planner, Counter, Reports (overview and Daily Movement), Rate List, Sales, a New Bill, its Owner review and its Edit Bill of 14 lines and a crate row scrolled to the end, and the Manager's Stock, Reorder and Counter, below zero, rendered from the app's real HTML in headless Chrome with the app's shell, CSS and glue at 1280×744 and 800×1224. The screenshots were looked at and a script measured them: nothing leaves the view or overlaps, and every control is at least 48 px. In portrait, wide tables scroll inside their own frames, as before. The one finding is on the unchanged Rate List: in portrait the "💬 WhatsApp" header button's text is 2 px wider than the button.
+
+**Left as is:** Reports' movement tables write a figure below zero as minus and magnitude ("−3 + 4pc" for −22 pieces of a 6-pack), as they already wrote negative adjustments. The other screens use the HTML's `stockLabel` ("-4 + 2pc").
+
+**Gates (offline cargo, from `phase2-local`):** `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed. `cargo test --workspace`: 1,099 passed, 0 failed, 158 ignored, with the timing bounds on (one-minute load 3.0). `scripts/ui_checks.sh`: 54 passed. `tablet-parity.test.cjs` with Chrome: 6 passed. `server_checks.sh` was not run on this Mac (Docker stays off); it ran in CI.
+
+**CI** on the side branch `verify/dec041` at `b18eb46`, which was then pushed to main unchanged:
+- Server checks (run 51928147742): passed. 26 pgTAP files 896/896, and 161 server Rust tests plus 11 seed runs: 51 conformance cases on Postgres and 54 on REST, 22 differential scenarios, both randomized comparisons on all three seeds, and 12 REST end-to-end tests.
+- App builds, Android and macOS (run 51928147770): passed on a second attempt. On the first, no hosted macOS runner took the job, so only that job was rerun.
+- Windows build (run 51928147825): passed.
+- Earlier runs on the branch found the `l10_crate_fifo` count (run 51863814663, fixed in `fa39e4a`) and the first-edit cost and `line_packs` differences above (run 51882640504). Run 51892503502 failed on a registry pull limit ("Data limit exceeded") and passed when rerun.
+
+**Not run:** Android (checks 25 and 27 to 34 in [ANDROID_PENDING](ANDROID_PENDING.md#selling-more-than-the-recorded-stock-dec-041)), the macOS app, and the hosted project, which stays at 49 migrations without this one.
+
+**Owner questions:**
+1. Make the core follow SQL for a Piece line's pack after a first Pcs/Packet declaration, or the other way round?
+2. Should Reports' movement tables write figures below zero as Stock does ("-4 + 2pc") rather than as minus and magnitude ("−3 + 4pc")?
