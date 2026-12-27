@@ -22,6 +22,8 @@ pub(super) fn file(trial: &Trial, name: &str) -> Result<ShareFile, String> {
         name: name.to_owned(),
         mime: "application/json",
         bytes,
+        title: None,
+        text: None,
     })
 }
 

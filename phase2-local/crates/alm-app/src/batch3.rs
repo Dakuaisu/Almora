@@ -107,7 +107,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
         )
         .unwrap()
         .unwrap();
-    assert_eq!(png_name, "Bill-1.png");
+    assert_eq!(png_name, "Estimate-1.png");
     let decoded = tiny_skia::Pixmap::decode_png(&png).unwrap();
     // The full invoice at ×2, with the profile's FSSAI and GSTIN lines in the shop header; the
     // profile has no mobile, so no "Mob:" line (DEC-038), and the line's MRP at its stored

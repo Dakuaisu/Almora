@@ -78,21 +78,27 @@ fn review_total(html: &str) -> i64 {
     total
 }
 
-/// The estimate: rows add up to Items Total; Items Total plus Loading/Delivery is the bill.
+/// The estimate (`invoiceHTML`): each row's Amount (its last cell) adds up to Items Total;
+/// Items Total plus Loading/Delivery is the bill.
 fn estimate_total(html: &str) -> i64 {
     let body = between(html, "<tbody>", "</tbody>");
     let rows: i64 = between(body[0], "<tr>", "</tr>")
         .iter()
-        .map(|row| paise(between(row, "<td>", "</td>")[3]))
+        .map(|row| paise(between(row, r#"<td class="num">"#, "</td>").last().unwrap()))
         .sum();
     let items = paise(
-        between(html, r#"Items Total</th><td>"#, "</td></tr>")[0]
-            .rsplit("<td>")
-            .next()
+        between(html, r#"<td class="num" style="padding:8px">"#, "</td>")
+            .last()
             .unwrap(),
     );
-    let loading = paise(between(html, "<th>Loading/Delivery</th><td>", "</td>")[0]);
-    let total = paise(between(html, "<th>Bill Amount</th><td>", "</td>")[0]);
+    let loading = paise(
+        between(
+            html,
+            r#"<td style="padding:3px 10px;text-align:right">"#,
+            "</td>",
+        )[0],
+    );
+    let total = paise(between(html, r#"text-align:right;font-weight:700">"#, "</td>")[0]);
     assert_eq!(rows, items, "estimate rows vs items total: {html}");
     assert_eq!(items + loading, total, "estimate total: {html}");
     total

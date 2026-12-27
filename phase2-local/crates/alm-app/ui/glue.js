@@ -179,9 +179,15 @@ async function act(element, submitter) {
   if (action === "print") {
     // Neither WKWebView nor Android's WebView implements window.print(): desktop asks Rust to
     // open the native dialog, Android uses the app's Kotlin print bridge. Both offer Save as PDF.
-    return window.AlmAndroid
-      ? window.AlmAndroid.print(data.title || document.title)
-      : invoke("print_page");
+    if (window.AlmAndroid) return window.AlmAndroid.print(data.title || document.title);
+    // The dialog names the PDF after the page's title, as printInvoice's window does (L4442).
+    const title = document.title;
+    if (data.title) document.title = data.title;
+    try {
+      return await invoke("print_page");
+    } finally {
+      document.title = title;
+    }
   }
   if (action === "share") {
     const text = await invoke(data.command || "share_text");
@@ -229,7 +235,8 @@ async function act(element, submitter) {
         try {
           const file = new File([new Uint8Array(output.bytes)], output.name, { type: output.mime });
           if (navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file] });
+            const words = output.title ? { title: output.title, text: output.text } : {};
+            await navigator.share({ files: [file], ...words });
             return;
           }
         } catch (error) {

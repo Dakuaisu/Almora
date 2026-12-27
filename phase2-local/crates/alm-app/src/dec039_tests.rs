@@ -295,7 +295,10 @@ fn four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_an
     // The outputs: the bill image's Pack and MRP, the estimate's pieces, the CSV and edit.
     let id_posted = sale.draft;
     let estimate = trial.estimate_html(id_posted).unwrap();
-    assert!(estimate.contains("<td>4pc</td>"), "{estimate}");
+    assert!(
+        estimate.contains(r#"<td class="num">4pc</td>"#),
+        "{estimate}"
+    );
     let (_, image) = trial.bill_image(id_posted).unwrap();
     let texts: Vec<String> = image
         .ops

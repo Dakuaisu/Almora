@@ -34,6 +34,47 @@ impl Trial {
         id: DraftId,
     ) -> Result<(String, alm_core::confirmation::bill_image::BillImage), String> {
         let role = self.require(alm_core::permissions::Capability::ShareBill)?;
+        // The image the HTML shares (`waInvoice`: `invoiceHTML(s, true)` through `htmlToPNG`).
+        let (invoice, image) = self.invoice_parts(role, id, |request, party, rate| {
+            self.posted
+                .invoice_image(request, party, rate, true, &crate::image::measure)
+                .map_err(refusal)
+        })?;
+        Ok((format!("Estimate-{invoice}.png"), image))
+    }
+
+    /// What the bill's picture is shared with where the platform's share sheet takes words
+    /// (`waInvoice` L4776-4780): "Estimate #N" and the shop's name before it.
+    pub(crate) fn bill_share_words(&self, id: DraftId) -> Result<(String, String), String> {
+        let role = self.require(alm_core::permissions::Capability::ShareBill)?;
+        let invoice = self
+            .posted
+            .bill_preview(role, id, alm_core::confirmation::BalanceMode::AsOnBillDate)
+            .map_err(refusal)?
+            .invoice;
+        let details = BillImageDetails::default();
+        let shop = party(
+            Some(self.shop.business_profile(role).map_err(refusal)?),
+            &details,
+        )
+        .business;
+        let title = format!("Estimate #{invoice}");
+        Ok((title.clone(), format!("{shop} — {title}")))
+    }
+
+    /// What a posted bill's estimate is drawn from, for the saved bill page and the picture
+    /// alike so the two cannot disagree: the request at the device's balance preference, the
+    /// shop's and customer's details, each line's Pack and MRP and the bill's loading rate.
+    fn invoice_parts<T>(
+        &self,
+        role: alm_core::Role,
+        id: DraftId,
+        draw: impl FnOnce(
+            EstimateRequest<'_>,
+            &BillImageParty<'_>,
+            Option<alm_core::Money>,
+        ) -> Result<T, String>,
+    ) -> Result<(u64, T), String> {
         let mode = self.prefs.balance_mode();
         let bill = self.posted.bill_preview(role, id, mode).map_err(refusal)?;
         let labels: Vec<String> = bill
@@ -81,18 +122,7 @@ impl Trial {
             Some(self.shop.business_profile(role).map_err(refusal)?),
             &details,
         );
-        // The image the HTML shares (`waInvoice`: `invoiceHTML(s, true)` through `htmlToPNG`).
-        let image = self
-            .posted
-            .invoice_image(
-                request,
-                &party,
-                details.loading_rate,
-                true,
-                &crate::image::measure,
-            )
-            .map_err(refusal)?;
-        Ok((format!("Bill-{}.png", bill.invoice), image))
+        Ok((bill.invoice, draw(request, &party, details.loading_rate)?))
     }
 
     /// The listed customer a posted bill is to, if any.
@@ -166,51 +196,16 @@ impl Trial {
         Ok((text, details.customer_mobile.clone()))
     }
 
-    /// The live estimate (print document) at the device's balance preference.
+    /// The saved bill as the page, Print and PDF show it (`invoiceHTML(s)`), at the device's
+    /// balance preference.
     pub(crate) fn estimate_html(&self, id: DraftId) -> Result<String, String> {
         let role = self.require(alm_core::permissions::Capability::PrintEstimate)?;
-        let labels = self.line_labels(id)?;
-        let lines: Vec<_> = labels
-            .iter()
-            .map(|(product, label)| EstimateLineDisplay {
-                product: *product,
-                label,
-            })
-            .collect();
-        let request = EstimateRequest {
-            role,
-            draft_id: id,
-            balance_mode: self.prefs.balance_mode(),
-            display: EstimateDisplay {
-                today: self.today()?,
-                lines: &lines,
-            },
-        };
-        let profile = self.shop.business_profile(role).map_err(refusal)?;
-        let mut html = None;
-        self.posted
-            .print_estimate_with_business(request, profile, &mut |doc| html = Some(doc.html))
-            .map_err(refusal)?;
-        html.ok_or_else(|| "Estimate unavailable.".into())
-    }
-
-    fn line_labels(&self, id: DraftId) -> Result<Vec<(alm_core::ProductId, String)>, String> {
-        let role = self.require(alm_core::permissions::Capability::PrintEstimate)?;
-        let bill = self
-            .posted
-            .bill_preview(role, id, alm_core::confirmation::BalanceMode::AsOnBillDate)
-            .map_err(refusal)?;
-        Ok(bill
-            .lines
-            .iter()
-            .map(|line| {
-                let name = line
-                    .label
-                    .clone()
-                    .unwrap_or_else(|| line.product.to_string());
-                (line.product, name)
-            })
-            .collect())
+        let (_, html) = self.invoice_parts(role, id, |request, party, rate| {
+            self.posted
+                .invoice_html(request, party, rate, false)
+                .map_err(refusal)
+        })?;
+        Ok(html)
     }
 
     /// The live standalone GST invoice HTML.

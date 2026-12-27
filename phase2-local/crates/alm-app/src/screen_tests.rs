@@ -1068,7 +1068,7 @@ fn bill_image_png_decodes_at_the_core_size_and_is_the_same_for_a_manager() {
     crate::billing_tests::posted(&mut trial.authority);
     trial.refresh().unwrap();
     let (name, png) = trial.bill_image_png(DraftId::new(1)).unwrap();
-    assert_eq!(name, "Bill-1.png");
+    assert_eq!(name, "Estimate-1.png");
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let decoded = tiny_skia::Pixmap::decode_png(&png).unwrap();
     // The shared image is the full invoice (`invoiceHTML(s, true)` through `htmlToPNG`, 760 CSS

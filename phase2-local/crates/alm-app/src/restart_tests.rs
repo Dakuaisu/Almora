@@ -652,7 +652,7 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
     let estimate = trial.estimate_html(trial.local_draft(1)).unwrap();
     assert!(estimate.contains("Crate: Party Crate"), "{estimate}");
     let (name, png) = trial.bill_image_png(trial.local_draft(1)).unwrap();
-    assert_eq!(name, "Bill-1.png");
+    assert_eq!(name, "Estimate-1.png");
     assert!(png.starts_with(b"\x89PNG"));
 
     // Edit: 3 crates at ₹380 (15 packets: Lime 6, Soda 9).

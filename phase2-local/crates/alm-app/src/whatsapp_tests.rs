@@ -538,7 +538,7 @@ fn an_edit_saved_while_the_connection_drops_does_not_open_the_old_bill() {
     trial.open_bill_after(id, false, Some("sales"));
     let html = trial.after_post("sales").unwrap();
     assert!(html.contains("data-action=\"invoice_close\""), "{html}");
-    assert!(html.contains("₹361.50"), "the edited amount: {html}");
+    assert!(html.contains("₹361.5<"), "the edited amount: {html}");
 }
 
 /// Review 3, point 2: a listed customer's other balances are whole rupees too (`custBalanceMap`,
@@ -636,4 +636,105 @@ fn a_bill_sold_before_the_first_pcs_per_packet_keeps_its_pack() {
     let root = Root::new("as-sold-local");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     crate::rest_e2e::a_bill_sold_before_the_first_pcs_per_packet(&mut trial);
+}
+
+/// The page's text, without tags and with the entities `invoiceHTML` writes read back.
+fn page_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut inside = false;
+    for c in html.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside => text.push(c),
+            _ => {}
+        }
+    }
+    [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&times;", "×"),
+        ("&#8377;", "₹"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(text, |text, (entity, character)| {
+        text.replace(entity, character)
+    })
+}
+
+/// C2 (L4235-4320): the saved bill, and so Print and Save PDF, is `invoiceHTML(s)` from the data
+/// the shared picture is drawn from: the customer's mobile and address, the loading line with
+/// its packets and rate, and the note. Every text of the picture but its MRP savings line (the
+/// WhatsApp variant's alone) is on the page, for the Owner and a Manager.
+#[test]
+fn the_saved_bill_is_the_full_invoice_from_the_pictures_data_for_both_roles() {
+    let root = Root::new("wa-full-invoice");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial
+        .send(&Intent::SaveCustomer(CustomerContact {
+            id: Some(CUSTOMER.into()),
+            name: "Synthetic Customer".into(),
+            mobile: "9876543210".into(),
+            addr1: "Gate 2".into(),
+            addr2: "Sadar".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), NonZeroU32::new(2).unwrap())
+        .unwrap();
+    trial
+        .bill_header(
+            Header::new(CUSTOMER, "2025-04-30", Some("2"), HeaderIntent::Save)
+                .noted("delivered by Ravi"),
+        )
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: "41".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    for owner in [true, false] {
+        trial.set_owner(owner).unwrap();
+        trial.print_view = Some(id.to_string());
+        let html = trial.render("estimate").unwrap();
+        let (_, printable) = html
+            .split_once(r#"<div id="printable"><div class="invoice""#)
+            .unwrap_or_else(|| panic!("the invoice is the printable part: {html}"));
+        for part in [
+            r#"Bill To:</span> <b>Synthetic Customer</b> · <span style="font-weight:400">9876543210</span><div style="color:#000;font-size:12px;max-width:380px;overflow-wrap:break-word;word-break:normal">Gate 2, Sadar</div>"#,
+            r#"<th style="padding:7px">Pcs/Pkt</th>"#,
+            r#"Loading/Delivery <span style="font-size:11px">(2 pkt &times; &#8377;2/pkt)</span></td><td style="padding:3px 10px;text-align:right">₹4</td>"#,
+            r#"Bill Amount</td><td style="padding:3px 10px;text-align:right;font-weight:700">₹245</td>"#,
+            r#"<div style="font-size:11.5px;color:#000;margin-top:8px">Note: delivered by Ravi</div>"#,
+        ] {
+            assert!(
+                printable.contains(part),
+                "owner {owner}: {part}\n{printable}"
+            );
+        }
+        let shown = page_text(printable);
+        let (_, image) = trial.bill_image(id).unwrap();
+        for op in &image.ops {
+            if let alm_core::confirmation::bill_image::DrawOp::Text { text, .. } = op
+                && !text.starts_with("You saved")
+            {
+                assert!(
+                    shown.contains(text.trim()),
+                    "owner {owner}: the picture's {text:?} is not on the page: {shown}"
+                );
+            }
+        }
+    }
 }

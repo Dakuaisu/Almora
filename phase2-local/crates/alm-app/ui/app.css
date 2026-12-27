@@ -112,3 +112,8 @@
   #nav button.navitem { width: auto; }
   .f3.edit-head { grid-template-columns: 1fr; }
 }
+
+/* The printed estimate, as printInvoice's window styles it (L4442): number cells centred. */
+@media print {
+  #printable .invoice .num { text-align: center; }
+}

@@ -21,12 +21,8 @@ pub(crate) fn regenerate(
     mode: alm_core::confirmation::BalanceMode,
 ) -> Result<Regenerated, String> {
     use alm_core::confirmation::rate_list::rate_list_html_from_records;
-    use alm_core::synthetic_read_model::SaleId;
-    let id = SaleId::new(sale.to_owned());
     let bill_png = bill_png(store, role, sale, today, mode)?;
-    let estimate = store
-        .archived_estimate_html(role, &id, today, mode)
-        .map_err(refusal)?;
+    let estimate = estimate(store, role, sale, today, mode)?;
     let profile = store.business_profile(role).map_err(refusal)?.clone();
     let seller = crate::gst_print::Seller::of(&profile);
     let mut gst_html = Err("GST bill missing".to_owned());
@@ -56,6 +52,33 @@ pub(crate) fn regenerate(
         po,
         rate_list,
     })
+}
+
+/// The saved bill page of archived sale `sale` in balance `mode`, from the archive alone, drawn
+/// as the live page is.
+fn estimate(
+    store: &alm_store::synthetic_read_model::Store,
+    role: alm_core::Role,
+    sale: &str,
+    today: alm_core::BillDate,
+    mode: alm_core::confirmation::BalanceMode,
+) -> Result<String, String> {
+    let id = alm_core::synthetic_read_model::SaleId::new(sale.to_owned());
+    let profile = store.business_profile(role).map_err(refusal)?;
+    let document = store
+        .archived_estimate(role, &id, today, mode)
+        .map_err(refusal)?;
+    let details = store
+        .records(role)
+        .map_err(refusal)?
+        .bill_image_details(sale)
+        .ok_or("Sale not archived")?;
+    Ok(alm_core::confirmation::invoice_html::invoice_html(
+        &document,
+        &party(Some(profile), &details),
+        details.loading_rate,
+        false,
+    ))
 }
 
 /// The bill image of archived sale `sale` in balance `mode`, from the archive alone.

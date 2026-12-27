@@ -39,11 +39,18 @@ fn image_command_returns_owner_generated_png_bytes_without_saving() {
         name: String,
         mime: String,
         bytes: Vec<u8>,
+        title: String,
+        text: String,
     }
     let file: ReceivedFile = output.body().unwrap().deserialize().unwrap();
     assert_eq!(
         (file.name.as_str(), file.mime.as_str()),
-        ("Bill-1.png", "image/png")
+        ("Estimate-1.png", "image/png")
+    );
+    // waInvoice's navigator.share title and text (L4776-4780).
+    assert_eq!(
+        (file.title.as_str(), file.text.as_str()),
+        ("Estimate #1", "ALM Enterprises (synthetic) — Estimate #1")
     );
     assert_eq!(&file.bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert!(!state.lock().unwrap().outputs.join(file.name).exists());
@@ -63,7 +70,10 @@ fn export_command_returns_each_generated_file_with_its_mime() {
             Some(true),
         )
         .unwrap();
-        let ShareOutput::File(ShareFile { name, mime, bytes }) = output else {
+        let ShareOutput::File(ShareFile {
+            name, mime, bytes, ..
+        }) = output
+        else {
             panic!("expected generated file")
         };
         assert!(name.ends_with(suffix));
@@ -128,7 +138,7 @@ fn image_command_without_web_share_saves_the_png_in_the_output_folder_and_return
         assert!(path.is_absolute(), "{saved}");
         assert_eq!(path.parent(), Some(outputs.as_path()));
         assert!(outputs.starts_with(&root.0));
-        assert_eq!(path.file_name().unwrap(), "Bill-1.png");
+        assert_eq!(path.file_name().unwrap(), "Estimate-1.png");
         assert_eq!(&std::fs::read(&path).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
         #[cfg(target_os = "windows")]
         {

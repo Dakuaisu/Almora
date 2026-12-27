@@ -132,6 +132,8 @@ pub fn export_file(
             name,
             mime,
             bytes: text.into_bytes(),
+            title: None,
+            text: None,
         },
         web_share,
     )

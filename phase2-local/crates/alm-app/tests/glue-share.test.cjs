@@ -29,13 +29,14 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     tsub: {},
   };
   const document = {
+    title: "ALM",
     addEventListener() {},
     getElementById: (id) => elements[id] ?? null,
     createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
   };
   const invoke = async (command, args) => {
     if (command === "start") return "";
-    calls.push({ command, args: JSON.parse(JSON.stringify(args)) });
+    calls.push({ command, args: args === undefined ? undefined : JSON.parse(JSON.stringify(args)) });
     if (denied) throw new Error("access denied");
     if (reply) return reply(command, args);
     return args.webShare ? output : saved;
@@ -45,7 +46,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     window: { __TAURI__: { core: { invoke } }, AlmAndroid: android },
   });
   return {
-    calls, notes, ready,
+    calls, notes, ready, document,
     click: (dataset = { action: "share_file", command: "bill_image_share", id: "42" }) =>
       click({ target: { closest: (selector) => selector.includes("data-fill") ? null : { dataset } } }),
   };
@@ -326,4 +327,33 @@ test("when the message cannot be copied no chat opens and it says so", async () 
     h.notes[0].textContent,
     "This message is too long to open in WhatsApp here, and it could not be copied: Error: Document is not focused.",
   );
+});
+
+test("a bill's Web Share carries the HTML's title and text beside the picture", async () => {
+  let shared;
+  const words = { title: "Estimate #42", text: "ALM Enterprises (synthetic) — Estimate #42" };
+  const h = harness({
+    navigator: { canShare: () => true, share: async (data) => { shared = data; } },
+    output: { ...png, ...words },
+  });
+  await h.ready;
+  await h.click();
+  assert.equal(shared.files.length, 1);
+  assert.deepEqual({ title: shared.title, text: shared.text }, words);
+  // A file without words (an export) is shared alone.
+  let alone;
+  const plain = harness({ navigator: { canShare: () => true, share: async (data) => { alone = data; } } });
+  await plain.ready;
+  await plain.click();
+  assert.deepEqual(Object.keys(alone), ["files"]);
+});
+
+test("desktop printing names the document after the page's title, then puts it back", async () => {
+  let during;
+  const h = harness({ reply: (command) => { if (command === "print_page") during = h.document.title; return null; } });
+  await h.ready;
+  await h.click({ action: "print", title: "Estimate-7-Synthetic Customer" });
+  assert.equal(during, "Estimate-7-Synthetic Customer");
+  assert.equal(h.document.title, "ALM");
+  assert.deepEqual(h.calls.map((call) => call.command), ["print_page"]);
 });

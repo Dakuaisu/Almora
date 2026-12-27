@@ -18,6 +18,11 @@ pub struct ShareFile {
     pub name: String,
     pub mime: &'static str,
     pub bytes: Vec<u8>,
+    /// What `navigator.share` is given beside the file (`waInvoice` L4776-4780), when any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 pub(super) fn handoff(
@@ -58,13 +63,17 @@ pub fn bill_image_share(
     web_share: Option<bool>,
 ) -> Result<ShareOutput, String> {
     let trial = state.lock()?;
-    let (name, bytes) = trial.bill_image_png(id.value())?;
+    let id = id.value();
+    let (name, bytes) = trial.bill_image_png(id)?;
+    let (title, text) = trial.bill_share_words(id)?;
     handoff(
         &trial,
         ShareFile {
             name,
             mime: "image/png",
             bytes,
+            title: Some(title),
+            text: Some(text),
         },
         web_share,
     )
