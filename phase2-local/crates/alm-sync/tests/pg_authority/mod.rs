@@ -108,8 +108,22 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
                 ],
             )
             .expect("seed product");
+        let declared = book.checkout_terms.iter().any(|(id, ..)| *id == p.id);
         for lot in &p.lots {
             use alm_core::confirmation::LotSource;
+            // The checkout terms below are the pack's first declaration, which multiplies them.
+            let first = lot.first.map(|first| {
+                if declared {
+                    assert_eq!(
+                        first % lot.pack_size,
+                        0,
+                        "seed lot {lot:?}: first in packets"
+                    );
+                    i64::from(first / lot.pack_size)
+                } else {
+                    i64::from(first)
+                }
+            });
             let (source, receipt) = match lot.source {
                 None => (None, None),
                 Some(LotSource::Opening) => (Some("opening"), None),
@@ -133,7 +147,7 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
                         &lot.date.map(|d| d.to_string()),
                         &small(lot.remaining),
                         &lot.unit_cost.map(alm_core::Money::minor_units),
-                        &lot.first.map(i64::from),
+                        &first,
                         &source,
                         &receipt.map(|r| r.0),
                         &receipt.map(|r| r.1),
