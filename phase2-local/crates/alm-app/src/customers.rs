@@ -4,7 +4,7 @@ use alm_core::confirmation::OpeningBalance;
 use alm_core::confirmation::owner_billing::{CustomerContact, CustomerFormError};
 
 use crate::views::{CustomerForm, plain_rupees};
-use crate::{AppState, refusal, with};
+use crate::{AppState, refusal, text, with};
 
 #[derive(serde::Deserialize)]
 pub struct Filter {
@@ -230,8 +230,11 @@ impl crate::Trial {
         }
         let contact = self.customer_request(&form)?;
         self.save_check(role, &contact)?;
-        if let Err(error) = self.send(&alm_sync::Intent::SaveCustomer(contact.clone())) {
-            // The authority held a change this device had not pulled: once pulled, say what.
+        let intent = alm_sync::Intent::SaveCustomer(contact.clone());
+        if let Err(error) = self.send(&intent) {
+            if !self.refused_last(&intent)? {
+                return Err(error);
+            }
             self.refresh()?;
             return Err(self.save_check(role, &contact).err().unwrap_or(error));
         }
@@ -246,7 +249,11 @@ impl crate::Trial {
         if self.customers.delete.as_deref() != Some(id) {
             return Err("Unknown customer.".into());
         }
-        if let Err(error) = self.send(&alm_sync::Intent::DeleteCustomer { id: id.to_owned() }) {
+        let intent = alm_sync::Intent::DeleteCustomer { id: id.to_owned() };
+        if let Err(error) = self.send(&intent) {
+            if !self.refused_last(&intent)? {
+                return Err(error);
+            }
             self.refresh()?;
             return Err(self.delete_check(role, id).err().unwrap_or(error));
         }
@@ -254,6 +261,19 @@ impl crate::Trial {
         self.customers.form = None;
         self.customers.open = None;
         Ok(())
+    }
+
+    /// The authority refused `intent` when it was last sent, for a change this device had not
+    /// pulled: once pulled, the form says what. A lost answer may have saved it (its outcome is
+    /// unknown), and a pull would then read the customer as a name already taken.
+    fn refused_last(&self, intent: &alm_sync::Intent) -> Result<bool, String> {
+        let canonical = intent.canonical();
+        let entries = self.outbox.entries().map_err(text)?;
+        Ok(entries
+            .iter()
+            .rev()
+            .find(|entry| entry.intent == canonical)
+            .is_some_and(|entry| entry.status == alm_store::OutboxStatus::Rejected))
     }
 
     /// The form's save checked on a copy of what this device holds, as the authority checks it.

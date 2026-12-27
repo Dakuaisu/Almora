@@ -407,3 +407,51 @@ fn the_customer_form_says_when_another_device_renamed_or_deleted_the_customer() 
         assert_eq!(refused, want, "{case}");
     }
 }
+
+/// Review 4: a save or delete whose answer was lost may have been made, so the form keeps the
+/// unknown outcome's words. A pull would read a new customer as a name already taken, a rename
+/// as made elsewhere and a deleted customer as gone.
+#[test]
+fn a_customer_change_with_its_answer_lost_keeps_the_unknown_outcome() {
+    const UNKNOWN: &str = "No answer from the authority: the outcome is unknown. Check status, or retry with the same request.";
+    let root = Root::new("form-lost");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let contact = |id: &str, name: &str, intent: &str| crate::customers::Contact {
+        id: id.into(),
+        name: name.into(),
+        intent: intent.into(),
+        ..Default::default()
+    };
+    let last = |trial: &Trial| trial.outbox.entries().unwrap().pop().unwrap();
+    for (opened, id, name) in [
+        ("new", "", "Synthetic Newcomer"),
+        ("batch1-customer", "batch1-customer", "Synthetic Buyer"),
+    ] {
+        trial.customer_edit(opened).unwrap();
+        trial.authority.lose_next_response();
+        assert_eq!(
+            trial.customer_save(contact(id, name, "save")),
+            Err(UNKNOWN.into()),
+            "{name}"
+        );
+        assert_eq!(last(&trial).status, alm_store::OutboxStatus::Unknown);
+        assert!(trial.customers.form.is_some(), "the form stays open");
+    }
+    trial.customer_edit("batch1-market").unwrap();
+    trial
+        .customer_save(contact("batch1-market", "Synthetic Market", "delete"))
+        .unwrap();
+    trial.authority.lose_next_response();
+    assert_eq!(trial.customer_delete("batch1-market"), Err(UNKNOWN.into()));
+    assert_eq!(last(&trial).status, alm_store::OutboxStatus::Unknown);
+    // The authority made all three: a pull now shows them.
+    trial.refresh().unwrap();
+    let names: Vec<String> = trial
+        .directory
+        .customers(&trial.posted)
+        .map(|c| c.name)
+        .collect();
+    assert!(names.iter().any(|n| n == "Synthetic Newcomer"), "{names:?}");
+    assert!(names.iter().any(|n| n == "Synthetic Buyer"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "Synthetic Market"), "{names:?}");
+}
