@@ -63,8 +63,17 @@ select public.post_sale('billing-cost', '{"draft_id":"tap:billing-cost-1","lines
 select is((select cost_minor from public.sales where draft_id = 'tap:billing-cost-1'), 0::bigint, 'sub-paise cost rounds to zero initially');
 select public.edit_sale('billing-cost-edit', '{"draft_id":"tap:billing-cost-1","lines":[{"quantity":3,"rate_minor":10}]}');
 select is((select cost_minor from public.sales where draft_id = 'tap:billing-cost-1'), 1::bigint, 'edit preserves the original exact fractional cost basis');
-select public.count_stock('billing-unknown-count', '{"product_id":98763,"counted_piece_qty":3,"on_hand_piece_qty":0,"date":"2026-01-01","reason":"count"}');
-select public.post_sale('billing-unknown-sale', '{"draft_id":"tap:billing-unknown-sale-1","lines":[{"product_id":98763,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}');
+-- 20270104000000: a count's lot costs the shortage's rate that day, here the newest lot's (no buy price).
+select public.count_stock('billing-count', '{"product_id":98763,"counted_piece_qty":3,"on_hand_piece_qty":0,"date":"2026-01-01","reason":"count"}');
+select public.post_sale('billing-count-sale', '{"draft_id":"tap:billing-count-sale-1","lines":[{"product_id":98763,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}');
+select is((select cost_minor from public.sales where draft_id = 'tap:billing-count-sale-1'), 60::bigint, 'a packet from a count''s lot costs the newest lot''s rate when there is no buy price');
+select public.edit_sale('billing-count-edit', '{"draft_id":"tap:billing-count-sale-1","lines":[{"quantity":1,"rate_minor":110}]}');
+select is((select cost_minor from public.sales where draft_id = 'tap:billing-count-sale-1'), 60::bigint, 'editing keeps the count''s lot cost');
+insert into public.products (id, item, sell_minor, stock) values (98765, 'Synthetic unknown cost', 100, 0);
+insert into public.checkout_terms values (98765, 3, 20, 100);
+update public.products set stock = 1 where id = 98765;
+insert into public.product_lots (product_id, remaining, unit_cost_minor) values (98765, 1, null);
+select public.post_sale('billing-unknown-sale', '{"draft_id":"tap:billing-unknown-sale-1","lines":[{"product_id":98765,"quantity":1,"unit_price_minor":100}],"customer_id":"billing-customer","customer":"Synthetic Billing Customer","date":"2026-01-01"}');
 select is((select cost_minor from public.sales where draft_id = 'tap:billing-unknown-sale-1'), null::bigint, 'unknown FIFO cost remains unknown');
 select public.edit_sale('billing-unknown-edit', '{"draft_id":"tap:billing-unknown-sale-1","lines":[{"quantity":1,"rate_minor":110}]}');
 select is((select cost_minor from public.sales where draft_id = 'tap:billing-unknown-sale-1'), null::bigint, 'editing does not invent an unknown cost');

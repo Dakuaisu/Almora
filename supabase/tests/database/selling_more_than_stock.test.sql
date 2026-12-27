@@ -209,8 +209,8 @@ select pg_temp.as_role('owner');
 select public.set_sale_cancelled('short-cancel-again', '{"draft_id": "tap:short-2", "cancel": true}');
 select ok((pg_temp.product(4102)).piece_qty = 11 and pg_temp.lots(4102) = '[3, 8]'::jsonb,
     'a cancel after the count covered its pieces returns them to the count''s lot');
-select is((pg_temp.book('{rows,owner,stock_value}'))::text, 'null',
-    'a count''s lot of unknown cost leaves the stock value unknown, as before');
+select is((pg_temp.book('{rows,owner,stock_value}'))::text::bigint, 21000::bigint,
+    'the count''s lot is at the buy price, ₹90 a pack, and counts in the stock value: ₹30 + ₹60 + ₹120');
 
 select * from finish();
 rollback;
