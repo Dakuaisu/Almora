@@ -457,16 +457,18 @@ impl Model {
         self.next_short != before
     }
 
-    /// Sets the stock to `target` pieces: a rise is a lot of unknown cost that covers the
-    /// shortage first; a fall takes the oldest lots and the rest is the count's own shortage.
+    /// Sets the stock to `target` pieces: a rise is a lot at the shortage's cost that day
+    /// (DEC-042) that covers the shortage first; a fall takes the oldest lots and the rest is the
+    /// count's own shortage.
     fn count(&mut self, product: u64, target: i64, date: BillDate) {
         let item = self.items.get_mut(&product).unwrap();
         match target.cmp(&item.stock) {
             Ordering::Greater => {
+                let unit = item.short_unit();
                 item.lots.push(Lot {
                     date: Some(date),
                     pieces: u32::try_from(target - item.stock).unwrap(),
-                    unit: None,
+                    unit: Some(unit),
                 });
                 item.stock = target;
                 self.settle(product);

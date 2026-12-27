@@ -211,6 +211,11 @@ impl Catalog {
                     .remaining
                     .checked_mul(pack.get())
                     .ok_or(ConfirmationError::Overflow)?;
+                lot.first = lot
+                    .first
+                    .map(|first| first.checked_mul(pack.get()))
+                    .map(|first| first.ok_or(ConfirmationError::Overflow))
+                    .transpose()?;
                 lot.pack = pack;
             }
             if product.physical_count.piece_movements.is_empty() {

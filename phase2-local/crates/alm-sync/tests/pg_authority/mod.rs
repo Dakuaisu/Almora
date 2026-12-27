@@ -109,15 +109,35 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
             )
             .expect("seed product");
         for lot in &p.lots {
+            use alm_core::confirmation::LotSource;
+            let (source, receipt) = match lot.source {
+                None => (None, None),
+                Some(LotSource::Opening) => (Some("opening"), None),
+                Some(LotSource::Count) => (Some("count"), None),
+                Some(LotSource::Receipt {
+                    order,
+                    line,
+                    receipt,
+                }) => (
+                    Some("receipt"),
+                    Some((sql_id(order), small(line), small(receipt))),
+                ),
+            };
             client
                 .execute(
-                    "INSERT INTO public.product_lots (product_id, received_on, remaining, unit_cost_minor)
-                     VALUES ($1, $2::text::date, $3, $4)",
+                    "INSERT INTO public.product_lots (product_id, received_on, remaining, unit_cost_minor,
+                         first_pieces, source, po_id, po_line, po_receipt)
+                     VALUES ($1, $2::text::date, $3, $4, $5, $6, $7, $8, $9)",
                     &[
                         &sql_id(p.id),
                         &lot.date.map(|d| d.to_string()),
                         &small(lot.remaining),
                         &lot.unit_cost.map(alm_core::Money::minor_units),
+                        &lot.first.map(i64::from),
+                        &source,
+                        &receipt.map(|r| r.0),
+                        &receipt.map(|r| r.1),
+                        &receipt.map(|r| r.2),
                     ],
                 )
                 .expect("seed lot");

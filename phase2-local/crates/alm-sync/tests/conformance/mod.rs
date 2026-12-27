@@ -2031,6 +2031,97 @@ pub fn receive_purchase_order<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+/// Where each lot came from and the pieces first put in it (DEC-042, HTML `lotsMapAll`): the
+/// opening stock; each receipt, by its order, line and the line's receipt; a count that finds
+/// more, a lot at the shortage's cost that day (the buy price the receipts set).
+pub fn lot_sources<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::LotSource;
+    let w = world(a);
+    let product = |a: &A| {
+        state(a)
+            .1
+            .owner
+            .unwrap()
+            .book
+            .products
+            .into_iter()
+            .find(|p| p.id == w.product)
+            .unwrap()
+    };
+    let opening = product(a);
+    assert_eq!(
+        (opening.lots[0].date, opening.lots[0].source),
+        (None, Some(LotSource::Opening))
+    );
+    let po = created(setup(
+        a,
+        "lots",
+        "po",
+        &purchase(&w, Some("Conformance Depot"), 10),
+    ));
+    setup(a, "lots", "first", &receive(po, 4, 10));
+    setup(a, "lots", "second", &receive(po, 2, 6));
+    let received = product(a);
+    let pack = received.pack_size;
+    let receipts: Vec<_> = received.lots[opening.lots.len()..]
+        .iter()
+        .map(|l| (l.source, l.first, l.unit_cost))
+        .collect();
+    assert_eq!(
+        receipts,
+        [
+            (
+                Some(LotSource::Receipt {
+                    order: po,
+                    line: 0,
+                    receipt: 0
+                }),
+                Some(4 * pack),
+                Some(money(3_500))
+            ),
+            (
+                Some(LotSource::Receipt {
+                    order: po,
+                    line: 0,
+                    receipt: 1
+                }),
+                Some(2 * pack),
+                Some(money(3_500))
+            ),
+        ]
+    );
+    let packets = received.stock;
+    let target = (packets + 2) * i64::from(pack);
+    setup(
+        a,
+        "lots",
+        "count",
+        &Intent::CountStock {
+            product: w.product,
+            counted: packets + 2,
+            fridge: None,
+            date: day(),
+            reason: Some("count".into()),
+            note: None,
+            on_hand: packets,
+            loose: Some(0),
+            on_hand_pieces: Some(received.piece_qty),
+            pack: Some(pack),
+        },
+    );
+    let counted = product(a);
+    let found = counted.lots.last().unwrap();
+    assert_eq!(
+        (found.source, found.first, found.unit_cost, found.date),
+        (
+            Some(LotSource::Count),
+            Some(u32::try_from(target - received.piece_qty).unwrap()),
+            Some(money(3_500)),
+            Some(day())
+        )
+    );
+}
+
 pub fn close_purchase_order<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     let po = created(setup(
@@ -3874,7 +3965,7 @@ macro_rules! conformance_tests {
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill, bill_note,
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
-            set_supplier_prices, save_purchase_order, receive_purchase_order,
+            set_supplier_prices, save_purchase_order, receive_purchase_order, lot_sources,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,

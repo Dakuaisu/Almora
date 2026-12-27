@@ -3525,3 +3525,66 @@ fn bill_note() {
     );
     p.finish();
 }
+
+/// Where each lot came from (DEC-042): an order received in two parts on two lines, at a typed
+/// rate and at the order's; a count that finds more, at the shortage's cost; then a first
+/// Pcs/Packet declaration that converts the pieces first put in each lot.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn lot_sources() {
+    let Some(mut p) = Pair::new("lot_sources") else {
+        return;
+    };
+    let po = created(p.owner(
+        "po",
+        &purchase(
+            "Synthetic Depot",
+            "2025-02-01",
+            &[
+                ("Synthetic Lime", Some(LIME), 10, 6_500),
+                ("Synthetic Soda", Some(SODA), 6, 3_600),
+            ],
+        ),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive a part",
+        &receive(
+            &core,
+            po,
+            Some("2025-02-02"),
+            "2025-02-03",
+            &[(4, 0), (2, 3_700)],
+        ),
+    );
+    let core = p.core();
+    p.owner(
+        "receive the rest",
+        &receive(
+            &core,
+            po,
+            Some("2025-02-03"),
+            "2025-02-03",
+            &[(6, 6_800), (4, 0)],
+        ),
+    );
+    let core = p.core();
+    let soda = on_hand(&core, SODA);
+    p.owner(
+        "a count finds more",
+        &count(&core, SODA, soda + 3, None, "2025-02-04"),
+    );
+    let sell = p
+        .core()
+        .products
+        .iter()
+        .find(|r| r.id == LIME)
+        .unwrap()
+        .sell
+        .minor_units();
+    p.owner(
+        "first Pcs/Packet",
+        &product_pack(LIME, false, "Synthetic Lime", sell, 6),
+    );
+    p.finish();
+}

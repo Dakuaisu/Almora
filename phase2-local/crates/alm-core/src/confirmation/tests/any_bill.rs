@@ -273,7 +273,13 @@ fn an_old_bill_is_cancelled_after_later_sales_a_receipt_and_a_count() {
     assert_eq!((lots(&f, 1), lots(&f, 2)), (vec![0, 2], vec![0, 3]));
     post(&mut f, 2, &[(1, 1), (2, 2)], 0);
     f.catalog
-        .receive_lot(ProductId::new(1), test_bill_date().unwrap(), 4, rs(80))
+        .receive_lot(
+            ProductId::new(1),
+            test_bill_date().unwrap(),
+            4,
+            rs(80),
+            crate::confirmation::LotSource::Count,
+        )
         .unwrap();
     f.submit_physical_count(
         Role::Owner,
@@ -310,7 +316,13 @@ fn a_restore_after_its_lots_sold_takes_the_rest_oldest_first_and_keeps_its_cost(
     f.cancel_sale(Role::Owner, DraftId::new(1)).unwrap();
     post(&mut f, 2, &[(1, 4)], 0);
     f.catalog
-        .receive_lot(ProductId::new(1), test_bill_date().unwrap(), 5, rs(80))
+        .receive_lot(
+            ProductId::new(1),
+            test_bill_date().unwrap(),
+            5,
+            rs(80),
+            crate::confirmation::LotSource::Count,
+        )
         .unwrap();
     assert_eq!(lots(&f, 1), vec![0, 1, 5]);
     let before = holdings(&f);
@@ -635,6 +647,7 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
                             // DEC-041: sales never fail now, so receipts keep up with them.
                             1 + u32::try_from(next(40)).unwrap(),
                             rs(10 + i64::try_from(next(90)).unwrap()),
+                            crate::confirmation::LotSource::Count,
                         )
                         .unwrap();
                 } else {

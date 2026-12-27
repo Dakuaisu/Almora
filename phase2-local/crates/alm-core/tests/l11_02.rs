@@ -75,7 +75,7 @@ fn review(fixture: &mut ConfirmationFixture, packets: u32) -> Review {
 }
 
 #[test]
-fn l11_02_above_count_appends_an_unknown_cost_layer() {
+fn l11_02_above_count_appends_a_layer_at_the_shortage_cost() {
     // Given computed stock 7 and display fridge 11.
     let mut fixture = fixture();
     let original = lots(&fixture);
@@ -88,7 +88,8 @@ fn l11_02_above_count_appends_an_unknown_cost_layer() {
     // When the Owner counts 10.
     fixture.submit_physical_count(OWNER, request).unwrap();
 
-    // Then the movement is positive, the note is trimmed, and no cost is invented.
+    // Then the movement is positive, the note is trimmed, and the new layer costs what a shortage
+    // would that day (DEC-042): the newest lot's ₹1.20, as there is no buy price.
     let actual = count(&fixture);
     assert_eq!((actual.on_hand, actual.fridge), (10, 11));
     let movement = StockCountMovement {
@@ -106,9 +107,15 @@ fn l11_02_above_count_appends_an_unknown_cost_layer() {
     assert_eq!(known, original.rows);
     assert_eq!(adjustment.date, Some(request.date));
     assert_eq!(adjustment.remaining.get(), 3);
-    assert_eq!((adjustment.unit_cost, adjustment.value), (None, None));
-    assert_eq!(lots.total_value, None);
-    println!("l11_02 above: {movement:?}; fridge=11 cost unknown");
+    assert_eq!(
+        (adjustment.unit_cost, adjustment.value),
+        (Some(NEWER), Some(Money::from_minor_units(360)))
+    );
+    assert_eq!(
+        lots.total_value,
+        Some(Money::from_minor_units(240 + 480 + 360))
+    );
+    println!("l11_02 above: {movement:?}; fridge=11 at the newest lot's cost");
 }
 
 #[test]

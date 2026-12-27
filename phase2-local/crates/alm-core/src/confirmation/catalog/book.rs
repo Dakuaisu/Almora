@@ -65,6 +65,8 @@ impl Catalog {
                         unit_cost: money(lot.unit_cost),
                         piece_qty: lot.remaining,
                         pack_size: lot.pack.get(),
+                        first: lot.first,
+                        source: lot.source,
                     })
                     .collect(),
                 counts: p.physical_count.movements.clone(),
@@ -183,6 +185,8 @@ impl Catalog {
                                 .ok_or(ConfirmationError::InvalidDraft)?,
                             unit_cost: lot.unit_cost.map(Money::minor_units),
                             date: lot.date,
+                            first: lot.first,
+                            source: lot.source,
                         })
                     })
                     .collect::<Result<Vec<_>, ConfirmationError>>()?,

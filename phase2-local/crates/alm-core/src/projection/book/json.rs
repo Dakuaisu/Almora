@@ -6,7 +6,7 @@ use super::{
     BookOrderReceipt, BookPayment, BookProduct, BookProductDetails, BookPurchasing, BookReceipt,
     BookReceiptInventory, BookSale, BookSaleLine, BookSettings, BookShort, BookSupplier, OwnerBook,
 };
-use crate::confirmation::{GstBill, PaymentMode, StockCountMovement, StockCountReason};
+use crate::confirmation::{GstBill, LotSource, PaymentMode, StockCountMovement, StockCountReason};
 use crate::{BillDate, Money};
 use serde_json::{Value, json};
 
@@ -156,6 +156,48 @@ fn label(d: &Value) -> R<crate::confirmation::ProductLabel> {
     })
 }
 
+/// A lot row: its date, packets, cost, pieces and pack, then the pieces first put in it and where
+/// it came from when either is known (`"opening"`, `"count"`, or `[order, line, receipt]`).
+fn encode_lot(l: &BookLot) -> Value {
+    let mut row = json!([
+        od(l.date),
+        l.remaining,
+        om(l.unit_cost),
+        l.piece_qty,
+        l.pack_size
+    ]);
+    if (l.first.is_some() || l.source.is_some())
+        && let Value::Array(cells) = &mut row
+    {
+        cells.push(json!(l.first));
+        cells.push(match l.source {
+            None => Value::Null,
+            Some(LotSource::Opening) => json!("opening"),
+            Some(LotSource::Count) => json!("count"),
+            Some(LotSource::Receipt {
+                order,
+                line,
+                receipt,
+            }) => json!([order, line, receipt]),
+        });
+    }
+    row
+}
+
+fn lot_source(value: &Value) -> R<Option<LotSource>> {
+    Ok(match value {
+        Value::Null => None,
+        Value::String(kind) if kind == "opening" => Some(LotSource::Opening),
+        Value::String(kind) if kind == "count" => Some(LotSource::Count),
+        Value::Array(cells) if cells.len() == 3 => Some(LotSource::Receipt {
+            order: cells[0].as_u64().ok_or(BookFormatError)?,
+            line: small(&cells[1])?,
+            receipt: small(&cells[2])?,
+        }),
+        _ => return Err(BookFormatError),
+    })
+}
+
 fn encode_product(p: &BookProduct) -> Value {
     let mut product = json!({
         "id": p.id,
@@ -166,7 +208,7 @@ fn encode_product(p: &BookProduct) -> Value {
         "buy": m(p.buy), "margin": m(p.margin), "sell": m(p.sell), "stock": p.stock,
         "piece_qty": p.piece_qty, "pack_size": p.pack_size,
         "seeded_opening": p.seeded_opening, "fridge": p.fridge,
-        "lots": p.lots.iter().map(|l| json!([od(l.date), l.remaining, om(l.unit_cost), l.piece_qty, l.pack_size]))
+        "lots": p.lots.iter().map(encode_lot)
             .collect::<Vec<_>>(),
         "counts": p.counts.iter().enumerate().map(|(i, c)| json!({"date": c.date.to_string(), "from": c.from,
             "to": c.to, "delta": c.delta, "reason": c.reason.map(reason_code),
@@ -211,6 +253,8 @@ fn decode_product(r: &Value) -> R<BookProduct> {
                 unit_cost: opt_money(&l[2]),
                 piece_qty: opt_small(&l[3])?.unwrap_or(small(&l[1])?),
                 pack_size: opt_small(&l[4])?.unwrap_or(1),
+                first: opt_small(&l[5])?,
+                source: lot_source(&l[6])?,
             })
         })?,
         counts: rows(&r["counts"], |c| {
@@ -850,4 +894,61 @@ pub fn from_sections(sections: &[(String, String)]) -> R<OwnerBook> {
         );
     }
     from_json(&Value::Object(map))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{BookLot, LotSource, encode_lot, lot_source};
+    use crate::{BillDate, Money};
+
+    #[test]
+    fn a_lot_row_names_its_pieces_and_source_only_when_one_is_known() {
+        let old = BookLot {
+            date: None,
+            remaining: 3,
+            unit_cost: Some(Money::from_minor_units(55)),
+            piece_qty: 3,
+            pack_size: 1,
+            first: None,
+            source: None,
+        };
+        assert_eq!(encode_lot(&old), json!([null, 3, 55, 3, 1]));
+        let receipt = BookLot {
+            date: Some(BillDate::new(2026, 1, 2).unwrap()),
+            remaining: 4,
+            unit_cost: Some(Money::from_minor_units(70)),
+            piece_qty: 24,
+            pack_size: 6,
+            first: Some(24),
+            source: Some(LotSource::Receipt {
+                order: 2,
+                line: 0,
+                receipt: 1,
+            }),
+        };
+        assert_eq!(
+            encode_lot(&receipt),
+            json!(["2026-01-02", 4, 70, 24, 6, 24, [2, 0, 1]])
+        );
+        for (cell, source) in [
+            (json!(null), None),
+            (json!("opening"), Some(LotSource::Opening)),
+            (json!("count"), Some(LotSource::Count)),
+            (
+                json!([2, 0, 1]),
+                Some(LotSource::Receipt {
+                    order: 2,
+                    line: 0,
+                    receipt: 1,
+                }),
+            ),
+        ] {
+            assert_eq!(lot_source(&cell).unwrap(), source, "{cell}");
+        }
+        for bad in [json!("purchase"), json!([2, 0]), json!(7)] {
+            assert!(lot_source(&bad).is_err(), "{bad}");
+        }
+    }
 }

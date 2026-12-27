@@ -104,11 +104,13 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
     let untouched = fixture.open_physical_count(OWNER, A).unwrap();
     assert!(untouched.movements.is_empty());
     let lots = fifo(fixture);
+    // DEC-042: found stock costs what a shortage would that day: the buy price, ₹1.90 (the
+    // receipt at the order's ₹2.10 rate did not change it).
     let found = StockLotRow {
         date: Some(feb(15)),
         remaining: qty(2),
-        unit_cost: None,
-        value: None,
+        unit_cost: Some(money(190)),
+        value: Some(money(380)),
     };
     let expected_lots = [
         StockLots {
@@ -119,7 +121,7 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
         StockLots {
             on_hand: 5,
             rows: vec![lot(12, 3, 210), found],
-            total_value: None,
+            total_value: Some(money(630 + 380)),
         },
     ];
     assert_eq!(lots, expected_lots);

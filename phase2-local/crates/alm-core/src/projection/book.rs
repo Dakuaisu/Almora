@@ -60,6 +60,9 @@ pub struct BookLot {
     pub unit_cost: Option<Money>,
     pub piece_qty: u32,
     pub pack_size: u32,
+    /// The pieces first put in the lot; `None` in books from before it was kept.
+    pub first: Option<u32>,
+    pub source: Option<crate::confirmation::LotSource>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

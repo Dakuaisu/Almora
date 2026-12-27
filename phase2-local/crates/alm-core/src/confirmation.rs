@@ -60,6 +60,7 @@ pub use crate::SaleUnit;
 pub use bill_edit::{BillEdit, BillEditAmounts, EditedCrate, EditedLine};
 pub use cashbook::{CashBookDay, CashBookEntry, CashBookKind};
 use catalog::Catalog;
+pub use catalog::LotSource;
 pub use catalog::{
     DailyMovementError, DailyMovementRow, DailyPieceMovementRow, MRP_INVALID, MovementRange,
     PACKET_QUANTITY_INVALID, PACKET_QUANTITY_WITH_STOCK, PhysicalCount, PhysicalCountError,

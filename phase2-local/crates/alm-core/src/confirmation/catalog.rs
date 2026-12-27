@@ -49,6 +49,16 @@ pub use reorder::{ReorderError, ReorderRow, ReorderStatus};
 pub use stock_list::{StockList, StockListRow, StockStatus};
 pub use stock_lots::{StockLotRow, StockLots, StockLotsError};
 
+/// Where a lot came from (DEC-042): the opening stock, a purchase order's receipt (the order, its
+/// line and that line's receipt, each counted from 0) or a stock count that found more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
+pub enum LotSource {
+    Opening,
+    Receipt { order: u64, line: u32, receipt: u32 },
+    Count,
+}
+
 #[derive(Clone)]
 #[cfg_attr(any(test, feature = "test-support"), derive(Debug, Eq, PartialEq))]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
@@ -86,6 +96,8 @@ impl Product {
                 pack: NonZeroU32::MIN,
                 unit_cost: None,
                 date: None,
+                first: Some(stock),
+                source: Some(LotSource::Opening),
             }],
             physical_count: PhysicalCountState::default(),
             count_short: 0,
@@ -109,6 +121,11 @@ struct Lot {
     pack: NonZeroU32,
     unit_cost: Option<i64>,
     date: Option<crate::BillDate>,
+    /// The pieces first put in the lot; `None` in lots from before it was kept.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    first: Option<u32>,
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    source: Option<LotSource>,
 }
 
 #[derive(Clone)]
@@ -503,13 +520,16 @@ impl Catalog {
             stock = stock
                 .checked_add(quantity)
                 .ok_or(ConfirmationError::Overflow)?;
+            let pieces = quantity
+                .checked_mul(pack.get())
+                .ok_or(ConfirmationError::Overflow)?;
             ordered.push(Lot {
-                remaining: quantity
-                    .checked_mul(pack.get())
-                    .ok_or(ConfirmationError::Overflow)?,
+                remaining: pieces,
                 pack,
                 unit_cost: Some(unit_cost),
                 date: None,
+                first: Some(pieces),
+                source: Some(LotSource::Opening),
             });
         }
         let product = self

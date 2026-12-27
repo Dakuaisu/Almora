@@ -253,9 +253,9 @@ impl ConfirmationFixture {
 }
 
 impl Catalog {
-    /// Sets the product's stock to `target` pieces. A rise is a new lot of unknown cost that
-    /// covers the shortage first; a fall takes the oldest lots, and what they do not hold is the
-    /// count's own shortage (DEC-041).
+    /// Sets the product's stock to `target` pieces. A rise is a new lot that covers the shortage
+    /// first, at the shortage's cost that day (DEC-042); a fall takes the oldest lots, and what
+    /// they do not hold is the count's own shortage (DEC-041).
     fn correct_on_hand(
         &mut self,
         id: ProductId,
@@ -270,11 +270,14 @@ impl Catalog {
             Ordering::Greater => {
                 let added = u32::try_from(target - product.stock)
                     .map_err(|_| ConfirmationError::Overflow)?;
+                let unit_cost = product.short_unit();
                 product.lots.push(Lot {
                     remaining: added,
                     pack: product.pack,
-                    unit_cost: None,
+                    unit_cost: Some(unit_cost),
                     date: Some(date),
+                    first: Some(added),
+                    source: Some(super::LotSource::Count),
                 });
                 product.stock = target;
                 self.settle(id.value())

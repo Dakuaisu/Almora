@@ -20,6 +20,7 @@ impl Catalog {
         date: BillDate,
         quantity: u32,
         rate: Money,
+        source: super::LotSource,
     ) -> Result<(), ConfirmationError> {
         let product = self
             .products
@@ -37,6 +38,8 @@ impl Catalog {
             pack: product.pack,
             unit_cost: Some(rate.minor_units()),
             date: Some(date),
+            first: Some(pieces),
+            source: Some(source),
         });
         self.settle(id.value())
     }

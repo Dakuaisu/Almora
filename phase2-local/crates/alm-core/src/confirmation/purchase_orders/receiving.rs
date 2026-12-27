@@ -101,7 +101,7 @@ impl ConfirmationFixture {
             return Err(PurchaseError::InvalidReceipt);
         }
         let mut any = false;
-        for (line, input) in order.items.iter_mut().zip(request.lines) {
+        for (position, (line, input)) in order.items.iter_mut().zip(request.lines).enumerate() {
             if input.rate.minor_units() < 0 {
                 return Err(PurchaseError::InvalidReceipt);
             }
@@ -192,12 +192,20 @@ impl ConfirmationFixture {
                 } else {
                     cost.average
                 };
+                let source = crate::confirmation::LotSource::Receipt {
+                    order: u64::try_from(request.id.0)
+                        .map_err(|_| PurchaseError::ReceiptOverflow)?,
+                    line: u32::try_from(position).map_err(|_| PurchaseError::ReceiptOverflow)?,
+                    receipt: u32::try_from(line.receipts.len())
+                        .map_err(|_| PurchaseError::ReceiptOverflow)?,
+                };
                 catalog
                     .receive_lot(
                         product.id,
                         request.date.unwrap_or(request.today),
                         quantity.get(),
                         fifo_rate,
+                        source,
                     )
                     .map_err(|_| PurchaseError::ReceiptOverflow)?;
             }
