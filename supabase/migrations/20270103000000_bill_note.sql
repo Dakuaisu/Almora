@@ -44,7 +44,7 @@ alter function alm_private.owner_book() rename to owner_book_before_bill_note;
 
 create function alm_private.owner_book()
 returns jsonb language sql stable set search_path = '' as $$
-    with book as (select alm_private.owner_book_before_bill_note() as value)
+    with book as materialized (select alm_private.owner_book_before_bill_note() as value)
     select jsonb_set(b.value, '{sales}', coalesce((select jsonb_agg(case when s.note = '' then e
             else e || jsonb_build_object('note', s.note) end order by t.ord)
         from jsonb_array_elements(b.value -> 'sales') with ordinality t(e, ord)

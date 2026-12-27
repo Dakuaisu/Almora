@@ -257,7 +257,7 @@ alter function alm_private.owner_book() rename to owner_book_before_customers;
 
 create function alm_private.owner_book()
 returns jsonb language sql stable set search_path = '' as $$
-    with book as (select alm_private.owner_book_before_customers() as value)
+    with book as materialized (select alm_private.owner_book_before_customers() as value)
     select jsonb_set(jsonb_set(b.value, '{sales}', coalesce((select jsonb_agg(
                 e || jsonb_build_object('creation_key',
                     (extract(epoch from s.posted_at) * 1000)::bigint) order by t.ord)
