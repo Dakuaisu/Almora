@@ -344,18 +344,21 @@ mod tests {
                 packet_quantity: 12,
                 mrp: Some(rs(1_500)),
                 contents: String::new(),
+                crate_mrp: None,
             },
             BillImageLine {
                 pack: String::new(),
                 packet_quantity: 0,
                 mrp: None,
                 contents: String::new(),
+                crate_mrp: None,
             },
             BillImageLine {
                 pack: String::new(),
                 packet_quantity: 1,
                 mrp: None,
                 contents: "2cs Synthetic Lime + 3pc Synthetic <Soda>".into(),
+                crate_mrp: None,
             },
         ]
     }

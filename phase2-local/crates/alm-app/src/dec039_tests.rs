@@ -607,3 +607,85 @@ fn owner_review_starts_unpaid_and_keeps_the_reviewed_date_and_amount() {
     trial.bill_open(first).unwrap();
     assert_eq!(boxes(&mut trial), (DATE.to_owned(), "0".to_owned()));
 }
+
+/// Review 7, point 3: `mrpSavings` (L4339) opens a crate into its items, each at the MRP and
+/// pack it was sold with: 2 crates of one six-pack at ₹12.50 a bottle are worth ₹150 at MRP,
+/// so 2 crates at ₹60 save ₹30; the picture says so. A crate with an item that has no MRP
+/// saves nothing.
+#[test]
+fn a_crate_saves_on_mrp_what_its_items_would_have_cost() {
+    let root = Root::new("dec039-crate-mrp");
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial.set_owner(true).unwrap();
+    let id = six_pack(&mut trial);
+    let saved = |trial: &mut Trial, components: Vec<(u64, u32, bool)>, name: &str| {
+        trial
+            .send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+                id: None,
+                name: name.into(),
+                price: Money::from_minor_units(6_000),
+                components,
+            }))
+            .unwrap();
+        let template = trial
+            .bill_crates()
+            .into_iter()
+            .find(|(_, crate_name)| crate_name == name)
+            .unwrap()
+            .0;
+        crate::bill_entry::crate_row::sell_on_new_bill(
+            trial,
+            template,
+            "batch1-customer",
+            2,
+            DATE,
+            "0",
+        )
+        .unwrap();
+        let draft = trial
+            .projected()
+            .unwrap()
+            .snapshot
+            .sales
+            .iter()
+            .max_by_key(|sale| sale.invoice)
+            .unwrap()
+            .draft_id;
+        let (_, image) = trial.bill_image(draft).unwrap();
+        image
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                alm_core::confirmation::bill_image::DrawOp::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let texts = saved(&mut trial, vec![(id.value(), 1, false)], "Six-pack crate");
+    assert!(
+        texts.iter().any(|text| text == "You saved ₹30 on MRP!"),
+        "{texts:?}"
+    );
+    let plain = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(
+        trial
+            .posted
+            .begin_product_entry(Role::Owner, plain)
+            .unwrap(),
+    );
+    trial
+        .product_save(&crate::products::Form {
+            item: "Synthetic Plain".into(),
+            ..form("1", "")
+        })
+        .unwrap();
+    let texts = saved(
+        &mut trial,
+        vec![(id.value(), 1, false), (plain.value(), 1, false)],
+        "Mixed crate",
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("You saved")),
+        "{texts:?}"
+    );
+}

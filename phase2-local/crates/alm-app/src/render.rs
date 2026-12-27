@@ -277,7 +277,7 @@ impl Trial {
                     .rate_list_html(role, &mut self.rates, (name, tagline, mobile), today)
                     .map_err(refusal)?
                     .ok_or("Tick at least one item first")?;
-                views::print_page(&html, "Rate List", "Rate list for the ticked items.")
+                views::print_page(&html, "Rate List", "Rate list for the ticked items.", true)
             }
             "gst" if !self.owner => views::denied("GST invoice"),
             "gst" => {
@@ -351,6 +351,7 @@ impl Trial {
                     &html,
                     &format!("PO-{number:03}"),
                     "Purchase order for the supplier.",
+                    false,
                 )
             }
             "bill" => self.render_bill()?,

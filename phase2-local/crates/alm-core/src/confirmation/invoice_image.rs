@@ -877,12 +877,14 @@ mod tests {
             packet_quantity: 12,
             mrp: Some(Money::from_minor_units(1_500)),
             contents: String::new(),
+            crate_mrp: None,
         },
         BillImageLine {
             pack: String::new(),
             packet_quantity: 1,
             mrp: None,
             contents: String::new(),
+            crate_mrp: None,
         },
     ];
 

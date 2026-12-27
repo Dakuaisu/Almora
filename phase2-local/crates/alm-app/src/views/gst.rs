@@ -13,13 +13,15 @@ pub fn gst_screen(invoice_html: &str, print_title: &str) -> String {
 }
 
 /// A printable page with Print and Save PDF (the rate list's and the purchase order's, which
-/// have no Share, as the HTML's have none).
-pub fn print_page(html: &str, print_title: &str, help: &str) -> String {
+/// have no Share, as the HTML's have none). `plain` paper is the rate list's print window, which
+/// has no margin rule or padding (L11535).
+pub fn print_page(html: &str, print_title: &str, help: &str, plain: bool) -> String {
     let title = esc(print_title);
     format!(
         "<div class=\"help no-print\" style=\"margin-bottom:10px\">{}</div>\
          <div class=\"row no-print\" style=\"gap:8px;margin-bottom:10px\"><button class=\"btn\" data-action=\"print\" data-title=\"{title}\">🖨️ Print</button><button class=\"btn\" data-action=\"print\" data-title=\"{title}\">📄 Save PDF</button></div>\
-         <div id=\"printable\">{html}</div>",
-        esc(help)
+         <div id=\"printable\"{}>{html}</div>",
+        esc(help),
+        if plain { " data-paper=\"plain\"" } else { "" }
     )
 }

@@ -13,13 +13,23 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
   const notes = [];
   let click;
   let started;
+  let drawn = "";
   const ready = new Promise((resolve) => { started = resolve; });
+  // The page drawn: its #printable (with its paper) and its print button's title.
   const view = {
     addEventListener() {},
     prepend(node) { notes.push(node); },
-    querySelector: (selector) => selector === "#screen-nav" ? { content: {}, dataset: {} } : null,
-    set innerHTML(_) { started(); },
+    querySelector: (selector) => {
+      if (selector === "#screen-nav") return { content: {}, dataset: {} };
+      if (selector === "#printable") {
+        return drawn.includes('id="printable"') ? { dataset: drawn.includes('data-paper="plain"') ? { paper: "plain" } : {} } : null;
+      }
+      const title = /data-action="print" data-title="([^"]*)"/.exec(drawn);
+      return selector === '[data-action="print"][data-title]' && title ? { dataset: { title: title[1] } } : null;
+    },
+    set innerHTML(html) { drawn = html; started(); },
   };
+  const links = [{ media: "all" }, { media: "all" }];
   const elements = {
     app: { addEventListener(type, listener) { if (type === "click") click = listener; } },
     view,
@@ -27,9 +37,12 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     "top-actions": { replaceChildren() {} },
     ttl: {},
     tsub: {},
+    paper: { media: "not all" },
+    "paper-plain": { media: "not all" },
   };
   const document = {
     title: "ALM",
+    querySelectorAll: (selector) => selector === 'link[rel="stylesheet"]' ? links : [],
     addEventListener() {},
     getElementById: (id) => elements[id] ?? null,
     createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
@@ -46,7 +59,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     window: { __TAURI__: { core: { invoke } }, AlmAndroid: android },
   });
   return {
-    calls, notes, ready, document,
+    calls, notes, ready, document, links, sheets: () => [elements.paper.media, elements["paper-plain"].media],
     click: (dataset = { action: "share_file", command: "bill_image_share", id: "42" }) =>
       click({ target: { closest: (selector) => selector.includes("data-fill") ? null : { dataset } } }),
   };
@@ -348,12 +361,24 @@ test("a bill's Web Share carries the HTML's title and text beside the picture", 
   assert.deepEqual(Object.keys(alone), ["files"]);
 });
 
-test("desktop printing names the document after the page's title, then puts it back", async () => {
-  let during;
-  const h = harness({ reply: (command) => { if (command === "print_page") during = h.document.title; return null; } });
+test("a page with a print title names the document and prints on paper until the next page is drawn", async () => {
+  const pages = {
+    estimate: '<div class="row no-print"><button class="btn" data-action="print" data-title="Estimate-7-Synthetic Customer">🖨️ Print</button></div><div id="printable"><div class="invoice"></div></div>',
+    rateprint: '<button class="btn" data-action="print" data-title="Rate List">🖨️ Print</button><div id="printable" data-paper="plain"></div>',
+    sales: "<p>Sales</p>",
+  };
+  const h = harness({ reply: (command, args) => command === "screen" ? pages[args.tab] : null });
   await h.ready;
+  const state = () => [h.document.title, h.links.map((link) => link.media).join(), ...h.sheets()];
+  assert.deepEqual(state(), ["ALM", "all,all", "not all", "not all"]);
+  await h.click({ action: "screen", tab: "estimate" });
+  assert.deepEqual(state(), ["Estimate-7-Synthetic Customer", "screen,screen", "print", "not all"]);
+  // Printing leaves the title to the page: print_page only asks for the dialog.
   await h.click({ action: "print", title: "Estimate-7-Synthetic Customer" });
-  assert.equal(during, "Estimate-7-Synthetic Customer");
-  assert.equal(h.document.title, "ALM");
-  assert.deepEqual(h.calls.map((call) => call.command), ["print_page"]);
+  assert.deepEqual(state(), ["Estimate-7-Synthetic Customer", "screen,screen", "print", "not all"]);
+  await h.click({ action: "screen", tab: "rateprint" });
+  assert.deepEqual(state(), ["Rate List", "screen,screen", "not all", "print"]);
+  await h.click({ action: "screen", tab: "sales" });
+  assert.deepEqual(state(), ["ALM", "all,all", "not all", "not all"]);
+  assert.deepEqual(h.calls.map((call) => call.command), ["screen", "print_page", "screen", "screen"]);
 });

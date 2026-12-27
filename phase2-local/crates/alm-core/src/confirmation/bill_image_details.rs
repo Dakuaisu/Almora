@@ -35,6 +35,7 @@ impl BillingDirectory {
                         packet_quantity: product.packet_quantity.max(1),
                         mrp: product.mrp,
                         contents: String::new(),
+                        crate_mrp: None,
                     })
             })
             .collect();
@@ -67,20 +68,32 @@ impl Records {
                 } else {
                     product.map(|p| Money::from_minor_units(p.mrp_minor))
                 };
+                let (contents, crate_mrp) = match &line.kind {
+                    crate::synthetic_read_model::LineKind::Item => (String::new(), None),
+                    crate::synthetic_read_model::LineKind::Crate { components } => (
+                        super::bill_image::crate_contents(
+                            components
+                                .iter()
+                                .map(|c| (c.item.as_str(), c.quantity, c.piece)),
+                        ),
+                        // `prodOfLine`: an archived item's MRP and pack are its product's.
+                        super::bill_image::crate_worth(components.iter().map(|c| {
+                            let product = self.products.iter().find(|p| p.item == c.item);
+                            (
+                                c.quantity,
+                                c.piece,
+                                product.map(|p| Money::from_minor_units(p.mrp_minor)),
+                                product.map_or(1, |p| p.packet_quantity),
+                            )
+                        })),
+                    ),
+                };
                 BillImageLine {
                     pack: format!("{} {}", line.pack, line.uom).trim().to_owned(),
                     packet_quantity: line.packet_quantity.max(1),
                     mrp: mrp.filter(|mrp| mrp.minor_units() > 0),
-                    contents: match &line.kind {
-                        crate::synthetic_read_model::LineKind::Item => String::new(),
-                        crate::synthetic_read_model::LineKind::Crate { components } => {
-                            super::bill_image::crate_contents(
-                                components
-                                    .iter()
-                                    .map(|c| (c.item.as_str(), c.quantity, c.piece)),
-                            )
-                        }
-                    },
+                    contents,
+                    crate_mrp,
                 }
             })
             .collect();
@@ -142,13 +155,35 @@ impl super::ConfirmationFixture {
                     packet_quantity: self.posted_line_pack(id, index).get(),
                     mrp: label.and_then(|label| label.mrp),
                     contents: String::new(),
+                    crate_mrp: None,
                 }
             })
             .collect();
-        lines.extend(draft.crate_rows().iter().map(|_| BillImageLine {
-            packet_quantity: 1,
-            ..BillImageLine::default()
-        }));
+        // A crate's items follow the bill's item lines, each with the MRP and pack it was sold
+        // with, as the HTML's components carry theirs.
+        let mut component = draft.lines().len();
+        for row in draft.crate_rows() {
+            let items: Vec<_> = row
+                .components()
+                .iter()
+                .map(|c| {
+                    let item = (
+                        c.quantity.get(),
+                        c.unit == crate::SaleUnit::Piece,
+                        self.posted_line_label(id, component)
+                            .and_then(|label| label.mrp),
+                        self.posted_line_pack(id, component).get(),
+                    );
+                    component += 1;
+                    item
+                })
+                .collect();
+            lines.push(BillImageLine {
+                packet_quantity: 1,
+                crate_mrp: super::bill_image::crate_worth(items),
+                ..BillImageLine::default()
+            });
+        }
         Ok(lines)
     }
 

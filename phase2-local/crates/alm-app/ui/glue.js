@@ -85,9 +85,27 @@ async function show(pending) {
       document.documentElement.setAttribute("data-theme", theme.dataset.theme);
     }
     if (theme) document.body?.classList?.toggle("privon", theme.dataset.privacy === "on");
+    paper();
   } catch (error) {
     note(String(error), true);
   }
+}
+
+// A page with #printable prints as the HTML's print windows do: the app's styles are for the
+// screen only, paper gets the window's own rules, and the document has the page's print title
+// (the dialog names the PDF after it) until the next page is drawn.
+const appTitle = document.title;
+function paper() {
+  const printable = view.querySelector("#printable");
+  for (const link of document.querySelectorAll?.('link[rel="stylesheet"]') ?? []) {
+    link.media = printable ? "screen" : "all";
+  }
+  const plain = printable?.dataset?.paper === "plain";
+  for (const [id, on] of [["paper", printable && !plain], ["paper-plain", printable && plain]]) {
+    const sheet = document.getElementById(id);
+    if (sheet) sheet.media = on ? "print" : "not all";
+  }
+  document.title = view.querySelector('[data-action="print"][data-title]')?.dataset.title || appTitle;
 }
 
 // Android's Back key (MainActivity asks the page): an open suggestion list or dialog closes as
@@ -179,15 +197,9 @@ async function act(element, submitter) {
   if (action === "print") {
     // Neither WKWebView nor Android's WebView implements window.print(): desktop asks Rust to
     // open the native dialog, Android uses the app's Kotlin print bridge. Both offer Save as PDF.
-    if (window.AlmAndroid) return window.AlmAndroid.print(data.title || document.title);
-    // The dialog names the PDF after the page's title, as printInvoice's window does (L4442).
-    const title = document.title;
-    if (data.title) document.title = data.title;
-    try {
-      return await invoke("print_page");
-    } finally {
-      document.title = title;
-    }
+    return window.AlmAndroid
+      ? window.AlmAndroid.print(data.title || document.title)
+      : invoke("print_page");
   }
   if (action === "share") {
     const text = await invoke(data.command || "share_text");

@@ -104,6 +104,25 @@ pub struct BillImageLine {
     pub mrp: Option<Money>,
     /// A crate line's contents (`2cs Lime + 3pc Soda`); empty on an item line.
     pub contents: String,
+    /// One crate's worth at MRP, its items opened (pieces × MRP of each), when every item has
+    /// an MRP (`mrpSavings`, L4339); `None` on an item line.
+    pub crate_mrp: Option<Money>,
+}
+
+/// One crate's worth at MRP, `mrpSavings` opening it into its items (L4339): Σ pieces × MRP
+/// over `(quantity, by the piece, MRP, pieces a packet)`, when every item has an MRP.
+pub fn crate_worth(
+    items: impl IntoIterator<Item = (u32, bool, Option<Money>, u32)>,
+) -> Option<Money> {
+    let mut total: i128 = 0;
+    let mut any = false;
+    for (quantity, piece, mrp, pack) in items {
+        let mrp = mrp.filter(|mrp| mrp.minor_units() > 0)?;
+        let pieces = if piece { 1 } else { pack.max(1) };
+        total += i128::from(quantity) * i128::from(pieces) * i128::from(mrp.minor_units());
+        any = true;
+    }
+    any.then(|| Money::from_minor_units(i64::try_from(total).unwrap_or(i64::MAX)))
 }
 
 /// A crate's contents as the full invoice lists them: `fmtN(qty)` then `pc` or `cs`, the item,
@@ -118,21 +137,26 @@ pub fn crate_contents<'a>(components: impl IntoIterator<Item = (&'a str, u32, bo
         .join(" + ")
 }
 
-/// `mrpSavings(s)`: Σ max(0, qty × packetQty × MRP − amount) over lines with an MRP, rounded
-/// to whole rupees (`Math.round`). Lines beyond `details` have no MRP.
+/// `mrpSavings(s)`: Σ max(0, qty × packetQty × MRP − amount) over lines with an MRP, a crate
+/// opened into its items, rounded to whole rupees (`Math.round`). Lines beyond `details` have
+/// no MRP.
 pub fn mrp_savings(bill: &EstimateDocument<'_>, details: &[BillImageLine]) -> Money {
     let mut total: i128 = 0;
     for (row, detail) in bill.lines.iter().zip(details) {
-        let Some(mrp) = detail.mrp.filter(|mrp| mrp.minor_units() > 0) else {
-            continue;
-        };
-        // `(x.unit === "Piece" ? q : q * pq) * mrp`.
-        let per_unit = if row.piece {
-            1
+        let value = if let Some(each) = detail.crate_mrp {
+            i128::from(row.quantity) * i128::from(each.minor_units())
         } else {
-            detail.packet_quantity.max(1)
+            let Some(mrp) = detail.mrp.filter(|mrp| mrp.minor_units() > 0) else {
+                continue;
+            };
+            // `(x.unit === "Piece" ? q : q * pq) * mrp`.
+            let per_unit = if row.piece {
+                1
+            } else {
+                detail.packet_quantity.max(1)
+            };
+            i128::from(row.quantity) * i128::from(per_unit) * i128::from(mrp.minor_units())
         };
-        let value = i128::from(row.quantity) * i128::from(per_unit) * i128::from(mrp.minor_units());
         total += (value - i128::from(row.amount.minor_units())).max(0);
     }
     let paise = i64::try_from(total).unwrap_or(i64::MAX);

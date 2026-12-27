@@ -113,7 +113,13 @@
   .f3.edit-head { grid-template-columns: 1fr; }
 }
 
-/* The printed estimate, as printInvoice's window styles it (L4442): number cells centred. */
-@media print {
-  #printable .invoice .num { text-align: center; }
+/* The saved bill on screen: the HTML's tables in the light palette whatever the theme (the bill
+   is paper), scrolled sideways when the screen is narrower than it. */
+#printable {
+  --txt:#191c22; --mut:#5a606b; --mut2:#8b909b; --bg2:#f7f8fa; --line:#e4e6ea; --line2:#eef0f3;
+  --row:#f8f9fb; color-scheme: light; overflow-x: auto;
+}
+#view #printable .invoice table { display: table; max-width: none; overflow: visible; }
+@media (max-width: 1000px) {
+  #printable .invoice { padding-left: 14px !important; padding-right: 14px !important; }
 }

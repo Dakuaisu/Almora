@@ -893,7 +893,10 @@ fn rate_list_renders_core_rows_ticks_and_text_and_denies_the_manager() {
             .contains("Synthetic Lime — ₹120.5\nSynthetic Soda — ₹62.5")
     );
     let print = trial.render("rateprint").unwrap();
-    assert!(print.contains(r#"<div id="printable"><div style="background:#fff;color:#1a1a1a"#));
+    // The rate list's print window has no margin rule or padding (L11535): plain paper.
+    assert!(print.contains(
+        r#"<div id="printable" data-paper="plain"><div style="background:#fff;color:#1a1a1a"#
+    ));
     assert!(print.contains("font-weight:700\">₹62.5</td>"));
     trial.rates.toggle(alm_core::ProductId::new(2));
     let html = trial.render("ratelist").unwrap();
