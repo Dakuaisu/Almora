@@ -164,7 +164,7 @@ impl Trial {
         }
         let catalog = self.manager_catalog();
         self.directory
-            .new_bill_pricing(self.drafting(), catalog.as_deref(), draft)
+            .new_bill_pricing(self.drafting(), catalog, draft)
             .ok()
             .and_then(|pricing| pricing.items.get(index).map(|i| i.inclusive_unit_price))
     }
@@ -256,8 +256,8 @@ impl Trial {
             .filter(|id| !self.draft_posted(*id))
             .collect();
         let crates = self.bill_crates();
-        let catalog = self.manager_catalog();
         let focus_line = self.bill_focus_line.take();
+        let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
         let posts_at = (self.role() == alm_core::Role::Manager && *saved)
             .then(|| {
@@ -298,7 +298,7 @@ impl Trial {
             saved_ids: &saved_ids,
             role: self.role(),
             crates: &crates,
-            catalog: catalog.as_deref(),
+            catalog,
             posts_at,
             payment: self.payment_view(),
             customer_note,
@@ -367,7 +367,7 @@ impl Trial {
             saved_ids: &[],
             role: self.role(),
             crates: &crates,
-            catalog: catalog.as_deref(),
+            catalog,
             posts_at: None,
             payment: self.payment_view(),
             customer_note: None,
@@ -462,7 +462,7 @@ impl Trial {
                 if !draft.lines().is_empty() {
                     let catalog = self.manager_catalog();
                     self.directory
-                        .new_bill_pricing(self.drafting(), catalog.as_deref(), &draft)
+                        .new_bill_pricing(self.drafting(), catalog, &draft)
                         .map_err(|error| crate::refusals::pricing(&error))?;
                 }
                 self.drafts.save_draft(draft.clone()).map_err(text)?;
@@ -488,7 +488,7 @@ impl Trial {
         let line = match self.manager_catalog() {
             Some(catalog) => {
                 alm_core::confirmation::owner_billing::BillingDirectory::select_catalog_line(
-                    &catalog, product, quantity,
+                    catalog, product, quantity,
                 )
             }
             None => self

@@ -21,6 +21,9 @@ const BASELINE_MS: &[(&str, u128)] = &[
     ("render customers", 2_682),
     ("render stock", 2_839),
     ("render dashboard", 6_437),
+    ("owner customer search", 20),
+    ("manager bill_live", 20),
+    ("manager customer search", 20),
 ];
 
 fn check(step: &str, started: Instant) {
@@ -78,4 +81,27 @@ fn a_shop_of_twenty_thousand_bills_posts_pulls_and_renders_within_its_recorded_t
         check(&format!("render {tab}"), started);
         assert!(!html.contains("role=\"alert\""), "{tab} renders");
     }
+
+    let started = Instant::now();
+    let options = trial.bill_customer_search("");
+    check("owner customer search", started);
+    assert!(options.contains("data-fill"), "owner customer search");
+
+    trial.set_owner(false).unwrap();
+    trial.fresh_bill(&[]).unwrap();
+    trial
+        .bill_add(alm_core::ProductId::new(1), std::num::NonZeroU32::MIN)
+        .unwrap();
+
+    let started = Instant::now();
+    let body = trial
+        .bill_live(&crate::bill_entry::LineTerms::quantity("1", "2"))
+        .unwrap();
+    check("manager bill_live", started);
+    assert!(body.contains('₹'), "manager bill_live");
+
+    let started = Instant::now();
+    let options = trial.bill_customer_search("");
+    check("manager customer search", started);
+    assert!(options.contains("data-fill"), "manager customer search");
 }

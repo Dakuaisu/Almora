@@ -25,9 +25,9 @@ impl Trial {
     /// (DEC-034: the Owner, and a Manager with its customers' balances).
     pub(crate) fn customer_reminder_url(&self, id: &str) -> Result<String, String> {
         self.require(alm_core::permissions::Capability::Customers)?;
-        let stored = self.held_projection()?;
+        let stored = self.held_stored();
         let customer = self
-            .screen_rows(&stored)
+            .screen_rows(stored)
             .customers
             .iter()
             .find(|c| c.id == id)

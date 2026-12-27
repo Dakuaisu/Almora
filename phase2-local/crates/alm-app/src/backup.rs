@@ -123,6 +123,7 @@ impl Trial {
             .apply_restored_settings(role, &store)
             .map_err(refusal)?;
         self.projection.clear().map_err(|e| e.to_string())?;
+        self.posted = crate::device::Posted::empty()?;
         self.refresh()?;
         let level = self.shop.records(role).map_err(refusal)?.reorder_default;
         self.send_reorder_default(level)?;

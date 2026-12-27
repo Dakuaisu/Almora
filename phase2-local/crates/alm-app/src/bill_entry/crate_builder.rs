@@ -62,8 +62,7 @@ fn unit_of(component: &CrateComponent) -> &'static str {
 impl Trial {
     /// The products the builder prices from: names, sell rates and MRPs this role holds.
     fn builder_products(&self) -> Result<Vec<ProjectedProductTerms>, String> {
-        let stored = self.held_projection()?;
-        Ok(self.screen_rows(&stored).products.clone())
+        Ok(self.screen_rows(self.held_stored()).products.clone())
     }
 
     /// `suggestedPrice()`: each row's quantity at the MRP for Pieces, the sell rate for Cases.

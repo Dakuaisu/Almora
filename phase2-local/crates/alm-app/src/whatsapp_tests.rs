@@ -591,8 +591,9 @@ fn an_edit_saved_while_the_connection_drops_does_not_open_the_old_bill() {
     assert!(!html.contains("data-action=\"invoice_close\""), "{html}");
     assert!(html.contains(LATER), "{html}");
     assert!(trial.print_view.is_none());
-    // Back online, the edited bill opens.
+    // Back online, once refreshed the edited bill opens.
     trial.authority.fail_next_pulls(0);
+    trial.refresh().unwrap();
     trial.open_bill_after(id, false, Some("sales"));
     let html = trial.after_post("sales").unwrap();
     assert!(html.contains("data-action=\"invoice_close\""), "{html}");

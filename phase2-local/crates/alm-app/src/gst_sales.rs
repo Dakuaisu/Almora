@@ -192,10 +192,8 @@ impl Trial {
                 self.message = "GST invoice saved ✓  (stock & dues unchanged)".into();
                 self.gst_form = None;
                 self.gst_typed = GstTyped::default();
-                // The authority stamps the saved version; until this device holds it (a pull
-                // with no answer), the list shows and the invoice is not opened. One more pull
-                // first, as `after_post` makes, so one lost pull still opens it.
-                self.refresh()?;
+                // `deliver` already pulled once; until this device holds the saved version (that
+                // pull got no answer), the list shows and the invoice is not opened.
                 let saved = previous.unwrap_or_default().saturating_add(1);
                 let held = self.posted.gst_bill_ledger(role).is_ok_and(|ledger| {
                     ledger

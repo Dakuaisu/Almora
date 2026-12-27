@@ -40,6 +40,7 @@ impl State<'_, crate::AppState> {
                     trial.session = None;
                     trial.rest = None;
                     trial.resume_pending = false;
+                    trial.directory.customers.clear();
                     trial.message =
                         "A command stopped unexpectedly. Sign in again to continue.".into();
                 } else {

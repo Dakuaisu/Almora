@@ -1,13 +1,13 @@
 //! Small commands: screen switch, start, role switch, Dashboard period, Rate List, print, share.
 use crate::ipc::State;
 
-use crate::{AppState, gst_print, ipc, refusal, with};
+use crate::{AppState, gst_print, ipc, refusal, with, with_refresh};
 
 // Commands run off the UI thread (`async`): a SQLite fsync on a slow device disk
 // otherwise blocks Android's input thread and triggers an ANR.
 #[tauri::command(async)]
 pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String> {
-    with(&state, &tab, |trial| {
+    with_refresh(&state, &tab, |trial| {
         // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal, and
         // the dialogs over the screen left, so none opens again, emptied, when it is next drawn.
         trial.dash_detail = None;
@@ -172,10 +172,15 @@ pub fn start(
             trial.today = Some(today);
             trial.utc_offset_minutes = offset;
         }
-        if std::mem::take(&mut trial.resume_pending)
-            && let Err(error) = trial.resume_session()
-        {
-            trial.message = error;
+        let mut pulled = false;
+        if std::mem::take(&mut trial.resume_pending) {
+            match trial.resume_session() {
+                Ok(()) => pulled = trial.session.is_some(),
+                Err(error) => trial.message = error,
+            }
+        }
+        if !pulled {
+            trial.refresh()?;
         }
         Ok(())
     })

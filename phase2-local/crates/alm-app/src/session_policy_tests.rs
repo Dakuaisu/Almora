@@ -158,6 +158,7 @@ fn every_registered_command_uses_the_guarded_state() {
         assert!(
             function.contains("state.lock()")
                 || function.contains("with(&state")
+                || function.contains("with_refresh(&state")
                 || function.contains("with_post(&state")
                 || function.contains("with_screen(&state")
                 || function.contains("with_html(&state")

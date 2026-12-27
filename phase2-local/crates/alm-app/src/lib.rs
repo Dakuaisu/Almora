@@ -63,6 +63,8 @@ mod product_tax_tests;
 mod products;
 #[cfg(test)]
 mod products_pack_tests;
+#[cfg(test)]
+mod pull_tests;
 mod purchases;
 mod quantity_display;
 #[cfg(test)]
@@ -141,6 +143,22 @@ fn with<T>(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
         change(&mut trial)?;
+        trial.draw(tab)
+    }))
+    .unwrap_or_else(|_| {
+        Err("The command stopped unexpectedly. Check its status before retrying.".into())
+    })
+}
+
+/// As [`with`], for opening a screen: pulls from the authority before drawing.
+fn with_refresh<T>(
+    state: &State<'_, AppState>,
+    tab: &str,
+    change: impl FnOnce(&mut Trial) -> Result<T, String>,
+) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut trial = state.lock()?;
+        change(&mut trial)?;
         trial.render(tab)
     }))
     .unwrap_or_else(|_| {
@@ -175,7 +193,7 @@ fn with_screen(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
         let tab = change(&mut trial)?;
-        trial.render(tab)
+        trial.draw(tab)
     }))
     .unwrap_or_else(|_| {
         Err("The command stopped unexpectedly. Check its status before retrying.".into())

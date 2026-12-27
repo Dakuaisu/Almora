@@ -161,14 +161,12 @@ CREATE TABLE owner_sale_costs (
 CREATE TABLE owner_stock_value (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER) STRICT;
 ";
 
-const PROJECTED: [&str; 23] = [
+const PROJECTED: [&str; 21] = [
     "projected_cash_notes",
     "projected_cancel_reasons",
     "projected_credit_sales",
     "projected_product_labels",
     "projected_catalog_labels",
-    "projection_raw_skeleton",
-    "projection_raw_rows",
     "projected_notes",
     "projected_customer_contacts",
     "projected_sales",
@@ -214,7 +212,10 @@ pub(super) fn has_numeric_draft_ids(conn: &Connection) -> rusqlite::Result<bool>
     .map(|count| count > 0)
 }
 
-pub(super) fn clear_rows(tx: &Transaction<'_>, role: Role) -> rusqlite::Result<()> {
+const RAW_CACHE_TABLES: [&str; 2] = ["projection_raw_skeleton", "projection_raw_rows"];
+
+/// Clears typed snapshot rows while keeping the raw delta cache intact for incremental updates.
+pub(super) fn clear_snapshot_rows(tx: &Transaction<'_>, role: Role) -> rusqlite::Result<()> {
     for table in PROJECTED {
         if table_exists(tx, table)? {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
@@ -225,6 +226,16 @@ pub(super) fn clear_rows(tx: &Transaction<'_>, role: Role) -> rusqlite::Result<(
             if table_exists(tx, table)? {
                 tx.execute(&format!("DELETE FROM {table}"), [])?;
             }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn clear_rows(tx: &Transaction<'_>, role: Role) -> rusqlite::Result<()> {
+    clear_snapshot_rows(tx, role)?;
+    for table in RAW_CACHE_TABLES {
+        if table_exists(tx, table)? {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
         }
     }
     Ok(())

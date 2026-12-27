@@ -7,6 +7,10 @@ use crate::{SELLER, Trial, backup, gst_print, refusal, views};
 impl Trial {
     pub(crate) fn render(&mut self, tab: &str) -> Result<String, String> {
         self.refresh()?;
+        self.draw(tab)
+    }
+
+    pub(crate) fn draw(&mut self, tab: &str) -> Result<String, String> {
         let tab = if tab == "draft" { "bill" } else { tab };
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
             return Ok(views::tabs(tab, self.role())
@@ -36,10 +40,10 @@ impl Trial {
                 _ => "this screen",
             }),
             "customers" => {
-                let stored = self.held_projection()?;
-                self.freshness(&stored)?
+                let stored = self.held_stored();
+                self.freshness(stored)?
                     + &views::customers_screen(
-                        self.screen_rows(&stored),
+                        self.screen_rows(stored),
                         &self.posted,
                         &self.directory,
                         self.role(),
@@ -67,11 +71,11 @@ impl Trial {
             )?,
             "reorder" => views::reorder_screen(&self.posted, self.role()).map_err(refusal)?,
             "stock" => {
-                let stored = self.held_projection()?;
+                let stored = self.held_stored();
                 let counts = self.posted.stock_counts(self.role()).map_err(refusal)?;
-                self.freshness(&stored)?
+                self.freshness(stored)?
                     + &views::stock_screen(
-                        self.screen_rows(&stored),
+                        self.screen_rows(stored),
                         &self.posted,
                         self.role(),
                         &self.stock,
@@ -152,19 +156,21 @@ impl Trial {
                 let profile = alm_core::synthetic_read_model::BusinessProfile::default();
                 let reorder = match role {
                     Role::Owner => self
-                        .held_projection()?
+                        .held_stored()
                         .snapshot
                         .owner
+                        .as_ref()
                         .map_or(5, |owner| owner.book.settings.reorder_default),
                     Role::Manager => 0,
                 };
                 let activity = match role {
                     Role::Owner => {
                         let mut rows = self
-                            .held_projection()?
+                            .held_stored()
                             .snapshot
                             .owner
-                            .map(|owner| owner.book.activity)
+                            .as_ref()
+                            .map(|owner| owner.book.activity.clone())
                             .unwrap_or_default();
                         rows.extend(crate::device_log::rows(&self.device_root, &self.device_id));
                         rows.sort_by_key(|row| row.at_ms);
@@ -229,11 +235,12 @@ impl Trial {
                 views::counter_screen(&self.posted, self.role(), self.today()?).map_err(refusal)?
             }
             "sales" => {
-                let stored = self.held_projection()?;
-                let mut html = self.freshness(&stored)?;
-                html += &self.sales_modal()?;
+                let modal = self.sales_modal()?;
+                let stored = self.held_stored();
+                let mut html = self.freshness(stored)?;
+                html += &modal;
                 html + &views::sales_screen_with_inventory(
-                    self.screen_rows(&stored),
+                    self.screen_rows(stored),
                     &self.posted,
                     self.role(),
                     &self.sales_filter,
@@ -248,7 +255,7 @@ impl Trial {
                     self.posting.invalidate();
                     self.reviewed = None;
                 }
-                let stored = self.held_projection()?;
+                let stored = self.held_stored();
                 let draft = self.current.as_ref().map(|(draft, _)| draft);
                 let role = self.role();
                 let priced = match draft {
@@ -275,7 +282,7 @@ impl Trial {
                         self.entered,
                     );
                 }
-                html += &self.freshness(&stored)?;
+                html += &self.freshness(stored)?;
                 html + &self.account_pills()
             }
             "rateprint" => {

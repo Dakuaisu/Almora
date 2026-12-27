@@ -533,7 +533,7 @@ impl Trial {
         Ok(views::sale_edit_form(&views::SaleEditView {
             fixture: &self.posted,
             directory: &self.directory,
-            catalog: self.manager_catalog().as_deref(),
+            catalog: self.manager_catalog(),
             role,
             copy: &copy,
             old,
@@ -561,7 +561,7 @@ impl Trial {
         Ok(views::sale_edit_body(&views::SaleEditView {
             fixture: &self.posted,
             directory: &self.directory,
-            catalog: self.manager_catalog().as_deref(),
+            catalog: self.manager_catalog(),
             role,
             copy: &copy,
             old,
@@ -597,7 +597,7 @@ impl Trial {
         let found: Vec<(String, String, String)> = match self.manager_customers() {
             Some(names) => {
                 alm_core::confirmation::owner_billing::BillingDirectory::search_customer_names(
-                    &names, q,
+                    names, q,
                 )
                 .into_iter()
                 .map(|c| (c.id.clone(), c.name.clone(), String::new()))
@@ -638,8 +638,7 @@ impl Trial {
     }
 
     pub(crate) fn sale_edit_item_search(&self, q: &str) -> String {
-        let catalog = self.manager_catalog();
-        let found = match &catalog {
+        let found = match self.manager_catalog() {
             Some(catalog) => {
                 alm_core::confirmation::owner_billing::BillingDirectory::search_catalog(catalog, q)
             }

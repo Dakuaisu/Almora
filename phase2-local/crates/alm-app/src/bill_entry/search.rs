@@ -1,7 +1,7 @@
 //! New Bill customer and item suggestions, and the customer a bill's customer box names.
 use alm_core::confirmation::WALK_IN;
 use alm_core::confirmation::owner_billing::BillingDirectory;
-use alm_core::{DraftCustomer, DraftCustomerId, Money, Role};
+use alm_core::{DraftCustomer, DraftCustomerId, Money};
 
 use crate::{Trial, views};
 
@@ -10,7 +10,10 @@ pub(crate) use crate::views::WALK_IN_CHOICE;
 impl Trial {
     fn listed_customers(&self) -> Vec<(String, String)> {
         match self.manager_customers() {
-            Some(names) => names.into_iter().map(|c| (c.id, c.name)).collect(),
+            Some(names) => names
+                .iter()
+                .map(|c| (c.id.clone(), c.name.clone()))
+                .collect(),
             None => self
                 .directory
                 .customers(self.drafting())
@@ -101,27 +104,16 @@ impl Trial {
         }
     }
 
-    /// Current customer balance for the New Bill picker (`Owner` ledger or `Manager` book).
+    /// Current customer balance for the New Bill picker (`Owner` ledger or `Manager` book),
+    /// precomputed once per book rebuild.
     pub(crate) fn customer_balance_for_picker(&self, id: &str) -> Money {
-        match self.role() {
-            Role::Owner => self
-                .posted
-                .customer_ledger(Role::Owner, &DraftCustomerId::new(id.to_owned()))
-                .map_or(Money::from_minor_units(0), |ledger| ledger.closing),
-            Role::Manager => self
-                .posted
-                .lists
-                .customers
-                .iter()
-                .find(|row| row.id == id)
-                .map_or(Money::from_minor_units(0), |row| row.balance),
-        }
+        self.posted.customer_balance(id)
     }
 
     pub(crate) fn bill_customer_search(&self, q: &str) -> String {
         let found: Vec<(String, String, String)> = match self.manager_customers() {
             // Names-only fallback when a Manager has not pulled its book.
-            Some(names) => BillingDirectory::search_customer_names(&names, q)
+            Some(names) => BillingDirectory::search_customer_names(names, q)
                 .into_iter()
                 .map(|c| (c.id.clone(), c.name.clone(), String::new()))
                 .collect(),
@@ -178,8 +170,7 @@ impl Trial {
     }
 
     pub(crate) fn bill_item_search(&self, q: &str) -> String {
-        let catalog = self.manager_catalog();
-        let found = match &catalog {
+        let found = match self.manager_catalog() {
             Some(catalog) => BillingDirectory::search_catalog(catalog, q),
             None => self.directory.search_products(self.drafting(), q),
         };

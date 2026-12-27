@@ -533,6 +533,7 @@ fn a_manager_drafts_from_the_catalog_its_device_pulled() {
             rows: None,
         })
         .unwrap();
+    trial.reload_projection().unwrap();
     assert!(
         trial
             .bill_item_search("projected")
@@ -589,6 +590,7 @@ fn owner_review_names_item_lines_from_the_pulled_catalog() {
             rows: None,
         })
         .unwrap();
+    trial.reload_projection().unwrap();
     trial.current = Some((draft().with_bill_date(Some(day())), false));
     let review = trial.render("review").unwrap();
     assert!(review.contains("<td>Projected Lime</td>"), "{review}");
@@ -687,6 +689,7 @@ fn a_manager_picks_customers_from_the_names_its_device_pulled() {
             rows: None,
         })
         .unwrap();
+    trial.reload_projection().unwrap();
     let found = trial.bill_customer_search("projected");
     assert!(found.contains("Projected Customer"), "{found}");
     assert!(

@@ -71,6 +71,15 @@ impl Trial {
             .ok_or_else(|| "Posted data is not loaded yet.".to_owned())
     }
 
+    fn held_owner_book(&self) -> Result<&alm_core::projection::book::OwnerBook, String> {
+        self.held_stored()
+            .snapshot
+            .owner
+            .as_ref()
+            .map(|owner| &owner.book)
+            .ok_or_else(|| "Posted data is not loaded yet.".to_owned())
+    }
+
     /// Reads, migrates and maps a legacy file and shows the reconciliation as it would be after
     /// importing it now. Nothing is sent.
     pub(crate) fn legacy_dry_run(&mut self, name: &str) -> Result<(), String> {
@@ -136,8 +145,8 @@ impl Trial {
     }
 
     /// The manifest, its reconciliation and its undecided quarantine, from the authority's rows.
-    fn imported_stage(&mut self, review: &Review, id: u64) -> Result<Stage, String> {
-        let book = self.owner_book()?;
+    fn imported_stage(&self, review: &Review, id: u64) -> Result<Stage, String> {
+        let book = self.held_owner_book()?;
         let manifest = book
             .legacy
             .manifests
@@ -145,7 +154,7 @@ impl Trial {
             .find(|m| m.id == id)
             .cloned()
             .ok_or("The authority holds no such manifest.")?;
-        let report = reconcile(&review.backup, &book.legacy, id, live_numbers(&book))
+        let report = reconcile(&review.backup, &book.legacy, id, live_numbers(book))
             .ok_or("The authority holds no such manifest.")?;
         let open = manifest
             .entries

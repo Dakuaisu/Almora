@@ -299,7 +299,7 @@ pub fn product_save(state: State<'_, AppState>, terms: Form) -> Result<String, S
 pub fn product_delete(state: State<'_, AppState>, q: String) -> Result<String, String> {
     crate::with_html(&state, |trial| match trial.product_delete(&q)? {
         Some(html) => Ok(html),
-        None => trial.render("products"),
+        None => trial.draw("products"),
     })
 }
 
@@ -313,7 +313,7 @@ impl Trial {
             return Err("This product is not saved yet.".into());
         }
         if step != "confirm" {
-            let html = self.render("products")?;
+            let html = self.draw("products")?;
             return Ok(Some(html.replacen(
                 "data-delete-ask hidden",
                 "data-delete-ask",

@@ -767,3 +767,70 @@ fn a_projection_file_from_before_cash_book_notes_keeps_its_rows_and_then_stores_
         .unwrap();
     assert_eq!(store.load().unwrap().unwrap().snapshot, later);
 }
+
+#[test]
+fn incremental_updates_keep_unchanged_raw_lists() {
+    let root = Root::new("incremental-raw-lists");
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let snap = owner_snapshot();
+
+    let row = |id: &str, body: &str| (id.to_owned(), body.to_owned());
+    let full_rows = alm_core::projection::StoredRows {
+        skeleton:
+            r#"{"sales":{"$rows":["s1"]},"customers":{"$rows":["c1"]},"stock":{"$rows":["k1"]}}"#
+                .into(),
+        lists: [
+            ("sales".into(), vec![row("s1", r#"{"id":1}"#)]),
+            ("customers".into(), vec![row("c1", r#"{"id":"c1"}"#)]),
+            ("stock".into(), vec![row("k1", r#"{"product":1}"#)]),
+        ]
+        .into(),
+    };
+    store
+        .apply_with_rows(&batch(Role::Owner, 1, Some(snap.clone())), &full_rows, true)
+        .unwrap();
+    let stored = store.stored_rows().unwrap().unwrap();
+    assert_eq!(stored.lists, full_rows.lists);
+
+    // Change 1: touches only "sales"; "customers" and "stock" must stay.
+    let change_1 = alm_core::projection::StoredRows {
+        skeleton: r#"{"sales":{"$rows":["s1","s2"]},"customers":{"$rows":["c1"]},"stock":{"$rows":["k1"]}}"#.into(),
+        lists: [(
+            "sales".into(),
+            vec![row("s1", r#"{"id":1}"#), row("s2", r#"{"id":2}"#)],
+        )]
+        .into(),
+    };
+    store
+        .apply_with_rows(&batch(Role::Owner, 2, Some(snap.clone())), &change_1, false)
+        .unwrap();
+    let stored = store.stored_rows().unwrap().unwrap();
+    assert_eq!(stored.skeleton, change_1.skeleton);
+    assert_eq!(stored.lists.get("sales"), change_1.lists.get("sales"));
+    assert_eq!(
+        stored.lists.get("customers"),
+        full_rows.lists.get("customers")
+    );
+    assert_eq!(stored.lists.get("stock"), full_rows.lists.get("stock"));
+
+    // Change 2: touches only "customers"; "sales" (from change 1) and "stock" (from full) must stay.
+    let change_2 = alm_core::projection::StoredRows {
+        skeleton: r#"{"sales":{"$rows":["s1","s2"]},"customers":{"$rows":["c1","c2"]},"stock":{"$rows":["k1"]}}"#.into(),
+        lists: [(
+            "customers".into(),
+            vec![row("c1", r#"{"id":"c1"}"#), row("c2", r#"{"id":"c2"}"#)],
+        )]
+        .into(),
+    };
+    store
+        .apply_with_rows(&batch(Role::Owner, 3, Some(snap)), &change_2, false)
+        .unwrap();
+    let stored = store.stored_rows().unwrap().unwrap();
+    assert_eq!(stored.skeleton, change_2.skeleton);
+    assert_eq!(stored.lists.get("sales"), change_1.lists.get("sales"));
+    assert_eq!(
+        stored.lists.get("customers"),
+        change_2.lists.get("customers")
+    );
+    assert_eq!(stored.lists.get("stock"), full_rows.lists.get("stock"));
+}

@@ -6,14 +6,14 @@ use alm_core::projection::ProjectionSnapshot;
 use alm_core::{Money, Role};
 
 use super::books::{write_books, write_owner_books};
-use super::{ProjectionError, clear_rows, signed};
+use super::{ProjectionError, clear_snapshot_rows, signed};
 
 pub(super) fn write_snapshot(
     tx: &Transaction<'_>,
     role: Role,
     s: &ProjectionSnapshot,
 ) -> Result<(), ProjectionError> {
-    clear_rows(tx, role)?;
+    clear_snapshot_rows(tx, role)?;
     let m = |money: Money| money.minor_units();
     let unsupported = s.sales_unsupported.map(|id| id.to_string());
     tx.execute("INSERT INTO projected_notes VALUES (1, ?1)", [unsupported])?;

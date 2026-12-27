@@ -32,7 +32,17 @@ pub struct Profile {
 }
 
 impl Trial {
+    /// The authority's default reorder level, from this account's cached book rows.
+    pub(crate) fn held_reorder_default(&self) -> u32 {
+        self.held_stored()
+            .snapshot
+            .owner
+            .as_ref()
+            .map_or(5, |owner| owner.book.settings.reorder_default)
+    }
+
     /// The authority's default reorder level, from this account's book rows.
+    #[cfg(test)]
     pub(crate) fn reorder_default(&mut self) -> Result<u32, String> {
         Ok(self
             .projected()?
@@ -43,7 +53,7 @@ impl Trial {
 
     /// Sends a changed default reorder level to the authority, like every other posted setting.
     pub(crate) fn send_reorder_default(&mut self, level: u32) -> Result<(), String> {
-        if self.reorder_default()? != level {
+        if self.held_reorder_default() != level {
             self.send(&alm_sync::Intent::SetReorderDefault { level })?;
         }
         Ok(())
@@ -81,7 +91,6 @@ impl Trial {
         self.send(&alm_sync::Intent::SetLoadingDefault {
             rate: profile.loading_charge(),
         })?;
-        self.refresh()?;
         self.message = "Profile saved ✓".into();
         Ok(())
     }

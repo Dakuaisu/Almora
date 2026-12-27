@@ -162,6 +162,12 @@ pub(crate) struct Trial {
     pub(crate) entered: Option<views::EnteredPayment>,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
+    #[cfg(test)]
+    pub(crate) pull_count: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) load_count: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) rebuild_count: std::sync::atomic::AtomicUsize,
 }
 
 pub(crate) type AppState = Mutex<Trial>;
@@ -310,6 +316,12 @@ impl Trial {
             invoice_stale: None,
             entered: None,
             legacy: None,
+            #[cfg(test)]
+            pull_count: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            load_count: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            rebuild_count: std::sync::atomic::AtomicUsize::new(0),
         };
         trial.reconnect()?;
         trial.migrate_gst_tables()?;
@@ -339,6 +351,30 @@ impl Trial {
         alm_sync::request_prefix(&self.account, &self.device_id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn pulls(&self) -> usize {
+        self.pull_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loads(&self) -> usize {
+        self.load_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rebuilds(&self) -> usize {
+        self.rebuild_count
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_counts(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.pull_count.store(0, Relaxed);
+        self.load_count.store(0, Relaxed);
+        self.rebuild_count.store(0, Relaxed);
+    }
+
     pub(crate) fn today(&self) -> Result<BillDate, String> {
         self.today
             .ok_or_else(|| "The device date has not been received.".to_owned())
@@ -366,6 +402,13 @@ impl Trial {
             }
             self.owner = owner;
             self.reset_screen_state();
+            if self.rest_config.is_some() {
+                self.directory.customers.clear();
+            } else if !owner {
+                for customer in &mut self.directory.customers {
+                    customer.gstin.clear();
+                }
+            }
             self.posted = crate::device::Posted::empty()?;
         }
         self.refresh()

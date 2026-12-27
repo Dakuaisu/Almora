@@ -32,8 +32,6 @@ impl Trial {
         &mut self,
     ) -> Result<&mut alm_core::confirmation::order_planner::OrderPlanner, String> {
         let role = self.require_owner()?;
-        self.refresh()?;
-        self.require_owner()?;
         if self.order.planner.is_none() {
             self.order.planner = Some(self.posted.open_order_planner(role).map_err(refusal)?);
         }

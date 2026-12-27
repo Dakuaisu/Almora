@@ -41,6 +41,10 @@ pub(crate) struct Posted {
     /// A Manager's screen lists, computed by the core from its book; empty for the Owner, whose
     /// lists come with the projection.
     pub(crate) lists: alm_core::projection::ProjectionSnapshot,
+    /// The stored projection currently held in memory, kept in sync with `fixture`.
+    stored: Option<StoredProjection>,
+    /// Precomputed customer balances by ID, populated once per book rebuild.
+    balances: std::collections::BTreeMap<String, Money>,
     /// The role and checkpoint this view was built for.
     built: Option<(Role, u64, Option<alm_core::BillDate>)>,
 }
@@ -52,12 +56,31 @@ impl Posted {
                 .map_err(refusal)?,
             cashbook: ManualCashBook::default(),
             lists: alm_core::projection::ProjectionSnapshot::default(),
+            stored: None,
+            balances: std::collections::BTreeMap::new(),
             built: None,
         })
     }
 
     pub(crate) const fn cashbook(&self) -> &ManualCashBook {
         &self.cashbook
+    }
+
+    pub(crate) fn customer_balance(&self, id: &str) -> Money {
+        self.balances
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| Money::from_minor_units(0))
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn stored(&self) -> Option<&StoredProjection> {
+        self.stored.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn balances(&self) -> &std::collections::BTreeMap<String, Money> {
+        &self.balances
     }
 }
 
@@ -74,14 +97,12 @@ impl Trial {
     /// only the catalog, so Manager drafting still reads the simulation's catalog (OPEN-004).
     /// A Manager drafts from the catalog its device pulled (names and sale prices only), from
     /// whichever authority it uses; `None` for the Owner, who drafts from the book rows.
-    pub(crate) fn manager_catalog(&self) -> Option<Vec<alm_core::projection::ProjectedProduct>> {
+    pub(crate) fn manager_catalog(&self) -> Option<&[alm_core::projection::ProjectedProduct]> {
         (self.role() == Role::Manager && !self.manager_book()).then(|| {
-            self.projection
-                .load()
-                .ok()
-                .flatten()
-                .map(|stored| stored.snapshot.catalog)
-                .unwrap_or_default()
+            self.posted
+                .stored
+                .as_ref()
+                .map_or(&[][..], |stored| stored.snapshot.catalog.as_slice())
         })
     }
 
@@ -89,14 +110,12 @@ impl Trial {
     /// Owner.
     pub(crate) fn manager_customers(
         &self,
-    ) -> Option<Vec<alm_core::projection::ProjectedCustomerName>> {
+    ) -> Option<&[alm_core::projection::ProjectedCustomerName]> {
         (self.role() == Role::Manager && !self.manager_book()).then(|| {
-            self.projection
-                .load()
-                .ok()
-                .flatten()
-                .map(|stored| stored.snapshot.customer_names)
-                .unwrap_or_default()
+            self.posted
+                .stored
+                .as_ref()
+                .map_or(&[][..], |stored| stored.snapshot.customer_names.as_slice())
         })
     }
 
@@ -104,10 +123,9 @@ impl Trial {
     pub(crate) fn manager_book(&self) -> bool {
         self.role() == Role::Manager
             && self
-                .projection
-                .load()
-                .ok()
-                .flatten()
+                .posted
+                .stored
+                .as_ref()
                 .is_some_and(|stored| stored.snapshot.manager.is_some())
     }
 
@@ -120,11 +138,10 @@ impl Trial {
 
     /// The shop's New Bill loading charge a Manager's drafts start with (DEC-034).
     pub(crate) fn manager_loading(&self) -> Money {
-        self.projection
-            .load()
-            .ok()
-            .flatten()
-            .and_then(|stored| stored.snapshot.manager.map(|m| m.loading))
+        self.posted
+            .stored
+            .as_ref()
+            .and_then(|stored| stored.snapshot.manager.as_ref().map(|m| m.loading))
             .unwrap_or(Money::from_minor_units(0))
     }
 
@@ -140,11 +157,20 @@ impl Trial {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn reload_projection(&mut self) -> Result<(), String> {
+        self.posted = Posted::empty()?;
+        self.rebuild_posted()
+    }
+
     /// Rebuilds the screens' view when the stored projection moved on.
     fn rebuild_posted(&mut self) -> Result<(), String> {
         let role = self.role();
+        #[cfg(test)]
+        self.load_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(stored) = self.projection.load().map_err(text)? else {
-            if self.posted.built.is_some() {
+            if self.posted.built.is_some() || self.posted.stored.is_some() {
                 self.posted = Posted::empty()?;
             }
             return Ok(());
@@ -157,8 +183,12 @@ impl Trial {
             .map(|day| day.date);
         let built = (role, stored.checkpoint, cash_day);
         if self.posted.built == Some(built) {
+            self.posted.stored = Some(stored);
             return Ok(());
         }
+        #[cfg(test)]
+        self.rebuild_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // The customers the authority holds (added ones too, with their contacts) are the ones
         // every picker and form offers.
         if !stored.snapshot.customers.is_empty() {
@@ -178,6 +208,12 @@ impl Trial {
                 )
                 .collect();
         }
+        let balances: std::collections::BTreeMap<String, Money> = stored
+            .snapshot
+            .customers
+            .iter()
+            .map(|c| (c.id.clone(), c.balance))
+            .collect();
         self.posted = match (&stored.snapshot.owner, &stored.snapshot.manager, role) {
             (Some(owner), _, Role::Owner) => {
                 let (fixture, cashbook) =
@@ -186,6 +222,8 @@ impl Trial {
                     fixture,
                     cashbook,
                     lists: alm_core::projection::ProjectionSnapshot::default(),
+                    stored: Some(stored),
+                    balances,
                     built: None,
                 }
             }
@@ -200,8 +238,15 @@ impl Trial {
                     fixture,
                     cashbook,
                     lists,
+                    stored: Some(stored),
+                    balances,
                     built: None,
                 }
+            }
+            (None, None, Role::Manager) => {
+                let mut posted = Posted::empty()?;
+                posted.stored = Some(stored);
+                posted
             }
             _ => Posted::empty()?,
         };
@@ -348,6 +393,30 @@ impl Trial {
         self.refresh()
     }
 
+    /// Sends one pull request, renewing the session token once if the authority reports
+    /// `SignedOut`. Returns `None` when renewal itself failed (message is already set).
+    fn pull_once(
+        &mut self,
+        role: Role,
+        since: Option<u64>,
+    ) -> Option<Result<ProjectionBatch, AuthorityError>> {
+        #[cfg(test)]
+        self.pull_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut pull = self.sales_authority().pull(role, since);
+        if matches!(pull, Err(AuthorityError::SignedOut)) {
+            if let Err(error) = self.renew_session_token() {
+                self.message = error;
+                return None;
+            }
+            #[cfg(test)]
+            self.pull_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pull = self.sales_authority().pull(role, since);
+        }
+        Some(pull)
+    }
+
     /// Pulls from the stored checkpoint and applies it; opens the projection of the current
     /// role first if the role changed.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
@@ -363,43 +432,85 @@ impl Trial {
         if self.projection.role() != role {
             self.projection = ProjectionStore::open_scoped(&self.device_root, &self.account, role)
                 .map_err(text)?;
+            self.posted = Posted::empty()?;
         }
         let since = self.projection.checkpoint().map_err(text)?.map(|(c, _)| c);
-        let mut pull = self.sales_authority().pull(role, since);
-        if matches!(pull, Err(AuthorityError::SignedOut)) {
-            if let Err(error) = self.renew_session_token() {
-                self.message = error;
-                return Ok(());
-            }
-            pull = self.sales_authority().pull(role, since);
+        if since.is_none() && self.posted.built.is_some() {
+            self.posted = Posted::empty()?;
         }
+        let Some(pull) = self.pull_once(role, since) else {
+            return Ok(());
+        };
+        let mut changed = false;
+        let mut as_of_only = None;
         match pull {
             // The authority grants less than this device holds: drop it before anything else.
             Ok(batch) if batch.role != role => return self.downgrade(batch.role),
             Err(AuthorityError::Denied) => return self.revoke(),
             Ok(batch) => match self.store_batch(&batch) {
-                Ok(()) => {}
+                Ok(wrote) => {
+                    changed = wrote;
+                    if !wrote {
+                        as_of_only = Some((batch.checkpoint, batch.as_of_ms));
+                    }
+                }
                 // The authority's checkpoint is behind ours (its history was reset), or its
-                // changes do not fit what this device holds: rebuild.
+                // changes do not fit what this device holds: ask for a full snapshot before
+                // replacing the held copy.
                 Err(alm_store::ProjectionError::Rejected) if batch.role == role => {
-                    self.projection.clear().map_err(text)?;
-                    let fresh = self
-                        .sales_authority()
-                        .pull(role, None)
-                        .map_err(|e| refused(&e))?;
-                    self.store_batch(&fresh).map_err(refusal)?;
-                    // The HTML's "Rebuilt from cloud snapshot": logged when the authority's
-                    // history restarted behind this device, not for changes that only did not
-                    // fit (those rebuild quietly).
-                    if since.is_some_and(|since| batch.checkpoint < since) {
-                        crate::device_log::record(
-                            &self.device_root,
-                            "sync",
-                            &format!(
-                                "Rebuilt from the authority snapshot (checkpoint {})",
-                                fresh.checkpoint
-                            ),
-                        );
+                    let Some(second) = self.pull_once(role, None) else {
+                        return Ok(());
+                    };
+                    match second {
+                        Ok(fresh) if fresh.role != role => return self.downgrade(fresh.role),
+                        Err(AuthorityError::Denied) => return self.revoke(),
+                        Ok(fresh) => {
+                            let prepared = if fresh.rows.is_some() {
+                                let decoded = alm_sync::delta::device_view(None, &fresh)
+                                    .map_err(|_| refusal(alm_store::ProjectionError::Rejected))?;
+                                Some(decoded)
+                            } else {
+                                None
+                            };
+                            self.projection.clear().map_err(text)?;
+                            self.posted = Posted::empty()?;
+                            match prepared {
+                                Some(Some((snapshot, rows, full))) => {
+                                    let merged = ProjectionBatch {
+                                        role: fresh.role,
+                                        checkpoint: fresh.checkpoint,
+                                        as_of_ms: fresh.as_of_ms,
+                                        snapshot: Some(snapshot),
+                                        rows: None,
+                                    };
+                                    self.projection
+                                        .apply_with_rows(&merged, &rows, full)
+                                        .map_err(refusal)?;
+                                }
+                                Some(None) | None => {
+                                    self.projection.apply(&fresh).map_err(refusal)?;
+                                }
+                            }
+                            changed = true;
+                            // The HTML's "Rebuilt from cloud snapshot": logged when the authority's
+                            // history restarted behind this device, not for changes that only did not
+                            // fit (those rebuild quietly).
+                            if since.is_some_and(|since| batch.checkpoint < since) {
+                                crate::device_log::record(
+                                    &self.device_root,
+                                    "sync",
+                                    &format!(
+                                        "Rebuilt from the authority snapshot (checkpoint {})",
+                                        fresh.checkpoint
+                                    ),
+                                );
+                            }
+                        }
+                        Err(AuthorityError::Unavailable) => {}
+                        Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
+                            self.message = refused(&error);
+                        }
+                        Err(error) => return Err(refused(&error)),
                     }
                 }
                 Err(error) => return Err(refusal(error)),
@@ -411,24 +522,44 @@ impl Trial {
             }
             Err(error) => return Err(refused(&error)),
         }
+        if !changed {
+            if let Some((checkpoint, as_of_ms)) = as_of_only
+                && self
+                    .posted
+                    .built
+                    .is_some_and(|(r, c, _)| r == role && c == checkpoint)
+                && let Some(stored) = self.posted.stored.as_mut()
+            {
+                stored.as_of_ms = as_of_ms;
+                return Ok(());
+            }
+            if as_of_only.is_none() && self.posted.built.is_some_and(|(r, _, _)| r == role) {
+                return Ok(());
+            }
+        }
         self.rebuild_posted()
     }
 
     /// Applies a pulled batch with its checkpoint in one transaction: full rows replace what the
-    /// device holds; changes are merged into the rows it holds first.
+    /// device holds; changes are merged into the rows it holds first. Returns `true` when rows
+    /// or a snapshot were written (`false` when only the checkpoint time moved on).
     pub(crate) fn store_batch(
         &mut self,
         batch: &ProjectionBatch,
-    ) -> Result<(), alm_store::ProjectionError> {
+    ) -> Result<bool, alm_store::ProjectionError> {
         use alm_store::ProjectionError::Rejected;
         if batch.rows.is_none() {
-            return self.projection.apply(batch);
+            let wrote = batch.snapshot.is_some();
+            self.projection.apply(batch)?;
+            return Ok(wrote);
         }
         let held = self.projection.stored_rows()?;
         let Some((snapshot, rows, full)) =
             alm_sync::delta::device_view(held.as_ref(), batch).map_err(|_| Rejected)?
         else {
-            return self.projection.apply(batch);
+            let wrote = batch.snapshot.is_some();
+            self.projection.apply(batch)?;
+            return Ok(wrote);
         };
         let merged = ProjectionBatch {
             role: batch.role,
@@ -437,7 +568,8 @@ impl Trial {
             snapshot: Some(snapshot),
             rows: None,
         };
-        self.projection.apply_with_rows(&merged, &rows, full)
+        self.projection.apply_with_rows(&merged, &rows, full)?;
+        Ok(true)
     }
 
     /// The stored projection for the current role (refreshed first).
@@ -446,18 +578,22 @@ impl Trial {
         self.held_projection()
     }
 
-    /// Rendering already refreshed before it checked the session and role. Do not pull again
-    /// after that check; the rows and access decision must describe the same session.
-    pub(crate) fn held_projection(&self) -> Result<StoredProjection, String> {
-        Ok(self
-            .projection
-            .load()
-            .map_err(text)?
-            .unwrap_or_else(|| StoredProjection {
+    /// Borrows the in-memory copy of the stored projection (empty before the first load).
+    pub(crate) fn held_stored(&self) -> &StoredProjection {
+        static EMPTY: std::sync::OnceLock<StoredProjection> = std::sync::OnceLock::new();
+        self.posted.stored.as_ref().unwrap_or_else(|| {
+            EMPTY.get_or_init(|| StoredProjection {
                 checkpoint: 0,
                 as_of_ms: 0,
                 snapshot: Default::default(),
-            }))
+            })
+        })
+    }
+
+    /// Rendering already refreshed before it checked the session and role. Do not pull again
+    /// after that check; the rows and access decision must describe the same session.
+    pub(crate) fn held_projection(&self) -> Result<StoredProjection, String> {
+        Ok(self.held_stored().clone())
     }
 }
 

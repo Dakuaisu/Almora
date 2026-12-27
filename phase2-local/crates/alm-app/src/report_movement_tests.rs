@@ -46,6 +46,7 @@ fn reports_render_exact_daily_monthly_and_dated_movements_through_commands() {
     let root = Root::new("report-movement-render");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     *trial.authority.fixture_mut() = movement_fixture();
+    trial.render("reports").unwrap();
     let state = Mutex::new(trial);
 
     let daily = action(&state, "daily").unwrap();
@@ -125,6 +126,7 @@ fn missing_historical_snapshot_is_visible_and_does_not_disable_other_dates() {
     let root = Root::new("report-movement-missing-history");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     *trial.authority.fixture_mut() = fixture;
+    trial.render("reports").unwrap();
     let state = Mutex::new(trial);
 
     let unavailable = action(&state, "daily").unwrap();
@@ -207,6 +209,7 @@ fn empty_movement_report_shows_an_empty_state_and_zero_totals() {
     *trial.authority.fixture_mut() =
         ConfirmationFixture::new(ProductId::new(1), 0, alm_core::Money::from_minor_units(0))
             .unwrap();
+    trial.render("reports").unwrap();
     let state = Mutex::new(trial);
 
     let html = action(&state, "daily").unwrap();

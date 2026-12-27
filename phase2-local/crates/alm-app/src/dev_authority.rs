@@ -326,6 +326,7 @@ impl Trial {
     fn use_authority(&mut self, rest: Option<RestAuthority>, message: &str) -> Result<(), String> {
         self.rest = rest;
         self.projection.clear().map_err(text)?;
+        self.posted = crate::device::Posted::empty()?;
         self.message = message.into();
         self.refresh()
     }

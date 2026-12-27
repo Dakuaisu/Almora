@@ -147,7 +147,7 @@ pub fn account_switch(state: State<'_, AppState>, q: String) -> Result<String, S
     // Allowed after a revocation too: it is how the device leaves the revoked account.
     crate::with_html(&state, |trial| {
         trial.switch_simulation_account(&q)?;
-        trial.render("review")
+        trial.draw("review")
     })
 }
 

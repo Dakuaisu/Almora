@@ -506,10 +506,12 @@ fn a_gst_invoice_saved_while_the_connection_drops_shows_the_list_and_appears_lat
     );
 }
 
-/// Review 2, point 6: one pull lost after the save still opens the saved invoice, as a bill's
-/// post does (`after_post` pulls once more).
+/// Step 2a: saving a GST invoice pulls once (in `deliver`), not twice. When that single pull
+/// gets no answer, the list shows with the "connection is back" message and the saved invoice
+/// appears once a screen is opened.
 #[test]
-fn a_gst_invoice_saved_with_one_lost_pull_still_opens() {
+fn a_gst_invoice_saved_with_one_lost_pull_waits_for_the_next_screen_pull() {
+    const LATER: &str = "The invoice appears here when the connection is back.";
     let root = Root::new("gst-one-lost");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.gst_new_form().unwrap();
@@ -520,8 +522,13 @@ fn a_gst_invoice_saved_with_one_lost_pull_still_opens() {
         soda(&[("intent", "save")]),
     )
     .unwrap();
-    assert!(html.contains("GST Tax Invoice —"), "{html}");
-    assert!(!html.contains("connection is back"), "{html}");
+    assert!(html.contains(LATER), "{html}");
+    assert!(!html.contains("GST Tax Invoice —"), "{html}");
+    let list = state.lock().unwrap().render("gstsales").unwrap();
+    assert!(
+        list.contains("Synthetic GST Buyer") || list.contains("INV-"),
+        "{list}"
+    );
 }
 
 /// A customer's GSTIN from Customers (DEC-042): the pick's second line shows it, picking fills it

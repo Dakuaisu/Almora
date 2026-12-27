@@ -254,7 +254,6 @@ impl crate::Trial {
     /// message, so nobody enters the bill again.
     pub(crate) fn after_post(&mut self, previous: &str) -> Result<String, String> {
         if std::mem::take(&mut self.invoice_pending) {
-            self.refresh()?;
             let role = self.role();
             let mode = self.prefs.balance_mode();
             let stale = self.invoice_stale.take();
@@ -267,14 +266,14 @@ impl crate::Trial {
                         && stale.is_none_or(|from| self.posted.sale_revision(role, id) != Ok(from))
                 });
             if held {
-                return self.render("estimate");
+                return self.draw("estimate");
             }
             self.print_view = None;
             self.invoice_fresh = false;
             self.message
                 .push_str(" The bill appears here when the connection is back.");
         }
-        self.render(previous)
+        self.draw(previous)
     }
 
     /// DEC-034: posts the saved bill (a Manager's, when online) through the same idempotent

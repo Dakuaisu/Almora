@@ -616,3 +616,225 @@ fn sign_in_with_the_platform_store_is_remembered_or_says_it_is_not() {
         }
     }
 }
+
+fn encoded_batch(
+    role: Role,
+    checkpoint: u64,
+    snapshot: alm_core::projection::ProjectionSnapshot,
+) -> String {
+    let mut value = alm_sync::wire::encode_batch(&alm_core::projection::ProjectionBatch {
+        role,
+        checkpoint,
+        as_of_ms: 1_700_000_000_000,
+        snapshot: Some(snapshot),
+        rows: None,
+    });
+    if !value["rows"].is_null() {
+        value["row_hashes"] = alm_sync::delta::hashes(&value["rows"]);
+    }
+    value.to_string()
+}
+
+fn seed_rebuild_session(
+    root: &std::path::Path,
+) -> (
+    Trial,
+    MemoryStore,
+    Arc<Mutex<Auth>>,
+    alm_core::projection::ProjectionSnapshot,
+    alm_core::projection::ProjectionSnapshot,
+) {
+    let (mut trial, store, auth) = seed_session(root);
+    let fresh = trial
+        .authority
+        .pull(Role::Owner, None)
+        .unwrap()
+        .snapshot
+        .unwrap();
+    crate::billing_tests::posted(&mut trial.authority);
+    let old = trial
+        .authority
+        .pull(Role::Owner, None)
+        .unwrap()
+        .snapshot
+        .unwrap();
+    assert!(old.sales.iter().any(|s| s.invoice == 1));
+    assert!(fresh.sales.is_empty());
+    trial
+        .projection
+        .apply(&alm_core::projection::ProjectionBatch {
+            role: Role::Owner,
+            checkpoint: 1_000_000,
+            as_of_ms: 1_700_000_000_000,
+            snapshot: Some(old.clone()),
+            rows: None,
+        })
+        .unwrap();
+    trial.reload_projection().unwrap();
+    (trial, store, auth, old, fresh)
+}
+
+#[test]
+fn rebuild_replaces_copy_and_logs_when_second_pull_answers() {
+    let root = crate::screen_tests::Root::new("rebuild-ok");
+    let (mut trial, _store, _auth, _old, fresh) = seed_rebuild_session(&root.0);
+    let stale_reply = encoded_batch(Role::Owner, 1, fresh.clone());
+    let fresh_reply = encoded_batch(Role::Owner, 1, fresh);
+    let url = rest_replies(vec![("200 OK", stale_reply), ("200 OK", fresh_reply)]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+
+    let html = trial.render("sales").unwrap();
+    assert_eq!(trial.projection.checkpoint().unwrap().map(|c| c.0), Some(1));
+    assert!(html.contains(r#"data-freshness="1""#), "{html}");
+    assert!(!html.contains("<b>#1</b>"), "{html}");
+    let log = crate::device_log::rows(&trial.device_root, &trial.device_id);
+    assert!(
+        log.iter()
+            .any(|row| row.subject == "Rebuilt from the authority snapshot (checkpoint 1)"),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn rebuild_keeps_old_copy_when_second_pull_is_unavailable_and_retries_next_pull() {
+    let root = crate::screen_tests::Root::new("rebuild-unavailable");
+    let (mut trial, _store, _auth, _old, fresh) = seed_rebuild_session(&root.0);
+    let stale_reply = encoded_batch(Role::Owner, 1, fresh.clone());
+    let url = rest_replies(vec![
+        ("200 OK", stale_reply),
+        ("503 Service Unavailable", String::new()),
+    ]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+
+    let html = trial.render("sales").unwrap();
+    assert_eq!(
+        trial.projection.checkpoint().unwrap().map(|c| c.0),
+        Some(1_000_000)
+    );
+    assert!(trial.posted.stored().is_some());
+    assert!(html.contains(r#"data-freshness="1000000""#), "{html}");
+    assert!(html.contains("<b>#1</b>"), "{html}");
+    assert!(
+        crate::device_log::rows(&trial.device_root, &trial.device_id)
+            .iter()
+            .all(|row| !row.subject.contains("Rebuilt from the authority snapshot"))
+    );
+
+    // Next pull tries the rebuild again and succeeds once the authority answers.
+    let stale_reply = encoded_batch(Role::Owner, 1, fresh.clone());
+    let fresh_reply = encoded_batch(Role::Owner, 1, fresh);
+    let url = rest_replies(vec![("200 OK", stale_reply), ("200 OK", fresh_reply)]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert_eq!(trial.projection.checkpoint().unwrap().map(|c| c.0), Some(1));
+    assert!(html.contains(r#"data-freshness="1""#), "{html}");
+    assert!(!html.contains("<b>#1</b>"), "{html}");
+}
+
+#[test]
+fn rebuild_revokes_or_downgrades_when_second_pull_denies_or_changes_role() {
+    // Denied on second pull -> revoke immediately.
+    let root = crate::screen_tests::Root::new("rebuild-denied");
+    let (mut trial, _store, _auth, _old, fresh) = seed_rebuild_session(&root.0);
+    let stale_reply = encoded_batch(Role::Owner, 1, fresh.clone());
+    let url = rest_replies(vec![
+        ("200 OK", stale_reply),
+        (
+            "403 Forbidden",
+            r#"{"code":"42501","message":"denied"}"#.into(),
+        ),
+    ]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert!(trial.revoked);
+    assert!(trial.session.is_none());
+    assert!(trial.posted.stored().is_none());
+    assert!(trial.directory.customers.is_empty());
+    assert!(trial.projection.checkpoint().unwrap().is_none());
+    assert!(!html.contains("<b>#1</b>"), "{html}");
+
+    // Batch for another role on second pull -> downgrade immediately.
+    let root = crate::screen_tests::Root::new("rebuild-downgrade");
+    let (mut trial, _store, _auth, _old, fresh) = seed_rebuild_session(&root.0);
+    let manager_snap = trial
+        .authority
+        .pull(Role::Manager, None)
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let stale_reply = encoded_batch(Role::Owner, 1, fresh);
+    let manager_reply = encoded_batch(Role::Manager, 1, manager_snap);
+    let url = rest_replies(vec![("200 OK", stale_reply), ("200 OK", manager_reply)]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert_eq!(trial.role(), Role::Manager);
+    assert!(trial.session.is_none());
+    assert!(trial.posted.stored().is_none());
+    assert!(trial.directory.customers.is_empty());
+    assert!(trial.projection.checkpoint().unwrap().is_none());
+    assert!(html.contains("no longer an Owner"), "{html}");
+}
+
+#[test]
+fn rebuild_handles_signed_out_on_second_pull() {
+    // 1. Renewable token -> renews once, retries full pull, replaces projection.
+    let root = crate::screen_tests::Root::new("rebuild-signed-out-renew");
+    let (mut trial, _store, auth, _old, fresh) = seed_rebuild_session(&root.0);
+    let issued_before = auth.lock().unwrap().issued;
+    let url = rest_replies(vec![
+        ("200 OK", encoded_batch(Role::Owner, 1, fresh.clone())),
+        (
+            "401 Unauthorized",
+            r#"{"code":"PGRST303","message":"JWT expired"}"#.into(),
+        ),
+        ("200 OK", encoded_batch(Role::Owner, 1, fresh)),
+    ]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert_eq!(auth.lock().unwrap().issued, issued_before + 1);
+    assert_eq!(trial.projection.checkpoint().unwrap().map(|c| c.0), Some(1));
+    assert!(html.contains(r#"data-freshness="1""#), "{html}");
+    assert!(!html.contains("<b>#1</b>"), "{html}");
+
+    // 2. Refused refresh token -> ends session and clears held data.
+    let root = crate::screen_tests::Root::new("rebuild-signed-out-refused");
+    let (mut trial, _store, auth, _old, fresh) = seed_rebuild_session(&root.0);
+    auth.lock().unwrap().revoked = true;
+    let url = rest_replies(vec![
+        ("200 OK", encoded_batch(Role::Owner, 1, fresh)),
+        (
+            "401 Unauthorized",
+            r#"{"code":"PGRST303","message":"JWT expired"}"#.into(),
+        ),
+    ]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert!(trial.session.is_none());
+    assert!(trial.posted.stored().is_none());
+    assert!(trial.directory.customers.is_empty());
+    assert!(html.contains("Your session ended"), "{html}");
+
+    // 3. Auth service unavailable on renewal -> keeps held copy and reports error.
+    let root = crate::screen_tests::Root::new("rebuild-signed-out-offline");
+    let (mut trial, _store, auth, _old, fresh) = seed_rebuild_session(&root.0);
+    auth.lock().unwrap().refresh_reply = Some(("503 Service Unavailable", ""));
+    let url = rest_replies(vec![
+        ("200 OK", encoded_batch(Role::Owner, 1, fresh)),
+        (
+            "401 Unauthorized",
+            r#"{"code":"PGRST303","message":"JWT expired"}"#.into(),
+        ),
+    ]);
+    trial.rest = Some(RestAuthority::new(&url, "synthetic"));
+    let html = trial.render("sales").unwrap();
+    assert_eq!(
+        trial.projection.checkpoint().unwrap().map(|c| c.0),
+        Some(1_000_000)
+    );
+    assert!(trial.posted.stored().is_some());
+    assert!(html.contains("<b>#1</b>"), "{html}");
+    assert!(
+        html.contains("No answer from the sign-in service"),
+        "{html}"
+    );
+}
