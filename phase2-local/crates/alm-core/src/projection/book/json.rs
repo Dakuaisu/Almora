@@ -537,6 +537,9 @@ fn encode_purchasing(p: &BookPurchasing) -> Value {
             if o.edits > 0 {
                 order["edits"] = json!(o.edits);
             }
+            if o.deleted {
+                order["deleted"] = json!(true);
+            }
             order })
             .collect::<Vec<_>>(),
     })
@@ -576,6 +579,7 @@ fn decode_purchasing(p: &Value) -> R<BookPurchasing> {
                     Value::Null => 0,
                     edits => edits.as_u64().ok_or(BookFormatError)?,
                 },
+                deleted: flag(&o["deleted"]),
                 lines: rows(&o["lines"], |l| {
                     Ok(BookOrderLine {
                         item: text(&l["item"]),

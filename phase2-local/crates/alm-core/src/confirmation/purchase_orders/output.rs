@@ -185,6 +185,7 @@ impl ConfirmationFixture {
         self.purchases
             .orders
             .get(selection.id.0)
+            .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)
     }
 }

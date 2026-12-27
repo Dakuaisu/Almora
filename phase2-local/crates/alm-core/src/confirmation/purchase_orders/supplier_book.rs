@@ -43,7 +43,7 @@ impl ConfirmationFixture {
                 .purchases
                 .orders
                 .iter()
-                .filter(|o| o.supplier_id == supplier.id)
+                .filter(|o| o.supplier_id == supplier.id && !o.deleted())
             {
                 let mut order_total = 0_i64;
                 for line in &order.items {

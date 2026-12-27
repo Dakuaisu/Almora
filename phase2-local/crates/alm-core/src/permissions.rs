@@ -54,6 +54,7 @@ pub enum Capability {
     DeleteSupplier,
     SetSupplierPrices,
     SavePurchaseOrder,
+    DeletePurchaseOrder,
     ReceiveGoods,
     ReceiveGoodsAtRates,
     ClosePurchaseOrder,
@@ -167,6 +168,12 @@ pub const MATRIX: &[Row] = &[
         O,
         Limit::None,
         &["save_purchase_order"],
+    ),
+    row(
+        C::DeletePurchaseOrder,
+        O,
+        Limit::None,
+        &["delete_purchase_order"],
     ),
     row(
         C::ReceiveGoods,

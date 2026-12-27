@@ -235,6 +235,7 @@ fn every_intent() -> Vec<Intent> {
             po: 0,
             remaining: vec![5],
         },
+        Intent::DeletePurchaseOrder { po: 0, edits: 0 },
         Intent::SaveCrate(CrateTerms {
             id: None,
             name: "Matrix Crate".into(),

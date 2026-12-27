@@ -114,6 +114,17 @@ fn entry(
                 none(),
             )
         }
+        // `logAct("po-delete", poNoStr(po) + " " + (po.supplier || ""))` (L6350).
+        (Intent::DeletePurchaseOrder { po, .. }, _) => {
+            let before = book(before)?;
+            let order = before.purchasing.orders.iter().find(|o| o.id == *po)?;
+            (
+                "po-delete",
+                format!("PO-{:03} {}", po + 1, order.supplier_name),
+                None,
+                none(),
+            )
+        }
         (Intent::DeleteProduct { id }, _) => {
             let before = book(before)?;
             let product = before.products.iter().find(|p| p.id == *id)?;

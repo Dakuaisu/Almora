@@ -101,6 +101,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
                 rate: Money::from_minor_units(3_600),
             }],
         }),
+        Intent::DeletePurchaseOrder { po: 4, edits: 7 },
         Intent::EditPurchaseOrder {
             po: 2,
             edits: 3,

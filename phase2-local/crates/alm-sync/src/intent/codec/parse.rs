@@ -192,6 +192,10 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             })?,
         },
         "po" => Intent::SavePurchaseOrder(po_terms(&f)?),
+        "podelete" => Intent::DeletePurchaseOrder {
+            po: f.num("po")?,
+            edits: f.num("edits")?,
+        },
         "poedit" => Intent::EditPurchaseOrder {
             po: f.num("po")?,
             edits: f.num("edits")?,

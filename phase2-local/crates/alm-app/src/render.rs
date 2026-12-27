@@ -106,9 +106,12 @@ impl Trial {
             "order" => {
                 views::order_screen(&self.posted, self.role(), &self.order).map_err(refusal)?
             }
-            "purchases" => {
-                views::purchases_screen(&self.posted, self.role(), self.receiving, self.today()?)?
-            }
+            "purchases" => views::purchases_screen(
+                &self.posted,
+                self.role(),
+                (self.receiving, self.po_delete.map(|(id, _)| id)),
+                self.today()?,
+            )?,
             "crates" => views::crates_screen(
                 &self.posted,
                 self.role(),

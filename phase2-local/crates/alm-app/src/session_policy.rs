@@ -130,6 +130,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "po_receive" | "po_receive_close" => C::Purchases,
         "po_receive_save" => C::ReceiveGoods,
         "po_close" => C::ClosePurchaseOrder,
+        "po_delete_open" | "po_delete_close" | "po_delete" => C::DeletePurchaseOrder,
         "crate_new" | "crate_edit" | "crate_close" | "crate_item_search" => C::Crates,
         "crate_submit" => C::SaveCrate,
         "crate_delete" => C::DeleteCrate,

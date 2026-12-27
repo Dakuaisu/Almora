@@ -21,6 +21,7 @@ impl ConfirmationFixture {
         let order = self
             .purchase_orders(role)?
             .get(id.0)
+            .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         ensure_pending(order)?;
         Ok(PurchaseOrderNoteEdit {
@@ -44,6 +45,7 @@ impl ConfirmationFixture {
             .purchases
             .orders
             .get_mut(id.0)
+            .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         ensure_pending(order)?;
         if *order != edit.original {

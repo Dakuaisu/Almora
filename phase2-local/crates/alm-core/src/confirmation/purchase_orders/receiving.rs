@@ -96,6 +96,7 @@ impl ConfirmationFixture {
         let order = purchases
             .orders
             .get_mut(request.id.0)
+            .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         if request.lines.len() != order.items.len() || order.cancelled {
             return Err(PurchaseError::InvalidReceipt);

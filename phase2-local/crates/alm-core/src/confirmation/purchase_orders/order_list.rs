@@ -50,7 +50,7 @@ impl ConfirmationFixture {
         crate::permissions::require(role, crate::permissions::Capability::Purchases)
             .map_err(|_| PurchaseError::AccessDenied)?;
         let mut rows = Vec::new();
-        for order in &self.purchases.orders {
+        for order in self.purchases.orders.iter().filter(|order| !order.deleted) {
             let status = order.status();
             let number = order.id.number().ok_or(PurchaseError::ReceiptOverflow)?;
             let mut row = PurchaseOrderRow {

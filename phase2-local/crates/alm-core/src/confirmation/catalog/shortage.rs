@@ -11,8 +11,8 @@ use super::{Catalog, ConfirmationError, DraftId, Product, Short};
 
 impl Product {
     /// The shortfall's cost per packet: the last buy price, else the newest lot's rate, else 0.
-    /// The HTML gives a lot without a rate the average cost; here only unknown openings and
-    /// counts from before DEC-042 have none, and they are passed over.
+    /// The HTML gives a lot without a rate the average cost; here only unknown openings, counts
+    /// from before DEC-042 and a deleted order's lots have none, and they are passed over.
     pub(super) fn short_unit(&self) -> i64 {
         let buy = self.pricing.buy().minor_units();
         if buy > 0 {

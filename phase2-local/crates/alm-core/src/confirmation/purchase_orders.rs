@@ -1,4 +1,5 @@
 mod book;
+mod delete;
 mod fresh_form;
 mod note_edit;
 mod order_list;
@@ -151,11 +152,18 @@ pub struct PurchaseOrder {
     /// only with the count its form opened with.
     #[cfg_attr(feature = "demo-fixture", serde(default))]
     edits: u64,
+    /// Deleted (E5): kept, so orders keep their ids, and skipped by every list, count and total.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    deleted: bool,
 }
 
 impl PurchaseOrder {
     pub const fn edits(&self) -> u64 {
         self.edits
+    }
+
+    pub const fn deleted(&self) -> bool {
+        self.deleted
     }
 
     pub(in crate::confirmation) fn changed(&mut self) {
@@ -171,6 +179,8 @@ pub enum PurchaseError {
     StaleOrderNote,
     /// The order changed, or is no longer Pending, since its form opened.
     StaleOrder,
+    /// A receipt of the order made a lot that names no source (D1).
+    Untraceable,
     NoUsableRows,
     MissingSupplier,
     MissingItems,
@@ -187,6 +197,9 @@ impl fmt::Display for PurchaseError {
             Self::OrderNotPending => "Only pending purchase orders can be edited",
             Self::StaleOrderNote => "Purchase order changed; reopen it to edit the note",
             Self::StaleOrder => "This purchase order changed — open it again.",
+            Self::Untraceable => {
+                "This order's goods can't be traced in stock, so it can't be deleted."
+            }
             Self::NoUsableRows => "Nothing usable found — select the rows in the sheet, copy, and paste them here unchanged.",
             Self::MissingSupplier => "Enter supplier",
             Self::MissingItems => "Add at least one item with an order quantity",
@@ -327,7 +340,7 @@ impl PurchaseBook {
     pub(super) fn receivable_count(&self) -> usize {
         self.orders
             .iter()
-            .filter(|order| order.status().can_receive())
+            .filter(|order| !order.deleted && order.status().can_receive())
             .count()
     }
 
@@ -345,6 +358,7 @@ impl PurchaseBook {
     pub(super) fn receipt_lines(&self) -> impl Iterator<Item = &SavedPurchaseLine> {
         self.orders
             .iter()
+            .filter(|order| !order.deleted)
             .flat_map(|order| &order.items)
             .filter(|line| !line.receipts().is_empty())
     }
@@ -362,6 +376,7 @@ impl PurchaseBook {
             items,
             cancelled: false,
             edits: 0,
+            deleted: false,
         };
 
         self.orders.push(order);
@@ -375,7 +390,9 @@ impl PurchaseBook {
         draft: &PurchaseDraft,
     ) -> Result<(), PurchaseError> {
         let (name, date, items) = self.order_terms(draft)?;
-        let order = self.orders.get(id.0).ok_or(PurchaseError::OrderNotFound)?;
+        let order = (self.orders.get(id.0))
+            .filter(|order| !order.deleted)
+            .ok_or(PurchaseError::OrderNotFound)?;
         if !order.status().can_edit() || order.edits != edits {
             return Err(PurchaseError::StaleOrder);
         }

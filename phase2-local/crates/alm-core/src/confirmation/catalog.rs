@@ -16,6 +16,7 @@ mod piece_accounting;
 use piece_accounting::default_pack;
 mod receiving;
 
+mod order_delete;
 mod pricing;
 mod product_costs;
 mod product_delete;

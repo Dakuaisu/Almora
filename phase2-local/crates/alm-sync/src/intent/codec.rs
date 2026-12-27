@@ -146,6 +146,7 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
         Intent::EditPurchaseOrder { po, edits, terms } => {
             format!("poedit po={po} edits={edits} {}", po_terms(terms))
         }
+        Intent::DeletePurchaseOrder { po, edits } => format!("podelete po={po} edits={edits}"),
         Intent::ReceivePurchaseOrder {
             po,
             date,

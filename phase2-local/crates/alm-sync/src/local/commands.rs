@@ -22,6 +22,7 @@ fn order_id(state: &State, index: u64) -> Result<PurchaseOrderId, AuthorityError
         .purchase_orders(ROLE)
         .map_err(rejected)?
         .iter()
+        .filter(|order| !order.deleted())
         .map(|order| order.id)
         .find(|id| u64::try_from(id.index()).is_ok_and(|i| i == index))
         .ok_or_else(|| said("Purchase order not found"))
@@ -85,6 +86,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::SetSupplierPrices { .. }
         | Intent::SavePurchaseOrder(_)
         | Intent::EditPurchaseOrder { .. }
+        | Intent::DeletePurchaseOrder { .. }
         | Intent::ReceivePurchaseOrder { .. }
         | Intent::ReceiveGoods { .. }
         | Intent::ClosePurchaseOrder { .. } => purchasing::apply(state, intent),

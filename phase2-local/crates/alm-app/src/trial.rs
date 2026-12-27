@@ -112,6 +112,8 @@ pub(crate) struct Trial {
     pub(crate) products: views::ProductsState,
     pub(crate) order: views::OrderState,
     pub(crate) receiving: Option<alm_core::confirmation::PurchaseOrderId>,
+    /// The order whose Delete question is open, and its edits count when it was asked (E5).
+    pub(crate) po_delete: Option<(alm_core::confirmation::PurchaseOrderId, u64)>,
     pub(crate) crate_form: Option<views::CrateForm>,
     /// New Bill's "Build a Crate" / "Edit Crate" dialog, when open.
     pub(crate) crate_builder: Option<crate::bill_entry::crate_builder::CrateBuilder>,
@@ -274,6 +276,7 @@ impl Trial {
             products: views::ProductsState::default(),
             order: views::OrderState::default(),
             receiving: None,
+            po_delete: None,
             crate_form: None,
             crate_builder: None,
             rates: Default::default(),

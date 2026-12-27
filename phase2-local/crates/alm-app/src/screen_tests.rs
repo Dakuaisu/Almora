@@ -764,6 +764,116 @@ fn order_planner_cart_po_and_paste_follow_core_without_stock() {
     assert!(!html.contains('₹'));
 }
 
+/// E5 (L6342-6356): ✕ asks the HTML's question, with its warning when goods were received;
+/// Yes deletes the order, whose goods leave stock; a Manager has no ✕.
+#[test]
+fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
+    use alm_core::ProductId;
+    let root = Root::new("purchases-delete");
+    let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    let order = |trial: &mut crate::Trial| {
+        trial
+            .order_add_line(&crate::order::Line {
+                product: "2".into(),
+                qty: "10".into(),
+            })
+            .unwrap();
+        trial.order_checkout().unwrap();
+        trial
+            .order_po(&crate::order::Po {
+                supplier: "Synthetic Depot".into(),
+                date: "2025-04-30".into(),
+                note: "".into(),
+                paste: "".into(),
+                intent: "save".into(),
+            })
+            .unwrap();
+    };
+    order(&mut trial);
+    let terms = [
+        ("po", "0"),
+        ("date", "2025-04-30"),
+        ("qty_0", "3"),
+        ("rate_0", "36"),
+    ];
+    trial
+        .po_receive_save(
+            terms
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect(),
+        )
+        .unwrap();
+    assert_eq!(trial.authority.product_stock(ProductId::new(2)), Some(43));
+    let html = trial.render("purchases").unwrap();
+    assert!(
+        html.contains(r#"<button class="btn sm danger" type="button" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button>"#),
+        "{html}"
+    );
+    trial.po_delete_open(0).unwrap();
+    let html = trial.render("purchases").unwrap();
+    for part in [
+        "Delete PO-001?",
+        "⚠ 3 case(s) were received on this PO. Deleting it removes those receipts from the records, so stock goes back DOWN by 3 case(s) — as if the goods were never received. Only delete a PO that was entered by mistake.",
+        r#"data-action="po_delete""#,
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    trial.po_delete().unwrap();
+    assert_eq!(trial.authority.product_stock(ProductId::new(2)), Some(40));
+    let html = trial.render("purchases").unwrap();
+    assert!(
+        !html.contains("PO-001") && !html.contains("Delete PO-001?"),
+        "{html}"
+    );
+
+    order(&mut trial);
+    trial.po_delete_open(1).unwrap();
+    let html = trial.render("purchases").unwrap();
+    assert!(
+        html.contains("Delete PO-002?"),
+        "the number is kept: {html}"
+    );
+    assert!(html.contains(
+        "Removes this purchase order. Nothing was received on it, so stock is not affected."
+    ));
+    // Refused, the question stays with its order: the same press gives the same answer.
+    trial
+        .po_receive_save(
+            [
+                ("po", "1"),
+                ("date", "2025-04-30"),
+                ("qty_0", "1"),
+                ("rate_0", ""),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let refused = trial.po_delete().unwrap_err();
+        assert!(refused.contains("review again"), "{refused}");
+    }
+    // It closes with the screen, and no Manager is asked it.
+    let state = std::sync::Mutex::new(trial);
+    let go = |tab: &str| {
+        let state = crate::ipc::State::for_test(&state, "screen").unwrap();
+        crate::commands::screen(state, tab.into()).unwrap()
+    };
+    go("counter");
+    assert!(!go("purchases").contains("Delete PO-002?"));
+    let mut trial = state.into_inner().unwrap();
+    trial.po_delete_open(1).unwrap();
+    trial.set_owner(false).unwrap();
+    assert_eq!(trial.po_delete, None);
+    let html = trial.render("purchases").unwrap();
+    assert!(
+        !html.contains("po_delete_open") && !html.contains("Delete PO-002?"),
+        "{html}"
+    );
+}
+
 #[test]
 fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
     use alm_core::ProductId;

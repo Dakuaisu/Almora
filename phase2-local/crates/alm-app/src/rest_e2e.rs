@@ -2246,3 +2246,82 @@ fn customers_are_renamed_paid_and_deleted_through_rest() {
             .any(|c| c.id == id)
     );
 }
+
+/// E5 through REST: the Owner orders and receives goods, a Manager may not delete the order,
+/// the Owner deletes it and its goods leave stock; the order leaves the Purchases list and the
+/// pulled order rows, and the next order keeps its own number.
+#[test]
+#[ignore = "requires disposable local PostgREST and synthetic tokens"]
+fn a_purchase_order_is_deleted_through_rest() {
+    let (Some(url), Some(owner), Some(manager)) = (
+        env("ALM_REST_URL"),
+        env("ALM_JWT_OWNER"),
+        env("ALM_JWT_MANAGER"),
+    ) else {
+        return;
+    };
+    let root = Root::new("rest-po-delete");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let device = trial.device_id.clone();
+    use_rest(
+        &mut trial,
+        rest(&url, &owner, &manager).with_device(&device),
+    );
+    trial.set_owner(true).unwrap();
+    let order = |trial: &mut Trial| {
+        trial
+            .send(&alm_sync::Intent::SavePurchaseOrder(
+                alm_sync::PurchaseOrderTerms {
+                    supplier: Some((None, "REST Depot".into())),
+                    date: Some(day()),
+                    note: String::new(),
+                    lines: vec![alm_sync::PurchaseLineTerms {
+                        item: "Synthetic Soda".into(),
+                        product: Some(2),
+                        ordered: 10,
+                        rate: Money::from_minor_units(3_600),
+                    }],
+                },
+            ))
+            .unwrap();
+    };
+    let on_hand = |trial: &mut Trial, product: u64| {
+        let stored = trial.projected().unwrap();
+        let row = stored.snapshot.stock.iter().find(|r| r.product == product);
+        row.unwrap().on_hand
+    };
+    order(&mut trial);
+    let stock = on_hand(&mut trial, 2);
+    let terms = [
+        ("po", "0"),
+        ("date", "2025-04-30"),
+        ("qty_0", "4"),
+        ("rate_0", "36"),
+    ];
+    trial
+        .po_receive_save(
+            terms
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect(),
+        )
+        .unwrap();
+    assert_eq!(on_hand(&mut trial, 2), stock + 4);
+
+    trial.set_owner(false).unwrap();
+    assert!(
+        trial.po_delete_open(0).is_err(),
+        "a Manager may not delete an order"
+    );
+    trial.set_owner(true).unwrap();
+    trial.po_delete_open(0).unwrap();
+    trial.po_delete().unwrap();
+    assert_eq!(on_hand(&mut trial, 2), stock, "its goods leave stock");
+    let list = trial.render("purchases").unwrap();
+    assert!(!list.contains("PO-001"), "{list}");
+    let stored = trial.projected().unwrap();
+    assert!(stored.snapshot.owner.unwrap().purchase_orders.is_empty());
+    order(&mut trial);
+    let list = trial.render("purchases").unwrap();
+    assert!(list.contains("<b>PO-002</b>"), "{list}");
+}

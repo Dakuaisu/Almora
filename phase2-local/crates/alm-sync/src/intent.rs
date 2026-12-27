@@ -101,6 +101,11 @@ pub enum Intent {
         edits: u64,
         terms: PurchaseOrderTerms,
     },
+    /// Deletes order `po`, `edits` changes into it when the question was asked.
+    DeletePurchaseOrder {
+        po: u64,
+        edits: u64,
+    },
     /// `(quantity, rate)` per PO line, with each line's remaining quantity as reviewed.
     ReceivePurchaseOrder {
         po: u64,
@@ -217,6 +222,7 @@ impl Intent {
             Self::DeleteSupplier { .. } => C::DeleteSupplier,
             Self::SetSupplierPrices { .. } => C::SetSupplierPrices,
             Self::SavePurchaseOrder(_) | Self::EditPurchaseOrder { .. } => C::SavePurchaseOrder,
+            Self::DeletePurchaseOrder { .. } => C::DeletePurchaseOrder,
             Self::ReceivePurchaseOrder { .. } => C::ReceiveGoodsAtRates,
             Self::ReceiveGoods { .. } => C::ReceiveGoods,
             Self::ClosePurchaseOrder { .. } => C::ClosePurchaseOrder,

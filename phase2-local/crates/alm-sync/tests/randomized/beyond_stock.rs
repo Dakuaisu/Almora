@@ -1,8 +1,8 @@
 //! DEC-041 randomized: seeded bills beyond the stock (item lines, crate rows of Case and Piece
 //! components), line and whole-bill edits, cancels, restores, receipts (the Owner's at a rate, a
-//! Manager's at the order's) dated in any order and counts up and down through zero, each by the
-//! Owner or a Manager, through the core's `LocalAuthority` and, with `ALM_PG_URL`, the dev
-//! Postgres authority. Every one must be accepted. After every step a model of its own (each
+//! Manager's at the order's) dated in any order, small orders received and later deleted, and
+//! counts up and down through zero, each by the Owner or a Manager, through the core's
+//! `LocalAuthority` and, with `ALM_PG_URL`, the dev Postgres authority. Every one must be accepted. After every step a model of its own (each
 //! product's lots, stock and count shortage; each bill's pieces per lot, short pieces and frozen
 //! cost; the Stock value) must match the core; SQL is compared with the core as in the other run.
 use std::cmp::Ordering;
@@ -23,6 +23,8 @@ use super::{Rng, Run, SEEDS, SODA_PACK, bills, seeds};
 const ORDERED: u32 = 1_000_000;
 const DATES: &[&str] = &["2025-03-01", "2025-03-03", "2025-03-05", "2025-03-07"];
 type Crate = (&'static str, i64, &'static [(u64, u32, bool)]);
+/// A receipt's lot: its product, its place among the product's lots and the pieces first put in.
+type ReceiptLot = (u64, usize, u32);
 
 const CRATES: &[Crate] = &[
     ("Case Crate", 40_000, &[(LIME, 2, false), (SODA, 3, false)]),
@@ -495,18 +497,71 @@ impl Model {
     fn receive(&mut self, product: u64, packets: u32, rate: i64, date: BillDate) {
         let item = self.items.get_mut(&product).unwrap();
         if rate > 0 {
-            item.buy = rate;
             item.order_rate = rate;
         }
         item.left -= packets;
-        let pieces = packets * item.pack;
+        let unit = item.order_rate;
+        self.take_in(product, packets, rate, unit, date);
+    }
+
+    /// Puts a receipt's lot in at `unit`; a rate is the new buy price.
+    fn take_in(
+        &mut self,
+        product: u64,
+        packets: u32,
+        rate: i64,
+        unit: i64,
+        date: BillDate,
+    ) -> ReceiptLot {
+        let item = self.items.get_mut(&product).unwrap();
+        if rate > 0 {
+            item.buy = rate;
+        }
+        let (lot, pieces) = (item.lots.len(), packets * item.pack);
         item.stock += i64::from(pieces);
         item.lots.push(Lot {
             date: Some(date),
             pieces,
-            unit: Some(item.order_rate),
+            unit: Some(unit),
         });
         self.settle(product);
+        (product, lot, pieces)
+    }
+
+    /// Deletes the order that made `lots`, as if never received: the pieces live bills took go
+    /// short at the lot's rate, in posting order, what a count took is the count's shortage, and
+    /// the other lots cover what they can. The lot stays, empty and without a rate.
+    fn delete_order(&mut self, lots: &[ReceiptLot]) {
+        for &(product, lot, first) in lots {
+            let item = self.items.get_mut(&product).unwrap();
+            let unit = item.lots[lot].unit.expect("a receipt's rate");
+            let mut live = 0;
+            for sale in self.sales.values_mut().filter(|sale| !sale.cancelled) {
+                for line in sale.lines.iter_mut().filter(|l| l.product == product) {
+                    let Some(pieces) = line.records.remove(&lot) else {
+                        continue;
+                    };
+                    live += pieces;
+                    if let Some(short) = line.short.as_mut() {
+                        short.pieces += pieces;
+                    } else {
+                        line.short = Some(Short {
+                            pieces,
+                            unit,
+                            seq: self.next_short,
+                            open: true,
+                        });
+                        self.next_short += 1;
+                    }
+                }
+            }
+            item.count_short += first - item.lots[lot].pieces - live;
+            item.stock -= i64::from(first);
+            (item.lots[lot].pieces, item.lots[lot].unit) = (0, None);
+        }
+        for product in lots.iter().map(|lot| lot.0).collect::<BTreeSet<_>>() {
+            self.settle(product);
+        }
     }
 
     fn value(&self) -> Option<i64> {
@@ -641,6 +696,8 @@ struct Counts {
     counts: usize,
     /// Counts that left the count's own shortage.
     count_shorts: usize,
+    small_orders: usize,
+    order_deletes: usize,
     /// Steps after which a product's stock was below zero.
     below_zero: usize,
     /// Short pieces covered from the lots.
@@ -700,6 +757,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
     check(&run, &model, "the seed");
     let mut rng = Rng::new(seed ^ 0xDEC0_0041);
     let mut next_draft = 30_000;
+    let mut small_orders: Vec<(u64, Vec<ReceiptLot>)> = Vec::new();
     let mut n = Counts::default();
     while n.ops < bills() {
         n.ops += 1;
@@ -720,7 +778,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
         let editable = bills_where(|s| !s.cancelled && !s.crates);
         let cancelled = bills_where(|s| s.cancelled);
         let date: BillDate = rng.pick(DATES).parse().unwrap();
-        let what = match rng.below(100) {
+        let what = match rng.below(112) {
             0..=44 => {
                 next_draft += 1;
                 let draft = DraftId::new(next_draft);
@@ -897,6 +955,53 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 n.receipts += 1;
                 "a receipt"
             }
+            100..=105 => {
+                role = Role::Owner;
+                let quantities = [quantity(&mut rng, 6), quantity(&mut rng, 6)];
+                let ordered =
+                    [6_400, 2_800].map(|rate| rate + 100 * i64::try_from(rng.below(5)).unwrap());
+                let rates = ordered.map(|rate| if rng.chance(30) { 0 } else { rate + 50 });
+                let order = purchase(
+                    "Synthetic Small Depot",
+                    "2025-03-01",
+                    &[
+                        ("Synthetic Lime", Some(LIME), quantities[0], ordered[0]),
+                        ("Synthetic Soda", Some(SODA), quantities[1], ordered[1]),
+                    ],
+                );
+                let small = match accept(&mut run, role, "a small order", &order) {
+                    Outcome::Created(id) => id,
+                    other => run.fail(&format!("a small order: {other:?}")),
+                };
+                let receipt = Intent::ReceivePurchaseOrder {
+                    po: small,
+                    date: Some(date),
+                    today: date,
+                    lines: (quantities.into_iter().zip(rates))
+                        .map(|(q, rate)| (q, Money::from_minor_units(rate)))
+                        .collect(),
+                    remaining: quantities.to_vec(),
+                };
+                accept(&mut run, role, "a small order's receipt", &receipt);
+                let lots = [(LIME, 0), (SODA, 1)].map(|(product, i)| {
+                    let unit = if rates[i] > 0 { rates[i] } else { ordered[i] };
+                    model.take_in(product, quantities[i], rates[i], unit, date)
+                });
+                small_orders.push((small, lots.to_vec()));
+                n.small_orders += 1;
+                "a small order"
+            }
+            106..=111 if !small_orders.is_empty() => {
+                role = Role::Owner;
+                let at = usize::try_from(rng.below(small_orders.len() as u64)).unwrap();
+                let (po, lots) = small_orders.remove(at);
+                // One change since it was saved: its receipt.
+                let delete = Intent::DeletePurchaseOrder { po, edits: 1 };
+                accept(&mut run, role, "an order's delete", &delete);
+                model.delete_order(&lots);
+                n.order_deletes += 1;
+                "an order's delete"
+            }
             _ => {
                 let product = *rng.pick(&[LIME, SODA]);
                 let item = &model.items[&product];
@@ -951,6 +1056,8 @@ pub(super) fn run(with_sql: bool) {
                 ("restore", n.restores),
                 ("receipt", n.receipts),
                 ("count", n.counts),
+                ("small order", n.small_orders),
+                ("deleted order", n.order_deletes),
                 ("step below zero", n.below_zero),
                 ("Manager command", n.by_manager),
             ] {

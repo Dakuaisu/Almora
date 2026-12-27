@@ -57,6 +57,7 @@ impl ConfirmationFixture {
             .purchases
             .orders
             .get(id.0)
+            .filter(|order| !order.deleted)
             .ok_or(ReceiveFormError::OrderNotFound)?;
         let rows = order
             .items

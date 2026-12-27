@@ -27,6 +27,7 @@ impl ConfirmationFixture {
             .purchase_orders(role)
             .map_err(|_| ProductEntryError::AccessDenied)?
             .iter()
+            .filter(|order| !order.deleted())
             .flat_map(|order| &order.items)
             .any(|line| line.line.product_id == Some(id) && line.remaining() > 0);
         let in_crate = self.crate_templates.saved_templates().any(|(_, template)| {

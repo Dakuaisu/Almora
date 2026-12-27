@@ -138,6 +138,16 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 .map_err(|e| said(e.to_string()))?;
             Ok(Outcome::Created(index(id.index())?))
         }
+        Intent::DeletePurchaseOrder { po, edits } => {
+            let id = order_id(state, *po)?;
+            match state.fixture.delete_purchase_order(ROLE, id, *edits) {
+                Ok(()) => Ok(Outcome::Done),
+                Err(alm_core::confirmation::PurchaseError::StaleOrder) => {
+                    Err(AuthorityError::StaleReview)
+                }
+                Err(e) => Err(said(e.to_string())),
+            }
+        }
         Intent::EditPurchaseOrder { po, edits, terms } => {
             let draft = purchase_draft(state, terms)?;
             let id = order_id(state, *po)?;

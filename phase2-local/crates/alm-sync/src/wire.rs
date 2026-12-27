@@ -208,6 +208,9 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 .collect::<Vec<_>>()}),
         ),
         Intent::SavePurchaseOrder(po) => ("save_purchase_order", po_terms(po)),
+        Intent::DeletePurchaseOrder { po, edits } => {
+            ("delete_purchase_order", json!({"po": po, "edits": edits}))
+        }
         Intent::EditPurchaseOrder { po, edits, terms } => {
             let mut body = po_terms(terms);
             body["po"] = json!(po);

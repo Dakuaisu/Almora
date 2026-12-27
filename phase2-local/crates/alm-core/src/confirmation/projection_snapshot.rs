@@ -298,6 +298,8 @@ impl ConfirmationFixture {
         for order in self
             .purchase_orders(role)
             .map_err(|_| ConfirmationError::AccessDenied)?
+            .iter()
+            .filter(|order| !order.deleted())
         {
             owner.purchase_orders.push(ProjectedPurchaseOrder {
                 id: index(order.id.index())?,

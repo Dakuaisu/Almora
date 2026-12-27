@@ -118,3 +118,47 @@ pub fn po_close(state: State<'_, AppState>, id: IpcId) -> Result<String, String>
             .map(drop)
     })
 }
+
+/// E5: the ✕'s question (L6342), asked about the order as it is now.
+#[tauri::command(async)]
+pub fn po_delete_open(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
+    with(&state, "purchases", |trial| {
+        trial.po_delete_open(id.value())
+    })
+}
+
+#[tauri::command(async)]
+pub fn po_delete_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "purchases", |trial| {
+        trial.po_delete = None;
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn po_delete(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "purchases", Trial::po_delete)
+}
+
+impl Trial {
+    pub(crate) fn po_delete_open(&mut self, index: u64) -> Result<(), String> {
+        let role = self.require(alm_core::permissions::Capability::DeletePurchaseOrder)?;
+        let id = self.purchase_id(index)?;
+        let order = (self.posted.purchase_orders(role).map_err(refusal)?.iter())
+            .find(|order| order.id == id)
+            .ok_or("Purchase order not found")?;
+        self.po_delete = Some((id, order.edits()));
+        Ok(())
+    }
+
+    /// "Yes, continue": deletes the order the question was asked about, at the count it was
+    /// asked at, so an order changed meanwhile is refused as a stale review.
+    pub(crate) fn po_delete(&mut self) -> Result<(), String> {
+        let (id, edits) = self.po_delete.ok_or("Purchase order not found")?;
+        let po = u64::try_from(id.index()).map_err(refusal)?;
+        self.send(&alm_sync::Intent::DeletePurchaseOrder { po, edits })?;
+        self.po_delete = None;
+        self.receiving = self.receiving.filter(|open| *open != id);
+        Ok(())
+    }
+}

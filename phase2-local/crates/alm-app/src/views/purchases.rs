@@ -20,10 +20,11 @@ fn status(status: PurchaseOrderStatus) -> (&'static str, &'static str) {
     }
 }
 
+/// `open` is the order whose Receive form is open and the order whose Delete question is.
 pub fn purchases_screen(
     fixture: &ConfirmationFixture,
     role: Role,
-    receiving: Option<PurchaseOrderId>,
+    (receiving, deleting): (Option<PurchaseOrderId>, Option<PurchaseOrderId>),
     today: BillDate,
 ) -> Result<String, String> {
     let list = match fixture.purchase_order_list(role) {
@@ -98,7 +99,15 @@ pub fn purchases_screen(
         } else {
             String::new()
         };
-        let actions = print + &receive + &close;
+        let delete = if owner {
+            format!(
+                r#" <button class="btn sm danger" type="button" data-action="po_delete_open" data-id="{id}" aria-label="Delete {}">✕</button>"#,
+                esc(&row.number)
+            )
+        } else {
+            String::new()
+        };
+        let actions = print + &receive + &close + &delete;
         let value = if owner {
             format!(r#"<td class="num">{}</td>"#, money_r(row.value))
         } else {
@@ -114,7 +123,28 @@ pub fn purchases_screen(
             indian_digits(row.ordered),
         );
     }
-    Ok(html + "</tbody></table></div>")
+    html += "</tbody></table></div>";
+    if let Some(row) = deleting
+        .filter(|_| owner)
+        .and_then(|id| list.rows.iter().find(|row| row.id == id))
+    {
+        let message = if row.received > 0 {
+            let cases = indian_digits(row.received);
+            format!(
+                "⚠ {cases} case(s) were received on this PO. Deleting it removes those receipts from the records, so stock goes back DOWN by {cases} case(s) — as if the goods were never received. Only delete a PO that was entered by mistake."
+            )
+        } else {
+            "Removes this purchase order. Nothing was received on it, so stock is not affected."
+                .to_owned()
+        };
+        html += &super::confirm_dialog(
+            &format!("Delete {}?", row.number),
+            &message,
+            "po_delete_close",
+            r#"data-action="po_delete""#,
+        );
+    }
+    Ok(html)
 }
 
 fn receive_form(

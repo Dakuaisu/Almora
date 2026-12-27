@@ -3670,3 +3670,132 @@ fn purchase_order_edits() {
     );
     p.finish();
 }
+
+/// E5: an order received on and partly sold is deleted, with a bill cancelled before and
+/// restored after, a count since and a later order covering what the bills are short; both
+/// books, stock, shorts and every bill's cost stay the same in the core and in SQL.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn purchase_order_delete() {
+    let Some(mut p) = Pair::new("purchase_order_delete") else {
+        return;
+    };
+    let edits = |p: &Pair, po: u64| {
+        let book = p.core().owner.unwrap().book;
+        book.purchasing
+            .orders
+            .iter()
+            .find(|o| o.id == po)
+            .unwrap()
+            .edits
+    };
+    let lime = |ordered| [("Synthetic Lime", Some(LIME), ordered, 6_500)];
+    let po = created(p.owner("po", &purchase("Synthetic Depot", "2025-02-01", &lime(30))));
+    let core = p.core();
+    p.owner(
+        "receive",
+        &receive(&core, po, Some("2025-02-02"), "2025-02-03", &[(10, 0)]),
+    );
+    let core = p.core();
+    let sold = on_hand(&core, LIME) - 4;
+    let first = Bill {
+        draft: 81,
+        to: For::Customer(CUSTOMER),
+        lines: &[(LIME, u32::try_from(sold).unwrap() - 3)],
+        date: "2025-02-04",
+        paid: 0,
+        loading: 0,
+    };
+    p.owner("bill into the order's lot", &sale(&core, &first));
+    let core = p.core();
+    let second = Bill {
+        draft: 82,
+        lines: &[(LIME, 3)],
+        ..first
+    };
+    p.owner("a second bill", &sale(&core, &second));
+    p.owner(
+        "cancel the second",
+        &Intent::CancelSale {
+            draft: alm_core::DraftId::new(82),
+            reason: None,
+        },
+    );
+    let core = p.core();
+    let counted = on_hand(&core, LIME) - 2;
+    p.owner(
+        "count down",
+        &count(&core, LIME, counted, None, "2025-02-05"),
+    );
+    let later = created(p.owner(
+        "later po",
+        &purchase("Synthetic Depot", "2025-02-06", &lime(20)),
+    ));
+    let core = p.core();
+    p.owner(
+        "receive later",
+        &receive(
+            &core,
+            later,
+            Some("2025-02-06"),
+            "2025-02-06",
+            &[(5, 6_800)],
+        ),
+    );
+    assert!(
+        p.owner(
+            "stale delete",
+            &Intent::DeletePurchaseOrder { po, edits: 0 }
+        )
+        .is_none()
+    );
+    let count = edits(&p, po);
+    p.owner("delete", &Intent::DeletePurchaseOrder { po, edits: count });
+    p.owner(
+        "restore the second",
+        &Intent::RestoreSale {
+            draft: alm_core::DraftId::new(82),
+        },
+    );
+    let count = edits(&p, later);
+    p.owner(
+        "delete the later",
+        &Intent::DeletePurchaseOrder {
+            po: later,
+            edits: count,
+        },
+    );
+    // A new product with no buy price, received at no rate: once its order is deleted, a
+    // shortage no longer costs the order's rate. Then one deleted between receipt and delete.
+    for (id, item, sold) in [(3, "Synthetic New", true), (4, "Synthetic Gone", false)] {
+        p.owner(item, &product(id, true, item, 0, 9_000, None));
+        let line = [(item, Some(id), 6, 6_500)];
+        let po = created(p.owner("its po", &purchase("Synthetic Depot", "2025-02-07", &line)));
+        let core = p.core();
+        p.owner(
+            "its receipt",
+            &receive(&core, po, Some("2025-02-07"), "2025-02-07", &[(6, 0)]),
+        );
+        if !sold {
+            p.owner("delete the product", &Intent::DeleteProduct { id });
+        }
+        let count = edits(&p, po);
+        p.owner(
+            "delete its order",
+            &Intent::DeletePurchaseOrder { po, edits: count },
+        );
+        if sold {
+            let core = p.core();
+            let short = Bill {
+                draft: 83,
+                to: For::Customer(CUSTOMER),
+                lines: &[(id, 2)],
+                date: "2025-02-08",
+                paid: 0,
+                loading: 0,
+            };
+            p.owner("sell it short", &sale(&core, &short));
+        }
+    }
+    p.finish();
+}

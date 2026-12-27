@@ -21,6 +21,7 @@ impl ConfirmationFixture {
             .purchases
             .orders
             .get_mut(id.0)
+            .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         for line in &mut order.items {
             line.cancelled = line.cancelled.saturating_add(line.remaining());

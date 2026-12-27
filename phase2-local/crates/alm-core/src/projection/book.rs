@@ -272,6 +272,8 @@ pub struct BookOrder {
     pub cancelled: bool,
     /// Raised by every change to the order; 0 in books from before it was kept.
     pub edits: u64,
+    /// Deleted (E5); named only when true.
+    pub deleted: bool,
     pub lines: Vec<BookOrderLine>,
 }
 
