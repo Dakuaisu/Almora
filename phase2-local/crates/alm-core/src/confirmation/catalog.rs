@@ -23,6 +23,7 @@ mod product_entry;
 mod product_list;
 mod reorder;
 mod shortage;
+mod stock_counts;
 mod stock_list;
 mod stock_lots;
 
@@ -46,6 +47,7 @@ pub use product_entry::{
 };
 pub use product_list::{PriceField, ProductList, ProductListRow, ProductText};
 pub use reorder::{ReorderError, ReorderRow, ReorderStatus};
+pub use stock_counts::StockCounts;
 pub use stock_list::{StockList, StockListRow, StockStatus};
 pub use stock_lots::{StockLotRow, StockLots, StockLotsError};
 

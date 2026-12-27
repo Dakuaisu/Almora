@@ -8,8 +8,9 @@ use alm_core::confirmation::owner_billing::{
     post_saved_sale,
 };
 use alm_core::confirmation::{
-    ConfirmationError, ConfirmationFixture, LineEdit, ProductEntryError, ProductLabel,
-    ProductPriceInput, PurchaseDraft, PurchaseLine, PurchaseSupplier, ReceiveLine, ReceiveRequest,
+    ConfirmationError, ConfirmationFixture, LineEdit, PacketRatio, PhysicalCountInput,
+    ProductEntryError, ProductLabel, ProductPriceInput, PurchaseDraft, PurchaseLine,
+    PurchaseSupplier, ReceiveLine, ReceiveRequest, StockCounts,
 };
 use alm_core::projection::book;
 use alm_core::{
@@ -498,4 +499,66 @@ fn a_crate_suggests_the_mrp_for_a_piece_component_and_the_sell_rate_for_a_packet
         )
         .is_err()
     );
+}
+
+/// D3, `qtyMaps` (L1090): the Stock table's Purchased and Sold in packets, a piece as a part of
+/// its line's pack and a crate opened into its items, a cancelled bill not sold; Fridge as last
+/// counted. The same for a Manager, and in the fixture a Manager's device rebuilds from its book.
+#[test]
+fn the_stock_table_counts_packets_bought_and_sold_and_the_fridge_for_both_roles() {
+    let mut shop = shop();
+    post(
+        &mut shop,
+        &bill(1, vec![four_pieces(), DraftLine::new(SIX, n(1))]),
+    )
+    .unwrap();
+    let three = DraftLine::new(SIX, n(3)).with_unit(SaleUnit::Piece);
+    post(&mut shop, &bill(2, vec![three])).unwrap();
+    shop.cancel_sale(OWNER, DraftId::new(2)).unwrap();
+    let mut mixed = bill(3, vec![]);
+    mixed.add_crate_row(
+        alm_core::CrateRow::new(
+            n(2),
+            vec![
+                alm_core::CrateComponent::new(SIX, n(1), SaleUnit::Case),
+                alm_core::CrateComponent::new(SIX, n(3), SaleUnit::Piece),
+            ],
+        )
+        .with_price("Synthetic Mix".into(), money(9_000)),
+    );
+    post(&mut shop, &mixed).unwrap();
+    // Full packets unchanged and Loose pieces blank: only the fridge figure changes (DEC-036).
+    shop.submit_physical_count(
+        OWNER,
+        PhysicalCountInput {
+            product: SIX,
+            counted: "0",
+            loose: None,
+            on_hand_pieces: None,
+            pack: None,
+            fridge: Some("4"),
+            date: day(),
+            reason: None,
+            note: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(shop.product_stock_pieces(SIX), Some(2));
+
+    let counts = shop.stock_counts(OWNER).unwrap();
+    // 4 pieces and a packet; the cancelled 3 pieces; two crates of a packet and 3 pieces.
+    let six = StockCounts {
+        purchased: PacketRatio::from_pieces(5, n(1)),
+        sold: PacketRatio::from_pieces(4 + 6 + 2 * (6 + 3), n(6)),
+        fridge: 4,
+    };
+    assert_eq!(counts[&SIX.value()], six);
+    // The seeded stock is opening stock, not bought.
+    assert_eq!(counts[&SEED.value()], StockCounts::default());
+    assert_eq!(shop.stock_counts(Role::Manager).unwrap(), counts);
+
+    let owner = shop.owner_book(OWNER, &ManualCashBook::default()).unwrap();
+    let manager = book::from_json(&book::manager_json(&book::to_json(&owner))).unwrap();
+    let (device, _) = ConfirmationFixture::from_owner_book(&manager).unwrap();
+    assert_eq!(device.stock_counts(Role::Manager).unwrap(), counts);
 }

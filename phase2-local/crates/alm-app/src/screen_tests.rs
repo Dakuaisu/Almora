@@ -397,7 +397,14 @@ fn stock_renders_core_status_and_fifo_value_for_the_owner_only() {
         lots: Some(ProductId::new(1)),
         ..views::StockState::default()
     };
-    let html = views::stock_screen(&projected(&fixture), &fixture, Role::Owner, &state).unwrap();
+    let counts = fixture.stock_counts(Role::Owner).unwrap();
+    let html =
+        views::stock_screen(&projected(&fixture), &fixture, Role::Owner, &state, &counts).unwrap();
+    // D3 (L8125-8131): Purchased, Sold and Fridge before On Hand, for both roles. The seeded
+    // stock is opening stock, and one packet is sold.
+    let head = r#"<th>Item</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Fridge</th><th class="num">On Hand</th>"#;
+    let lime = r#"<td class="num">0</td><td class="num">1</td><td class="num">0</td><td class="num" style="font-weight:800">49</td>"#;
+    assert!(html.contains(head) && html.contains(lime), "{html}");
     assert!(html.contains(&format!(
         r#"<div class="label">Stock Value</div><div class="val">{}</div>"#,
         money_r(value)
@@ -405,8 +412,19 @@ fn stock_renders_core_status_and_fifo_value_for_the_owner_only() {
     assert!(html.contains(r#"<td class="num" style="font-weight:800">49</td><td class="num">₹70</td><td class="num">₹3,430</td>"#), "{html}");
     // DEC-034: a Manager sees the quantities, without the value or the lots.
     let state = views::StockState::default();
-    let manager =
-        views::stock_screen(&projected(&fixture), &fixture, Role::Manager, &state).unwrap();
+    let counts = fixture.stock_counts(Role::Manager).unwrap();
+    let manager = views::stock_screen(
+        &projected(&fixture),
+        &fixture,
+        Role::Manager,
+        &state,
+        &counts,
+    )
+    .unwrap();
+    assert!(
+        manager.contains(head) && manager.contains(lime),
+        "{manager}"
+    );
     assert!(!manager.contains("role=\"alert\""));
     assert!(
         manager.contains(r#"<td class="num" style="font-weight:800">49</td>"#),

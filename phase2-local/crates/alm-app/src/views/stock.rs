@@ -2,16 +2,17 @@
 //! L8184–8264 (adjustStock: the Adjust dialog of a stock row).
 //! Status, counts and FIFO value come from the account's projection (`stock_view`); lots are
 //! read from the authority on demand (`open_stock_lots`).
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
-use alm_core::confirmation::{ConfirmationFixture, StockLotsError, StockStatus};
+use alm_core::confirmation::{ConfirmationFixture, StockCounts, StockLotsError, StockStatus};
 use alm_core::projection::{ProjectedStock, ProjectionSnapshot};
 use alm_core::{ProductId, Role};
 
 use super::{denied, kpi, money_r};
 use crate::gst_print::{esc, indian_digits};
-use crate::quantity_display::{signed_packets, stock_label};
+use crate::quantity_display::{packet_ratio, signed_packets, stock_label};
 
 #[derive(Clone, Debug, Default)]
 pub struct StockState {
@@ -94,11 +95,13 @@ pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
     super::modal("🧾", "Adjustment Log", "stock_log_close", true, &html)
 }
 
+/// `counts` are the Purchased, Sold and Fridge of each product, by id.
 pub fn stock_screen(
     projected: &ProjectionSnapshot,
     fixture: &ConfirmationFixture,
     role: Role,
     state: &StockState,
+    counts: &BTreeMap<u64, StockCounts>,
 ) -> Result<String, StockLotsError> {
     let Ok(list) = projected.stock_view_with_inventory(fixture, role, &state.query, state.low_only)
     else {
@@ -137,9 +140,9 @@ pub fn stock_screen(
         r#"</div><form class="row" style="margin-bottom:12px" data-action="stock_filter" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item…" aria-label="Search item" value="{}"></div><button class="btn" type="submit" name="low" value="keep">Search</button><button class="{pill}" type="submit" name="low" value="toggle">⚠️ Low/Out only</button></form>"#,
         esc(&state.query)
     );
-    html += r#"<div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Item</th><th class="num">On Hand</th><th class="num">Reorder</th><th>Status</th><th class="num">Actions</th></tr></thead><tbody>"#;
+    html += r#"<div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Item</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Fridge</th><th class="num">On Hand</th><th class="num">Reorder</th><th>Status</th><th class="num">Actions</th></tr></thead><tbody>"#;
     if list.rows.is_empty() {
-        html += r#"<tr><td colspan="5"><div class="empty">🏬<br>No items</div></td></tr>"#;
+        html += r#"<tr><td colspan="8"><div class="empty">🏬<br>No items</div></td></tr>"#;
     }
     for (row, status) in &list.rows {
         let quantity = fixture
@@ -148,7 +151,8 @@ pub fn stock_screen(
                 || "—".to_owned(),
                 |stock| stock_label(stock.pieces, stock.pack.into()),
             );
-        html += &stock_row((row, *status), role, &quantity);
+        let counted = counts.get(&row.product).copied().unwrap_or_default();
+        html += &stock_row((row, *status), role, &quantity, counted);
     }
     html += "</tbody></table></div>";
     if state.log
@@ -206,7 +210,12 @@ pub fn stock_screen(
     Ok(html)
 }
 
-fn stock_row((row, status): (&ProjectedStock, StockStatus), role: Role, quantity: &str) -> String {
+fn stock_row(
+    (row, status): (&ProjectedStock, StockStatus),
+    role: Role,
+    quantity: &str,
+    counts: StockCounts,
+) -> String {
     let (class, label) = match status {
         StockStatus::Out => ("out", "OUT"),
         StockStatus::Low => ("low", "LOW"),
@@ -220,9 +229,12 @@ fn stock_row((row, status): (&ProjectedStock, StockStatus), role: Role, quantity
         Role::Manager => String::new(),
     };
     format!(
-        r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="num" style="font-weight:800">{quantity}</td><td class="num">{}</td><td><span class="tag {class}">{label}</span></td><td class="num">{lots}<button class="btn sm" data-action="stock_adjust" data-id="{id}">Adjust</button></td></tr>"#,
+        r#"<tr><td><b>{}</b><div class="muted" style="font-size:11px">{}</div></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num" style="font-weight:800">{quantity}</td><td class="num">{}</td><td><span class="tag {class}">{label}</span></td><td class="num">{lots}<button class="btn sm" data-action="stock_adjust" data-id="{id}">Adjust</button></td></tr>"#,
         esc(&row.item),
         esc(&row.brand),
+        packet_ratio(counts.purchased),
+        packet_ratio(counts.sold),
+        counts.fridge,
         indian_digits(u64::from(row.reorder_level)),
         id = row.product
     )
@@ -308,7 +320,12 @@ mod tests {
         let row = projected_row();
         let quantity = stock_label(93, NonZeroU64::new(10).unwrap());
 
-        let html = stock_row((&row, StockStatus::Ok), Role::Manager, &quantity);
+        let html = stock_row(
+            (&row, StockStatus::Ok),
+            Role::Manager,
+            &quantity,
+            StockCounts::default(),
+        );
 
         assert!(html.contains(">9 + 3pc</td>"), "{html}");
         assert!(
@@ -331,8 +348,15 @@ mod tests {
         let fixture =
             ConfirmationFixture::new(ProductId::new(1), 9, Money::from_minor_units(100)).unwrap();
 
-        let html =
-            stock_screen(&projected, &fixture, Role::Manager, &StockState::default()).unwrap();
+        let counts = fixture.stock_counts(Role::Manager).unwrap();
+        let html = stock_screen(
+            &projected,
+            &fixture,
+            Role::Manager,
+            &StockState::default(),
+            &counts,
+        )
+        .unwrap();
 
         assert!(html.contains(">9</td>"), "{html}");
         assert!(

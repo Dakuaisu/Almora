@@ -68,12 +68,14 @@ impl Trial {
             "reorder" => views::reorder_screen(&self.posted, self.role()).map_err(refusal)?,
             "stock" => {
                 let stored = self.held_projection()?;
+                let counts = self.posted.stock_counts(self.role()).map_err(refusal)?;
                 self.freshness(&stored)?
                     + &views::stock_screen(
                         self.screen_rows(&stored),
                         &self.posted,
                         self.role(),
                         &self.stock,
+                        &counts,
                     )
                     .map_err(refusal)?
             }

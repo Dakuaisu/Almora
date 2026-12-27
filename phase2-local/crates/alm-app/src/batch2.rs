@@ -330,7 +330,11 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
         stock.contains(r#"<div class="label">Stock Value</div><div class="val">₹213</div>"#),
         "{stock}"
     );
-    assert!(stock.contains(r#"<td><b>Synthetic Soda</b><div class="muted" style="font-size:11px"></div></td><td class="num" style="font-weight:800">2</td><td class="num">3</td><td><span class="tag low">LOW</span>"#));
+    // D3: Purchased 3 + 4, Sold two crates of 2 cs, Fridge as it was, then On Hand.
+    assert!(
+        stock.contains(r#"<td><b>Synthetic Soda</b><div class="muted" style="font-size:11px"></div></td><td class="num">7</td><td class="num">4</td><td class="num">0</td><td class="num" style="font-weight:800">2</td><td class="num">3</td><td><span class="tag low">LOW</span>"#),
+        "{stock}"
+    );
     let godown = trial.render("godown").unwrap();
     assert!(godown.contains("1 items · 9 cases"));
     let purchases = trial.render("purchases").unwrap();

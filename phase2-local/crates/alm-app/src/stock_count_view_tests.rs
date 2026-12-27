@@ -26,7 +26,8 @@ fn pack_one_form_keeps_one_count_input_and_exact_snapshot() {
         ..views::StockState::default()
     };
 
-    let html = views::stock_screen(&projected, &fixture, Role::Manager, &state).unwrap();
+    let counts = fixture.stock_counts(Role::Manager).unwrap();
+    let html = views::stock_screen(&projected, &fixture, Role::Manager, &state, &counts).unwrap();
 
     assert!(
         html.contains("Current on-hand: <b>9</b> packets."),
