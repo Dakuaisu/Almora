@@ -20,6 +20,9 @@ pub struct Header {
     /// "Loading/Delivery ₹ per packet"; absent leaves the draft's rate.
     #[serde(default)]
     loading: Option<String>,
+    /// "Note (optional)"; absent leaves the draft's note.
+    #[serde(default)]
+    note: Option<String>,
     intent: Intent,
 }
 
@@ -34,6 +37,8 @@ pub struct HeaderTyped {
     date: String,
     #[serde(default)]
     loading: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 #[cfg(test)]
@@ -47,6 +52,7 @@ impl Header {
             customer_q: None,
             date: date.into(),
             loading: loading.map(str::to_owned),
+            note: None,
             intent,
         }
     }
@@ -54,6 +60,13 @@ impl Header {
     pub(crate) fn typed(self, name: &str) -> Self {
         Self {
             customer_q: Some(name.into()),
+            ..self
+        }
+    }
+
+    pub(crate) fn noted(self, note: &str) -> Self {
+        Self {
+            note: Some(note.into()),
             ..self
         }
     }
@@ -67,6 +80,14 @@ impl HeaderTyped {
             customer_q: Some(typed.into()),
             date: date.into(),
             loading: Some(loading.into()),
+            note: None,
+        }
+    }
+
+    pub(crate) fn noted(self, note: &str) -> Self {
+        Self {
+            note: Some(note.into()),
+            ..self
         }
     }
 }
@@ -291,7 +312,13 @@ impl Trial {
             .clone()
             .with_customer(customer)
             .with_bill_date(date)
-            .with_loading_rate(loading.unwrap_or_else(|| current.loading_rate()));
+            .with_loading_rate(loading.unwrap_or_else(|| current.loading_rate()))
+            .with_note(
+                typed
+                    .note
+                    .clone()
+                    .unwrap_or_else(|| current.note().to_owned()),
+            );
         if unread || &draft != current {
             self.current = Some((draft, false));
             self.posting.invalidate();
@@ -380,11 +407,16 @@ impl Trial {
             Some(text) => alm_core::Money::parse_rupees(text)
                 .map_err(|_| "Enter the loading charge in rupees per packet.".to_owned())?,
         };
+        let note = header
+            .note
+            .clone()
+            .unwrap_or_else(|| current.note().to_owned());
         let draft = current
             .clone()
             .with_customer(customer)
             .with_bill_date(Some(date))
-            .with_loading_rate(loading);
+            .with_loading_rate(loading)
+            .with_note(note);
         let changed = &draft != current;
         let saved = match header.intent {
             Intent::Select => *saved && !changed,
@@ -464,7 +496,10 @@ pub(crate) fn has_work(draft: &ProvisionalDraft) -> bool {
             !name.trim().is_empty()
         }
     };
-    !draft.lines().is_empty() || !draft.crate_rows().is_empty() || named
+    !draft.lines().is_empty()
+        || !draft.crate_rows().is_empty()
+        || named
+        || !draft.note().trim().is_empty()
 }
 
 impl Trial {

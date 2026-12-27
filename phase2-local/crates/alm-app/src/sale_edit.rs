@@ -131,6 +131,7 @@ impl Trial {
                     row: row.clone(),
                 })
                 .collect(),
+            note: Some(draft.note().to_owned()),
         };
         Ok(SaleEdit {
             id,
@@ -218,6 +219,9 @@ impl Trial {
         }
         if let Some(text) = field(terms, "loading") {
             copy.loading = text.to_owned();
+        }
+        if let Some(text) = terms.get("note") {
+            copy.edit.note = Some(text.clone());
         }
         let ordinary = copy.edit.lines.len();
         for index in 0..ordinary {
@@ -324,6 +328,10 @@ impl Trial {
             .as_ref()
             .ok_or("No bill is open for editing.")?;
         let mut edit = copy.edit.clone();
+        // An untouched note goes without its key, so the request reads as it did before notes.
+        if edit.note == copy.opened.note {
+            edit.note = None;
+        }
         edit.paid = rupees(&copy.paid).ok_or("Enter the amount paid in rupees (0 or more).")?;
         edit.loading_rate =
             rupees(&copy.loading).ok_or("Enter the loading charge in rupees per packet.")?;

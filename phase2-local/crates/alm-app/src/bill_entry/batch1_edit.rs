@@ -66,6 +66,7 @@ fn edited_bill_conflicting_request_and_latest_estimate_balance_reconcile() {
             date: BILL_DAY.into(),
             loading: None,
             intent: Intent::Save,
+            note: None,
         })
         .unwrap();
     let serial = prepare(&mut trial, "50.01");
@@ -244,6 +245,7 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
             date: BILL_DAY.into(),
             loading: None,
             intent: Intent::Save,
+            note: None,
         })
         .unwrap();
     let serial = prepare(&mut trial, "50.01");

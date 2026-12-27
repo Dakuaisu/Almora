@@ -33,6 +33,7 @@ fn header(customer: &str, intent: Intent) -> Header {
         date: "2025-05-01".into(),
         loading: None,
         intent,
+        note: None,
     }
 }
 

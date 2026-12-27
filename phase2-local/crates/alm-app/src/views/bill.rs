@@ -245,6 +245,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     match amounts {
         Ok(amounts) => {
             html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">The crate sells as one line at its rate; stock reduces item by item. Loading is charged per packet of its contents.</div>"#);
+            html.push_str(&note_box(view.draft));
             html.push_str(r#"</div><div class="bill-totals">"#);
             let loading = (!amounts.loading.is_zero()).then_some(("Loading", amounts.loading));
             for (label, amount) in [
@@ -420,6 +421,14 @@ fn item_row(
     );
 }
 
+/// "Note (optional)" (L3834-3840), sent with `#bill-header` as the loading charge is.
+fn note_box(draft: &ProvisionalDraft) -> String {
+    format!(
+        r#"<div style="margin-top:12px"><label for="bill-note">Note (optional)</label><input id="bill-note" class="inp" form="bill-header" name="note" placeholder="e.g. delivered by …" value="{}"></div>"#,
+        esc(draft.note())
+    )
+}
+
 fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing) {
     let mixed = !pricing.crates.is_empty();
     html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Provisional totals</div><div class="help">Saving a draft does not post a sale or record payment."#);
@@ -430,7 +439,8 @@ fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing)
     let rate = draft.loading_rate();
     let _ = write!(
         html,
-        r#"<div style="margin-top:12px;max-width:220px"><label for="bill-loading">Loading/Delivery ₹ per packet</label><input id="bill-loading" class="inp num" form="bill-header" name="loading" inputmode="decimal" value="{}"></div></div><div class="bill-totals">"#,
+        r#"{}<div style="margin-top:12px;max-width:220px"><label for="bill-loading">Loading/Delivery ₹ per packet</label><input id="bill-loading" class="inp num" form="bill-header" name="loading" inputmode="decimal" value="{}"></div></div><div class="bill-totals">"#,
+        note_box(draft),
         if rate.is_zero() {
             "0".to_owned()
         } else {

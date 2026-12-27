@@ -161,6 +161,7 @@ impl Trial {
                 })
                 .collect(),
             mode,
+            note: draft.note().to_owned(),
         }));
         let outcome = match sent {
             Err(error) if crate::billing::is_stale(&error) => {

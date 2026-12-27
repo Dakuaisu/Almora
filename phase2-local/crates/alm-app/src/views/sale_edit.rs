@@ -331,7 +331,8 @@ fn totals(
     }
     let _ = write!(
         html,
-        r#"<div class="card" id="edit-totals"><div class="row pay-block"><div class="pay-grid"><div><label for="edit-loading">Loading/Delivery ₹ per packet</label><input id="edit-loading" class="inp num" name="loading" inputmode="decimal" value="{}"></div><div><label for="edit-paid">Paid Now ₹</label><input id="edit-paid" class="inp num" name="paid" inputmode="decimal" value="{}" placeholder="0"></div><div class="row pay-quick">{buttons}</div></div><div class="bill-totals">{lines}{}</div></div></div>"#,
+        r#"<div class="card" id="edit-totals"><div class="row pay-block"><div class="pay-grid"><div><label for="edit-bill-note">Note (optional)</label><input id="edit-bill-note" class="inp" name="note" placeholder="e.g. delivered by …" value="{}"></div><div><label for="edit-loading">Loading/Delivery ₹ per packet</label><input id="edit-loading" class="inp num" name="loading" inputmode="decimal" value="{}"></div><div><label for="edit-paid">Paid Now ₹</label><input id="edit-paid" class="inp num" name="paid" inputmode="decimal" value="{}" placeholder="0"></div><div class="row pay-quick">{buttons}</div></div><div class="bill-totals">{lines}{}</div></div></div>"#,
+        esc(copy.edit.note.as_deref().unwrap_or_default()),
         esc(&copy.loading),
         esc(&copy.paid),
         super::payment_totals(&payment, &copy.paid),

@@ -740,3 +740,131 @@ fn a_name_typed_over_the_customer_in_edit_bill_names_the_customer_saved() {
         .unwrap();
     assert_eq!(dues(&trial), (due, nothing), "a different listed name");
 }
+
+/// A bill's note (L3834-3840): typed with New Bill's header, so a changed note leaves the bill
+/// unsaved; posted with the bill and a Manager's crate bill; Edit Bill shows it, sends no `note`
+/// when it is untouched, and changes or clears it.
+#[test]
+fn a_bill_note_is_posted_with_the_bill_and_kept_changed_or_cleared_by_edit_bill() {
+    use crate::bill_entry::HeaderTyped;
+    let root = Root::new("bill-note");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let html = trial.render("bill").unwrap();
+    has_all(
+        &html,
+        &[
+            r#"<label for="bill-note">Note (optional)</label><input id="bill-note" class="inp" form="bill-header" name="note" placeholder="e.g. delivered by …" value="">"#,
+        ],
+    );
+    trial
+        .bill_add(ProductId::new(1), NonZeroU32::new(2).unwrap())
+        .unwrap();
+    let header = || Header::new(CUSTOMER, DATE, Some("0"), HeaderIntent::Save);
+    let typed =
+        |note: &str| HeaderTyped::new(CUSTOMER, "Synthetic Customer", DATE, "0").noted(note);
+    let saved = |trial: &Trial| trial.current.as_ref().unwrap().1;
+    trial
+        .bill_header(header().noted("delivered by Ravi"))
+        .unwrap();
+    trial.bill_header_live(&typed("delivered by Ravi")).unwrap();
+    assert!(saved(&trial), "the note as saved changes nothing");
+    let body = trial.bill_header_live(&typed("delivered by Ram")).unwrap();
+    assert!(!saved(&trial), "a changed note leaves the bill unsaved");
+    assert!(body.contains(r#"value="delivered by Ram">"#), "{body}");
+    trial
+        .bill_header(header().noted("delivered by Ravi"))
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: DATE.into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    let note = |trial: &mut Trial, id: DraftId| {
+        let book = trial.projected().unwrap().snapshot.owner.unwrap().book;
+        book.sales.into_iter().find(|s| s.draft == id).unwrap().note
+    };
+    let sent = |trial: &Trial, kind: &str| {
+        let entries = trial.outbox.entries().unwrap();
+        entries
+            .into_iter()
+            .rev()
+            .find(|e| e.intent.starts_with(kind))
+            .unwrap()
+            .intent
+    };
+    assert_eq!(note(&mut trial, id), "delivered by Ravi");
+    assert!(sent(&trial, "sale ").ends_with(" note=delivered%20by%20Ravi"));
+
+    // A Manager's crate bill, its note beside the loading charge.
+    trial
+        .send(&Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Party".into(),
+            price: Money::from_minor_units(40_000),
+            components: vec![(1, 2, false)],
+        }))
+        .unwrap();
+    trial.set_owner(false).unwrap();
+    trial.current = None;
+    trial.render("bill").unwrap();
+    let template = trial.bill_crates()[0].0;
+    trial.bill_crate_add(template, NonZeroU32::MIN).unwrap();
+    trial.bill_header(header().noted("by tempo")).unwrap();
+    assert!(
+        trial
+            .render("bill")
+            .unwrap()
+            .contains(r#"value="by tempo">"#)
+    );
+    let crated = trial.current.as_ref().unwrap().0.id();
+    trial.bill_crate_post("0").unwrap();
+    assert!(sent(&trial, "cratesale ").ends_with(" note=by%20tempo"));
+    trial.set_owner(true).unwrap();
+    assert_eq!(note(&mut trial, crated), "by tempo");
+
+    let bill = id.to_string();
+    let save = |trial: &mut Trial, note: &str, paid: &str| {
+        trial.sale_edit_open(id).unwrap();
+        trial
+            .sale_edit_save(map(&[
+                ("id", &bill),
+                ("intent", "save"),
+                ("note", note),
+                ("paid", paid),
+            ]))
+            .unwrap();
+    };
+    trial.sale_edit_open(id).unwrap();
+    has_all(
+        &dialog(&mut trial).unwrap(),
+        &[
+            r#"<label for="edit-bill-note">Note (optional)</label><input id="edit-bill-note" class="inp" name="note" placeholder="e.g. delivered by …" value="delivered by Ravi">"#,
+        ],
+    );
+    save(&mut trial, "delivered by Ravi", "10");
+    assert!(!sent(&trial, "editbill ").contains(" note="), "untouched");
+    assert_eq!(note(&mut trial, id), "delivered by Ravi");
+    save(&mut trial, "by Ram, gate 2", "10");
+    assert!(sent(&trial, "editbill ").ends_with(" note=by%20Ram%2C%20gate%202"));
+    assert_eq!(note(&mut trial, id), "by Ram, gate 2");
+    save(&mut trial, "", "10");
+    assert!(sent(&trial, "editbill ").ends_with(" note="));
+    assert_eq!(note(&mut trial, id), "");
+
+    // `draftHasWork` (L3370): a note alone is work for the "Unsaved bill" question.
+    let alone = |note: &str| HeaderTyped::new("", "", DATE, "0").noted(note);
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial.bill_header_live(&alone("  ")).unwrap();
+    assert_eq!(trial.bill_new("counter", None).unwrap(), "bill");
+    assert!(trial.bill_question.is_none(), "a blank note is no work");
+    trial.bill_header_live(&alone("by Ram")).unwrap();
+    assert_eq!(trial.bill_new("counter", None).unwrap(), "counter");
+    assert!(trial.bill_question.is_some());
+}
