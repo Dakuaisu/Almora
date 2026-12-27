@@ -17,7 +17,8 @@ pub struct SupplierBookRow {
     pub note: String,
     /// Purchase orders with at least one receipt (`poBought(po) > 0`).
     pub purchases: usize,
-    /// Received quantity times receipt rate, summed over every receipt (`poBought`).
+    /// Received quantity times receipt rate, the line's for a receipt at 0, summed over every
+    /// receipt (`poBought`, `liBought` L6257).
     pub bought: Money,
 }
 
@@ -45,15 +46,21 @@ impl ConfirmationFixture {
                 .filter(|o| o.supplier_id == supplier.id)
             {
                 let mut order_total = 0_i64;
-                for receipt in order.items.iter().flat_map(|line| line.receipts()) {
-                    let value = receipt
-                        .rate
-                        .minor_units()
-                        .checked_mul(i64::from(receipt.quantity.get()))
-                        .ok_or(PurchaseError::ReceiptOverflow)?;
-                    order_total = order_total
-                        .checked_add(value)
-                        .ok_or(PurchaseError::ReceiptOverflow)?;
+                for line in &order.items {
+                    for receipt in line.receipts() {
+                        let rate = if receipt.rate.minor_units() > 0 {
+                            receipt.rate
+                        } else {
+                            line.line.rate
+                        };
+                        let value = rate
+                            .minor_units()
+                            .checked_mul(i64::from(receipt.quantity.get()))
+                            .ok_or(PurchaseError::ReceiptOverflow)?;
+                        order_total = order_total
+                            .checked_add(value)
+                            .ok_or(PurchaseError::ReceiptOverflow)?;
+                    }
                 }
                 if order_total > 0 {
                     purchases += 1;
@@ -78,10 +85,55 @@ impl ConfirmationFixture {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use super::parse_quote;
-    use crate::confirmation::PurchaseError;
     use crate::confirmation::demo_fixture::{fixture, seed_purchasing};
-    use crate::{Money, Role};
+    use crate::confirmation::{
+        PurchaseDraft, PurchaseError, PurchaseLine, PurchaseSupplier, ReceiveLine, ReceiveRequest,
+    };
+    use crate::{BillDate, Money, ProductId, Role};
+
+    /// E8 (`liBought` L6257): a receipt at rate 0 is bought at its line's rate, which a later
+    /// receipt with a rate changes (`if (rt > 0) li.rate = rt`, L7032).
+    #[test]
+    fn a_receipt_at_rate_0_is_bought_at_the_lines_rate() {
+        let mut fixture = fixture().unwrap();
+        seed_purchasing(&mut fixture).unwrap();
+        let day = BillDate::new(2025, 4, 30).unwrap();
+        let draft = PurchaseDraft {
+            supplier: Some(PurchaseSupplier {
+                id: None,
+                name: "Synthetic Depot".into(),
+            }),
+            date: Some(day),
+            note: String::new(),
+            items: vec![PurchaseLine {
+                item: "Synthetic Lime".into(),
+                product_id: Some(ProductId::new(1)),
+                ordered: NonZeroU32::new(10).unwrap(),
+                rate: Money::from_minor_units(6_000),
+            }],
+        };
+        let id = fixture.save_purchase_order(Role::Owner, &draft).unwrap();
+        for (quantity, rate, bought) in [(2, 0, 2 * 6_000), (3, 7_000, 5 * 7_000)] {
+            fixture
+                .receive_purchase_order(ReceiveRequest {
+                    role: Role::Owner,
+                    id,
+                    date: Some(day),
+                    today: day,
+                    lines: &[ReceiveLine {
+                        quantity,
+                        rate: Money::from_minor_units(rate),
+                    }],
+                })
+                .unwrap();
+            let rows = fixture.supplier_book(Role::Owner).unwrap();
+            let depot = rows.iter().find(|r| r.name == "Synthetic Depot").unwrap();
+            assert_eq!((depot.purchases, depot.bought.minor_units()), (1, bought));
+        }
+    }
 
     #[test]
     fn supplier_book_and_quote_text_follow_core_rules() {
