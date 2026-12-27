@@ -168,21 +168,18 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), and so are the features the first [audit](RESULTS.md#open-013-audit) missed ([record](RESULTS.md#features-the-first-audit-missed)). The current list is the [second comparison](RESULTS.md#html-comparison-second-pass) of 2026-12-26, which read every screen and dialog on both sides: 254 rows, of which 18 are fixed (row 71 only in part), 2 need nothing and 234 remain.
+- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), and so are the features the first [audit](RESULTS.md#open-013-audit) missed ([record](RESULTS.md#features-the-first-audit-missed)). The current list is the [second comparison](RESULTS.md#html-comparison-second-pass) of 2026-12-26, which read every screen and dialog on both sides: 254 rows. After [round 1](RESULTS.md#html-comparison-round-1) of 2026-12-27, 86 are fixed (34 only in part), 74 is kept as it is on purpose, 2 need nothing and 165 remain.
 
 **Largest gaps still to build (the numbers are rows of that table).** None is a recorded decision; each is to be built to match the HTML.
 
-- **GST invoices:** the state from the buyer's and the shop's GSTIN, and Round Off. Today an out-of-state buyer is taxed CGST and SGST unless the state code is typed, and a total with paise is refused (68, 70, 72, 73, 254).
-- **Bills:** a Note, and the full estimate on the saved bill, its print and its PDF, which show four columns and no shop name (44, 61).
-- **Purchase orders:** start one from Purchases, Stock or Reorder, view one, edit a pending one, delete one, and send it as a picture (113, 115, 116, 121, 178).
-- **Customers:** rename, GSTIN, delete, a note on a payment, and New Bill and Receive Payment for that customer from the ledger (99, 100, 135 to 137, 143 to 145).
-- **Stock:** the cost of stock found by a count, without which Stock Value reads "Unknown", the missing columns and the Lots dialog (147, 179, 180).
 - **Products:** supplier prices in the form, and Compare Suppliers (149 to 151).
 - **Dashboard and Sales:** the Profit Breakdown and the Collected list (16, 19, 89, 90).
 - **Reports:** Sales vs Profit, Top Customers, Top Products, Outstanding Customers and Supplier-wise Purchases (192 to 196).
 - **Godown:** remove and edit a row (235, 236).
+- **Counter:** the shop's name and greeting, Rate List, the four tiles, and flags that open their screen (1 to 4, 7, 8).
+- **Lists:** searches that filter as you type, and names in the HTML's order (91, 92, 139, 142, 155, 240).
 
-**Questions for the owner.** 41 rows ask the owner. These need an answer:
+**Questions for the owner.** 31 rows ask the owner. These need an answer:
 
 1. Saving a bill is one press in the HTML. The app saves a draft and then posts it: a Manager in two presses, the Owner in four through Owner review (36, 37, 43). Should one press do it when the device is online?
 2. Does the shop bill, receive, order or count half crates or part packets? The app takes whole numbers only (53, 76, 112, 208, 231, 238).
@@ -192,7 +189,9 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 
 The reviewer's plan for the rest is to follow the HTML, except where the app is safer: a number it cannot read is refused, not saved as 0 (164), and a product on a pending purchase order or in a crate cannot be deleted (165). Movement stays the Owner's (245, [DEC-034](DECISIONS.md#dec-034-owner-and-manager-permission-matrix-open-004)).
 
-Built since: payment on a bill ([DEC-040](DECISIONS.md#dec-040-payment-on-a-bill-and-walk-ins-paying-online), [record](RESULTS.md#payment-on-a-bill)), cancelling, restoring and editing any bill ([record](RESULTS.md#cancelling-and-editing-any-bill)), and selling more than the recorded stock ([DEC-041](DECISIONS.md#dec-041-selling-more-than-the-recorded-stock), [record](RESULTS.md#selling-more-than-the-recorded-stock)).
+Built in round 1, and gone from the list above: GST invoices with the buyer's and shop's state and Round Off, a bill's Note and the full estimate, the purchase order form, View, Delete and picture, a customer's rename, GSTIN and delete, notes on payments, and the cost of stock found by a count ([record](RESULTS.md#html-comparison-round-1)). [DEC-042](DECISIONS.md#dec-042-customers-stock-found-by-a-count-and-purchase-orders) holds the reviewer's defaults it follows. None of it has been tried on a tablet ([checks 48 to 58](ANDROID_PENDING.md#html-comparison-round-1)).
+
+Built since the first audit: payment on a bill ([DEC-040](DECISIONS.md#dec-040-payment-on-a-bill-and-walk-ins-paying-online), [record](RESULTS.md#payment-on-a-bill)), cancelling, restoring and editing any bill ([record](RESULTS.md#cancelling-and-editing-any-bill)), and selling more than the recorded stock ([DEC-041](DECISIONS.md#dec-041-selling-more-than-the-recorded-stock), [record](RESULTS.md#selling-more-than-the-recorded-stock)).
 
 Not from the HTML: Android's Back key left the app from any screen and lost an unsaved order cart. It now closes a dialog or goes back a screen ([record](RESULTS.md#features-the-first-audit-missed)), not yet tried on a device ([checks 35 to 38](ANDROID_PENDING.md#features-the-first-audit-missed)).
 
@@ -255,3 +254,30 @@ When recorded at `71cf2ac`, the Rust app refused fractional crates pending the o
 - **Money:** the HTML stores loading as packets × rate in floating point, so bills can hold fractions of a paisa. Three unpaid "1 pc" bills (pack 3) at ₹1.49/pkt loading show a balance of ₹151 in the HTML but ₹152 if each bill's loading is rounded to the paisa. Choose: round per bill to the paisa, or keep exact fractions end to end.
 - **Stock:** the HTML shows fractional on-hand ("9 + 3pc", "0.33 pkt", raw floats on New Bill). Exact support needs opened-packet state across stock, FIFO, cancel/edit, counts and every packet report.
 - **Pack-size changes:** the HTML recomputes old bills when a product's pack size changes (on-hand 9.5 becomes 9.75); the Rust app freezes pack sizes per sale. Choose which applies.
+
+## OPEN-015 Pull time grows with the number of bills
+- Status: OPEN. **It must be solved before real use.** Found on 2026-12-27; on `main` before round 1 as well.
+
+A pull builds every row again and compares it with what the device holds, so its time grows with the bills on file. Measured on the hosted test project with synthetic one-line bills, everything rolled back, on migrations up to `20270103010000`:
+
+| Pull | 1,000 bills | 3,000 bills | 5,000 bills | 8,000 bills |
+| --- | --- | --- | --- | --- |
+| Owner, first pull | 1.1 s | 4.2 to 6.4 s | 11.5 s | 25 s |
+| Owner, after one more bill | not measured | not measured | 12.7 s | not measured |
+| Manager, nothing changed | not measured | 4.4 s, 1.8 MB | not measured | not measured |
+
+- The Owner's pull with nothing changed takes 12 ms. A Manager's is a full pull every time, and the app pulls before it draws each screen.
+- A signed-in user's statement is cancelled there after 8 seconds (`statement_timeout`), so a shop with some thousands of bills could no longer pull.
+- Not measured: a paid project's computer, bills of several lines, and tables after maintenance.
+
+Ways out, not decided: answer a Manager's unchanged pull early on the same shop day; build only the rows changed since the checkpoint, which rows already record (`rev`); a longer time limit on `pull_changes` alone, as a stopgap.
+
+## OPEN-016 Typing that is lost or saved wrong
+- Status: OPEN, to be fixed next. Found on 2026-12-27 by typing into the running app in Chrome; on `main` before round 1 as well.
+
+1. **A rate and a quantity typed one right after the other.** On New Bill, a rate followed within a quarter of a second by a quantity is lost: the row goes back to its usual rate. The same happens on New Bill and Edit Bill when Packet or Piece is changed and a rate typed straight after.
+2. **Tab into the quantity.** On both, a rate, Tab, a short wait, then 3 makes a quantity of 1 into 31. Tab selects the 1, and the screen's own update puts the cursor back in front of it.
+3. **A quantity that is refused.** On New Bill, a quantity of 2.5 or 0 is refused in a message that can be out of sight. Save Bill then saves the bill with the earlier quantity and says nothing.
+4. **A crate row's quantity** typed on New Bill without pressing Set is dropped by Save.
+5. **Letters typed while an update is on its way** can be lost: New Bill's new item after the loading charge, the GST form's item after the customer's name, and Edit Bill's item box.
+6. **The GST form in portrait.** At 800 px wide the Item box lies under its Browse button and cannot be tapped. No other control on 37 screens and dialogs is covered.

@@ -412,7 +412,7 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Cost:** pieces sold beyond the lots are costed as the HTML costs them, and a bill keeps the cost it was sold at.
 
 ## DEC-042 Customers, stock found by a count, and purchase orders
-- Decided by: reviewer (2026-12-27), so that the work listed in [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html) can go on. The owner has not been asked about these yet.
+- Decided by: reviewer (2026-12-27), so that the work listed in [OPEN-013](OPEN.md#open-013-app-screen-departures-from-the-html) can go on. The owner was told of them on 2026-12-27 and has not replied yet.
 - Status: REVIEWER DEFAULT, open to the owner's change
 
 - **Customers:** renaming a customer, their GSTIN, their opening balance and deleting them are the Owner's. A Manager adds customers and edits their mobile and address, which is all DEC-034 lists.
