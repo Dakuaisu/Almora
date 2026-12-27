@@ -3588,3 +3588,29 @@ fn lot_sources() {
     );
     p.finish();
 }
+
+/// D5 (L8266): counts on two products in one day, Lime, Soda, Soda; both books number them in
+/// the order they were saved, across products.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn count_order() {
+    let Some(mut p) = Pair::new("count_order") else {
+        return;
+    };
+    for (step, product, by) in [
+        ("lime", LIME, -1),
+        ("soda", SODA, -2),
+        ("soda again", SODA, 3),
+    ] {
+        let core = p.core();
+        let counted = on_hand(&core, product) + by;
+        p.owner(step, &count(&core, product, counted, None, "2025-04-30"));
+    }
+    let book = p.core().owner.unwrap().book;
+    let seq = |id: u64| -> Vec<_> {
+        let product = book.products.iter().find(|p| p.id == id).unwrap();
+        product.counts.iter().map(|c| c.seq.unwrap()).collect()
+    };
+    assert!(seq(LIME)[0] < seq(SODA)[0] && seq(SODA)[0] < seq(SODA)[1]);
+    p.finish();
+}

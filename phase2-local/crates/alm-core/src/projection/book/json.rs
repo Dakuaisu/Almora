@@ -210,9 +210,16 @@ fn encode_product(p: &BookProduct) -> Value {
         "seeded_opening": p.seeded_opening, "fridge": p.fridge,
         "lots": p.lots.iter().map(encode_lot)
             .collect::<Vec<_>>(),
-        "counts": p.counts.iter().enumerate().map(|(i, c)| json!({"date": c.date.to_string(), "from": c.from,
-            "to": c.to, "delta": c.delta, "reason": c.reason.map(reason_code),
-            "note": c.note, "pieces": p.count_pieces.get(i).copied().flatten()})).collect::<Vec<_>>(),
+        "counts": p.counts.iter().enumerate().map(|(i, c)| {
+            let mut row = json!({"date": c.date.to_string(), "from": c.from,
+                "to": c.to, "delta": c.delta, "reason": c.reason.map(reason_code),
+                "note": c.note, "pieces": p.count_pieces.get(i).copied().flatten()});
+            // Named only when known, so a count from before it reads and writes as before.
+            if let Some(seq) = c.seq {
+                row["seq"] = json!(seq);
+            }
+            row
+        }).collect::<Vec<_>>(),
     });
     // Named only while a count's shortage is open, so every other row is as before.
     if p.count_short > 0 {
@@ -268,6 +275,10 @@ fn decode_product(r: &Value) -> R<BookProduct> {
                     Some(code) => Some(reason_from_code(code).ok_or(BookFormatError)?),
                 },
                 note: opt_text(&c["note"]),
+                seq: match &c["seq"] {
+                    Value::Null => None,
+                    seq => Some(seq.as_u64().ok_or(BookFormatError)?),
+                },
             })
         })?,
         count_pieces: rows(&r["counts"], |c| {
@@ -900,8 +911,48 @@ pub fn from_sections(sections: &[(String, String)]) -> R<OwnerBook> {
 mod tests {
     use serde_json::json;
 
-    use super::{BookLot, LotSource, encode_lot, lot_source};
+    use super::lot_source;
+    use super::{BookLot, BookProduct, LotSource, decode_product, encode_lot, encode_product};
+    use crate::confirmation::StockCountMovement;
     use crate::{BillDate, Money};
+
+    /// D5: a count row names its save number only when one is known, so a book from before it
+    /// reads and writes as it did; a number that is not a whole number is refused.
+    #[test]
+    fn a_count_row_names_its_save_number_only_when_one_is_known() {
+        let count = |seq| StockCountMovement {
+            date: BillDate::new(2026, 1, 1).unwrap(),
+            from: 5,
+            to: 4,
+            delta: -1,
+            reason: None,
+            note: None,
+            seq,
+        };
+        let product = BookProduct {
+            id: 7,
+            details: None,
+            buy: Money::from_minor_units(0),
+            margin: Money::from_minor_units(0),
+            sell: Money::from_minor_units(100),
+            stock: 4,
+            piece_qty: 4,
+            pack_size: 1,
+            seeded_opening: 0,
+            fridge: 0,
+            lots: Vec::new(),
+            counts: vec![count(None), count(Some(42))],
+            count_pieces: vec![None, None],
+            count_short: 0,
+        };
+        let row = encode_product(&product);
+        assert!(row["counts"][0].get("seq").is_none(), "{row}");
+        assert_eq!(row["counts"][1]["seq"], json!(42));
+        assert_eq!(decode_product(&row).unwrap(), product);
+        let mut bad = row;
+        bad["counts"][1]["seq"] = json!(-1);
+        assert!(decode_product(&bad).is_err());
+    }
 
     #[test]
     fn a_lot_row_names_its_pieces_and_source_only_when_one_is_known() {

@@ -99,6 +99,7 @@ fn l11_02_above_count_appends_a_layer_at_the_shortage_cost() {
         delta: 3,
         reason: request.reason,
         note: Some("recount at close".into()),
+        seq: Some(1),
     };
     assert_eq!(actual.movements, std::slice::from_ref(&movement));
     let lots = lots(&fixture);
@@ -140,6 +141,7 @@ fn l11_02_below_count_consumes_oldest_remaining_packets() {
         delta: -4,
         reason: None,
         note: None,
+        seq: Some(1),
     };
     assert_eq!(actual.movements, std::slice::from_ref(&movement));
     let lots = lots(&fixture);
@@ -337,4 +339,26 @@ fn l11_02_stale_snapshot_rejects_a_changed_on_hand_count() {
     // Then the stale count creates no correction.
     let actual = count(&fixture);
     assert_eq!((actual.on_hand, actual.movements.len()), (6, 0));
+}
+
+/// D5 (L8266): a count saved takes one more than the highest number any product's counts hold,
+/// so the numbers rise in the order the counts were saved, across products.
+#[test]
+fn l11_02_counts_are_numbered_in_the_order_saved_across_products() {
+    let other = ProductId::new(2);
+    let mut fixture = fixture();
+    fixture.add_product(other, 5, SELL).unwrap();
+    for (product, counted) in [(PRODUCT, "6"), (other, "4"), (PRODUCT, "5")] {
+        let input = PhysicalCountInput {
+            product,
+            ..input(counted, None)
+        };
+        fixture.submit_physical_count(OWNER, input).unwrap();
+    }
+    let seqs = |id| -> Vec<_> {
+        let count = fixture.open_physical_count(OWNER, id).unwrap();
+        count.movements.iter().map(|m| m.seq).collect()
+    };
+    assert_eq!(seqs(PRODUCT), [Some(1), Some(3)]);
+    assert_eq!(seqs(other), [Some(2)]);
 }

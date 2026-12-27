@@ -169,9 +169,22 @@ pub fn compare(core: &Effects, sql: &Effects) -> Vec<String> {
 
 /// The authority's own clock stamps (bill and receipt creation keys) differ between the two;
 /// their order is compared: each key becomes its place among the book's keys, a bill before a
-/// payment of the same millisecond.
+/// payment of the same millisecond. So does a count's save number, an identity that can skip.
 fn unstamped(book: &OwnerBook) -> OwnerBook {
     let mut b = book.clone();
+    let mut seqs: Vec<(u64, usize, usize)> = b
+        .products
+        .iter()
+        .enumerate()
+        .flat_map(|(p, product)| {
+            (product.counts.iter().enumerate())
+                .filter_map(move |(c, count)| count.seq.map(|seq| (seq, p, c)))
+        })
+        .collect();
+    seqs.sort_unstable();
+    for (place, (_, p, c)) in (0_u64..).zip(seqs) {
+        b.products[p].counts[c].seq = Some(place);
+    }
     let mut keys: Vec<(u64, bool, usize)> = b
         .sales
         .iter()

@@ -100,3 +100,26 @@ fn the_adjust_log_writes_packets_as_the_html_does() {
         "{html}"
     );
 }
+
+/// D5 (L8266): within a day the last saved comes first, across products.
+#[test]
+fn the_adjust_log_lists_a_days_last_saved_count_first_across_products() {
+    let root = Root::new("adjust-log-order");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    count(&mut trial, 1, "49", "count", "");
+    count(&mut trial, 2, "38", "count", "");
+    count(&mut trial, 2, "41", "count", "");
+    trial.stock.log = true;
+    let html = trial.render("stock").unwrap();
+    let at = |row: &str| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"));
+    let lime = at(
+        r#"<td>Synthetic Lime</td><td class="num neg">-1</td><td class="num muted">50 → 49</td>"#,
+    );
+    let soda = at(
+        r#"<td>Synthetic Soda</td><td class="num neg">-2</td><td class="num muted">40 → 38</td>"#,
+    );
+    let again = at(
+        r#"<td>Synthetic Soda</td><td class="num pos">+3</td><td class="num muted">38 → 41</td>"#,
+    );
+    assert!(again < soda && soda < lime, "{html}");
+}

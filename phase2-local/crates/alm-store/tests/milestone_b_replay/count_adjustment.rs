@@ -99,6 +99,7 @@ pub(super) fn replay(fixture: &mut ConfirmationFixture, sale: DraftId, supplier:
         delta: 2,
         reason: Some(StockCountReason::CountCorrection),
         note: Some("two loose packets found".into()),
+        seq: Some(1),
     };
     assert_eq!(count.movements, [adjustment]);
     let untouched = fixture.open_physical_count(OWNER, A).unwrap();

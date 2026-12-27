@@ -39,7 +39,8 @@ fn reason_text(reason: Option<alm_core::confirmation::StockCountReason>) -> &'st
 }
 
 /// `showAdjustLog` (HTML L8266-8303): every physical-count correction, newest first, at most
-/// 300. Corrections of one day are listed item by item, newest last saved first within an item.
+/// 300: by date, then the last saved first across products. A count from before the save order
+/// was kept comes after the day's others, by its place in its product's list.
 pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
     let mut rows = Vec::new();
     for product in &book.products {
@@ -52,7 +53,11 @@ pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
             rows.push((count.date, index, item.clone(), count.clone(), pieces));
         }
     }
-    rows.sort_by(|a, b| b.0.to_string().cmp(&a.0.to_string()).then(b.1.cmp(&a.1)));
+    rows.sort_by(|a, b| {
+        (b.0.to_string().cmp(&a.0.to_string()))
+            .then(b.3.seq.cmp(&a.3.seq))
+            .then(b.1.cmp(&a.1))
+    });
     let mut html = String::from(
         r#"<div class="help" style="margin-bottom:8px">Every physical-count correction, newest first. This history is permanent — it never merges or disappears.</div><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Date</th><th>Item</th><th class="num">±Pkt</th><th class="num">Change</th><th>Reason</th><th>Note</th></tr></thead><tbody>"#,
     );
@@ -320,6 +325,39 @@ mod tests {
             on_hand: 9,
             reorder_level: 4,
         }
+    }
+
+    /// D5: counts from before the save order was kept sort as they did, by date and then by
+    /// their place in their product's list.
+    #[test]
+    fn an_adjust_log_from_before_the_save_order_lists_a_day_by_each_items_list() {
+        let mut fixture = alm_core::confirmation::demo_fixture::fixture().unwrap();
+        for (product, counted) in [(1, "49"), (2, "38"), (2, "41")] {
+            let input = alm_core::confirmation::PhysicalCountInput {
+                product: ProductId::new(product),
+                counted,
+                loose: Some("0"),
+                on_hand_pieces: None,
+                pack: None,
+                fridge: None,
+                date: alm_core::BillDate::new(2025, 4, 30).unwrap(),
+                reason: None,
+                note: None,
+            };
+            fixture.submit_physical_count(Role::Owner, input).unwrap();
+        }
+        let cashbook = alm_core::confirmation::manual_cashbook::ManualCashBook::default();
+        let mut book = fixture.owner_book(Role::Owner, &cashbook).unwrap();
+        for count in book.products.iter_mut().flat_map(|p| &mut p.counts) {
+            count.seq = None;
+        }
+        let html = adjust_log(&book);
+        let at = |change: &str| {
+            html.find(change)
+                .unwrap_or_else(|| panic!("{change}: {html}"))
+        };
+        let (lime, soda, again) = (at("50 → 49"), at("40 → 38"), at("38 → 41"));
+        assert!(again < lime && lime < soda, "{html}");
     }
 
     #[test]

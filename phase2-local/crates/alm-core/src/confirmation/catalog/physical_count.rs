@@ -49,6 +49,10 @@ pub struct StockCountMovement {
     pub delta: i64,
     pub reason: Option<StockCountReason>,
     pub note: Option<String>,
+    /// Rises with every count saved, across products (the authority's `stock_counts.id`);
+    /// `None` in counts from before it was kept.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    pub seq: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -212,6 +216,16 @@ impl ConfirmationFixture {
                 .movement_epoch
                 .checked_add(1)
                 .ok_or(PhysicalCountError::Overflow)?;
+            let seq = self
+                .catalog
+                .products
+                .values()
+                .flat_map(|p| &p.physical_count.movements)
+                .filter_map(|movement| movement.seq)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or(PhysicalCountError::Overflow)?;
             let movement = StockCountMovement {
                 date: input.date,
                 from,
@@ -223,6 +237,7 @@ impl ConfirmationFixture {
                     .map(str::trim)
                     .filter(|note| !note.is_empty())
                     .map(str::to_owned),
+                seq: Some(seq),
             };
             history.push((product.stock, pieces, product.pack.get()));
             known.push(true);

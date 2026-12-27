@@ -240,6 +240,7 @@ mod tests {
             delta: i64::MIN,
             reason: None,
             note: None,
+            seq: None,
         });
         let before = fixture.clone();
 
