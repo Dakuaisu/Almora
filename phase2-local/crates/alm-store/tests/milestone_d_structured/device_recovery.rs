@@ -102,8 +102,8 @@ pub(super) fn run(source: &Store, reopened: &Store, dir: &Path) {
     assert!(changed_html.contains("GSTIN: Hidden &amp; GST"));
     assert!(!changed_html.contains("FSSAI:"));
     assert!(!changed_html.contains("Hidden & GST"));
-    let body_before = baseline_html.split_once("<h1>").unwrap().1;
-    let body_after = changed_html.split_once("<h1>").unwrap().1;
+    let body_before = baseline_html.split_once("ESTIMATE</div>").unwrap().1;
+    let body_after = changed_html.split_once("ESTIMATE</div>").unwrap().1;
     assert_eq!(body_after, body_before);
     let csv = source.sales_csv(OWNER).unwrap();
     let workbook = source.workbook(OWNER).unwrap();

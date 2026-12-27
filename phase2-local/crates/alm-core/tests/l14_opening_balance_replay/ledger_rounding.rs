@@ -161,8 +161,7 @@ fn latest_ties_round_aggregate_in_preview_and_inert_estimate_without_rounding_re
         product,
         label: "Synthetic item",
     }];
-    for (opening, exact, rounded, displayed) in
-        [(75, 150, 200, "₹2.00"), (-225, -150, -100, "₹-1.00")]
+    for (opening, exact, rounded, displayed) in [(75, 150, 200, "₹2"), (-225, -150, -100, "₹-1")]
     {
         let customer = DraftCustomerId::new("latest-tie".into());
         let mut fixture = ConfirmationFixture::new(product, 1, money(125)).unwrap();
@@ -229,7 +228,8 @@ fn latest_ties_round_aggregate_in_preview_and_inert_estimate_without_rounding_re
         for document in output {
             assert!(
                 document.html.contains(&format!(
-                    "<th>Total Due (as on 10-Feb-2025)</th><td>{displayed}</td>"
+                    r#"Total Due <span style="font-size:11px;font-weight:600">(as on 10-Feb-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:{}">{displayed}</td>"#,
+                    if rounded > 0 { "#b91c1c" } else { "#15803d" }
                 )),
                 "{}",
                 document.html

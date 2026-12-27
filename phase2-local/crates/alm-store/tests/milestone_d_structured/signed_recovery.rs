@@ -8,15 +8,15 @@ use alm_store::synthetic_read_model::Store;
 
 pub(super) fn run(records: &Records, dir: &Path) {
     for (name, due, receipt, expected) in [
-        ("positive-49", 849, 800, "₹0.00"),
-        ("positive-50", 850, 800, "₹1.00"),
-        ("positive-51", 851, 800, "₹1.00"),
-        ("negative-49", 751, 800, "₹0.00"),
-        ("negative-50", 750, 800, "₹0.00"),
-        ("negative-51", 749, 800, "₹-1.00"),
-        ("positive-150", 950, 800, "₹2.00"),
-        ("negative-150", 650, 800, "₹-1.00"),
-        ("aggregate-first", 849, 799, "₹1.00"),
+        ("positive-49", 849, 800, "₹0"),
+        ("positive-50", 850, 800, "₹1"),
+        ("positive-51", 851, 800, "₹1"),
+        ("negative-49", 751, 800, "₹0"),
+        ("negative-50", 750, 800, "₹0"),
+        ("negative-51", 749, 800, "₹-1"),
+        ("positive-150", 950, 800, "₹2"),
+        ("negative-150", 650, 800, "₹-1"),
+        ("aggregate-first", 849, 799, "₹1"),
     ] {
         let mut input = records.clone();
         input.sales[1].paid_minor = input.sales[1].total_minor - due;
@@ -66,9 +66,12 @@ fn document(store: &Store, path: &Path, input: &Records, expected: &str) -> Stri
     ));
     let html = store.estimate_html(Role::Owner, &id, date).unwrap();
     for anchor in [
-        "<tr><th>Bill Amount</th><td>₹410.00</td></tr>".to_owned(),
-        "<tr><th>Paid on this bill</th><td>₹100.00</td></tr>".to_owned(),
-        format!("<tr><th>Total Due (as on 01-Mar-2025)</th><td>{expected}</td></tr>"),
+        r#"Bill Amount</td><td style="padding:3px 10px;text-align:right;font-weight:700">₹410</td></tr>"#.to_owned(),
+        r#"Paid on this bill</td><td style="padding:3px 10px;text-align:right;color:#15803d">₹100</td></tr>"#.to_owned(),
+        format!(
+            r#"Total Due <span style="font-size:11px;font-weight:600">(as on 01-Mar-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:{}">{expected}</td></tr>"#,
+            if expected.starts_with("₹-") || expected == "₹0" { "#15803d" } else { "#b91c1c" }
+        ),
     ] {
         assert!(html.contains(&anchor), "missing {anchor}: {html}");
     }

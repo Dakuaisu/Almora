@@ -181,23 +181,39 @@ pub(super) fn compare(html: &str, svg: &str) {
             "synthetic vector layout anchor {anchor}"
         );
     }
+    // The print document is `invoiceHTML(s)` itself, in the frozen template's order.
     in_order(
         html,
         &[
-            "<h1>Estimate #1</h1>",
-            "<p>Date: 21-Feb-2025</p>",
-            "<p>Bill To: Synthetic Buyer</p>",
-            "<p>CANCELLED</p>",
-            "<th>Item</th><th>Quantity</th><th>Rate</th><th>Amount</th>",
-            "<td>Synthetic A</td><td>2</td><td>₹177.00</td><td>₹354.00</td>",
-            "<td>Synthetic B</td><td>1</td><td>₹56.00</td><td>₹56.00</td>",
+            "padding:26px 30px",
+            "max-width:720px",
+            "display:flex;justify-content:space-between;border-bottom:3px solid #2563eb",
+            "ESTIMATE</div>",
+            ">CANCELLED</div>",
+            "<b>No:</b> 1</div>",
+            "<b>Date:</b> 21-Feb-2025</div>",
+            "Bill To:</span> <b>Synthetic Buyer</b>",
+            "<table class=\"estbl\"",
+            ">Item</th>",
+            ">Pack</th>",
+            ">MRP</th>",
+            ">Pcs/Pkt</th>",
+            ">Rate</th>",
+            ">Pkt</th>",
+            ">Amount</th>",
+            "<td>Synthetic A</td>",
+            r#"<td class="num">177</td><td class="num">2</td><td class="num">₹354</td>"#,
+            "<td>Synthetic B</td>",
+            r#"<td class="num">56</td><td class="num">1</td><td class="num">₹56</td>"#,
             "Items Total",
-            "<th>Loading/Delivery</th><td>₹0.00</td>",
-            "<th>Bill Amount</th><td>₹410.00</td>",
-            "<th>Paid on this bill</th><td>₹100.00</td>",
-            "<th>Total Due (as on 01-Mar-2025)</th><td>₹-50.00</td>",
+            "display:flex;justify-content:flex-end;margin-top:10px",
+            r#"Loading/Delivery</td><td style="padding:3px 10px;text-align:right">₹0</td>"#,
+            r#"Bill Amount</td><td style="padding:3px 10px;text-align:right;font-weight:700">₹410</td>"#,
+            r#"Paid on this bill</td><td style="padding:3px 10px;text-align:right;color:#15803d">₹100</td>"#,
+            r#"Total Due <span style="font-size:11px;font-weight:600">(as on 01-Mar-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#15803d">₹-50</td>"#,
+            "Go paperless",
+            "Proprietor",
         ],
     );
     assert!(!html.contains("<script"));
-    assert!(!html.contains("class=\"estbl\""));
 }

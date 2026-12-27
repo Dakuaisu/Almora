@@ -48,12 +48,12 @@ fn l05_02_each_action_uses_its_explicit_synthetic_today() {
     assert!(
         print_capture[0]
             .html
-            .contains("<th>Total Due (as on 02-Jan-2025)</th><td>₹90.00</td>")
+            .contains(r#"Total Due <span style="font-size:11px;font-weight:600">(as on 02-Jan-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹90</td>"#)
     );
     assert!(
         pdf_capture[0]
             .html
-            .contains("<th>Total Due (as on 31-Dec-2026)</th><td>₹90.00</td>")
+            .contains(r#"Total Due <span style="font-size:11px;font-weight:600">(as on 31-Dec-2026)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹90</td>"#)
     );
     assert_eq!(f, before);
 }
@@ -196,23 +196,21 @@ fn l05_02_mixed_lines_use_ordered_labels_and_saved_item_totals() {
         assert!(
             print[0]
                 .html
-                .contains("<td>First fixture item</td><td>2</td><td>₹150.00</td><td>₹300.00</td>")
+                .contains(r#"<td>First fixture item</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">150</td><td class="num">2</td><td class="num">₹300</td>"#)
         );
         assert!(
             print[0]
                 .html
-                .contains("<td>Second fixture item</td><td>1</td><td>₹90.00</td><td>₹90.00</td>")
+                .contains(r#"<td>Second fixture item</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">90</td><td class="num">1</td><td class="num">₹90</td>"#)
         );
         assert!(
             print[0]
                 .html
-                .contains("<th colspan=\"2\">Items Total</th><td>3</td><td>₹390.00</td>")
+                .contains(r#"Items Total</td><td class="num" style="padding:8px">3</td><td class="num" style="padding:8px">₹390</td>"#)
         );
-        assert!(
-            print[0]
-                .html
-                .contains("<th>Loading/Delivery</th><td>₹0.00</td>")
-        );
+        assert!(print[0].html.contains(
+            r#"Loading/Delivery</td><td style="padding:3px 10px;text-align:right">₹0</td>"#
+        ));
     }
     let base = estimate_document::request(Role::Owner, BalanceMode::Latest);
     let reversed = [lines[1], lines[0]];

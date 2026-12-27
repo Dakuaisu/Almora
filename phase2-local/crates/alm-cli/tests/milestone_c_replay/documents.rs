@@ -52,16 +52,18 @@ pub(super) fn assert_estimate(
 ) {
     let (total, bill_due, items): (_, _, &[_]) = match version {
         BillVersion::Original => (
-            "₹236.00",
-            "₹136.00",
-            &["<td>Synthetic A</td><td>2</td><td>₹118.00</td><td>₹236.00</td>"],
+            "₹236",
+            "₹136",
+            &[
+                r#"<td>Synthetic A</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">118</td><td class="num">2</td><td class="num">₹236</td>"#,
+            ],
         ),
         BillVersion::Edited => (
-            "₹410.00",
-            "₹310.00",
+            "₹410",
+            "₹310",
             &[
-                "<td>Synthetic A</td><td>2</td><td>₹177.00</td><td>₹354.00</td>",
-                "<td>Synthetic B</td><td>1</td><td>₹56.00</td><td>₹56.00</td>",
+                r#"<td>Synthetic A</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">177</td><td class="num">2</td><td class="num">₹354</td>"#,
+                r#"<td>Synthetic B</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">56</td><td class="num">1</td><td class="num">₹56</td>"#,
             ],
         ),
     };
@@ -117,13 +119,34 @@ pub(super) fn assert_estimate(
         assert_eq!(print.html, pdf.html);
         assert_eq!(manager_captured, captured);
         let html = &print.html;
+        // The due row as `invoiceHTML` draws it: "(as on …)" smaller, red while something is owed.
+        let due_row = format!(
+            r#"{}</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:{}">{due}</td>"#,
+            due_label.replace(
+                " (as on ",
+                r#" <span style="font-size:11px;font-weight:600">(as on "#
+            ) + if due_label.contains(" (as on ") {
+                "</span>"
+            } else {
+                ""
+            },
+            if due.starts_with("₹-") || due == "₹0" {
+                "#15803d"
+            } else {
+                "#b91c1c"
+            }
+        );
         for fragment in [
             "<title>Estimate-1-Synthetic Buyer</title>",
-            "<p>Date: 21-Feb-2025</p>",
-            "<p>Bill To: Synthetic Buyer</p>",
-            &format!("<th>Bill Amount</th><td>{total}</td>"),
-            &format!("<th>{paid_label}</th><td>₹100.00</td>"),
-            &format!("<th>{due_label}</th><td>{due}</td>"),
+            "<b>Date:</b> 21-Feb-2025</div>",
+            "Bill To:</span> <b>Synthetic Buyer</b>",
+            &format!(
+                r#"Bill Amount</td><td style="padding:3px 10px;text-align:right;font-weight:700">{total}</td>"#
+            ),
+            &format!(
+                r#"{paid_label}</td><td style="padding:3px 10px;text-align:right;color:#15803d">₹100</td>"#
+            ),
+            &due_row,
         ]
         .into_iter()
         .chain(items.iter().copied())
@@ -133,10 +156,10 @@ pub(super) fn assert_estimate(
                 "missing {fragment} in {mode:?} estimate: {html}"
             );
         }
-        let cancelled = html.contains("<p>CANCELLED</p>");
+        let cancelled = html.contains(">CANCELLED</div>");
         assert_eq!(cancelled, checkpoint.cancelled);
         println!(
-            "estimate #1 {mode:?}: {} {:?}, {} {:?}; total={total}, paid=₹100.00, due={due}, cancelled={cancelled}",
+            "estimate #1 {mode:?}: {} {:?}, {} {:?}; total={total}, paid=₹100, due={due}, cancelled={cancelled}",
             print.target, print.intent, pdf.target, pdf.intent
         );
     }

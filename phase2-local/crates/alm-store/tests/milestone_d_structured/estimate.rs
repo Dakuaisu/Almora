@@ -58,13 +58,14 @@ pub fn document(store: &Store, path: &std::path::Path) -> String {
         .estimate_html(Role::Owner, &SaleId::new("sale-cancelled-id".into()), date)
         .unwrap();
     for anchor in [
-        "<h1>Estimate #1</h1><p>Date: 21-Feb-2025</p>",
-        "<p>CANCELLED</p>",
-        "<tr><td>Synthetic A</td><td>2</td><td>₹177.00</td><td>₹354.00</td></tr>",
-        "<tr><td>Synthetic B</td><td>1</td><td>₹56.00</td><td>₹56.00</td></tr>",
-        "<tr><th>Bill Amount</th><td>₹410.00</td></tr>",
-        "<tr><th>Paid on this bill</th><td>₹100.00</td></tr>",
-        "<tr><th>Total Due (as on 01-Mar-2025)</th><td>₹-50.00</td></tr>",
+        "<b>No:</b> 1</div><div style=\"font-size:13px\"><b>Date:</b> 21-Feb-2025</div>",
+        ">CANCELLED</div>",
+        // The archive's pack, MRP and pieces per packet, then the rate, quantity and amount.
+        "<tr><td>1</td><td>Synthetic A</td><td style=\"text-align:center\">12 pkt</td><td class=\"num\">₹200</td><td class=\"num\">12</td><td class=\"num\">177</td><td class=\"num\">2</td><td class=\"num\">₹354</td></tr>",
+        "<tr><td>2</td><td>Synthetic B</td><td style=\"text-align:center\">12 pkt</td><td class=\"num\"></td><td class=\"num\">12</td><td class=\"num\">56</td><td class=\"num\">1</td><td class=\"num\">₹56</td></tr>",
+        "Bill Amount</td><td style=\"padding:3px 10px;text-align:right;font-weight:700\">₹410</td></tr>",
+        "Paid on this bill</td><td style=\"padding:3px 10px;text-align:right;color:#15803d\">₹100</td></tr>",
+        "Total Due <span style=\"font-size:11px;font-weight:600\">(as on 01-Mar-2025)</span></td><td style=\"padding:7px 10px;text-align:right;font-weight:800;color:#15803d\">₹-50</td></tr>",
         "FSSAI: A&lt;&amp;&gt;",
     ] {
         assert!(html.contains(anchor), "missing {anchor}: {html}");
@@ -102,7 +103,7 @@ pub fn controls(store: &Store, dir: &std::path::Path) {
             BillDate::new(2025, 3, 1).unwrap(),
         )
         .unwrap();
-    assert!(html.contains("<tr><th>Total Due (as on 01-Mar-2025)</th><td>₹-70.00</td></tr>"));
+    assert!(html.contains("Total Due <span style=\"font-size:11px;font-weight:600\">(as on 01-Mar-2025)</span></td><td style=\"padding:7px 10px;text-align:right;font-weight:800;color:#15803d\">₹-70</td></tr>"));
     assert!(!html.contains("FSSAI: A&lt;&amp;&gt;"));
     assert!(html.contains("GSTIN: Hidden &amp; GST"));
 
@@ -123,7 +124,7 @@ pub fn controls(store: &Store, dir: &std::path::Path) {
         linked
             .estimate_html(Role::Owner, &id, date)
             .unwrap()
-            .contains("<tr><th>Total Due (as on 01-Mar-2025)</th><td>₹-42.00</td></tr>")
+            .contains("Total Due <span style=\"font-size:11px;font-weight:600\">(as on 01-Mar-2025)</span></td><td style=\"padding:7px 10px;text-align:right;font-weight:800;color:#15803d\">₹-42</td></tr>")
     );
 
     let unscoped = Store::create(&dir.join("v1.json"), Role::Owner, records.clone()).unwrap();

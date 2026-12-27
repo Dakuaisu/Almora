@@ -78,7 +78,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
         EstimateCheckpoint {
             today: feb(21),
             latest_label: "Total Due (as on 21-Feb-2025)",
-            latest_due: "₹136.00",
+            latest_due: "₹136",
             cancelled: false,
         },
     );
@@ -129,7 +129,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
     assert_estimate(
         &fixture,
         BillVersion::Original,
-        march_estimate("₹86.00", false),
+        march_estimate("₹86", false),
     );
 
     // When: Owner saves repricing and an appended line on the same invoice (L04-01).
@@ -167,11 +167,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
         ],
     );
     let edited_gst = assert_gst(&fixture, BillVersion::Edited, false);
-    assert_estimate(
-        &fixture,
-        BillVersion::Edited,
-        march_estimate("₹260.00", false),
-    );
+    assert_estimate(&fixture, BillVersion::Edited, march_estimate("₹260", false));
     let saved_close = books::SavedCashBookClose::save(&fixture);
     let edited_readback = UndoReadback::read(&fixture, &buyer);
     edited_readback.assert_reporting(Stage::Edited);
@@ -209,11 +205,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
             ..edited_gst.clone()
         }
     );
-    assert_estimate(
-        &fixture,
-        BillVersion::Edited,
-        march_estimate("₹-50.00", true),
-    );
+    assert_estimate(&fixture, BillVersion::Edited, march_estimate("₹-50", true));
 
     // When: Manager is denied undo and Owner undoes cancellation on the same edited sale.
     let cancelled_readback = UndoReadback::read(&fixture, &buyer);
@@ -232,11 +224,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
     books::assert_books(&fixture, &buyer, AccountCheckpoint::Edited);
     assert_stock(&fixture, StockCheckpoint::Edited);
     assert_eq!(assert_gst(&fixture, BillVersion::Edited, false), edited_gst);
-    assert_estimate(
-        &fixture,
-        BillVersion::Edited,
-        march_estimate("₹260.00", false),
-    );
+    assert_estimate(&fixture, BillVersion::Edited, march_estimate("₹260", false));
     draft_guard.assert_unchanged();
 }
 

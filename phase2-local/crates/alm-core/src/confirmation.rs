@@ -8,6 +8,7 @@ mod archive_records;
 mod bill_edit;
 pub mod bill_image;
 mod bill_image_details;
+pub mod invoice_html;
 pub mod invoice_image;
 pub use bill_image_details::BillImageDetails;
 mod cancellation;

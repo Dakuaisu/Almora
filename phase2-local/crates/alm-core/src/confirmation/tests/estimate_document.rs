@@ -73,22 +73,33 @@ fn assert_capture(document: &PopupDocument, mode: BalanceMode) {
     assert!(html.starts_with("<!doctype html><html><head>"));
     assert!(html.ends_with("</body></html>"));
     assert!(html.contains(&format!("<title>Estimate-1-{ESCAPED_CUSTOMER}</title>")));
-    assert!(html.contains("<p>Date: 29-Feb-2024</p>"));
-    assert!(html.contains(&format!("<p>Bill To: {ESCAPED_CUSTOMER}</p>")));
+    assert!(html.contains("<b>Date:</b> 29-Feb-2024</div>"));
+    assert!(html.contains(&format!("Bill To:</span> <b>{ESCAPED_CUSTOMER}</b>")));
     assert!(html.contains(
-        "<td>Fixture Cola &amp; &lt;case&gt;</td><td>2</td><td>₹125.00</td><td>₹250.00</td>"
+        r#"<td>Fixture Cola &amp; &lt;case&gt;</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">125</td><td class="num">2</td><td class="num">₹250</td>"#
     ));
-    assert!(html.contains("<th colspan=\"2\">Items Total</th><td>2</td><td>₹250.00</td>"));
-    assert!(html.contains("<th>Loading/Delivery</th><td>₹0.00</td>"));
-    assert!(html.contains("<th>Bill Amount</th><td>₹250.00</td>"));
+    assert!(html.contains(r#"Items Total</td><td class="num" style="padding:8px">2</td><td class="num" style="padding:8px">₹250</td>"#));
+    assert!(
+        html.contains(
+            r#"Loading/Delivery</td><td style="padding:3px 10px;text-align:right">₹0</td>"#
+        )
+    );
+    assert!(html.contains(
+        r#"Bill Amount</td><td style="padding:3px 10px;text-align:right;font-weight:700">₹250</td>"#
+    ));
     let (paid, balance) = match mode {
-        BalanceMode::AsOnBillDate => ("Paid", "<th>Balance Due</th><td>₹150.00</td>"),
+        BalanceMode::AsOnBillDate => (
+            "Paid",
+            r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹150</td>"#,
+        ),
         BalanceMode::Latest => (
             "Paid on this bill",
-            "<th>Total Due (as on 15-Mar-2024)</th><td>₹90.00</td>",
+            r#"Total Due <span style="font-size:11px;font-weight:600">(as on 15-Mar-2024)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹90</td>"#,
         ),
     };
-    assert!(html.contains(&format!("<th>{paid}</th><td>₹100.00</td>")));
+    assert!(html.contains(&format!(
+        r#"{paid}</td><td style="padding:3px 10px;text-align:right;color:#15803d">₹100</td>"#
+    )));
     assert!(html.contains(balance));
     let lower = html.to_ascii_lowercase();
     assert!(!lower.contains("<script"));
@@ -196,7 +207,7 @@ fn l05_02_walk_in_latest_uses_bill_date_source() {
     assert!(
         captured[0]
             .html
-            .contains("<th>Balance Due</th><td>₹0.00</td>")
+            .contains(r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#15803d">₹0</td>"#)
     );
     assert_eq!(f, before);
 }
@@ -212,11 +223,11 @@ fn l05_02_cancelled_estimate_preserves_negative_latest_balance() {
     })
     .unwrap();
     assert_eq!(captured.len(), 1);
-    assert!(captured[0].html.contains("<p>CANCELLED</p>"));
+    assert!(captured[0].html.contains(">CANCELLED</div>"));
     assert!(
         captured[0]
             .html
-            .contains("<th>Total Due (as on 15-Mar-2024)</th><td>₹-60.00</td>")
+            .contains(r#"Total Due <span style="font-size:11px;font-weight:600">(as on 15-Mar-2024)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#15803d">₹-60</td>"#)
     );
     assert_safe(&captured[0].html);
     assert_eq!(f, before);
@@ -248,12 +259,12 @@ fn l05_02_later_estimate_includes_the_previous_balance_and_date() {
     assert!(
         captured[0]
             .html
-            .contains("<th>Prev Balance (as on 01-Mar-2024)</th><td>₹90.00</td>")
+            .contains(r#"Prev Balance <span style="font-size:11px">(as on 01-Mar-2024)</span></td><td style="padding:3px 10px;text-align:right">₹90</td>"#)
     );
     assert!(
         captured[0]
             .html
-            .contains("<th>Balance Due</th><td>₹215.00</td>")
+            .contains(r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹215</td>"#)
     );
     assert_eq!(f, before);
 }

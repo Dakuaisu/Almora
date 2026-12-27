@@ -152,11 +152,15 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
         docs.remove(0).html
     };
     let balance_row = |mode| match mode {
-        BalanceMode::AsOnBillDate => "<th>Balance Due</th><td>₹150.00</td>",
-        BalanceMode::Latest => "<th>Total Due (as on 01-Mar-2025)</th><td>₹90.00</td>",
+        BalanceMode::AsOnBillDate => {
+            r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹150</td>"#
+        }
+        BalanceMode::Latest => {
+            r#"Total Due <span style="font-size:11px;font-weight:600">(as on 01-Mar-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹90</td>"#
+        }
     };
     let saved_html = render(loaded.balance_mode());
-    assert!(saved_html.contains("<p>Bill To: Replay Buyer</p>"));
+    assert!(saved_html.contains("Bill To:</span> <b>Replay Buyer</b>"));
     assert!(saved_html.contains(balance_row(BalanceMode::Latest)));
 
     let visible = Some(Money::from_minor_units(12345));
@@ -242,7 +246,7 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
     }
     assert!(
         render(BalanceMode::AsOnBillDate)
-            .contains("<td>Replay Cola</td><td>2</td><td>₹125.00</td><td>₹250.00</td>")
+            .contains(r#"<td>Replay Cola</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">125</td><td class="num">2</td><td class="num">₹250</td>"#)
     );
     let mut local = LocalSales::new(Money::from_minor_units(500));
     for privacy in [true, false] {
@@ -288,8 +292,8 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
     );
     assert_eq!(failed_reads.balance_mode(), BalanceMode::AsOnBillDate);
     let failed_html = render(failed_reads.balance_mode());
-    assert!(failed_html.contains("<th>Balance Due</th><td>₹150.00</td>"));
-    assert!(failed_html.contains("<td>Replay Cola</td><td>2</td><td>₹125.00</td><td>₹250.00</td>"));
+    assert!(failed_html.contains(r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹150</td>"#));
+    assert!(failed_html.contains(r#"<td>Replay Cola</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">125</td><td class="num">2</td><td class="num">₹250</td>"#));
     assert_eq!(fs::read(&archive).unwrap(), archive_bytes);
     let reopened = Store::open(&archive, Role::Owner).unwrap();
     assert_eq!(reopened.records(Role::Owner).unwrap(), &records);
@@ -304,9 +308,9 @@ fn preference_failures_replay_without_changing_business_or_permissions() {
     let restored = Preferences::load(&keys);
     assert_eq!(projection(&restored), saved);
     let restored_html = render(restored.balance_mode());
-    assert!(restored_html.contains("<th>Total Due (as on 01-Mar-2025)</th><td>₹90.00</td>"));
+    assert!(restored_html.contains(r#"Total Due <span style="font-size:11px;font-weight:600">(as on 01-Mar-2025)</span></td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹90</td>"#));
     assert!(
-        restored_html.contains("<td>Replay Cola</td><td>2</td><td>₹125.00</td><td>₹250.00</td>")
+        restored_html.contains(r#"<td>Replay Cola</td><td style="text-align:center"></td><td class="num"></td><td class="num"></td><td class="num">125</td><td class="num">2</td><td class="num">₹250</td>"#)
     );
     assert_eq!(fs::read(&archive).unwrap(), archive_bytes);
     let reopened = Store::open(&archive, Role::Owner).unwrap();

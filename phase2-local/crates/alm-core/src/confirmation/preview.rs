@@ -46,6 +46,8 @@ pub struct BillPreview {
     pub balance_mode: BalanceMode,
     pub balance: Money,
     pub previous_balance: Option<PreviousBalance>,
+    /// The bill's "Note (optional)"; blank without one.
+    pub note: String,
 }
 
 /// Synthetic separate receipt, placed after an invoice in fixture posting order.
@@ -208,6 +210,7 @@ impl ConfirmationFixture {
                 amount: Money::from_minor_units(previous),
                 date: previous_date,
             }),
+            note: review.draft.note().to_owned(),
         })
     }
 

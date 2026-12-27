@@ -4,10 +4,10 @@
 //! fallback. Core lays out the CSS boxes (padding, borders, flex rows, the auto-width items
 //! table, right-aligned totals) with the caller's text measure; the caller rasterizes.
 use super::bill_image::{
-    BILL_IMAGE_SCALE, BILL_IMAGE_WIDTH, BillImage, BillImageParty, DrawOp, FontStyle, TextAlign,
-    mrp_savings,
+    BILL_IMAGE_SCALE, BILL_IMAGE_WIDTH, BillImage, BillImageLine, BillImageParty, DrawOp,
+    FontStyle, TextAlign, mrp_savings,
 };
-use super::estimate::{EstimateDocument, display_date};
+use super::estimate::{EstimateDocument, EstimateRow, display_date};
 use super::image_handoff::format_amount;
 use super::{BalanceMode, ConfirmationFixture, EstimateError, EstimateRequest, Money};
 
@@ -181,6 +181,24 @@ fn run(text: impl Into<String>, size: u32, style: FontStyle, color: u32) -> Run 
 fn rupees(amount: Money) -> String {
     format!("₹{}", format_amount(amount))
 }
+
+/// A crate row of the bill: its contents are known, or its label names it.
+pub(super) fn crate_line(line: &EstimateRow<'_>, detail: Option<&BillImageLine>) -> bool {
+    detail.is_some_and(|d| !d.contents.is_empty()) || line.label.starts_with("Crate: ")
+}
+
+/// `Math.round(loadAmt / loadRate * 100) / 100`, in paise: the packets the loading was charged on.
+pub(super) fn loading_packets(loading: Money, rate: Money) -> Money {
+    Money::from_minor_units(
+        (i128::from(loading.minor_units()) * 100 * 2 / i128::from(rate.minor_units()) + 1)
+            .div_euclid(2)
+            .try_into()
+            .unwrap_or(i64::MAX),
+    )
+}
+
+/// "Note: …" is 11.5px in the HTML (L4314); text here is drawn at whole pixels.
+const NOTE_SIZE: u32 = 12;
 
 /// One table cell: its lines (each a list of runs) and alignment.
 struct Cell {
@@ -369,13 +387,11 @@ pub fn invoice_image_layout(
     let mut body: Vec<Vec<Cell>> = Vec::new();
     for (index, line) in bill.lines.iter().enumerate() {
         let detail = party.lines.get(index);
-        let crate_line =
-            detail.is_some_and(|d| !d.contents.is_empty()) || line.label.starts_with("Crate: ");
         let mut row = vec![
             Cell::text((index + 1).to_string(), 14, Regular, Left),
             Cell::text(line.label.as_ref(), 14, Regular, Left),
         ];
-        if crate_line {
+        if crate_line(line, detail) {
             row[1].lines.push(vec![run(
                 detail.map_or("", |d| d.contents.as_str()),
                 10,
@@ -405,7 +421,9 @@ pub fn invoice_image_layout(
             ));
             if !simple {
                 row.push(Cell::text(
-                    detail.map_or_else(String::new, |d| d.packet_quantity.to_string()),
+                    detail
+                        .filter(|d| d.packet_quantity > 0)
+                        .map_or_else(String::new, |d| d.packet_quantity.to_string()),
                     14,
                     Regular,
                     num,
@@ -535,7 +553,14 @@ pub fn invoice_image_layout(
         (edges[span] + 8.0, edges[span + 1] - 8.0),
         fy,
         num,
-        &[run(bill.items_quantity.to_string(), 14, Bold, INK)],
+        &[run(
+            format_amount(Money::from_minor_units(
+                i64::from(bill.items_quantity) * 100,
+            )),
+            14,
+            Bold,
+            INK,
+        )],
     );
     p.aligned(
         (edges[span + 1] + 8.0, edges[span + 2] - 8.0),
@@ -551,13 +576,7 @@ pub fn invoice_image_layout(
     let rate = loading_rate.filter(|rate| rate.minor_units() > 0);
     let mut loading_label = vec![run("Loading/Delivery", 14, Regular, INK)];
     if let Some(rate) = rate {
-        // `Math.round(loadAmt / loadRate * 100) / 100`, in paise.
-        let packets = Money::from_minor_units(
-            (i128::from(bill.loading.minor_units()) * 100 * 2 / i128::from(rate.minor_units()) + 1)
-                .div_euclid(2)
-                .try_into()
-                .unwrap_or(i64::MAX),
-        );
+        let packets = loading_packets(bill.loading, rate);
         loading_label.push(run(
             format!(
                 " ({} pkt × ₹{}/pkt)",
@@ -708,6 +727,17 @@ pub fn invoice_image_layout(
         );
         y += h;
     }
+    if !bill.note.is_empty() {
+        y += 8.0;
+        for line in p.wrap(&format!("Note: {}", bill.note), content, NOTE_SIZE, Regular) {
+            p.runs(
+                left,
+                y + baseline(NOTE_SIZE),
+                &[run(line, NOTE_SIZE, Regular, INK)],
+            );
+            y += line_height(NOTE_SIZE);
+        }
+    }
 
     // Footer: slogan and E& OE on the left; "For <shop>", a blank line, the rule, Proprietor.
     y += 26.0;
@@ -837,6 +867,7 @@ mod tests {
                 date: Some(BillDate::new(2025, 4, 1).unwrap()),
             }),
             today: day,
+            note: "",
         }
     }
 
@@ -927,5 +958,27 @@ mod tests {
         assert!(!all.contains(&"Prev Balance"));
         assert!(!all.iter().any(|t| t.contains("You saved")));
         assert!(!all.iter().any(|t| t.contains("pkt ×")));
+    }
+
+    #[test]
+    fn the_note_is_drawn_after_the_balance_and_before_the_footer() {
+        let mut noted = bill(BalanceMode::AsOnBillDate, false);
+        noted.note = "delivered by Ravi";
+        let image = invoice_image_layout(&noted, &party(&LINES), None, true, &measure);
+        let all = texts(&image.ops);
+        let at = |text: &str| all.iter().position(|t| *t == text).unwrap();
+        assert!(at("You saved ₹119 on MRP!") < at("Note: delivered by Ravi"));
+        assert!(
+            at("Note: delivered by Ravi") < at("Go paperless, save trees & reduce carbon emission")
+        );
+        let plain = invoice_image_layout(
+            &bill(BalanceMode::AsOnBillDate, false),
+            &party(&LINES),
+            None,
+            true,
+            &measure,
+        );
+        assert!(!texts(&plain.ops).iter().any(|t| t.starts_with("Note:")));
+        assert!(image.height > plain.height, "the note takes a line");
     }
 }

@@ -125,8 +125,8 @@ fn cancelled_view_reopens_record_and_preview_whatsapp_falls_back_to_exact_text()
     let fixture = fixture::cancelled_fixture();
     let row = fixture.sales_output_row(Role::Owner, SALE).unwrap();
     let preview = row.view(output(&CONTACTS)).unwrap();
-    assert!(preview.html().contains("<p>CANCELLED</p>"));
-    assert!(preview.html().contains("Estimate #1"));
+    assert!(preview.html().contains(">CANCELLED</div>"));
+    assert!(preview.html().contains("<b>No:</b> 1</div>"));
     let attempts = Cell::new(0);
     let mut capture = Capture::default();
     preview

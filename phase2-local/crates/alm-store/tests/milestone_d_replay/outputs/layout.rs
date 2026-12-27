@@ -39,6 +39,7 @@ pub(super) fn render(
         balance: preview.balance,
         previous_balance: preview.previous_balance,
         today,
+        note: &preview.note,
     })
 }
 

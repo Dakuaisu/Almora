@@ -1,8 +1,6 @@
 use std::time::Duration;
 
-use super::{
-    BalanceMode, BillPreview, ConfirmationError, ConfirmationFixture, DraftId, Money, Role,
-};
+use super::{BalanceMode, BillPreview, ConfirmationError, ConfirmationFixture, DraftId, Role};
 use crate::{BillDate, ProductId};
 
 /// Inputs to the synthetic, read-only estimate actions.
@@ -163,6 +161,7 @@ pub(super) fn estimate_document<'a>(
         balance: preview.balance,
         previous_balance: preview.previous_balance,
         today: display.today,
+        note: &preview.note,
     }
 }
 
@@ -171,78 +170,42 @@ pub(super) fn estimate_html(
     display: EstimateDisplay<'_>,
     profile: Option<&crate::synthetic_read_model::BusinessProfile>,
 ) -> String {
-    render_estimate(&estimate_document(preview, display), profile)
+    render_estimate(&estimate_document(preview, display), profile, None)
 }
 
 pub use super::estimate_view::{EstimateDocument, EstimateRow};
 
+/// The estimate as a print document (`printInvoice`, L4436-4443): `invoiceHTML(s)` with the
+/// shop's details from `profile` and the customer's and the lines' from `details` (DEC-038:
+/// what is not held is left out).
 pub(crate) fn render_estimate(
     preview: &EstimateDocument<'_>,
     profile: Option<&crate::synthetic_read_model::BusinessProfile>,
+    details: Option<&super::BillImageDetails>,
 ) -> String {
-    let customer = escape_text(preview.customer);
-    let mut html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Estimate-{}-{customer}</title></head><body><main>",
-        preview.invoice,
-    );
-    if let Some(profile) = profile {
-        for line in profile.estimate_lines() {
-            html.push_str(&format!(
-                "<div style=\"font-size:12px;color:#000\">{}</div>",
-                escape_text(&line)
-            ));
-        }
-    }
-    html.push_str(&format!(
-        "<h1>Estimate #{}</h1><p>Date: {}</p><p>Bill To: {customer}</p>",
-        preview.invoice,
-        display_date(preview.date)
-    ));
-    if preview.cancelled {
-        html.push_str("<p>CANCELLED</p>");
-    }
-    html.push_str("<table><thead><tr><th>Item</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr></thead><tbody>");
-    for line in &preview.lines {
-        html.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape_text(&line.label),
-            line.quantity_text(),
-            format_money(line.price),
-            format_money(line.amount)
-        ));
-    }
-    html.push_str(&format!(
-        "</tbody><tfoot><tr><th colspan=\"2\">Items Total</th><td>{}</td><td>{}</td></tr></tfoot></table><table><tbody><tr><th>Loading/Delivery</th><td>{}</td></tr>",
-        preview.items_quantity,
-        format_money(preview.items_total),
-        format_money(preview.loading)
-    ));
-    html.push_str(&format!(
-        "<tr><th>Bill Amount</th><td>{}</td></tr>",
-        format_money(preview.total)
-    ));
-    if let Some(previous) = preview.previous_balance {
-        let date = previous.date.map_or_else(String::new, |date| {
-            format!(" (as on {})", display_date(date))
-        });
-        html.push_str(&format!(
-            "<tr><th>Prev Balance{date}</th><td>{}</td></tr>",
-            format_money(previous.amount)
-        ));
-    }
-    let (paid_label, balance_label) = match preview.balance_mode {
-        BalanceMode::AsOnBillDate => ("Paid", String::from("Balance Due")),
-        BalanceMode::Latest => (
-            "Paid on this bill",
-            format!("Total Due (as on {})", display_date(preview.today)),
-        ),
+    let [business, tagline, address, mobile] =
+        profile.map_or(["", "", "", ""], |profile| profile.header(["", "", "", ""]));
+    let party = super::bill_image::BillImageParty {
+        business,
+        tagline,
+        address,
+        mobile,
+        profile,
+        customer_mobile: details.map_or("", |d| d.customer_mobile.as_str()),
+        customer_address: details.map_or("", |d| d.customer_address.as_str()),
+        lines: details.map_or(&[], |d| d.lines.as_slice()),
     };
-    html.push_str(&format!(
-        "<tr><th>{paid_label}</th><td>{}</td></tr><tr><th>{balance_label}</th><td>{}</td></tr></tbody></table></main></body></html>",
-        format_money(preview.paid),
-        format_money(preview.balance)
-    ));
-    html
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Estimate-{}-{}</title><style>.num{{text-align:center}}table{{border-collapse:collapse}}@page{{margin:0}}body{{padding:10mm}}</style></head><body style=\"margin:0\">{}</body></html>",
+        preview.invoice,
+        escape_text(preview.customer),
+        super::invoice_html::invoice_html(
+            preview,
+            &party,
+            details.and_then(|d| d.loading_rate),
+            false
+        )
+    )
 }
 
 pub(super) fn display_date(date: BillDate) -> String {
@@ -263,11 +226,4 @@ pub(super) fn escape_text(value: &str) -> String {
         }
     }
     escaped
-}
-
-fn format_money(amount: Money) -> String {
-    let value = amount.minor_units();
-    let magnitude = value.unsigned_abs();
-    let sign = if value < 0 { "-" } else { "" };
-    format!("₹{sign}{}.{:02}", magnitude / 100, magnitude % 100)
 }

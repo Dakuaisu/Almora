@@ -7,10 +7,7 @@ use crate::{BillDate, Money, Role};
 impl ReadModel {
     pub fn estimate_html(&self, role: Role, id: &SaleId, today: BillDate) -> Result<String, Error> {
         let document = self.estimate_document(role, id, today)?;
-        Ok(render_estimate(
-            &document,
-            Some(self.business_profile(role)?),
-        ))
+        self.archived_page(role, id, &document)
     }
 
     pub fn estimate_document(
@@ -98,6 +95,7 @@ impl ReadModel {
             balance: Money::from_minor_units(balance),
             previous_balance: None,
             today,
+            note: &sale.note,
         })
     }
 
@@ -213,6 +211,7 @@ impl ReadModel {
             balance: Money::from_minor_units(balance),
             previous_balance,
             today,
+            note: &sale.note,
         })
     }
 
@@ -241,9 +240,22 @@ impl ReadModel {
         mode: BalanceMode,
     ) -> Result<String, Error> {
         let document = self.archived_estimate(role, id, today, mode)?;
+        self.archived_page(role, id, &document)
+    }
+
+    /// The printed estimate of an archived bill with what its archive holds of the customer,
+    /// the lines' packs and the loading rate, as the archived picture reads them.
+    fn archived_page(
+        &self,
+        role: Role,
+        id: &SaleId,
+        document: &EstimateDocument<'_>,
+    ) -> Result<String, Error> {
+        let details = self.records(role)?.bill_image_details(id.value());
         Ok(render_estimate(
-            &document,
+            document,
             Some(self.business_profile(role)?),
+            details.as_ref(),
         ))
     }
 }

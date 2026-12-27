@@ -150,9 +150,11 @@ fn keyed_ledger_and_estimate_replay_conflicting_orders() {
     assert!(
         documents[0]
             .html
-            .contains("Prev Balance (as on 11-Feb-2025)</th><td>₹186.00")
+            .contains(r#"Prev Balance <span style="font-size:11px">(as on 11-Feb-2025)</span></td><td style="padding:3px 10px;text-align:right">₹186</td>"#)
     );
-    assert!(documents[0].html.contains("Balance Due</th><td>₹276.00"));
+    assert!(documents[0].html.contains(
+        r#"Balance Due</td><td style="padding:7px 10px;text-align:right;font-weight:800;color:#b91c1c">₹276</td>"#
+    ));
     println!("keyed ledger rows (date, kind, debit, credit, running paise): {rows:?}");
     println!(
         "keyed preview previous={:?} as_on={:?} latest={:?}",
