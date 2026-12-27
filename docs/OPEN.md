@@ -168,7 +168,7 @@ Owner note: the HTML's HSN handling is known to be flimsy. The owner chose not t
 - On standalone GST bills, the line HSN is free text with no format check (4, 6 or 8 digits), and the invoice falls back to the keyword guess when it is blank.
 
 ## OPEN-013 App screen departures from the HTML
-- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), and so are the features the first [audit](RESULTS.md#open-013-audit) missed ([record](RESULTS.md#features-the-first-audit-missed)). The current list is the [second comparison](RESULTS.md#html-comparison-second-pass) of 2026-12-26, which read every screen and dialog on both sides: 254 rows. After [round 1](RESULTS.md#html-comparison-round-1) of 2026-12-27, 86 are fixed (34 only in part), 74 is kept as it is on purpose, 2 need nothing and 165 remain.
+- Status: OPEN. The items decided in [DEC-038](DECISIONS.md#dec-038-screen-departures-from-the-html-open-013) and [DEC-039](DECISIONS.md#dec-039-product-details-loose-pieces-and-rates-on-new-bill) are built ([record](RESULTS.md#product-details-loose-pieces-and-typed-rates)), and so are the features the first [audit](RESULTS.md#open-013-audit) missed ([record](RESULTS.md#features-the-first-audit-missed)). The current list is the [second comparison](RESULTS.md#html-comparison-second-pass) of 2026-12-26, which read every screen and dialog on both sides: 254 rows. After [round 1](RESULTS.md#html-comparison-round-1) of 2026-12-27 and the [typing fix](RESULTS.md#typing-that-was-lost-or-saved-wrong) of 2026-12-28, 89 are fixed (34 only in part), 74 is kept as it is on purpose, 2 need nothing and 162 remain.
 
 **Largest gaps still to build (the numbers are rows of that table).** None is a recorded decision; each is to be built to match the HTML.
 
@@ -273,11 +273,6 @@ A pull builds every row again and compares it with what the device holds, so its
 Ways out, not decided: answer a Manager's unchanged pull early on the same shop day; build only the rows changed since the checkpoint, which rows already record (`rev`); a longer time limit on `pull_changes` alone, as a stopgap.
 
 ## OPEN-016 Typing that is lost or saved wrong
-- Status: OPEN, to be fixed next. Found on 2026-12-27 by typing into the running app in Chrome; on `main` before round 1 as well.
+- Status: FIXED in `4fb6ac1` and `7d0bd41` on 2026-12-28 ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Not tried on a tablet yet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)). Found on 2026-12-27 by typing into the running app in Chrome; older builds have it.
 
-1. **A rate and a quantity typed one right after the other.** On New Bill, a rate followed within a quarter of a second by a quantity is lost: the row goes back to its usual rate. The same happens on New Bill and Edit Bill when Packet or Piece is changed and a rate typed straight after.
-2. **Tab into the quantity.** On both, a rate, Tab, a short wait, then 3 makes a quantity of 1 into 31. Tab selects the 1, and the screen's own update puts the cursor back in front of it.
-3. **A quantity that is refused.** On New Bill, a quantity of 2.5 or 0 is refused in a message that can be out of sight. Save Bill then saves the bill with the earlier quantity and says nothing.
-4. **A crate row's quantity** typed on New Bill without pressing Set is dropped by Save.
-5. **Letters typed while an update is on its way** can be lost: New Bill's new item after the loading charge, the GST form's item after the customer's name, and Edit Bill's item box.
-6. **The GST form in portrait.** At 800 px wide the Item box lies under its Browse button and cannot be tapped. No other control on 37 screens and dialogs is covered.
+What went wrong: a rate typed just before a quantity was lost; Tab and a digit made 1 into 31; a refused quantity such as 2.5 was saved as the earlier one without a word; a crate row's quantity typed without Set was dropped; letters typed while an update was on its way were lost; and in portrait the GST form's Item box lay under its Browse button.

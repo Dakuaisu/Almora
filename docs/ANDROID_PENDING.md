@@ -103,7 +103,7 @@ Not run on Android: the emulator is not to be started on this Mac. Use a fresh i
 
 Not run on Android: the emulator is not to be started on this Mac. Use a fresh install of an APK built from the commit that records [HTML comparison, round 1](RESULTS.md#html-comparison-round-1). The offline trial's seeded shop is enough. Run the checks in order; bills are dated today. The figures were read off the same steps in Chrome at 800 px wide, except check 50, which was read at 1280 px. Check landscape first, then portrait, with the on-screen keyboard open while typing.
 
-**Known before starting ([OPEN-016](OPEN.md#open-016-typing-that-is-lost-or-saved-wrong)):** in portrait the GST form's Item box lies under Browse and cannot be tapped, so run check 50 in landscape. On New Bill and Edit Bill, wait a moment after each box.
+Use an APK of `7d0bd41` or later. Before it, typing could be lost and the GST form's Item box could not be tapped in portrait ([OPEN-016](OPEN.md#open-016-typing-that-is-lost-or-saved-wrong)), so run check 50 in both directions.
 
 | # | Check | Steps | Expected | Covered without Android by |
 | --- | --- | --- | --- | --- |
@@ -118,6 +118,17 @@ Not run on Android: the emulator is not to be started on this Mac. Use a fresh i
 | 56 | A word in Hindi | With a Hindi keyboard, type a word in New Bill's Note and in a product's Item Name | Each box holds the word once, as typed | `typing-parity.test.cjs` (Chrome) |
 | 57 | Dialogs and Back | In checks 48 to 53: type in a dialog and press Back, then Keep editing, then Back and Discard changes | "Discard changes?" is asked, the text stays after Keep editing, and Discard closes the dialog only | `esc-parity.test.cjs` |
 | 58 | Reopening the app | After 48 to 57, force-stop and reopen | No dialog is open; every bill, order, balance and figure is as before | The restart tests |
+
+## Typing that was lost or saved wrong
+
+Not run on Android. Use a fresh install of an APK of `7d0bd41` or later ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Type at your normal speed or faster, without waiting between boxes, with the on-screen keyboard. The figures were read off the same steps in Chrome.
+
+| # | Check | Steps | Expected | Covered without Android by |
+| --- | --- | --- | --- | --- |
+| 59 | Fast typing on a bill | New Bill: Synthetic Customer, pick Synthetic Lime. Without touching anything else type 6, then tap Rate ₹ and type 77 | The cursor and the keyboard are in the quantity after the pick. The line shows 6, 77.00 and ₹462.00 | `typing-parity.test.cjs` |
+| 60 | A quantity that cannot be read | On that bill tap the quantity, type 2.5, Save Bill as Draft. Then type 4 and save again | "Quantity must be a positive whole number." shows above the keyboard, and the cursor is in the box with 2.5 selected. The second save says SAVED, with 4 | `glue-behaviour.test.cjs` |
+| 61 | Back in Edit Bill | Post the bill. Sales, Edit: quantity 2.5, Note "back gate", then Back. Keep editing | "Discard changes?", then both boxes as typed. Save Changes answers "Each line needs a whole quantity above zero and a rate in rupees." | `sale_edit_tests` |
+| 62 | A crate on a bill | New Bill: 📦 Add Crate, Synthetic Lime 2 Case, price 100, Add to Bill. On its row: 3 crates, then rate 90 | ₹300.00, then ₹270.00, without a Set button | `crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review` |
 
 Fixed since the 2026-12-24 run: Android's Back key no longer leaves the app from any screen (checks 35 to 38).
 

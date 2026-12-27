@@ -4718,13 +4718,13 @@ The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function b
 | 47 | New Bill: "＋ Add Item" / "📦 Add Crate" | L3553-3592 | Add Item appends a blank row (the lower one also focuses and scrolls to it). Both buttons appear above and below the list. | Add Item submits the picker row; with nothing picked it refuses "Add at least one item with quantity". Top pair only (views/bill.rs:108, 281-286). | small | no |
 | 48 | New and Edit Bill: item suggestions | L3663-3670 | Each row shows "company · stock N". | Name only (alm-app/src/bill_entry/search.rs:102-108; alm-app/src/sale_edit.rs:626-631). | small | no |
 | 49 | New and Edit Bill: unlisted or retyped item | L3679-3688, L4098-4099 | An item box is editable on every row; a typed name with no product is billed as typed. | Catalog products only; a row's name is fixed text (views/bill.rs:403; views/sale_edit.rs:167). | large | yes: does the shop bill items not in Products? |
-| 50 | New Bill: focus after picking | L3672-3677 | Focus goes to that row's Qty. | Screen is redrawn; focus is not restored (ui/glue.js `show`). | small | no |
-| 51 | Rate and Qty boxes: focus | L3718, L3729, L3784, L3794 | Focus selects the whole value, so typing replaces it. | No select on focus (ui/glue.js). | small | no |
+| 50 | New Bill: focus after picking | L3672-3677 | Focus goes to that row's Qty. | Screen is redrawn; focus is not restored (ui/glue.js `show`). | small | **Fixed (`7d0bd41`)** |
+| 51 | Rate and Qty boxes: focus | L3718, L3729, L3784, L3794 | Focus selects the whole value, so typing replaces it. | No select on focus (ui/glue.js). | small | **Fixed (`7d0bd41`)** |
 | 52 | Lines: Pcs/Pkt | L3695-3698 | "—" when the product has no pieces per packet. | Shows 1 (alm-core owner_billing/new_bill.rs pack `unwrap_or(MIN)`; views/sale_edit.rs:96). | small | no |
 | 53 | Lines: quantity | L3724-3739, L4010-4012, L4093, L4106 | Any number, including decimals (0.5 crate) and negatives; rows with 0 or blank are dropped at save. | Positive whole numbers only; 0 or blank is refused (alm-app/src/bill_entry.rs:377-381; alm-app/src/sale_edit.rs:76-78, 233-242). | large | yes: does the shop bill fractions or negative (return) lines? |
 | 54 | Lines: blank rate | L4092, L4105 | A blank rate saves as ₹0. | A blank rate goes back to the default price (alm-app/src/bill_entry.rs:146-154; alm-app/src/sale_edit.rs:266-271). | small | no: the app is safer; keep or match |
 | 55 | Paid Now: odd input | L3863, L4114 | Blank or non-numeric counts as 0; negative is accepted. | Negative and non-numeric are refused; blank is refused on Owner review (views/payment.rs:78 `required`; alm-app/src/billing.rs:85). | small | no |
-| 56 | New Bill: crate row | L3780-3803 | Rate and Qty are editable and update totals live. | Rate is read-only (change it via ✎ edit); Qty needs "Set" (views/bill.rs:193-216). Edit Bill matches the HTML. | small | no |
+| 56 | New Bill: crate row | L3780-3803 | Rate and Qty are editable and update totals live. | Rate is read-only (change it via ✎ edit); Qty needs "Set" (views/bill.rs:193-216). Edit Bill matches the HTML. | small | **Fixed (`7d0bd41`)** |
 | 57 | New Bill: totals card and money format | L394-401, L3900-3915 | "Items total (N pkt)", "Loading/Delivery", "Bill Amount" in whole rupees; amounts without trailing ".00". | No packet count; "Loading"; extra Taxable/CGST/SGST rows when GST splits exactly; Bill Amount with paise; amounts always 2 decimals (views/bill.rs:378, 415-455). Edit Bill also shows 2 decimals. | small | yes: keep the GST rows on an estimate? |
 | 58 | Full + Old, New Balance (KNOWN) | L3829, L3887, L3930 | Use the rounded old balance. | Exact, on purpose: the exact amount clears the balance (views/payment.rs:26-30, 111-121; views/sale_edit.rs:291-301). An advance larger than the bill gives 0, not a negative Paid. | small | no: kept on purpose |
 | 59 | Save refusals | L4027-4038 | Order: items, then "Choose a customer (or 'Local - Neighbor')", then "Pick the bill date". | Customer first ("Select a connected customer."), also for "Set customer and date", so date/loading cannot be set before a customer; then date, loading, "Add at least one item before saving." (alm-app/src/bill_entry.rs:292-327). | small | no |
@@ -5196,7 +5196,7 @@ Branch `verify/parity-1`, 33 commits from `6805793` to `fbbdaea` (2026-12-27). I
 7. After a supplier was renamed, the server and the device could name different cheapest suppliers when two had the same price (`a828262`).
 8. One pull built the owner's book 36 times over; now it builds it once (`3e09ba9`).
 
-**Found while walking the finished app, and not fixed.** All of these are on `main` too; see [OPEN-016](OPEN.md#open-016-typing-that-is-lost-or-saved-wrong) and [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills).
+**Found while walking the finished app, and not fixed in this round** (the first two were fixed [the next day](#typing-that-was-lost-or-saved-wrong)). All of these are on `main` too; see [OPEN-016](OPEN.md#open-016-typing-that-is-lost-or-saved-wrong) and [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills).
 - On New Bill and Edit Bill, fast typing can lose a rate or change a quantity, and a refused quantity can be saved as the earlier one without a message.
 - At tablet width the GST form's Item box lies under its Browse button.
 - A pull takes longer the more bills there are.
@@ -5225,3 +5225,42 @@ Branch `verify/parity-1`, 33 commits from `6805793` to `fbbdaea` (2026-12-27). I
 **Hosted (2026-12-27):** the 11 migrations were applied in order to the test project, each in one transaction with its ledger row. `hosted_check.sh` matched 65/65. pgTAP passed 1,108/1,108 across 38 files, each rolled back. Row counts, `authority_state` and the invoice counter were the same as before the first migration, except for the two permission rows the migrations add (`delete_customer` and `delete_purchase_order`, both Owner only).
 
 **Not run:** the app on a tablet (see [ANDROID_PENDING](ANDROID_PENDING.md#html-comparison-round-1)), the macOS app and a Windows PC; a real print; a real WhatsApp message.
+
+## Typing that was lost or saved wrong
+
+[OPEN-016](OPEN.md#open-016-typing-that-is-lost-or-saved-wrong), and rows 50, 51 and 56 of the [second pass](#html-comparison-second-pass). Branch `verify/parity-2`, commits `4fb6ac1` and `7d0bd41` (2026-12-28). Synthetic development data only.
+
+**What changed**
+- A live request names every box edited since Rust last took them, in the order they were edited. A rate and a quantity typed in one go both count on New Bill, Edit Bill, the crate builder and the product form. A box it does not name may show an old figure, so it is ignored.
+- What changes Rust's state goes one request at a time. A form has at most one running and one waiting.
+- What is typed while an answer is on its way stays in its box, also when the page is drawn again, but never goes into another row.
+- A figure that cannot be read stays as typed, with a message. Nothing that would draw the bill again goes until it is put right, and the cursor goes to the wrong box. Clear, a dialog's own × and Cancel, × on that very line and the menu still work.
+- New Bill's crate rows have a rate and a number of crates that update the totals as they are typed (56). A crate whose rate was changed goes through Owner review.
+- After an item is picked, the cursor is in its quantity (50). Rate and quantity boxes select what they hold (51).
+- Messages are the HTML's toasts (L1407), over the page and over a dialog, and not on paper.
+- On a portrait tablet the GST form's Item box no longer lies under Browse.
+
+**Also found on `main` and fixed here**
+1. Save pressed straight after typing a margin in the product form saved the old sell rate.
+2. A saved crate chosen in the crate builder and added at once was dropped, and an old price on the screen froze the suggested one.
+3. Keep editing, after Esc on Edit Bill, brought back the old quantity instead of the one typed. Edit Bill and Cancel Bill now ask on the page, as the HTML does (L1573-1593).
+4. Cancel in the crate builder, opened from Edit Bill, went to New Bill.
+5. The tag beside "Draft #N" still said SAVED after a saved bill was changed.
+6. The crate builder lost its contents when the chosen saved crate was gone.
+
+**Tests:** 10 Rust tests, 10 page tests and 3 Chrome tests were added and none dropped; the page test for messages has a new name. Most page and Chrome tests were seen to fail on the code before the change; of the Rust tests, only the two for points 4 and 5 were.
+
+**Changed expectations, with reasons:**
+1. A message is a toast, not a line at the top of the page or dialog: `glue-behaviour`, `glue-share`, `glue-transport`.
+2. The product form uses only the prices named as typed: core `preview_recalculates_like_the_price_listeners`, `products_margin_preview_comes_from_core`.
+3. Edit Bill and Cancel Bill ask on the page, so `sale_edit_keep` and `sale_cancel_keep` are gone: `closing_a_changed_dialog_by_esc_or_the_backdrop_asks_first`, `the_htmls_guarded_forms_carry_the_discard_question`, and the unlisted customer test in `sale_edit_tests`.
+4. A Cancel button carries `data-drop`: `suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart`.
+5. `dialog-parity` waits up to 5 seconds for the balance line instead of a fixed 1.6 seconds. With slow replies it failed in 3 of 5 runs on a busy Mac.
+
+**Looked at:** the running app in headless Chrome with real keys, answered by the real Rust commands on a fresh trial, with replies at once and slowed to 600 to 900 ms, as Owner and Manager. Eight keys typed at a person's pace with replies of 900 ms, then Save: saved with the last figure, 1.5 seconds after the press. On 37 screens and dialogs at 800×1224 and 1280×744, no control is covered by another.
+
+**Gates (offline cargo, from `phase2-local`)** at `7d0bd41`: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,246 passed, 0 failed, 198 ignored. Page tests 93 passed; Chrome tests 16 passed. An earlier run, at a load average of 87, failed two speed limits of the scale tests; they passed at normal load.
+
+**CI** at `7d0bd41`: all three workflows passed: server checks (run 52164314761), app builds (52164314647) and Windows (52164314618). The first two passed on their second attempt: the image registry answered "Data limit exceeded", and the macOS job got no runner. The server checks ran 65 migrations, pgTAP 1,108/1,108 in 38 files, conformance 63 and the differential 33.
+
+**Not run:** a tablet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)), the macOS app and a Windows PC. An input method on a real tablet keyboard.
