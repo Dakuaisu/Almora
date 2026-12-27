@@ -37,6 +37,8 @@ pub struct BillView<'a> {
     /// Selected customer's contact and prior balance (`showCustBal`).
     pub customer_note: Option<BillCustomerNote>,
     pub entered: Option<super::EnteredPayment>,
+    /// 1-based line number whose quantity box takes focus on this draw only (`data-focus`).
+    pub focus_line: Option<usize>,
 }
 
 /// The walk-in suggestion's hidden `customer` value; a listed customer with this ID still wins.
@@ -48,7 +50,7 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     );
     header(&mut html, view);
     html += &bill_body(view);
-    html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="bill_fresh">Clear</button><button class="btn primary" type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
+    html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_fresh">Clear</button><button class="btn primary" type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
     if view.role == Role::Owner && view.saved && !single_crate(view) {
         html += r#"<button class="btn" type="button" data-action="screen" data-tab="review">Owner review</button>"#;
     }
@@ -193,11 +195,12 @@ fn add_crate(html: &mut String, crates: &[(u64, String)]) {
     }
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
+        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" id="bill-crate-template" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="bill-crate-qty" name="quantity" inputmode="numeric" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
     );
 }
 
-/// One crate row (`crateRow`): name, contents, Crate, rate, crates, amount and ×.
+/// One crate row (`crateRow`, HTML L3755-3818): name, contents, Crate, editable rate, crates,
+/// amount and ×. Both rate and crates update totals live without Set.
 fn crate_line(
     html: &mut String,
     view: &BillView<'_>,
@@ -209,14 +212,16 @@ fn crate_line(
     let rate = priced
         .map(|p| p.rate)
         .or(row.rate())
-        .map_or_else(|| "—".to_owned(), inr);
+        .map_or_else(String::new, Money::to_rupee_text);
     let line = priced.map_or_else(|| "—".to_owned(), |p| format!("<b>₹{}</b>", inr(p.amount)));
     let _ = write!(
         html,
-        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="button" style="display:block;font-size:11px;text-align:left" data-action="bill_crate_build" data-line="{index}" aria-label="Edit crate {}">{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num">₹{rate}</span><input class="inp num" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}" data-product="crate:{}" data-live="bill_crate_row_live" data-target="bill-body" data-flush><input type="hidden" name="line" value="{index}"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="button" style="display:block;font-size:11px;text-align:left" data-action="bill_crate_build" data-line="{index}" aria-label="Edit crate {}">{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="bill-crate-rate-{index}" name="rate" inputmode="decimal" value="{rate}" aria-label="Rate for crate {}" data-select><input class="inp num" id="bill-crates-{index}" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" data-select required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="x" type="button" data-drop="self" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        esc(name),
         esc(name),
         esc(name),
         esc(&view.authority.crate_row_contents(row)),
+        esc(name),
         row.quantity(),
         esc(name),
         esc(name)
@@ -288,14 +293,22 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
 
 fn item_picker() -> String {
     format!(
-        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
+        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="bill-item-qty" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
         search_popup("bill-item-list", "Item")
     )
 }
 
+/// The SAVED / UNSAVED tag beside "Draft #N", also sent with live replies to replace in place.
+pub fn bill_status(saved: bool) -> &'static str {
+    if saved {
+        r#"<span class="tag" id="bill-status">SAVED</span>"#
+    } else {
+        r#"<span class="tag" id="bill-status">UNSAVED</span>"#
+    }
+}
+
 fn header(html: &mut String, view: &BillView<'_>) {
     let id = view.draft.id().value();
-    let status = if view.saved { "SAVED" } else { "UNSAVED" };
     let date = view
         .draft
         .bill_date()
@@ -324,7 +337,8 @@ fn header(html: &mut String, view: &BillView<'_>) {
     };
     let _ = write!(
         html,
-        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b><span class="tag">{status}</span><span class="help">Provisional · Not posted</span></div>"#
+        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b>{}<span class="help">Provisional · Not posted</span></div>"#,
+        bill_status(view.saved)
     );
     if !view.saved_ids.is_empty() {
         html.push_str(r#"<div class="row" style="margin-top:8px;gap:6px"><span class="help">Saved drafts:</span>"#);
@@ -407,9 +421,14 @@ fn item_row(
         )
     };
     let shown = rate.map_or_else(String::new, Money::to_rupee_text);
+    let focus = if view.focus_line == Some(index) {
+        " data-focus"
+    } else {
+        ""
+    };
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{}><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
+        r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{} data-select><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-drop="self" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
         line.product_id,
         esc(&line.name),
         line.pack,
@@ -485,7 +504,7 @@ pub fn unsaved_bill(number: u64, customer: &str, items: usize) -> String {
         format!("{items} items")
     };
     let body = format!(
-        r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="bill_new_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="bill_new_discard">Discard it &amp; start new</button><button class="btn primary" type="button" data-action="bill_new_continue">Continue that bill</button></div>"#,
+        r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_new_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="bill_new_discard">Discard it &amp; start new</button><button class="btn primary" type="button" data-action="bill_new_continue">Continue that bill</button></div>"#,
         esc(&format!(
             "Draft #{number}{customer} ({items}) was started but not saved. A new bill would throw it away."
         ))

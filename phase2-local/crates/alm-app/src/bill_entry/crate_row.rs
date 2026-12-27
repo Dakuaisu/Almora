@@ -22,6 +22,22 @@ pub struct CrateLine {
 #[derive(serde::Deserialize)]
 pub struct CrateQuantity {
     quantity: String,
+    #[serde(default)]
+    rate: Option<String>,
+    #[serde(default, rename = "_changed")]
+    changed: String,
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct CrateRowTerms {
+    #[serde(default)]
+    pub(crate) line: String,
+    #[serde(default)]
+    pub(crate) quantity: String,
+    #[serde(default)]
+    pub(crate) rate: Option<String>,
+    #[serde(default, rename = "_changed")]
+    pub(crate) changed: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -66,6 +82,7 @@ impl Trial {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn bill_crate_quantity(
         &mut self,
         index: usize,
@@ -84,6 +101,62 @@ impl Trial {
             draft.replace_crate_row(index, row);
             Ok(true)
         })
+    }
+
+    /// Applies a crate row's number of crates and rate (`crateRow`, HTML L3755-3818). A blank rate
+    /// keeps the last one, as on Edit Bill.
+    pub(crate) fn bill_crate_row(
+        &mut self,
+        index: usize,
+        terms: &CrateRowTerms,
+    ) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::NewBill)?;
+        let crates = quantity(&terms.quantity)
+            .map_err(|msg| crate::field_error(&format!("bill-crates-{index}"), &msg))?;
+        let changed: Vec<&str> = terms.changed.split_whitespace().collect();
+        let use_rate = changed.is_empty() || changed.contains(&"rate");
+        let rate = if use_rate {
+            match terms.rate.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(text) => Some(Money::parse_rupees(text).map_err(|_| {
+                    crate::field_error(
+                        &format!("bill-crate-rate-{index}"),
+                        "Enter the rate in rupees (0 or more).",
+                    )
+                })?),
+            }
+        } else {
+            None
+        };
+        self.edit_bill(|draft| {
+            let row = draft
+                .crate_rows()
+                .get(index)
+                .ok_or("No such crate on this bill.")?;
+            let mut updated = row.with_quantity(crates);
+            if let Some(rate) = rate
+                && Some(rate) != row.rate()
+            {
+                let name = row.name().unwrap_or("Crate").to_owned();
+                updated = updated.with_price(name, rate);
+            }
+            if updated == *row {
+                return Ok(false);
+            }
+            draft.replace_crate_row(index, updated);
+            Ok(true)
+        })
+    }
+
+    /// Live crate row edit: updates the row's crates/rate and returns `#bill-body`.
+    pub(crate) fn bill_crate_row_live(&mut self, terms: &CrateRowTerms) -> Result<String, String> {
+        let index: usize = terms
+            .line
+            .trim()
+            .parse()
+            .map_err(|_| "No such crate on this bill.".to_owned())?;
+        self.bill_crate_row(index, terms)?;
+        self.bill_body()
     }
 
     pub(crate) fn bill_crate_remove(&mut self, index: usize) -> Result<(), String> {
@@ -201,8 +274,24 @@ pub fn bill_crate_quantity(
     line: Option<usize>,
 ) -> Result<String, String> {
     with(&state, "bill", |trial| {
-        trial.bill_crate_quantity(line.unwrap_or(0), quantity(&terms.quantity)?)
+        trial.bill_crate_row(
+            line.unwrap_or(0),
+            &CrateRowTerms {
+                line: String::new(),
+                quantity: terms.quantity,
+                rate: terms.rate,
+                changed: terms.changed,
+            },
+        )
     })
+}
+
+#[tauri::command(async)]
+pub fn bill_crate_row_live(
+    state: State<'_, AppState>,
+    terms: CrateRowTerms,
+) -> Result<String, String> {
+    crate::with_html(&state, |trial| trial.bill_crate_row_live(&terms))
 }
 
 #[tauri::command(async)]

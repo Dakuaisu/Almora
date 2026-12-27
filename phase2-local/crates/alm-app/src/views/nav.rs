@@ -114,7 +114,7 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
             };
             let _ = write!(
                 html,
-                "<button type=\"button\" class=\"{class}\"{current} data-action=\"screen\" data-tab=\"{tab}\"><span class=\"ic\">{}</span><span>{label}</span></button>",
+                "<button type=\"button\" class=\"{class}\"{current} data-drop data-action=\"screen\" data-tab=\"{tab}\"><span class=\"ic\">{}</span><span>{label}</span></button>",
                 icons::nav(tab)
             );
         }
@@ -209,7 +209,7 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         );
     }
     if active == "bill" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn ghost" data-action="bill_fresh">＋ Fresh Bill</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn ghost" data-drop data-action="bill_fresh">＋ Fresh Bill</button></template>"#;
     }
     html
 }

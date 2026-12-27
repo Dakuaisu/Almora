@@ -133,7 +133,8 @@ fn cancel_asks_for_an_optional_reason_and_the_cancelled_tag_carries_it() {
             r#"placeholder="e.g. entry mistake / order returned""#,
             r#"value="cancel">Cancel this bill</button>"#,
             r#"data-action="sale_cancel_close">Close</button>"#,
-            "data-dismiss",
+            r#"data-guard="sale_cancel""#,
+            r#"<template data-discard>"#,
         ],
     );
     let bill = id.to_string();
@@ -474,62 +475,53 @@ fn closing_a_changed_dialog_by_esc_or_the_backdrop_asks_first() {
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let id = post(&mut trial, 2, "50");
     let bill = id.to_string();
-    let dismiss = |qty: &str| {
-        map(&[
-            ("id", &bill),
-            ("intent", "dismiss"),
-            ("qty_0", qty),
-            ("rate_0", "120.50"),
-            ("paid", "50.00"),
-            ("loading", "0.00"),
-        ])
-    };
-    // Unchanged: it just closes.
+    // Clean Edit Bill is guarded without data-dirty.
     trial.sale_edit_open(id).unwrap();
-    trial.sale_edit_save(dismiss("2")).unwrap();
-    assert_eq!(trial.sale_edit, None);
-
-    trial.sale_edit_open(id).unwrap();
-    trial.sale_edit_save(dismiss("5")).unwrap();
+    let clean = dialog(&mut trial).unwrap();
     has_all(
-        &dialog(&mut trial).unwrap(),
+        &clean,
         &[
-            r#"aria-label="Discard changes?""#,
-            "This form has changes that are not saved yet.",
-            r#"data-action="sale_edit_keep" data-dismiss>Keep editing</button>"#,
-            r#"data-action="sale_edit_close">Discard changes</button>"#,
+            r#" data-guard="sale_edit">"#,
+            r#"<template data-discard>"#,
+            r#"data-discard="no">Keep editing</button>"#,
+            r#"data-discard="yes">Discard changes</button>"#,
         ],
     );
-    trial.sale_edit_keep().unwrap();
-    let form = dialog(&mut trial).unwrap();
-    assert!(
-        form.contains(r#"name="qty_0" inputmode="numeric" value="5""#),
-        "kept as typed: {form}"
+    assert!(!clean.contains("data-dirty"), "{clean}");
+    // Once unsaved (including after another dialog like Crate Builder draws over it), it carries data-dirty.
+    trial
+        .sale_edit_live(&map(&[("qty_0", "5"), ("_changed", "qty_0")]))
+        .unwrap();
+    let dirty = dialog(&mut trial).unwrap();
+    has_all(&dirty, &[r#" data-guard="sale_edit" data-dirty>"#]);
+    trial
+        .sale_edit_save(map(&[("id", &bill), ("intent", "build_crate")]))
+        .unwrap();
+    trial.crate_builder = None;
+    let redrawn = dialog(&mut trial).unwrap();
+    has_all(
+        &redrawn,
+        &[
+            r#" data-guard="sale_edit" data-dirty>"#,
+            r#"name="qty_0" inputmode="numeric" value="5""#,
+        ],
     );
-    trial.sale_edit_save(dismiss("5")).unwrap();
     trial.sale_edit_close();
     assert!(dialog(&mut trial).is_none());
     assert_eq!(sale(&mut trial, id).total, Money::from_minor_units(24_100));
 
-    // Cancel Bill asks only once a Reason is typed.
-    let cancel = |reason: &str| map(&[("id", &bill), ("intent", "dismiss"), ("reason", reason)]);
+    // Cancel Bill is guarded on the page with its discard template.
     trial.sale_cancel_open(id).unwrap();
-    trial.sale_cancel(&cancel("  ")).unwrap();
-    assert_eq!(trial.sale_cancel, None);
-    trial.sale_cancel_open(id).unwrap();
-    trial.sale_cancel(&cancel("order returned")).unwrap();
-    let ask = dialog(&mut trial).unwrap();
-    assert!(
-        ask.contains(r#"data-action="sale_cancel_keep" data-dismiss>Keep editing</button>"#),
-        "{ask}"
+    let cancel = dialog(&mut trial).unwrap();
+    has_all(
+        &cancel,
+        &[
+            r#" data-guard="sale_cancel">"#,
+            r#"<template data-discard>"#,
+            r#"data-discard="no">Keep editing</button>"#,
+            r#"data-discard="yes">Discard changes</button>"#,
+        ],
     );
-    trial.sale_cancel_keep().unwrap();
-    let form = dialog(&mut trial).unwrap();
-    assert!(
-        form.contains(r#"name="reason" value="order returned""#),
-        "{form}"
-    );
-    trial.sale_cancel(&cancel("order returned")).unwrap();
     trial.sale_cancel_close().unwrap();
     assert!(dialog(&mut trial).is_none());
     assert!(!sale(&mut trial, id).cancelled);
@@ -679,14 +671,9 @@ fn a_name_typed_over_the_customer_in_edit_bill_names_the_customer_saved() {
     has_all(&body, &["<b>₹361.50</b>"]);
     assert!(!body.contains(r#"id="edit-customer""#), "{body}");
     assert!(!body.contains("No old balance"), "{body}");
-    trial.sale_edit_save(fields("dismiss", "", "Bina")).unwrap();
-    assert!(dialog(&mut trial).unwrap().contains("Discard changes?"));
-    trial.sale_edit_keep().unwrap();
-    assert!(
-        dialog(&mut trial)
-            .unwrap()
-            .contains(r#"value="Bina"><input type="hidden" name="customer" value="">"#)
-    );
+    let redrawn = dialog(&mut trial).unwrap();
+    assert!(redrawn.contains(r#" data-guard="sale_edit" data-dirty>"#));
+    assert!(redrawn.contains(r#"value="Bina"><input type="hidden" name="customer" value="">"#));
 
     // An edit never makes a bill a walk-in (DEC-038).
     assert_eq!(
@@ -867,4 +854,227 @@ fn a_bill_note_is_posted_with_the_bill_and_kept_changed_or_cleared_by_edit_bill(
     trial.bill_header_live(&alone("by Ram")).unwrap();
     assert_eq!(trial.bill_new("counter", None).unwrap(), "counter");
     assert!(trial.bill_question.is_some());
+}
+
+#[test]
+fn edit_bill_refuses_bad_qty_and_rate_live_and_on_every_button_except_close_and_removing_that_line()
+{
+    let root = Root::new("edit-strict");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = post(&mut trial, 2, "50");
+    let bill = id.to_string();
+    trial.sale_edit_open(id).unwrap();
+    // Add a second line so we can test removing the other line vs removing the bad line.
+    trial
+        .sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", "add"),
+            ("add_product", "2"),
+            ("add_qty", "1"),
+        ]))
+        .unwrap();
+    // Also check data-focus on the newly added line (one draw only), data-keep, data-select, data-drop.
+    let form = dialog(&mut trial).unwrap();
+    assert!(
+        form.contains(r#"id="edit-qty-1" name="qty_1" inputmode="numeric" value="1" aria-label="Quantity for item 2" placeholder="crates" required data-select data-focus>"#),
+        "{form}"
+    );
+    assert!(form.contains(r#"id="edit-rate-0" name="rate_0" inputmode="decimal" value="120.50" aria-label="Rate for item 1" data-select>"#));
+    assert!(form.contains(r#"id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off" data-keep>"#));
+    assert!(form.contains(r#"id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity" data-keep>"#));
+    assert!(form.contains(r#"data-drop data-action="sale_edit_close">Cancel</button>"#));
+    assert!(form.contains(r#"aria-label="Close" data-action="sale_edit_close" data-drop"#));
+    assert!(
+        !dialog(&mut trial).unwrap().contains("data-focus"),
+        "data-focus is for one draw only"
+    );
+
+    let before = trial.bill_edit.clone();
+    // Live typing refuses bad qty and bad rate, naming the exact wrong box without mutating the copy.
+    for (bad, field) in [
+        (vec![("qty_0", "2.5"), ("_changed", "qty_0")], "edit-qty-0"),
+        (vec![("qty_0", "0"), ("_changed", "qty_0")], "edit-qty-0"),
+        (vec![("qty_0", ""), ("_changed", "qty_0")], "edit-qty-0"),
+        (
+            vec![
+                ("qty_0", "2.5"),
+                ("note", "back gate"),
+                ("_changed", "qty_0 note"),
+            ],
+            "edit-qty-0",
+        ),
+        (
+            vec![("rate_0", "-1"), ("_changed", "rate_0")],
+            "edit-rate-0",
+        ),
+        (
+            vec![("rate_0", "abc"), ("_changed", "rate_0")],
+            "edit-rate-0",
+        ),
+    ] {
+        assert_eq!(
+            trial.sale_edit_live(&map(&bad)).unwrap_err(),
+            crate::field_error(field, crate::sale_edit::BAD_LINE),
+            "{bad:?}"
+        );
+        assert_eq!(trial.bill_edit, before, "{bad:?}");
+    }
+    // Every button except closing and removing that very line is refused while qty_0 is bad, naming edit-qty-0.
+    for intent in ["save", "add", "crate", "build_crate", "pick", "remove:1"] {
+        let err = trial
+            .sale_edit_save(map(&[
+                ("id", &bill),
+                ("intent", intent),
+                ("qty_0", "2.5"),
+                ("note", "back gate"),
+                ("qty_1", "1"),
+                ("add_product", "2"),
+                ("add_qty", "1"),
+                ("_changed", "qty_0 note"),
+            ]))
+            .unwrap_err();
+        assert_eq!(
+            err,
+            crate::field_error("edit-qty-0", crate::sale_edit::BAD_LINE),
+            "{intent}"
+        );
+    }
+    assert!(form.contains(r#" data-guard="sale_edit" data-dirty>"#));
+    // Removing line 0 itself succeeds even while line 0's quantity is bad.
+    trial
+        .sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", "remove:0"),
+            ("qty_0", "2.5"),
+            ("qty_1", "1"),
+        ]))
+        .unwrap();
+    assert_eq!(trial.bill_edit.as_ref().unwrap().edit.lines.len(), 1);
+    assert_eq!(
+        trial.bill_edit.as_ref().unwrap().edit.lines[0]
+            .line
+            .product_id(),
+        ProductId::new(2)
+    );
+}
+
+#[test]
+fn edit_bill_changed_list_handles_unit_and_rate_order_and_ignores_unnamed_rates() {
+    let root = Root::new("edit-changed-list");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = crate::dec039_tests::six_pack(&mut trial);
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial.bill_add(id, NonZeroU32::new(2).unwrap()).unwrap();
+    trial
+        .bill_header(Header::new(CUSTOMER, DATE, None, HeaderIntent::Save))
+        .unwrap();
+    let draft = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: DATE.into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+    trial.sale_edit_open(draft).unwrap();
+
+    // Rate 66 then qty 5 keeps both.
+    trial
+        .sale_edit_live(&map(&[
+            ("unit_0", "Packet"),
+            ("rate_0", "66"),
+            ("qty_0", "5"),
+            ("_changed", "rate_0 qty_0"),
+        ]))
+        .unwrap();
+    let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
+    assert_eq!(
+        (edited.line.quantity().get(), edited.price),
+        (5, Money::from_minor_units(6_600))
+    );
+
+    // Qty alone ignores a stale rate_0.
+    trial
+        .sale_edit_live(&map(&[
+            ("rate_0", "99"),
+            ("qty_0", "4"),
+            ("_changed", "qty_0"),
+        ]))
+        .unwrap();
+    let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
+    assert_eq!(
+        (edited.line.quantity().get(), edited.price),
+        (4, Money::from_minor_units(6_600))
+    );
+
+    // Unit changed to Piece then rate 55 keeps Piece and 55 (as a new line, keep: None).
+    trial
+        .sale_edit_live(&map(&[
+            ("unit_0", "Piece"),
+            ("rate_0", "55"),
+            ("qty_0", "4"),
+            ("_changed", "unit_0 rate_0"),
+        ]))
+        .unwrap();
+    let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
+    assert_eq!(
+        (edited.keep, edited.line.unit(), edited.price),
+        (
+            None,
+            alm_core::SaleUnit::Piece,
+            Money::from_minor_units(5_500)
+        )
+    );
+
+    // Rate typed before unit change resets to the unit's normal rate (₹60 for Packet).
+    trial
+        .sale_edit_live(&map(&[
+            ("unit_0", "Packet"),
+            ("rate_0", "44"),
+            ("qty_0", "4"),
+            ("_changed", "rate_0 unit_0"),
+        ]))
+        .unwrap();
+    let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
+    assert_eq!(
+        (edited.keep, edited.line.unit(), edited.price),
+        (
+            None,
+            alm_core::SaleUnit::Case,
+            Money::from_minor_units(6_000)
+        )
+    );
+
+    // Named unit_0 ending where it began resets to normal rate and makes it a new line.
+    trial
+        .sale_edit_live(&map(&[
+            ("unit_0", "Packet"),
+            ("rate_0", "44"),
+            ("_changed", "rate_0"),
+        ]))
+        .unwrap();
+    assert_eq!(
+        trial.bill_edit.as_ref().unwrap().edit.lines[0].price,
+        Money::from_minor_units(4_400)
+    );
+    trial
+        .sale_edit_live(&map(&[
+            ("unit_0", "Packet"),
+            ("rate_0", "44"),
+            ("_changed", "unit_0"),
+        ]))
+        .unwrap();
+    let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
+    assert_eq!(
+        (edited.keep, edited.line.unit(), edited.price),
+        (
+            None,
+            alm_core::SaleUnit::Case,
+            Money::from_minor_units(6_000)
+        )
+    );
 }

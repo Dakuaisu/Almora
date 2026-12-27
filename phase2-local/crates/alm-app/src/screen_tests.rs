@@ -1107,7 +1107,7 @@ fn products_margin_preview_comes_from_core() {
         ..Default::default()
     };
     let html = trial
-        .product_preview(&form("38", "24.50", "62.50", "buy"))
+        .product_preview(&form("38", "24.50", "62.50", "margin buy"))
         .unwrap();
     assert!(html.starts_with(r#"<div class="card" id="product-form""#));
     assert!(

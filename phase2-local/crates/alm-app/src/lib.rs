@@ -148,6 +148,25 @@ fn with<T>(
     })
 }
 
+/// Names the wrong box for the page to scroll to, focus and select (as `file_pick` uses `COPY\t`).
+pub(crate) fn field_error(id: &str, message: &str) -> String {
+    format!("FIELD\t{id}\t{message}")
+}
+
+/// As [`with`], for a command that returns its own HTML fragment (or screen).
+fn with_html(
+    state: &State<'_, AppState>,
+    run: impl FnOnce(&mut Trial) -> Result<String, String>,
+) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut trial = state.lock()?;
+        run(&mut trial)
+    }))
+    .unwrap_or_else(|_| {
+        Err("The command stopped unexpectedly. Check its status before retrying.".into())
+    })
+}
+
 /// As [`with`], for a command whose outcome decides the screen drawn after it.
 fn with_screen(
     state: &State<'_, AppState>,
@@ -258,6 +277,7 @@ pub fn run() {
                 bill_entry::crate_builder::sale_edit_crate_close,
                 bill_entry::crate_builder::bill_crate_item_search,
                 bill_entry::crate_row::bill_crate_quantity,
+                bill_entry::crate_row::bill_crate_row_live,
                 bill_entry::crate_row::bill_crate_remove,
                 bill_entry::crate_row::bill_crate_post,
                 commands::review_role,
@@ -276,7 +296,6 @@ pub fn run() {
                 billing::sale_cancel_open,
                 billing::sale_cancel,
                 billing::sale_cancel_close,
-                billing::sale_cancel_keep,
                 billing::sale_restore_open,
                 billing::sale_restore,
                 billing::sale_restore_close,
@@ -284,7 +303,6 @@ pub fn run() {
                 billing::sale_edit_close,
                 billing::sale_edit_save,
                 billing::sale_edit_live,
-                billing::sale_edit_keep,
                 billing::sale_edit_customer_search,
                 billing::sale_edit_item_search,
                 outputs::platform::bill_image_share,

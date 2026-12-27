@@ -73,15 +73,22 @@ function harness(responses, windowExtra = {}) {
   const view = element({
     querySelector: (selector) => (selector === "#screen-modal" ? null : { content: {}, dataset: {} }),
   });
+  const toasts = element({
+    append(node) { this.children.push(node); },
+  });
   const ids = {
     app: element(),
     view,
     nav: element(),
     overlay: element(),
     modalmount: element(),
+    toasts,
     "top-actions": element(),
     ttl: {},
     tsub: {},
+    bizline: {},
+    synctxt: {},
+    syncdot: {},
   };
   const clipboard = [];
   const document = {
@@ -89,7 +96,15 @@ function harness(responses, windowExtra = {}) {
     listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
     getElementById: (id) => ids[id],
-    createElement: () => element({ remove() {}, setAttribute() {} }),
+    createElement: () => {
+      const node = element({
+        remove() {
+          const i = toasts.children.indexOf(node);
+          if (i >= 0) toasts.children.splice(i, 1);
+        },
+      });
+      return node;
+    },
     body: element({ append() {} }),
   };
   class FormData {
@@ -104,7 +119,11 @@ function harness(responses, windowExtra = {}) {
     document,
     FormData,
     URLSearchParams,
-    setTimeout,
+    setTimeout: (fn, delay) => {
+      const t = setTimeout(fn, delay);
+      t.unref?.();
+      return t;
+    },
     clearTimeout,
     Map,
     navigator: { clipboard: { writeText: async (text) => clipboard.push(text) } },
@@ -358,9 +377,7 @@ test("data-search inputs list Rust options and a pick fills fields then submits 
 });
 
 test("data-copy writes the Rust-provided text to the clipboard and uses data-copied toast when set", async () => {
-  const prepended = [];
   const h = harness({ godown_copy_text: "*Godown Stock* (30-Apr-2025)" });
-  h.view.prepend = (node) => prepended.push(node.textContent);
   const generic = { tagName: "BUTTON", dataset: { copy: "godown_copy_text" } };
   await h.ids.app.listeners.click({
     target: { closest: (s) => (s.includes("data-fill") ? null : generic) },
@@ -368,7 +385,7 @@ test("data-copy writes the Rust-provided text to the clipboard and uses data-cop
   await tick(5);
   assert.deepEqual(h.clipboard, ["*Godown Stock* (30-Apr-2025)"]);
   assert.equal(h.calls.at(-1).command, "godown_copy_text");
-  assert.equal(prepended.at(-1), "Copied ✓");
+  assert.equal(h.ids.toasts.children.at(-1).textContent, "Copied ✓");
 
   const custom = {
     tagName: "BUTTON",
@@ -378,7 +395,7 @@ test("data-copy writes the Rust-provided text to the clipboard and uses data-cop
     target: { closest: (s) => (s.includes("data-fill") ? null : custom) },
   });
   await tick(5);
-  assert.equal(prepended.at(-1), "Godown list copied ✓");
+  assert.equal(h.ids.toasts.children.at(-1).textContent, "Godown list copied ✓");
 });
 
 test("Browse uses the current value without an input event", async () => {
@@ -795,28 +812,29 @@ test("a live search first sends the quantity typed in another flush form", async
   assert.equal(h.calls[1].args.terms.qty_1, "7");
 });
 
-test("an error while a dialog is open shows inside the dialog, else at the top of the screen", async () => {
+test("an error shows as a toast over a dialog or the screen, and a new refusal replaces the last", async () => {
   const refusal = "Each line needs a whole quantity above zero and a rate in rupees.";
-  const h = harness({ sale_edit_save: () => { throw refusal; } });
+  const second = "Enter a valid bill date.";
+  let message = refusal;
+  const h = harness({ sale_edit_save: () => { throw message; } });
   await tick(0);
-  const inDialog = [];
-  const onScreen = [];
-  const body = element({ prepend: (div) => inDialog.push(div.textContent) });
-  h.ids.modalmount.querySelector = (selector) => (selector === ".modal .body" ? body : null);
-  h.view.prepend = (div) => onScreen.push(div.textContent);
   const form = element({ tagName: "FORM", values: { intent: "save" }, dataset: { action: "sale_edit_save", payload: "terms" } });
 
   h.ids.overlay.classList.add("show");
   h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
   await tick(0);
-  assert.deepEqual(inDialog, [refusal]);
-  assert.deepEqual(onScreen, []);
+  assert.equal(h.ids.toasts.children.length, 1);
+  assert.equal(h.ids.toasts.children[0].textContent, refusal);
+  assert.equal(h.ids.toasts.children[0].attributes.role, "alert");
+  assert.equal(h.ids.toasts.children[0].className, "toast warn");
 
+  message = second;
   h.ids.overlay.classList.remove("show");
   h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
   await tick(0);
-  assert.deepEqual(inDialog, [refusal]);
-  assert.deepEqual(onScreen, [refusal]);
+  assert.equal(h.ids.toasts.children.length, 1, "the new refusal replaces the previous one");
+  assert.equal(h.ids.toasts.children[0].textContent, second);
+  assert.equal(h.ids.toasts.children[0].attributes.role, "alert");
 });
 
 // J: Android's Back key asks the page (`window.almBack`): a dialog closes as Esc closes it, else
@@ -1169,4 +1187,410 @@ test("Enter in a box of a form whose first submit button is disabled presses not
   assert.equal(enter("INPUT", false, { type: "date" }), false, "a form whose Enter submits");
   assert.equal(enter("TEXTAREA", true), false, "a new line");
   assert.equal(enter("BUTTON", true), false, "a pressed button");
+});
+
+async function until(check, limit = 3000) {
+  const end = Date.now() + limit;
+  while (Date.now() < end) {
+    if (check()) return;
+    await tick(20);
+  }
+  assert.ok(check(), "timed out waiting for condition");
+}
+
+test("two waiting bill lines flush once each in order before Save with no endless loop", async () => {
+  const order = [];
+  const h = harness({
+    bill_live: (args) => { order.push(`line:${args.terms.line}:${args.terms.qty}`); return '<div id="bill-body"></div>'; },
+    bill_header: () => { order.push("save"); return "<p>saved</p>"; },
+  });
+  await tick(0);
+  const line = (n, qty) => element({
+    tagName: "FORM", isConnected: true, values: { line: n, qty },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+  });
+  const l1 = line("1", "3");
+  const l2 = line("2", "4");
+  const header = element({ tagName: "FORM", values: { intent: "save" }, dataset: { action: "bill_header", payload: "header" } });
+
+  h.view.listeners.input({ target: element({ id: "bill-qty-1", name: "qty", value: "3", form: l1 }) });
+  h.view.listeners.input({ target: element({ id: "bill-qty-2", name: "qty", value: "4", form: l2 }) });
+  await h.view.listeners.submit({ target: header, preventDefault() {} });
+  await until(() => order.includes("save"));
+
+  assert.deepEqual(order, ["line:1:3", "line:2:4", "save"]);
+});
+
+test("a refused line blocks other controls and refocuses the bad box, while drop controls still work", async () => {
+  const refusal = "Quantity must be a positive whole number.";
+  const h = harness({
+    bill_live: (args) => {
+      if (args.terms.qty === "2.5" || args.terms.qty === "") throw refusal;
+      return '<div id="bill-body"></div>';
+    },
+    bill_header: "<p>saved</p>",
+    bill_add: "<p>added</p>",
+    bill_crate_add: "<p>crate</p>",
+    bill_crate_build: "<p>builder</p>",
+    bill_post: "<p>posted</p>",
+    bill_remove: "<p>removed</p>",
+    bill_fresh: "<p>fresh</p>",
+    screen: "<p>screen</p>",
+    sale_edit_close: "<p>closed</p>",
+  });
+  await tick(0);
+  let events = [];
+  const makeLine = (n, qty) => {
+    const form = element({
+      tagName: "FORM", isConnected: true, values: { line: n, qty },
+      dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+    });
+    const box = element({
+      id: `bill-qty-${n}`, name: "qty", value: qty, form,
+      focus() { events.push(`focus:${n}`); h.document.activeElement = box; },
+      select() { events.push(`select:${n}`); },
+    });
+    return { form, box };
+  };
+  const l1 = makeLine("1", "");
+  const l2 = makeLine("2", "1");
+
+  // Emptied box: refused silently while typing, toast shown only when a control is pressed.
+  h.view.listeners.input({ target: l1.box });
+  await until(() => h.calls.some((c) => c.command === "bill_live"));
+  await tick(20);
+  assert.equal(h.ids.toasts.children.length, 0, "empty box shows no toast yet");
+  const review = element({ dataset: { action: "screen", tab: "review" } });
+  review.closest = (s) => (s.includes("button[data-action]") ? review : null);
+  await h.ids.app.listeners.click({ target: review });
+  assert.equal(h.ids.toasts.children.at(-1).textContent, refusal);
+  assert.deepEqual(events, ["focus:1", "select:1"]);
+
+  // Now type 2.5: every non-drop control is blocked and refocuses + selects line 1.
+  l1.box.value = "2.5";
+  l1.form.values.qty = "2.5";
+  h.view.listeners.input({ target: l1.box });
+  await until(() => h.calls.filter((c) => c.command === "bill_live").length === 2);
+  await until(() => h.ids.toasts.children.length === 1 && h.ids.toasts.children[0].textContent === refusal);
+  const blockedCalls = h.calls.filter((c) => !["start", "bill_live"].includes(c.command));
+  assert.equal(blockedCalls.length, 0);
+
+  const clickBtn = (dataset, form) => {
+    const btn = element({ tagName: "BUTTON", dataset, closest: (s) => (s.includes("button[data-action]") ? btn : s === "form" ? form : null) });
+    return h.ids.app.listeners.click({ target: btn });
+  };
+  const submitForm = (action, submitter) => {
+    const f = element({ tagName: "FORM", values: {}, dataset: { action, payload: "terms" } });
+    return h.view.listeners.submit({ target: f, submitter, preventDefault() {} });
+  };
+  for (const [label, runControl] of [
+    ["Save", () => submitForm("bill_header")],
+    ["Set customer", () => submitForm("bill_header", element({ dataset: {} }))],
+    ["Add item", () => submitForm("bill_add")],
+    ["Add crate", () => submitForm("bill_crate_add")],
+    ["Build crate", () => clickBtn({ action: "bill_crate_build" })],
+    ["Remove other line", () => clickBtn({ action: "bill_remove", id: "2", drop: "self" }, l2.form)],
+    ["Owner review", () => clickBtn({ action: "screen", tab: "review" })],
+    ["Post", () => submitForm("bill_post")],
+  ]) {
+    events = [];
+    const before = h.calls.length;
+    await runControl();
+    await tick(0);
+    assert.equal(h.calls.length, before, `${label} must be blocked`);
+    assert.equal(h.ids.toasts.children.at(-1).textContent, refusal, label);
+    assert.deepEqual(events, ["focus:1", "select:1"], label);
+  }
+
+  // Controls that throw the line/screen away still go through.
+  for (const [label, command, runAllowed] of [
+    ["Remove that line", "bill_remove", () => clickBtn({ action: "bill_remove", id: "1", drop: "self" }, l1.form)],
+    ["Clear", "bill_fresh", () => clickBtn({ action: "bill_fresh", drop: "" })],
+    ["Dialog close", "sale_edit_close", () => clickBtn({ action: "sale_edit_close", drop: "" })],
+    ["Menu nav", "screen", () => clickBtn({ action: "screen", tab: "sales", drop: "" })],
+  ]) {
+    const before = h.calls.length;
+    await runAllowed();
+    assert.equal(h.calls.length, before + 1, `${label} must go through`);
+    assert.equal(h.calls.at(-1).command, command, label);
+  }
+});
+
+test("_changed keeps every edited box in last-edited-last order, including on direct submit", async () => {
+  const h = harness({ bill_live: '<div id="bill-body"></div>', bill_quantity: "<p>set</p>" });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { line: "1", unit: "Piece", rate: "9", qty: "4" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+  });
+  const box = (name) => element({ id: `bill-${name}-1`, name, value: form.values[name], form });
+  h.view.listeners.input({ target: box("rate") });
+  h.view.listeners.input({ target: box("qty") });
+  h.view.listeners.input({ target: box("rate") });
+  await until(() => h.calls.some((c) => c.command === "bill_live"));
+  assert.equal(h.calls.at(-1).args.terms._changed, "qty rate");
+
+  // Pending edits sent with a form's own submit carry _changed too.
+  h.view.listeners.input({ target: box("unit") });
+  h.view.listeners.input({ target: box("rate") });
+  await h.view.listeners.submit({ target: form, preventDefault() {} });
+  assert.equal(h.calls.at(-1).command, "bill_quantity");
+  assert.equal(h.calls.at(-1).args.terms._changed, "unit rate");
+});
+
+test("text typed between a button press and the new page is restored only to the same row, reopening search", async () => {
+  let resolveAction;
+  const h = harness({
+    bill_live: '<div id="bill-body"></div>',
+    bill_header: () => new Promise((done) => { resolveAction = done; }),
+    bill_item_search: "<button data-fill>opt</button>",
+  });
+  await tick(0);
+  const makeBox = (id, name, value, form, extra = {}) => element({
+    id, name, value, form, selectionStart: value.length, selectionEnd: value.length,
+    focus() { h.document.activeElement = this; },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+    ...extra,
+  });
+  const makeForm = (product, values) => {
+    const f = element({ tagName: "FORM", isConnected: true, values, dataset: { product, action: "bill_add" } });
+    return f;
+  };
+  let curForm = makeForm("p1", { qty: "1" });
+  let curBox = makeBox("row-box", "qty", "1", curForm);
+  let searchForm = makeForm("search", { product_q: "" });
+  const { input: searchBox, list } = searchWidget(h, {
+    id: "item-q", name: "product_q", value: "", dataset: { search: "bill_item_search" }, form: searchForm,
+    selectionStart: 0, selectionEnd: 0, setSelectionRange() {},
+  }, ["product=1"], searchForm);
+  const getMap = { "row-box": curBox, "item-q": searchBox };
+  h.document.getElementById = ((get) => (id) => getMap[id] ?? get(id))(h.document.getElementById);
+
+  const btn = element({ tagName: "BUTTON", dataset: { action: "bill_header" }, closest: (s) => (s.includes("button[data-action]") ? btn : null) });
+  const pending = h.ids.app.listeners.click({ target: btn });
+  // Type after the press while the reply is in flight.
+  curBox.value = "9";
+  curBox.selectionStart = 1;
+  curBox.selectionEnd = 1;
+  h.view.listeners.input({ target: curBox });
+  searchBox.value = "lim";
+  searchBox.selectionStart = 3;
+  searchBox.selectionEnd = 3;
+  h.document.activeElement = searchBox;
+  h.view.listeners.input({ target: searchBox });
+
+  // New page swaps the DOM elements when innerHTML is assigned.
+  const nextRowForm = makeForm("p1", { qty: "1" });
+  const nextRowBox = makeBox("row-box", "qty", "1", nextRowForm);
+  const nextSearchForm = makeForm("search", { product_q: "" });
+  const nextSearch = searchWidget(h, {
+    id: "item-q", name: "product_q", value: "", dataset: { search: "bill_item_search" }, form: nextSearchForm,
+    selectionStart: 0, selectionEnd: 0, setSelectionRange() {},
+  }, ["product=1"], nextSearchForm);
+  let swap = () => { getMap["row-box"] = nextRowBox; getMap["item-q"] = nextSearch.input; };
+  Object.defineProperty(h.view, "innerHTML", { set() { swap(); }, get() { return ""; } });
+  resolveAction("<p>next</p>");
+  await pending;
+  await until(() => nextSearch.list.classList.contains("show"));
+  assert.equal(nextRowBox.value, "9", "restored to matching row");
+  assert.equal(nextSearch.input.value, "lim", "restored to search box");
+  assert.equal(nextSearch.list.classList.contains("show"), true, "focused search box reopens suggestions");
+  assert.equal(list.classList.contains("show"), false);
+
+  // If another product stands in that row on the new page, the typed text is NOT put there.
+  const pending2 = h.ids.app.listeners.click({ target: btn });
+  nextRowBox.value = "7";
+  h.view.listeners.input({ target: nextRowBox });
+  const differentForm = makeForm("p2", { qty: "1" });
+  const differentBox = makeBox("row-box", "qty", "1", differentForm);
+  swap = () => { getMap["row-box"] = differentBox; };
+  resolveAction("<p>other</p>");
+  await pending2;
+  assert.equal(differentBox.value, "1", "never restored onto a different row");
+});
+
+test("data-keep boxes survive live replies until the form is submitted and redrawn", async () => {
+  const h = harness({ sale_edit_live: '<div id="edit-items"></div>', sale_edit_save: "<p>saved</p>" });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { qty_0: "2", add_qty: "5" },
+    dataset: { live: "sale_edit_live", target: "edit-items", payload: "terms", action: "sale_edit_save" },
+  });
+  let addQty = element({ id: "edit-add-qty", name: "add_qty", value: "5", dataset: { keep: "" }, form });
+  const qty0 = element({ id: "edit-qty-0", name: "qty_0", value: "2", form });
+  const target = {
+    contains: (node) => node === addQty || node === qty0,
+    set outerHTML(_) { addQty = element({ id: "edit-add-qty", name: "add_qty", value: "1", dataset: { keep: "" }, form }); },
+  };
+  h.document.getElementById = ((get) => (id) =>
+    id === "edit-items" ? target : id === "edit-add-qty" ? addQty : id === "edit-qty-0" ? qty0 : get(id))(h.document.getElementById);
+
+  h.ids.overlay.listeners.input({ target: addQty });
+  h.ids.overlay.listeners.input({ target: qty0 });
+  await until(() => h.calls.filter((c) => c.command === "sale_edit_live").length === 1);
+  assert.equal(addQty.value, "5", "data-keep restores the typed value after live reply");
+
+  // Second live reply still keeps it because took() did not drop data-keep from unsent.
+  h.ids.overlay.listeners.input({ target: qty0 });
+  await until(() => h.calls.filter((c) => c.command === "sale_edit_live").length === 2);
+  assert.equal(addQty.value, "5", "still kept across subsequent live replies");
+
+  // Submitting and drawing a new page clears it.
+  await h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
+  addQty.value = "1";
+  h.ids.overlay.listeners.input({ target: qty0 });
+  await until(() => h.calls.filter((c) => c.command === "sale_edit_live").length === 3);
+  assert.equal(addQty.value, "1", "cleared once the form was submitted");
+});
+
+test("data-focus takes focus on the new page inside the active root", async () => {
+  const h = harness({ bill_add: "<p>added</p>" });
+  await tick(0);
+  const qty = element({ id: "bill-qty-1", focus() { h.document.activeElement = qty; } });
+  h.view.querySelector = (s) => (s === "[data-focus]" ? qty : s === "#screen-modal" ? null : { content: {}, dataset: {} });
+  const form = element({ tagName: "FORM", values: {}, dataset: { action: "bill_add" } });
+  await h.view.listeners.submit({ target: form, preventDefault() {} });
+  await tick(0);
+  assert.equal(h.document.activeElement, qty);
+});
+
+test("a whole selection stays whole through a live reply even when the text is reformatted", async () => {
+  const h = harness({ bill_live: '<div id="bill-body"></div>' });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { line: "1", rate: "50", qty: "1" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms" },
+  });
+  const box = (id, name, value, start, end) => element({
+    id, name, value, selectionStart: start, selectionEnd: end,
+    focus() { h.document.activeElement = this; },
+    setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+    closest: (s) => (s === "form[data-live]" ? form : null),
+  });
+  const rate = box("bill-rate-1", "rate", "50", 2, 2);
+  const before = box("bill-qty-1", "qty", "1", 0, 1);
+  const after = box("bill-qty-1", "qty", "1.00", 0, 0);
+  const target = { set outerHTML(_) { h.document.activeElement = null; } };
+  h.document.getElementById = ((get) => (id) =>
+    id === "bill-body" ? target : id === "bill-qty-1" ? after : get(id))(h.document.getElementById);
+  h.ids.view.listeners.input({ target: rate });
+  // Tab into qty (which selects all of "1") before the live reply for rate lands.
+  h.document.activeElement = before;
+  await until(() => after.selectionEnd === 4);
+  assert.equal(after.selectionStart, 0);
+  assert.equal(after.selectionEnd, 4, "selection covers the whole reformatted value");
+});
+
+test("slow live replies do not pile up behind one form: at most one running and one waiting", async () => {
+  const t0 = Date.now();
+  const log = [];
+  let running = 0;
+  let most = 0;
+  const h = harness({
+    bill_live: async (a) => {
+      running += 1;
+      most = Math.max(most, running);
+      log.push(["live " + a.terms.qty, Date.now() - t0]);
+      await tick(900);
+      running -= 1;
+      return '<div id="bill-body"></div>';
+    },
+    bill_header: () => {
+      log.push(["SAVE", Date.now() - t0]);
+      return "<p>saved</p>";
+    },
+  });
+  await tick(10);
+  const line = element({
+    tagName: "FORM", isConnected: true, values: { line: "1", qty: "" },
+    dataset: { live: "bill_live", target: "bill-body", payload: "terms", action: "bill_quantity" },
+  });
+  const header = element({
+    tagName: "FORM", values: { intent: "save" },
+    dataset: { action: "bill_header", payload: "header" },
+  });
+  for (let i = 1; i <= 10; i++) {
+    line.values.qty = String(i);
+    h.view.listeners.input({
+      target: element({ id: "bill-qty-1", name: "qty", value: String(i), form: line, closest: () => line }),
+    });
+    await tick(300);
+  }
+  const pressed = Date.now() - t0;
+  await h.view.listeners.submit({ target: header, preventDefault() {} });
+  await until(() => log.some((l) => l[0] === "SAVE"), 8000);
+  const save = log.find((l) => l[0] === "SAVE");
+  const lives = log.filter((l) => l[0] !== "SAVE");
+  assert.equal(most, 1, "requests run one at a time");
+  assert.equal(lives.at(-1)[0], "live 10", "last figure always reaches Rust before Save");
+  assert.ok(lives.length <= 5, `expected <= 5 live requests, got ${lives.length}`);
+  assert.ok(save[1] - pressed <= 2000, `Save waited ${save[1] - pressed} ms`);
+});
+
+test("a guarded dialog marked data-dirty asks after another dialog was open and Keep editing keeps every box", async () => {
+  const h = harness({});
+  await tick(0);
+  const d = guardedDialog(h, "sale_edit");
+  // Simulate another guarded dialog having been open in between.
+  d.form.dataset.guard = "crate_builder";
+  await d.open();
+  d.form.dataset.guard = "sale_edit";
+  d.form.dataset.dirty = "";
+  await d.open();
+  assert.deepEqual(d.commands(), ["sale_edit_edit", "sale_edit_edit"]);
+  await d.esc();
+  assert.equal(d.shown.question, d.question, "data-dirty triggers discard question even with no new input");
+  assert.equal(d.form.hidden, true, "form is only hidden, keeping every typed value");
+  await d.esc();
+  assert.equal(d.shown.question, null, "Esc on question keeps editing");
+  assert.equal(d.form.hidden, false);
+  await h.ids.app.listeners.click({ target: d.no });
+  assert.equal(d.shown.question, null);
+  assert.deepEqual(d.commands(), ["sale_edit_edit", "sale_edit_edit"]);
+});
+
+test("a FIELD refusal scrolls, focuses and selects the wrong box even after another box is edited or emptied", async () => {
+  const msg = "Each line needs a whole quantity above zero and a rate in rupees.";
+  const h = harness({
+    sale_edit_live: (args) => {
+      if (args.terms.qty_0 === "2.5") throw `FIELD\tedit-qty-0\t${msg}`;
+      return '<div id="edit-items"></div>';
+    },
+    sale_edit_save: () => { throw `FIELD\tedit-qty-0\t${msg}`; },
+  });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { qty_0: "2.5", note: "back gate" },
+    dataset: { live: "sale_edit_live", target: "edit-items", payload: "terms", action: "sale_edit_save" },
+  });
+  const events = [];
+  const qty = element({
+    id: "edit-qty-0", name: "qty_0", value: "2.5", form,
+    scrollIntoView() { events.push("scroll:qty"); },
+    focus() { events.push("focus:qty"); h.document.activeElement = qty; },
+    select() { events.push("select:qty"); },
+  });
+  const note = element({
+    id: "edit-bill-note", name: "note", value: "", form,
+    scrollIntoView() { events.push("scroll:note"); },
+    focus() { events.push("focus:note"); h.document.activeElement = note; },
+    select() { events.push("select:note"); },
+  });
+  h.document.getElementById = ((get) => (id) =>
+    id === "edit-qty-0" ? qty : id === "edit-bill-note" ? note : get(id))(h.document.getElementById);
+
+  // Last box edited is empty ("note"), while the wrong box ("edit-qty-0") still holds "2.5":
+  // the toast must still show when the live reply refuses.
+  h.ids.overlay.listeners.input({ target: qty });
+  h.ids.overlay.listeners.input({ target: note });
+  await until(() => h.ids.toasts.children.length === 1);
+  assert.equal(h.ids.toasts.children[0].textContent, msg);
+
+  // Pressing Save puts the cursor on the wrong box (edit-qty-0), scrolled into view and selected.
+  note.value = "back gate";
+  events.length = 0;
+  h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
+  await until(() => events.length === 3);
+  assert.equal(h.ids.toasts.children.at(-1).textContent, msg);
+  assert.deepEqual(events, ["scroll:qty", "focus:qty", "select:qty"]);
 });

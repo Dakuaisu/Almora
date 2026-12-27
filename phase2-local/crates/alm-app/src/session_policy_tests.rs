@@ -160,6 +160,7 @@ fn every_registered_command_uses_the_guarded_state() {
                 || function.contains("with(&state")
                 || function.contains("with_post(&state")
                 || function.contains("with_screen(&state")
+                || function.contains("with_html(&state")
                 || function.contains("lock(&state"),
             "state not checked: {name}"
         );

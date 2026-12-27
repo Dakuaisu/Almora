@@ -302,12 +302,13 @@ pub fn gst_live(
     state: State<'_, AppState>,
     mut terms: HashMap<String, String>,
 ) -> Result<String, String> {
-    let trial = state.lock()?;
-    let role = trial.require_owner()?;
-    let mut form = trial.gst_form.clone().ok_or("No GST invoice is open.")?;
-    let typed = GstTyped::read(&terms);
-    Trial::gst_apply_fields(&mut form, &mut terms);
-    Ok(crate::views::gst_parts(&trial.posted, role, &form, typed))
+    crate::with_html(&state, |trial| {
+        let role = trial.require_owner()?;
+        let mut form = trial.gst_form.clone().ok_or("No GST invoice is open.")?;
+        let typed = GstTyped::read(&terms);
+        Trial::gst_apply_fields(&mut form, &mut terms);
+        Ok(crate::views::gst_parts(&trial.posted, role, &form, typed))
+    })
 }
 
 #[tauri::command(async)]

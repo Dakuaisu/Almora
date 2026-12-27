@@ -20,7 +20,7 @@ pub fn kpi(class: &str, label: &str, value: &str, sub: &str, icon: &str) -> Stri
 /// A modal as the HTML's modal() builds it (L1519–1560), delivered as `<template id="screen-modal">`
 /// for the glue to show; the × button carries the Rust command that closes it.
 pub fn modal(icon: &str, title: &str, close: &str, large: bool, body: &str) -> String {
-    dialog(icon, title, close, large, body, "")
+    dialog(icon, title, close, large, body, "", false)
 }
 
 /// The HTML's `confirmDialog` (L7069): `title`, `message`, Cancel (the `close` command) and
@@ -32,7 +32,7 @@ pub fn confirm_dialog(title: &str, message: &str, close: &str, yes: &str) -> Str
         close,
         false,
         &format!(
-            r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="{close}" data-dismiss>Cancel</button><button class="btn danger" type="button" {yes}>Yes, continue</button></div>"#,
+            r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="{close}" data-dismiss>Cancel</button><button class="btn danger" type="button" {yes}>Yes, continue</button></div>"#,
             esc(message)
         ),
     )
@@ -51,19 +51,47 @@ pub fn guarded_modal(
     body: &str,
     key: &str,
 ) -> String {
-    dialog(icon, title, close, large, body, key)
+    dialog(icon, title, close, large, body, key, false)
 }
 
-fn dialog(icon: &str, title: &str, close: &str, large: bool, body: &str, guard: &str) -> String {
+/// As [`guarded_modal`], starting marked unsaved when Rust already holds changes (`data-dirty`).
+pub fn guarded_modal_dirty(
+    icon: &str,
+    title: &str,
+    close: &str,
+    large: bool,
+    body: &str,
+    key: &str,
+    dirty: bool,
+) -> String {
+    dialog(icon, title, close, large, body, key, dirty)
+}
+
+fn dialog(
+    icon: &str,
+    title: &str,
+    close: &str,
+    large: bool,
+    body: &str,
+    guard: &str,
+    dirty: bool,
+) -> String {
     let size = if large { " lg" } else { "" };
     let title = esc(title);
     let (guard, question) = if guard.is_empty() {
         (String::new(), "")
     } else {
-        (format!(r#" data-guard="{}""#, esc(guard)), DISCARD_QUESTION)
+        (
+            format!(
+                r#" data-guard="{}"{}"#,
+                esc(guard),
+                if dirty { " data-dirty" } else { "" }
+            ),
+            DISCARD_QUESTION,
+        )
     };
     format!(
-        r#"<template id="screen-modal"><div class="modal{size}" role="dialog" aria-modal="true" aria-label="{title}"{guard}><h3>{icon} {title}<button class="x" type="button" aria-label="Close" data-action="{close}" style="margin-left:auto">×</button></h3><div class="body">{body}</div>{question}</div></template>"#
+        r#"<template id="screen-modal"><div class="modal{size}" role="dialog" aria-modal="true" aria-label="{title}"{guard}><h3>{icon} {title}<button class="x" type="button" aria-label="Close" data-action="{close}" data-drop style="margin-left:auto">×</button></h3><div class="body">{body}</div>{question}</div></template>"#
     )
 }
 

@@ -18,7 +18,6 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
   // The page drawn: its #printable (with its paper) and its print button's title.
   const view = {
     addEventListener() {},
-    prepend(node) { notes.push(node); },
     querySelector: (selector) => {
       if (selector === "#screen-nav") return { content: {}, dataset: {} };
       if (selector === "#printable") {
@@ -34,6 +33,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     app: { addEventListener(type, listener) { if (type === "click") click = listener; } },
     view,
     nav: { replaceChildren() {} },
+    toasts: { append(node) { notes.push(node); } },
     "top-actions": { replaceChildren() {} },
     ttl: {},
     tsub: {},
@@ -45,7 +45,7 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     querySelectorAll: (selector) => selector === 'link[rel="stylesheet"]' ? links : [],
     addEventListener() {},
     getElementById: (id) => elements[id] ?? null,
-    createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
+    createElement: () => ({ setAttribute(name, value) { this[name] = value; }, remove() {} }),
   };
   const invoke = async (command, args) => {
     if (command === "start") return "";
@@ -55,7 +55,12 @@ function harness({ navigator = {}, android, output = png, denied = false, saved 
     return args.webShare ? output : saved;
   };
   runInNewContext(glue, {
-    document, navigator, File, Uint8Array, btoa, setTimeout,
+    document, navigator, File, Uint8Array, btoa,
+    setTimeout: (fn, delay) => {
+      const t = setTimeout(fn, delay);
+      t.unref?.();
+      return t;
+    },
     window: { __TAURI__: { core: { invoke } }, AlmAndroid: android },
   });
   return {

@@ -20,6 +20,12 @@ pub(crate) const BAD_LINE: &str =
 pub(crate) const STALE_EDIT: &str =
     "The bill or a price changed since this edit was opened — close it and edit the bill again.";
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SkipLine {
+    Ordinary(usize),
+    Crate(usize),
+}
+
 /// The Edit Bill dialog's own copy of a posted bill.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SaleEdit {
@@ -36,8 +42,8 @@ pub(crate) struct SaleEdit {
     /// A customer name typed that names no listed customer; `edit.customer` keeps the last one
     /// that did, since the bill's totals need a listed customer.
     pub(crate) typed_customer: Option<String>,
-    /// "Discard changes?" is asked: the copy was closed by Esc or the backdrop unsaved.
-    pub(crate) asking: bool,
+    /// 0-based line added last, whose quantity box takes focus on the next draw only.
+    pub(crate) focus_line: Option<usize>,
 }
 
 impl SaleEdit {
@@ -70,7 +76,6 @@ impl SaleEdit {
 pub(crate) struct CancelDialog {
     pub(crate) id: DraftId,
     pub(crate) reason: String,
-    pub(crate) asking: bool,
 }
 
 fn field<'a>(terms: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
@@ -142,7 +147,7 @@ impl Trial {
             loading: opened.loading_rate.to_rupee_text(),
             opened,
             typed_customer: None,
-            asking: false,
+            focus_line: None,
         })
     }
 
@@ -161,12 +166,6 @@ impl Trial {
         self.bill_edit = None;
     }
 
-    /// "Keep editing": back to the copy as it was typed.
-    pub(crate) fn sale_edit_keep(&mut self) -> Result<(), String> {
-        self.sale_edit_copy()?.asking = false;
-        Ok(())
-    }
-
     /// The open dialog's copy, made from the bill when the dialog was opened without one.
     pub(crate) fn sale_edit_copy(&mut self) -> Result<&mut SaleEdit, String> {
         let role = self.require(Capability::EditSale)?;
@@ -179,11 +178,14 @@ impl Trial {
             .ok_or_else(|| "No bill is open for editing.".into())
     }
 
-    /// Applies the dialog's fields: `strict` (Save) refuses what live typing passes over.
+    /// Applies the dialog's fields: line quantities and rates are always refused when unreadable
+    /// (except the line being removed via `skip`); `strict` (Save) also refuses an unlisted
+    /// customer or invalid date.
     fn sale_edit_apply(
         &mut self,
         terms: &HashMap<String, String>,
         strict: bool,
+        skip: Option<SkipLine>,
     ) -> Result<(), String> {
         let id = field(terms, "customer").unwrap_or_default();
         let typed = field(terms, "customer_q");
@@ -193,115 +195,134 @@ impl Trial {
         if strict && matches!(chosen, Some(None)) {
             return Err("Select a listed customer.".into());
         }
-        let copy = self.sale_edit_copy()?;
+        let mut next = self.sale_edit_copy()?.clone();
         let fail = |strict: bool, message: &str| -> Result<(), String> {
             if strict { Err(message.into()) } else { Ok(()) }
         };
         match chosen {
             Some(Some(customer)) => {
-                copy.edit.customer = customer;
-                copy.typed_customer = None;
+                next.edit.customer = customer;
+                next.typed_customer = None;
             }
-            Some(None) => copy.typed_customer = typed.map(str::to_owned),
+            Some(None) => next.typed_customer = typed.map(str::to_owned),
             None => {}
         }
         if let Some(text) = field(terms, "date") {
             match text.parse() {
-                Ok(date) => copy.edit.date = date,
-                Err(_) => fail(strict, "Enter a valid bill date.")?,
+                Ok(date) => next.edit.date = date,
+                Err(_) => fail(
+                    strict,
+                    &crate::field_error("edit-date", "Enter a valid bill date."),
+                )?,
             }
         }
         if let Some(mode) = field(terms, "mode").and_then(PaymentMode::from_label) {
-            copy.edit.mode = mode;
+            next.edit.mode = mode;
         }
         if let Some(text) = field(terms, "paid") {
-            copy.paid = text.to_owned();
+            next.paid = text.to_owned();
         }
         if let Some(text) = field(terms, "loading") {
-            copy.loading = text.to_owned();
+            next.loading = text.to_owned();
         }
         if let Some(text) = terms.get("note") {
-            copy.edit.note = Some(text.clone());
+            next.edit.note = Some(text.clone());
         }
-        let ordinary = copy.edit.lines.len();
+        let changed: Vec<&str> = field(terms, "_changed")
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
+        let ordinary = next.edit.lines.len();
         for index in 0..ordinary {
-            if let Some(text) = field(terms, &format!("qty_{index}")) {
-                match quantity(text) {
-                    Some(n) => {
-                        let line = copy.edit.lines[index].line;
-                        copy.edit.lines[index].line = DraftLine::new(line.product_id(), n)
-                            .with_unit(line.unit())
-                            .with_rate(line.rate());
-                    }
-                    None => fail(strict, BAD_LINE)?,
-                }
+            if skip == Some(SkipLine::Ordinary(index)) {
+                continue;
             }
-            let unit = match field(terms, &format!("unit_{index}")) {
+            if let Some(text) = field(terms, &format!("qty_{index}")) {
+                let n = quantity(text)
+                    .ok_or_else(|| crate::field_error(&format!("edit-qty-{index}"), BAD_LINE))?;
+                let line = next.edit.lines[index].line;
+                next.edit.lines[index].line = DraftLine::new(line.product_id(), n)
+                    .with_unit(line.unit())
+                    .with_rate(line.rate());
+            }
+            let unit_name = format!("unit_{index}");
+            let rate_name = format!("rate_{index}");
+            let unit_pos = changed.iter().rposition(|&f| f == unit_name);
+            let rate_pos = changed.iter().rposition(|&f| f == rate_name);
+            let unit = match field(terms, &unit_name) {
                 Some("Piece") => Some(SaleUnit::Piece),
                 Some("Packet") => Some(SaleUnit::Case),
                 _ => None,
             };
-            if let Some(unit) = unit
-                && unit != copy.edit.lines[index].line.unit()
-            {
-                // A changed unit makes a new line at that unit's rate (`li.costAtSale = null`).
-                let line = copy.edit.lines[index].line;
-                copy.edit.lines[index].keep = None;
-                copy.edit.lines[index].line =
-                    DraftLine::new(line.product_id(), line.quantity()).with_unit(unit);
+            let unit_changed =
+                unit_pos.is_some() || unit.is_some_and(|u| u != next.edit.lines[index].line.unit());
+            if unit_changed {
+                // A named or changed unit makes a new line at that unit's rate (`li.costAtSale = null`).
+                let line = next.edit.lines[index].line;
+                let new_unit = unit.unwrap_or_else(|| line.unit());
+                next.edit.lines[index].keep = None;
+                next.edit.lines[index].line =
+                    DraftLine::new(line.product_id(), line.quantity()).with_unit(new_unit);
+            }
+            let apply_rate = if changed.is_empty() {
+                !unit_changed
+            } else {
+                rate_pos.is_some_and(|r| unit_pos.is_none_or(|u| r > u))
+            };
+            if !apply_rate {
                 continue;
             }
-            let Some(text) = field(terms, &format!("rate_{index}")) else {
+            let Some(text) = field(terms, &rate_name) else {
                 continue;
             };
-            if text.trim() == copy.rate_text(index) {
+            if changed.is_empty() && text.trim() == next.rate_text(index) {
                 continue;
             }
-            let edited = copy.edit.lines[index];
+            let edited = next.edit.lines[index];
             if text.trim().is_empty() {
-                match edited.keep.and_then(|keep| copy.opened_price(keep)) {
-                    Some(price) => copy.edit.lines[index].price = price,
-                    None => copy.edit.lines[index].line = edited.line.with_rate(None),
+                match edited.keep.and_then(|keep| next.opened_price(keep)) {
+                    Some(price) => next.edit.lines[index].price = price,
+                    None => next.edit.lines[index].line = edited.line.with_rate(None),
                 }
                 continue;
             }
-            match Money::parse_rupees(text.trim()) {
-                Ok(rate) if rate.minor_units() >= 0 => {
-                    copy.edit.lines[index].price = rate;
-                    if edited.keep.is_none() {
-                        copy.edit.lines[index].line = edited.line.with_rate(Some(rate));
-                    }
-                }
-                _ => fail(strict, BAD_LINE)?,
+            let rate = Money::parse_rupees(text.trim())
+                .ok()
+                .filter(|rate| rate.minor_units() >= 0)
+                .ok_or_else(|| crate::field_error(&format!("edit-rate-{index}"), BAD_LINE))?;
+            next.edit.lines[index].price = rate;
+            if edited.keep.is_none() {
+                next.edit.lines[index].line = edited.line.with_rate(Some(rate));
             }
         }
-        for row in 0..copy.edit.crates.len() {
+        for row in 0..next.edit.crates.len() {
+            if skip == Some(SkipLine::Crate(row)) {
+                continue;
+            }
             let index = ordinary + row;
             if let Some(text) = field(terms, &format!("qty_{index}")) {
-                match quantity(text) {
-                    Some(n) => {
-                        copy.edit.crates[row].row = copy.edit.crates[row].row.with_quantity(n)
-                    }
-                    None => fail(strict, BAD_LINE)?,
-                }
+                let n = quantity(text)
+                    .ok_or_else(|| crate::field_error(&format!("edit-qty-{index}"), BAD_LINE))?;
+                next.edit.crates[row].row = next.edit.crates[row].row.with_quantity(n);
             }
-            if let Some(text) = field(terms, &format!("rate_{index}")) {
-                let current = copy.edit.crates[row].row.rate();
-                match rupees(text) {
-                    Some(rate) if Some(rate) != current && !text.trim().is_empty() => {
-                        let name = copy.edit.crates[row]
-                            .row
-                            .name()
-                            .unwrap_or("Crate")
-                            .to_owned();
-                        copy.edit.crates[row].row =
-                            copy.edit.crates[row].row.clone().with_price(name, rate);
-                    }
-                    Some(_) => {}
-                    None => fail(strict, BAD_LINE)?,
+            let rate_name = format!("rate_{index}");
+            let apply_rate = changed.is_empty() || changed.contains(&rate_name.as_str());
+            if apply_rate && let Some(text) = field(terms, &rate_name) {
+                let current = next.edit.crates[row].row.rate();
+                let rate = rupees(text)
+                    .ok_or_else(|| crate::field_error(&format!("edit-rate-{index}"), BAD_LINE))?;
+                if Some(rate) != current && !text.trim().is_empty() {
+                    let name = next.edit.crates[row]
+                        .row
+                        .name()
+                        .unwrap_or("Crate")
+                        .to_owned();
+                    next.edit.crates[row].row =
+                        next.edit.crates[row].row.clone().with_price(name, rate);
                 }
             }
         }
+        *self.sale_edit_copy()? = next;
         self.sale_edit_reprice();
         Ok(())
     }
@@ -332,9 +353,15 @@ impl Trial {
         if edit.note == copy.opened.note {
             edit.note = None;
         }
-        edit.paid = rupees(&copy.paid).ok_or("Enter the amount paid in rupees (0 or more).")?;
-        edit.loading_rate =
-            rupees(&copy.loading).ok_or("Enter the loading charge in rupees per packet.")?;
+        edit.paid = rupees(&copy.paid).ok_or_else(|| {
+            crate::field_error("edit-paid", "Enter the amount paid in rupees (0 or more).")
+        })?;
+        edit.loading_rate = rupees(&copy.loading).ok_or_else(|| {
+            crate::field_error(
+                "edit-loading",
+                "Enter the loading charge in rupees per packet.",
+            )
+        })?;
         if edit.lines.is_empty() && edit.crates.is_empty() {
             return Err("Add at least one item with quantity".into());
         }
@@ -359,10 +386,18 @@ impl Trial {
             self.bill_edit = Some(copy);
         }
         let intent = terms.remove("intent").unwrap_or_else(|| "save".into());
+        let skip = match intent.split_once(':') {
+            Some(("remove", index)) => Some(SkipLine::Ordinary(
+                index.parse().map_err(|_| "Unknown line.")?,
+            )),
+            Some(("remove_crate", index)) => {
+                Some(SkipLine::Crate(index.parse().map_err(|_| "Unknown line.")?))
+            }
+            _ => None,
+        };
         let saving = intent == "save";
-        self.sale_edit_apply(&terms, saving)?;
+        self.sale_edit_apply(&terms, saving, skip)?;
         let copy = self.sale_edit_copy()?;
-        copy.asking = false;
         match intent.split_once(':') {
             Some(("remove", index)) => {
                 let index: usize = index.parse().map_err(|_| "Unknown line.")?;
@@ -400,7 +435,8 @@ impl Trial {
                     .map(ProductId::new)
                     .ok_or(crate::refusals::NO_ITEM)?;
                 let n = match field(&terms, "add_qty") {
-                    Some(text) => quantity(text).ok_or(BAD_LINE)?,
+                    Some(text) => quantity(text)
+                        .ok_or_else(|| crate::field_error("edit-add-qty", BAD_LINE))?,
                     None => NonZeroU32::MIN,
                 };
                 copy.edit.lines.push(EditedLine {
@@ -408,6 +444,7 @@ impl Trial {
                     line: DraftLine::new(product, n),
                     price: Money::from_minor_units(0),
                 });
+                copy.focus_line = Some(copy.edit.lines.len() - 1);
                 self.sale_edit_reprice();
                 Ok(())
             }
@@ -417,7 +454,7 @@ impl Trial {
                     .ok_or("Choose a crate.")?;
                 let n = field(&terms, "add_crates")
                     .map_or(Some(NonZeroU32::MIN), quantity)
-                    .ok_or(BAD_LINE)?;
+                    .ok_or_else(|| crate::field_error("edit-add-crates", BAD_LINE))?;
                 let role = self.role();
                 let mut draft = alm_core::ProvisionalDraft::new(DraftId::new(0), Vec::new());
                 let id = self
@@ -436,14 +473,6 @@ impl Trial {
                     .edit
                     .crates
                     .push(EditedCrate { keep: None, row });
-                Ok(())
-            }
-            "dismiss" => {
-                if copy.unsaved() {
-                    copy.asking = true;
-                } else {
-                    self.sale_edit_close();
-                }
                 Ok(())
             }
             "pick" => Ok(()),
@@ -497,7 +526,7 @@ impl Trial {
             self.message = error;
             return Ok(String::new());
         }
-        self.sale_edit_copy()?;
+        let focus_line = self.sale_edit_copy()?.focus_line.take();
         let old = self.sale_edit_old_balance();
         let crates = self.bill_crates();
         let copy = self.sale_edit_copy()?.clone();
@@ -509,6 +538,7 @@ impl Trial {
             copy: &copy,
             old,
             crates: &crates,
+            focus_line,
         }))
     }
 
@@ -517,7 +547,7 @@ impl Trial {
         &mut self,
         terms: &HashMap<String, String>,
     ) -> Result<String, String> {
-        self.sale_edit_apply(terms, false)?;
+        self.sale_edit_apply(terms, false, None)?;
         self.sale_edit_body()
     }
 
@@ -536,6 +566,7 @@ impl Trial {
             copy: &copy,
             old,
             crates: &crates,
+            focus_line: None,
         }))
     }
 
@@ -646,13 +677,11 @@ impl Trial {
         self.sale_cancel = Some(CancelDialog {
             id,
             reason: String::new(),
-            asking: false,
         });
         Ok(())
     }
 
-    /// The Cancel Bill form: "Cancel this bill", or closed by Esc or the backdrop (asked first
-    /// once a Reason is typed).
+    /// The Cancel Bill form: "Cancel this bill".
     pub(crate) fn sale_cancel(&mut self, terms: &HashMap<String, String>) -> Result<(), String> {
         self.require(Capability::CancelSale)?;
         let id = field(terms, "id")
@@ -660,16 +689,6 @@ impl Trial {
             .or_else(|| self.sale_cancel.as_ref().map(|dialog| dialog.id))
             .ok_or("Unknown bill.")?;
         let reason = field(terms, "reason").unwrap_or_default().trim().to_owned();
-        if field(terms, "intent") == Some("dismiss") {
-            match self.sale_cancel.as_mut() {
-                Some(dialog) if !reason.is_empty() => {
-                    dialog.reason = reason;
-                    dialog.asking = true;
-                }
-                _ => self.sale_cancel = None,
-            }
-            return Ok(());
-        }
         let invoice = self
             .posted
             .sale_summary(self.role(), id)
@@ -689,14 +708,6 @@ impl Trial {
     pub(crate) fn sale_cancel_close(&mut self) -> Result<(), String> {
         self.require(Capability::CancelSale)?;
         self.sale_cancel = None;
-        Ok(())
-    }
-
-    pub(crate) fn sale_cancel_keep(&mut self) -> Result<(), String> {
-        self.require(Capability::CancelSale)?;
-        if let Some(dialog) = self.sale_cancel.as_mut() {
-            dialog.asking = false;
-        }
         Ok(())
     }
 

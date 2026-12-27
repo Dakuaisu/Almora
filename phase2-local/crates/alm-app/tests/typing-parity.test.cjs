@@ -224,3 +224,264 @@ test("a word composed with an input method is written once as live replies draw 
     }
   });
 });
+
+// Items 1, 2 and 6 in Chrome with real keys and slowed replies (600-700 ms).
+const slowParityStub = `
+window.__delay = 650;
+window.__state = {
+  bill: { unit: "Packet", rate: "60.00", qty: "1", loading: "0", item_q: "", item_qty: "1", rowProduct: "1" },
+  edit: { unit: "Packet", rate: "60.00", qty: "1", add_q: "", add_qty: "1" },
+  gst: { customer: "", item_0: "" },
+};
+const normal = (unit) => (unit === "Piece" ? "12.50" : "60.00");
+const fmt2 = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(2) : v; };
+const applyLine = (s, terms, unitKey, rateKey, qtyKey) => {
+  const changed = (terms._changed || "").split(/\\s+/).filter(Boolean);
+  const up = changed.lastIndexOf(unitKey);
+  const rp = changed.lastIndexOf(rateKey);
+  if (terms[qtyKey] !== undefined) s.qty = terms[qtyKey];
+  if (up >= 0) s.unit = terms[unitKey];
+  if (rp >= 0 && rp > up) s.rate = fmt2(terms[rateKey]);
+  else if (up >= 0) s.rate = normal(s.unit);
+};
+const esc = (t) => String(t).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const billBody = () => {
+  const s = window.__state.bill;
+  return '<div id="bill-body">'
+    + '<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="1" data-product="' + s.rowProduct + '" data-live="bill_live" data-target="bill-body">'
+    + '<input type="hidden" name="line" value="1">'
+    + '<select id="bill-unit-1" name="unit"><option value="Packet"' + (s.unit === "Packet" ? " selected" : "") + '>Packet</option><option value="Piece"' + (s.unit === "Piece" ? " selected" : "") + '>Piece</option></select>'
+    + '<input id="bill-rate-1" name="rate" inputmode="decimal" value="' + esc(s.rate) + '" data-select>'
+    + '<input id="bill-qty-1" name="qty" inputmode="numeric" value="' + esc(s.qty) + '" data-select>'
+    + '</form>'
+    + '<form id="bill-item" data-action="bill_add" data-payload="line">'
+    + '<div class="autobox"><input id="bill-item-q" name="product_q" data-search="bill_item_search" aria-controls="bill-item-list" value=""><button type="button" data-search-open>Browse</button><div class="autolist" id="bill-item-list"></div></div>'
+    + '<input id="bill-item-qty" name="quantity" inputmode="numeric" value="1">'
+    + '</form>'
+    + '<input id="bill-loading" form="bill-header" name="loading" inputmode="decimal" value="' + esc(s.loading) + '">'
+    + '</div>';
+};
+const billPage = () => '<template id="screen-session" data-account="Owner A" data-authority="" data-dot=""></template>'
+  + '<template id="screen-nav" data-title="New Bill" data-subtitle="" data-tab="bill"></template>'
+  + '<form id="bill-header" data-action="bill_header" data-payload="header" data-live="bill_header_live" data-target="bill-body" data-flush>'
+  + '<input id="bill-customer" name="customer_q" value="Buyer">'
+  + '<button id="bill-save" type="submit" name="intent" value="save">Save</button>'
+  + '</form>'
+  + billBody();
+const editParts = () => {
+  const s = window.__state.edit;
+  return '<div id="edit-note"></div>'
+    + '<div id="edit-items">'
+    + '<select id="edit-unit-0" name="unit_0"><option value="Packet"' + (s.unit === "Packet" ? " selected" : "") + '>Packet</option><option value="Piece"' + (s.unit === "Piece" ? " selected" : "") + '>Piece</option></select>'
+    + '<input id="edit-rate-0" name="rate_0" inputmode="decimal" value="' + esc(s.rate) + '" data-select>'
+    + '<input id="edit-qty-0" name="qty_0" inputmode="numeric" value="' + esc(s.qty) + '" data-select>'
+    + '<div class="autobox"><input id="edit-item-q" name="add_q" data-search="sale_edit_item_search" aria-controls="edit-item-list" value="" data-keep><button type="button" data-search-open>Browse</button><div class="autolist" id="edit-item-list"></div></div>'
+    + '<input id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" data-keep>'
+    + '</div>'
+    + '<div id="edit-totals"></div>';
+};
+const editPage = () => '<template id="screen-session" data-account="Owner A" data-authority="" data-dot=""></template>'
+  + '<template id="screen-nav" data-title="Sales" data-subtitle="" data-tab="sales"></template>'
+  + '<template id="screen-modal"><div class="modal"><div class="body"><form id="edit-form" data-action="sale_edit_save" data-payload="terms" data-live="sale_edit_live" data-target="edit-items" data-flush novalidate>'
+  + editParts()
+  + '</form></div></div></template>';
+const gstLines = () => '<div id="gst-lines"><div class="autobox"><input id="gst-item-0" name="item_0" data-search="gst_item_search" aria-controls="gst-item-list-0" value="' + esc(window.__state.gst.item_0) + '"><button type="button" data-search-open>Browse</button><div class="autolist" id="gst-item-list-0"></div></div></div>';
+const gstPage = () => '<template id="screen-session" data-account="Owner A" data-authority="" data-dot=""></template>'
+  + '<template id="screen-nav" data-title="GST" data-subtitle="" data-tab="gstsales"></template>'
+  + '<form data-action="gst_submit" data-payload="terms" data-live="gst_live" data-target="gst-lines">'
+  + '<input id="gst-customer" name="customer" value="' + esc(window.__state.gst.customer) + '">'
+  + '<div id="gst-gstin-note"></div><div id="gst-state-box"></div><div id="gst-pos-box"></div><div id="gst-eway-note"></div>'
+  + gstLines() + '</form>';
+const wait = () => new Promise((d) => setTimeout(d, window.__delay));
+window.__inflight = 0; window.__done = 0;
+window.__TAURI__ = { core: { invoke: async (command, args) => {
+  if (command === "start" || command === "bill_screen") return billPage();
+  if (command === "edit_screen") return editPage();
+  if (command === "gst_screen") return gstPage();
+  if (/_search$/.test(command)) return '<div role="option"><button type="button" data-fill="x=1">Synthetic Lime</button></div>';
+  window.__inflight += 1;
+  try {
+    await wait();
+    if (command === "bill_live") { applyLine(window.__state.bill, args.terms, "unit", "rate", "qty"); return billBody(); }
+    if (command === "bill_header_live") { if (args.header.loading !== undefined) window.__state.bill.loading = args.header.loading; return billBody(); }
+    if (command === "bill_header") {
+      if (window.__nextProduct) window.__state.bill.rowProduct = window.__nextProduct;
+      return billPage();
+    }
+    if (command === "sale_edit_live") { applyLine(window.__state.edit, args.terms, "unit_0", "rate_0", "qty_0"); return editParts(); }
+    if (command === "gst_live") {
+      window.__state.gst.customer = args.terms.customer ?? "";
+      window.__state.gst.item_0 = args.terms.item_0 ?? "";
+      return '<div id="gst-gstin-note"></div><div id="gst-state-box"></div><div id="gst-pos-box"></div><div id="gst-eway-note"></div>' + gstLines();
+    }
+    return billPage();
+  } finally {
+    window.__inflight -= 1;
+    window.__done += 1;
+  }
+} } };`;
+
+test("fast typing, Tab-replace, and typing during slow replies keep every figure on New Bill, Edit Bill, and GST", { skip: !browser && "Chrome/Chromium is not installed", timeout: 240000 }, async () => {
+  await inChrome(slowParityStub, async (call, js) => {
+    const until = async (expr, label, limit = 8000) => {
+      const deadline = Date.now() + limit;
+      while (Date.now() < deadline) {
+        if (await js(`Boolean(${expr})`)) return;
+        await sleep(50);
+      }
+      assert.fail(`timed out waiting for ${label}`);
+    };
+    const typeText = async (text, gap = 30) => {
+      for (const ch of text) {
+        await call("Input.insertText", { text: ch });
+        await sleep(gap);
+      }
+    };
+    const tab = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await call("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      }
+      await sleep(30);
+    };
+    const reset = async (cmd) => {
+      await call("Page.reload");
+      await until('document.getElementById("bill-rate-1")', "initial bill page");
+      if (cmd) {
+        await js(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)}).then((h) => { document.getElementById("view").innerHTML = h; const m = document.getElementById("view").querySelector("#screen-modal"); document.getElementById("modalmount").replaceChildren(...(m ? [m.content] : [])); document.getElementById("overlay").classList.toggle("show", Boolean(m)); });`);
+        await until(cmd === "edit_screen" ? 'document.getElementById("edit-rate-0")' : 'document.getElementById("gst-customer")', cmd);
+      }
+    };
+    const val = (id) => js(`document.getElementById(${JSON.stringify(id)})?.value`);
+    const selectAll = (id) => js(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.focus(); e.select(); })()`);
+    const done = () => js("window.__done");
+
+    // Item 1: New Bill fast rate 77, Tab, qty 4 with no pause; unit Piece then rate 9; rate then unit.
+    let mark = await done();
+    await selectAll("bill-rate-1");
+    await typeText("77");
+    await tab();
+    await typeText("4");
+    await until(`window.__done > ${mark} && window.__inflight === 0 && document.getElementById("bill-rate-1")?.value === "77.00" && document.getElementById("bill-qty-1")?.value === "4"`, "New Bill fast rate+qty");
+    assert.deepEqual([await val("bill-rate-1"), await val("bill-qty-1")], ["77.00", "4"], "New Bill fast rate+qty");
+
+    mark = await done();
+    await js('(() => { const e = document.getElementById("bill-unit-1"); e.focus(); e.value = "Piece"; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await selectAll("bill-rate-1");
+    await typeText("9");
+    await until(`window.__done > ${mark} && window.__inflight === 0 && window.__state.bill.unit === "Piece" && window.__state.bill.rate === "9.00"`, "New Bill unit+rate");
+    assert.deepEqual([await val("bill-unit-1"), await val("bill-rate-1")], ["Piece", "9"], "New Bill unit+rate kept while focused");
+    await js('document.getElementById("bill-loading").focus()');
+    assert.deepEqual([await val("bill-unit-1"), await val("bill-rate-1")], ["Piece", "9.00"], "New Bill unit+rate formatted on blur");
+
+    mark = await done();
+    await selectAll("bill-rate-1");
+    await typeText("55");
+    await js('(() => { const e = document.getElementById("bill-unit-1"); e.focus(); e.value = "Packet"; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(`window.__done > ${mark} && window.__inflight === 0 && document.getElementById("bill-unit-1")?.value === "Packet" && document.getElementById("bill-rate-1")?.value === "60.00"`, "New Bill rate then unit resets");
+    assert.deepEqual([await val("bill-unit-1"), await val("bill-rate-1")], ["Packet", "60.00"], "New Bill rate then unit resets");
+
+    // Item 2: New Bill rate, Tab, wait through live reply, type 3 -> "3" (not "31").
+    await reset();
+    mark = await done();
+    await selectAll("bill-rate-1");
+    await typeText("50");
+    await tab();
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "New Bill rate reply before typing 3");
+    mark = await done();
+    await typeText("3");
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "New Bill qty 3 reply");
+    assert.equal(await val("bill-qty-1"), "3", "New Bill Tab-replace after slow reply");
+
+    // Item 1 & 2 on Edit Bill.
+    await reset("edit_screen");
+    mark = await done();
+    await selectAll("edit-rate-0");
+    await typeText("77");
+    await tab();
+    await typeText("4");
+    await until(`window.__done > ${mark} && window.__inflight === 0 && document.getElementById("edit-rate-0")?.value === "77.00" && document.getElementById("edit-qty-0")?.value === "4"`, "Edit Bill fast rate+qty");
+    assert.deepEqual([await val("edit-rate-0"), await val("edit-qty-0")], ["77.00", "4"], "Edit Bill fast rate+qty");
+
+    mark = await done();
+    await js('(() => { const e = document.getElementById("edit-unit-0"); e.focus(); e.value = "Piece"; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await selectAll("edit-rate-0");
+    await typeText("9");
+    await until(`window.__done > ${mark} && window.__inflight === 0 && window.__state.edit.unit === "Piece" && window.__state.edit.rate === "9.00"`, "Edit Bill unit+rate");
+    assert.deepEqual([await val("edit-unit-0"), await val("edit-rate-0")], ["Piece", "9"], "Edit Bill unit+rate kept while focused");
+    await js('document.getElementById("edit-add-qty").focus()');
+    assert.deepEqual([await val("edit-unit-0"), await val("edit-rate-0")], ["Piece", "9.00"], "Edit Bill unit+rate formatted on blur");
+
+    mark = await done();
+    await selectAll("edit-rate-0");
+    await typeText("55");
+    await js('(() => { const e = document.getElementById("edit-unit-0"); e.focus(); e.value = "Packet"; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(`window.__done > ${mark} && window.__inflight === 0 && document.getElementById("edit-unit-0")?.value === "Packet" && document.getElementById("edit-rate-0")?.value === "60.00"`, "Edit Bill rate then unit resets");
+    assert.deepEqual([await val("edit-unit-0"), await val("edit-rate-0")], ["Packet", "60.00"], "Edit Bill rate then unit resets");
+
+    await reset("edit_screen");
+    mark = await done();
+    await selectAll("edit-rate-0");
+    await typeText("50");
+    await tab();
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "Edit Bill rate reply before typing 3");
+    mark = await done();
+    await typeText("3");
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "Edit Bill qty 3 reply");
+    assert.equal(await val("edit-qty-0"), "3", "Edit Bill Tab-replace after slow reply");
+
+    // Item 6: New Bill item & qty typed while loading charge reply is in flight.
+    await reset();
+    mark = await done();
+    await selectAll("bill-loading");
+    await typeText("2", 60);
+    await js('document.getElementById("bill-item-q").focus()');
+    await typeText("Synthetic", 80);
+    await selectAll("bill-item-qty");
+    await typeText("6", 60);
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "New Bill loading reply");
+    assert.deepEqual([await val("bill-loading"), await val("bill-item-q"), await val("bill-item-qty")], ["2", "Synthetic", "6"], "New Bill item & qty kept");
+
+    // Item 6: typing after pressing Save before slow new page returns (same row kept, different row skipped).
+    await reset();
+    mark = await done();
+    await js('document.getElementById("bill-save").click()');
+    await until('window.__inflight > 0', "Save in flight");
+    await selectAll("bill-item-q");
+    await typeText("Lime", 30);
+    await until(`window.__done > ${mark} && window.__inflight === 0 && Boolean(document.querySelector("#bill-item-list.show button"))`, "Save reply and reopened list");
+    assert.equal(await val("bill-item-q"), "Lime", "typed after press kept on same form");
+    assert.equal(await js('Boolean(document.querySelector("#bill-item-list.show button"))'), true, "search list reopened");
+
+    mark = await done();
+    await js('window.__nextProduct = "2"; document.getElementById("bill-save").click()');
+    await until('window.__inflight > 0', "second Save in flight");
+    await selectAll("bill-qty-1");
+    await typeText("9", 30);
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "second Save reply");
+    assert.equal(await val("bill-qty-1"), "1", "never put into another product's row");
+
+    // Item 6: GST form item typed while customer reply is in flight.
+    await reset("gst_screen");
+    mark = await done();
+    await js('document.getElementById("gst-customer").focus()');
+    await typeText("Buyer", 60);
+    await js('document.getElementById("gst-item-0").focus()');
+    await typeText("Synthetic", 80);
+    await until(`window.__done > ${mark} && window.__inflight === 0 && Boolean(document.querySelector("#gst-item-list-0.show button"))`, "GST reply and list");
+    assert.deepEqual([await val("gst-customer"), await val("gst-item-0")], ["Buyer", "Synthetic"], "GST item kept");
+    assert.equal(await js('Boolean(document.querySelector("#gst-item-list-0.show button"))'), true, "GST list open");
+
+    // Item 6: Edit Bill item & add-qty typed while a line's quantity reply is in flight.
+    await reset("edit_screen");
+    mark = await done();
+    await selectAll("edit-qty-0");
+    await typeText("2", 60);
+    await selectAll("edit-add-qty");
+    await typeText("5", 60);
+    await js('document.getElementById("edit-item-q").focus()');
+    await typeText("synth", 80);
+    await until(`window.__done > ${mark} && window.__inflight === 0 && Boolean(document.querySelector("#edit-item-list.show button"))`, "Edit Bill reply and list");
+    assert.deepEqual([await val("edit-qty-0"), await val("edit-add-qty"), await val("edit-item-q")], ["2", "5", "synth"], "Edit Bill item & add-qty kept");
+    assert.equal(await js('Boolean(document.querySelector("#edit-item-list.show button"))'), true, "Edit Bill list open");
+  });
+});

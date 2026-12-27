@@ -1,21 +1,44 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
 // Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
-// data-search inputs, data-copy, data-set buttons, data-upper boxes.
+// data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
+// data-keep and data-drop.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
 const overlay = document.getElementById("overlay");
 const mount = document.getElementById("modalmount");
 
+// The HTML's toast (L1407): a message over the page and any dialog, gone by itself, a long one
+// later than a short one. A refusal takes the place of the one before it.
+const toasts = document.getElementById("toasts");
+let refusal = null;
 function note(text, alert) {
-  const div = document.createElement("div");
-  div.className = "help no-print";
-  if (alert) div.setAttribute("role", "alert");
-  div.textContent = text;
-  // An open dialog covers the screen: its own body shows the note.
-  const body = overlay?.classList.contains("show") && mount?.querySelector(".modal .body");
-  (body || view).prepend(div);
+  const toast = document.createElement("div");
+  toast.className = alert ? "toast warn" : "toast good";
+  toast.setAttribute("role", alert ? "alert" : "status");
+  toast.textContent = text;
+  if (alert) {
+    refusal?.remove?.();
+    refusal = toast;
+  }
+  toasts.append(toast);
+  setTimeout(() => toast.remove?.(), Math.max(2600, text.length * 80));
+}
+
+// Rust names the wrong box as "FIELD\tid\tmessage" (as file_pick uses "COPY\t...").
+function refusalOf(error) {
+  const text = String(error);
+  if (!text.startsWith("FIELD\t")) return { id: null, text };
+  const [, id, ...rest] = text.split("\t");
+  return { id, text: rest.join("\t") };
+}
+const refusedBox = (id, edit) => (id && document.getElementById(id)) || edit?.input;
+function focusBox(box) {
+  if (!box) return;
+  box.scrollIntoView?.({ block: "center" });
+  box.focus?.();
+  box.select?.();
 }
 
 // Shows the modal Rust rendered in this response, or closes any open one.
@@ -24,8 +47,11 @@ function syncModal() {
   const modal = view.querySelector("#screen-modal");
   mount.replaceChildren(...(modal ? [modal.content] : []));
   overlay.classList.toggle("show", Boolean(modal));
-  const key = mount.querySelector(".modal[data-guard]")?.dataset.guard;
-  guarded = key ? { key, dirty: guarded?.key === key && guarded.dirty } : null;
+  const modalEl = mount.querySelector(".modal[data-guard]");
+  const key = modalEl?.dataset.guard;
+  guarded = key
+    ? { key, dirty: (guarded?.key === key && guarded.dirty) || modalEl.dataset.dirty !== undefined }
+    : null;
 }
 
 // A dialog Rust marks data-guard (the HTML's `guard`) asks before Esc or the backdrop throws
@@ -54,15 +80,51 @@ function answerDiscard(discard) {
   if (discard) return act(form.querySelector(".x[data-action]"));
 }
 
-async function run(command, args, source) {
-  if (timers.size) await sendEdits(source);
-  return show(invoke(command, args));
+// What changes Rust's state goes one request at a time, in the order it was asked for.
+let queue = Promise.resolve();
+let queued = 0;
+function inTurn(request) {
+  queued += 1;
+  const done = () => { queued -= 1; };
+  const answer = queued === 1
+    ? new Promise((resolve, reject) => {
+        try {
+          Promise.resolve(request()).then(resolve, reject);
+        } catch (error) {
+          reject(error);
+        }
+      })
+    : queue.then(request);
+  queue = answer.then(done, done);
+  return answer;
+}
+
+async function run(command, args, source, submitter) {
+  const asked = typing;
+  const drop = submitter?.dataset?.drop ?? source?.dataset?.drop;
+  const skip = drop === "self" ? source?.closest?.("form") : source;
+  const waiting = waitingEdits(skip);
+  if (waiting.length) {
+    const refused = (await Promise.all(waiting.map(sendOne))).find(Boolean);
+    // Nothing that would draw the screen again goes while something typed is refused, unless
+    // the control throws the text away on purpose (data-drop, or data-drop="self" on its line).
+    if (refused && drop !== "") {
+      focusBox(refusedBox(refused.id, refused.edit));
+      return note(refused.text, true);
+    }
+  }
+  return show(inTurn(() => invoke(command, args)), asked, source);
 }
 
 // Shows a screen Rust rendered (or the error it refused with).
-async function show(pending) {
+async function show(pending, asked = typing, source) {
   try {
     const html = await pending;
+    const late = typedSince(asked);
+    const { id: focusId } = document.activeElement ?? {};
+    const from = current;
+    const dialog = mount?.querySelector(".modal .body");
+    const [title, scrolled] = [dialog?.parentNode?.ariaLabel, dialog?.scrollTop];
     collapseSearch();
     view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
@@ -86,9 +148,34 @@ async function show(pending) {
     }
     if (theme) document.body?.classList?.toggle("privon", theme.dataset.privacy === "on");
     paper();
+    // Another screen starts at its top (go, L2169); the same dialog keeps its place.
+    if (current !== from) view.scrollTop = 0;
+    const again = mount?.querySelector(".modal .body");
+    if (scrolled && again?.parentNode?.ariaLabel === title) again.scrollTop = scrolled;
+    refusal?.remove?.();
+    refusal = null;
+    unsent.clear();
+    moveEdits();
+    enter(current === from && focusId);
+    for (const typed of late) putBack(typed);
   } catch (error) {
-    note(String(error), true);
+    const { id, text } = refusalOf(error);
+    const edit = source && edits.get(source);
+    const box = id
+      ? document.getElementById(id)
+      : (edit && (edit.refused || edit.changed.size) && edit.form.isConnected !== false ? edit.input : null);
+    focusBox(box);
+    note(text, true);
   }
+}
+
+// The box a new page is typed in first: the one Rust marks data-focus (a picked item's quantity,
+// L3676), else the one left, on the same screen. Never one behind a dialog.
+function enter(focusId) {
+  const root = overlay?.classList.contains("show") ? mount : view;
+  const left = focusId ? document.getElementById(focusId) : null;
+  const box = root?.querySelector("[data-focus]") ?? (root?.contains?.(left) ? left : null);
+  box?.focus?.();
 }
 
 // A page with #printable prints as the HTML's print windows do: the app's styles are for the
@@ -144,7 +231,7 @@ window.almBack = () => {
   const previous = visited.pop();
   if (!previous) return false;
   current = previous;
-  run("screen", { tab: previous });
+  run("screen", { tab: previous }, { dataset: { drop: "" } });
   return true;
 };
 
@@ -192,7 +279,7 @@ async function act(element, submitter) {
   const data = element.dataset;
   if (data.copy) return copy(data.copy, data.copied);
   if (action === "screen") {
-    return run("screen", { tab: data.tab });
+    return run("screen", { tab: data.tab }, element);
   }
   if (action === "print") {
     // Neither WKWebView nor Android's WebView implements window.print(): desktop asks Rust to
@@ -287,6 +374,8 @@ async function act(element, submitter) {
     }
   }
   const values = element.tagName === "FORM" ? fields(element, submitter) : {};
+  const changed = changedIn(element);
+  if (changed) values._changed = changed;
   const args = data.payload ? { [data.payload]: values } : values;
   if (data.line) args.line = Number(data.line);
   if (data.id !== undefined) args.id = data.id;
@@ -294,7 +383,7 @@ async function act(element, submitter) {
   if (data.period) args.period = data.period;
   if (data.q !== undefined) args.q = data.q;
   if (data.from) args.from = data.from;
-  return run(action, args, element);
+  return run(action, args, element, submitter);
 }
 
 // A live reply is one element, the form's data-target, or several, each replacing the element
@@ -315,64 +404,196 @@ function replaced(target, html) {
 let composing = null;
 const held = new Map();
 
-// data-live forms: send the fields (plus the edited box's name) after typing pauses, then
-// replace only the data-target fragment, keeping focus and caret in the box being typed in.
-// A reply is dropped if the form was typed in after it was sent: that typing sends its own.
-const timers = new Map();
+// What is typed and not held by Rust yet, by the box's id: a page or part drawn meanwhile has an
+// older text in that box.
+const unsent = new Map();
+let typing = 0;
+let lastTyped = null;
+function typedIn(input) {
+  typing += 1;
+  lastTyped = input.id;
+  if (input.id && input.type !== "checkbox") unsent.set(input.id, { text: input.value, at: typing });
+}
+
+// data-live forms: send the fields after typing pauses, then replace only the data-target
+// fragment, keeping focus and selection in the box being typed in. `_changed` names the boxes
+// edited since Rust last took them, the last one last: a rate and a quantity typed in one go
+// both count. At most one request is running and one waiting per form.
 const edits = new Map();
-async function live(form, input) {
-  const command = form.dataset.live;
-  const edit = edits.get(form);
-  // These forms are drawn again whole (a pick draws the bill again): a reply for the one drawn
-  // before would draw over the new page.
-  const redrawn = command === "gst_live" || command === "bill_header_live";
-  const current = () => (!redrawn || form.isConnected) && edits.get(form) === edit;
-  if (!current()) return;
-  // Typing still pending in another form goes first: this reply may draw that form again.
-  if (timers.size) await sendEdits(form);
-  if (!current()) return;
-  const values = fields(form);
-  values._changed = input.name || "";
-  const args = form.dataset.payload ? { [form.dataset.payload]: values } : values;
-  try {
-    const html = await invoke(command, args);
-    if (!current()) return;
-    const target = document.getElementById(form.dataset.target);
-    if (!target) return;
-    const parts = replaced(target, html);
-    if (composing && parts.some(([old]) => old.contains(composing))) {
-      held.set(form, input);
-      return;
+function edited(form, input) {
+  const edit = edits.get(form) || { form, changed: new Map(), sent: 0 };
+  edits.set(form, edit);
+  edit.changed.delete(input.name);
+  edit.changed.set(input.name, typing);
+  return Object.assign(edit, { input, at: typing });
+}
+
+function changedIn(form) {
+  return [...(edits.get(form)?.changed.keys() ?? [])].join(" ");
+}
+
+function liveLater(edit) {
+  clearTimeout(edit.timer);
+  // A box cleared to be typed in again is no mistake yet.
+  edit.timer = setTimeout(async () => {
+    const refused = await send(edit);
+    if (!refused || refused.noted) return;
+    const box = refusedBox(refused.id, edit);
+    if (box?.value !== "") {
+      refused.noted = true;
+      note(refused.text, true);
     }
-    const focused = document.activeElement;
-    const focusId = focused && focused.id;
-    const caret = focused && focused.selectionStart;
-    const typed = focused && focused.value;
-    for (const [old, part] of parts) {
-      if (part) old.replaceWith(part);
-      else old.outerHTML = html;
+  }, 250);
+}
+
+const flushes = (form) => form.dataset.live === "bill_live" || form.dataset.flush !== undefined;
+
+function sendOne(edit) {
+  clearTimeout(edit.timer);
+  if (edit.queued) return edit.queued.promise;
+  if (edit.inflight && edit.at <= edit.sent) return edit.inflight.promise;
+  if (!edit.inflight && edit.refused && edit.at <= edit.sent) return Promise.resolve(edit.refused);
+  return live(edit);
+}
+
+function send(edit) {
+  clearTimeout(edit.timer);
+  // Typing still waiting in another form goes first: this reply may draw that form again.
+  sendEdits(edit.form);
+  return sendOne(edit);
+}
+
+const onPage = (edit) => edits.get(edit.form) === edit && edit.form.isConnected !== false;
+
+// Resolves to what Rust refused, if it did.
+function live(edit) {
+  const token = {};
+  edit.queued = token;
+  const pending = (async () => {
+    let sent = 0;
+    try {
+      const html = await inTurn(() => {
+        if (edit.queued === token) edit.queued = null;
+        if (!onPage(edit) || !edit.changed.size) return null;
+        sent = typing;
+        edit.sent = sent;
+        edit.inflight = token;
+        const { live: command, payload } = edit.form.dataset;
+        const values = { ...fields(edit.form), _changed: changedIn(edit.form) };
+        return invoke(command, payload ? { [payload]: values } : values);
+      });
+      if (html === null || !onPage(edit)) return;
+      took(edit, sent);
+      const target = edit.at <= sent && document.getElementById(edit.form.dataset.target);
+      if (!target) return;
+      const parts = replaced(target, html);
+      if (composing && parts.some(([old]) => old.contains(composing))) held.set(edit.form, edit.input);
+      else drawParts(parts, html);
+    } catch (error) {
+      if (!onPage(edit) || edit.at > sent) return;
+      const { id, text } = refusalOf(error);
+      edit.refused = { edit, id, text };
+      return edit.refused;
+    } finally {
+      if (edit.inflight === token) edit.inflight = null;
+      if (edit.queued === token) edit.queued = null;
     }
-    const again = focusId && document.getElementById(focusId);
-    // Only a box that was replaced takes the focus back: focusing a date box again starts its
-    // entry over at the first part.
-    if (again && again !== focused) {
-      // The box being typed in keeps its text until it is left: "60.00" put back into a cleared
-      // rate would turn a typed 14 into 1460.00.
-      const shown = again.value;
-      if (focused === input && shown !== typed) {
-        again.value = typed;
-        again.addEventListener("blur", () => {
-          if (again.value === typed) again.value = shown;
-        });
-      }
-      again.focus();
-      // Email, number and date boxes have no caret to put back (setSelectionRange throws).
-      const caretBox = !again.type || ["text", "search", "url", "tel", "password", "textarea"].includes(again.type);
-      if (caret != null && caretBox && again.setSelectionRange) again.setSelectionRange(caret, caret);
-    }
-  } catch (error) {
-    if (current()) note(String(error), true);
+  })();
+  token.promise = pending;
+  return pending;
+}
+
+// Rust took what the form held when `sent` edits had been made.
+function took(edit, sent) {
+  for (const [name, at] of edit.changed) if (at <= sent) edit.changed.delete(name);
+  for (const [id, { at }] of unsent) {
+    const box = document.getElementById(id);
+    if (box?.dataset?.keep !== undefined) continue;
+    if (at <= sent && (!box || liveForm(box) === edit.form)) unsent.delete(id);
   }
+  if (edit.refused) {
+    refusal?.remove?.();
+    refusal = null;
+  }
+  edit.refused = false;
+}
+
+// Draws the parts of a live reply, keeping the focus and what is typed.
+function drawParts(parts, html) {
+  const focused = document.activeElement;
+  const { id: focusId, value: text, selectionStart: start, selectionEnd: end } = focused ?? {};
+  const searching = openSearch && openSearch.input === focused;
+  const kept = [...unsent].filter(([id]) => parts.some(([old]) => old.contains?.(document.getElementById(id))));
+  for (const [old, part] of parts) {
+    if (part) old.replaceWith(part);
+    else old.outerHTML = html;
+  }
+  for (const [id, typed] of kept) {
+    const box = document.getElementById(id);
+    if (box) box.value = typed.text;
+  }
+  moveEdits();
+  const again = focusId && document.getElementById(focusId);
+  // Only a box that was replaced takes the focus back: focusing a date box again starts its
+  // entry over at the first part.
+  if (!again || again === focused) return;
+  // The box being typed in keeps its text until it is left: "60.00" put back into a cleared rate
+  // would turn a typed 14 into 1460.00.
+  const shown = again.value;
+  if (focusId === lastTyped && shown !== text) {
+    again.value = text;
+    again.addEventListener("blur", () => {
+      if (again.value === text) again.value = shown;
+    });
+  }
+  again.focus();
+  // A box entered with Tab is selected whole, so that typing replaces it.
+  select(again, start, text && start === 0 && end === text.length ? again.value.length : end);
+  if (searching) startSearch(again);
+}
+
+// Email, number and date boxes have no selection to put back (setSelectionRange throws).
+function select(box, start, end) {
+  const selects = !box.type || ["text", "search", "url", "tel", "password", "textarea"].includes(box.type);
+  if (start != null && selects && box.setSelectionRange) box.setSelectionRange(start, end);
+}
+
+// A form drawn again takes over what is still waiting on the one it replaces.
+function moveEdits() {
+  for (const [form, edit] of [...edits]) {
+    if (form.isConnected !== false) continue;
+    edits.delete(form);
+    const box = edit.changed.size && edit.input.id && document.getElementById(edit.input.id);
+    const again = box && unsent.has(box.id) && liveForm(box);
+    if (again) edits.set(again, Object.assign(edit, { form: again, input: box }));
+    else clearTimeout(edit.timer);
+  }
+}
+
+// What was typed after a page was asked for goes into the same box of the page that comes, when
+// nothing else in the box's form differs: another row may stand in that place.
+const otherFields = (box) => box?.form
+  && JSON.stringify([box.form.dataset.product, { ...fields(box.form), [box.name]: null }]);
+function typedSince(asked) {
+  return [...unsent].filter(([, { at }]) => at > asked).map(([id, { text }]) => {
+    const box = document.getElementById(id);
+    const { selectionStart: start, selectionEnd: end } = box ?? {};
+    return { id, text, start, end, others: otherFields(box), focused: box && box === document.activeElement };
+  }).filter(({ others }) => others);
+}
+
+function putBack({ id, text, start, end, others, focused }) {
+  const box = document.getElementById(id);
+  if (!box || otherFields(box) !== others) return;
+  box.value = text;
+  if (focused && (!overlay?.classList.contains("show") || overlay?.contains?.(box))) {
+    box.focus();
+    select(box, start, end);
+    if (box.dataset?.search) startSearch(box);
+  }
+  typedIn(box);
+  const form = liveForm(box);
+  if (liveBox(box, form)) liveLater(edited(form, box));
 }
 
 // Keeps an open search list visible above an on-screen keyboard: the box is scrolled into the
@@ -462,7 +683,10 @@ function pick(option) {
   const hidden = [];
   for (const [name, value] of new URLSearchParams(option.dataset.fill)) {
     const box = form.elements.namedItem(name);
-    if (box) box.value = value;
+    if (box) {
+      box.value = value;
+      unsent.delete(box.id);
+    }
     if (box?.type === "hidden") hidden.push(name);
   }
   search.input.dataset.picked = hidden.join(",");
@@ -509,42 +733,41 @@ function liveForm(input) {
   return input.form?.dataset.live !== undefined ? input.form : input.closest?.("form[data-live]");
 }
 
+function liveBox(input, form) {
+  if (!form || input.dataset?.keep !== undefined) return false;
+  if (!input.dataset?.search) return true;
+  // A name typed in New Bill's header updates the bill as well. A search box in a form
+  // without data-flush, or inside the fragment its form draws (Edit Bill), sends nothing more.
+  const drawn = document.getElementById(form.dataset.target);
+  return form.dataset.flush !== undefined && !drawn?.contains?.(input);
+}
+
 function onInput(event) {
   markGuarded(event);
   const input = event.target;
   if (input.dataset?.upper !== undefined && !event.isComposing) upper(input);
+  typedIn(input);
   const form = liveForm(input);
   if (input.dataset.search) {
     dropPick(input);
     startSearch(input, { delay: 150 });
-    // A name typed in New Bill's header updates the bill as well. A search box in a form
-    // without data-flush, or inside the fragment its form draws (Edit Bill), sends nothing more.
-    const drawn = form && document.getElementById(form.dataset.target);
-    if (form?.dataset.flush === undefined || drawn?.contains(input)) return;
   }
-  if (!form) return;
-  edits.set(form, (edits.get(form) || 0) + 1);
-  clearTimeout(timers.get(form)?.timer);
-  const send = () => {
-    clearTimeout(timer);
-    timers.delete(form);
-    return live(form, input);
-  };
-  const timer = setTimeout(send, 250);
-  timers.set(form, Object.assign(send, { timer }));
+  if (liveBox(input, form)) liveLater(edited(form, input));
 }
 
-// An action taken before the typing pause ends sends the typed bill lines first, or Save would
-// keep their old values. The form being submitted sends its own fields.
-async function sendEdits(source) {
-  for (const [form, send] of [...timers]) {
-    if (form === source) {
-      clearTimeout(send.timer);
-      timers.delete(form);
-    } else if (form.dataset.live === "bill_live" || form.dataset.flush !== undefined) {
-      await send();
-    }
+// An action first sends what is typed and Rust has not taken (New Bill's lines, and any form marked
+// data-flush), or Save would keep the old values. The form being submitted sends its own fields.
+function waitingEdits(source) {
+  const waiting = [];
+  for (const edit of edits.values()) {
+    if (edit.form === source) clearTimeout(edit.timer);
+    else if (edit.changed.size && flushes(edit.form)) waiting.push(edit);
   }
+  return waiting;
+}
+
+function sendEdits(source) {
+  return Promise.all(waitingEdits(source).map(sendOne));
 }
 
 // A data-set button fills named fields of its form with the values Rust rendered (a query
@@ -552,6 +775,11 @@ async function sendEdits(source) {
 function setFields(button) {
   const form = button.closest("form");
   if (!form) return;
+  const refused = edits.get(form);
+  if (refused?.refused) {
+    focusBox(refusedBox(refused.refused.id, refused));
+    return note(refused.refused.text, true);
+  }
   let first = null;
   for (const [name, value] of new URLSearchParams(button.dataset.set)) {
     const box = form.elements.namedItem(name);
@@ -564,11 +792,10 @@ function setFields(button) {
 }
 
 // The form's live update at once, in place of any still waiting for the typing pause.
-function liveNow(form, box) {
-  edits.set(form, (edits.get(form) || 0) + 1);
-  clearTimeout(timers.get(form)?.timer);
-  timers.delete(form);
-  return live(form, box);
+async function liveNow(form, box) {
+  typedIn(box);
+  const refused = await send(edited(form, box));
+  if (refused) note(refused.text, true);
 }
 
 function dismissOutside(target) {
@@ -610,8 +837,8 @@ function onSearchKey(event) {
 }
 
 // Esc and the dimmed backdrop close a dialog as its × does (the HTML's dismissModal), once any
-// open suggestion list has closed. A guarded dialog with something typed asks first; Edit Bill
-// and Cancel Bill mark the control that decides with data-dismiss. On the question, they keep
+// open suggestion list has closed. A guarded dialog with something typed asks first; dialogs
+// that decide on the server mark their control with data-dismiss. On the question, they keep
 // editing.
 function dismiss() {
   if (mount?.querySelector("[data-discard-question]")) return answerDiscard(false);
@@ -692,6 +919,10 @@ app.addEventListener("mousedown", (event) => {
   if (event.target.closest("button[data-fill],button[data-search-open]")) event.preventDefault();
 });
 app.addEventListener("focusout", onFocusOut);
+// The HTML's rate and quantity boxes select what they hold when entered (L3718).
+app.addEventListener("focusin", (event) => {
+  if (event.target.dataset?.select !== undefined) event.target.select?.();
+});
 document.addEventListener("compositionstart", (event) => {
   const mode = event.target.getAttribute?.("inputmode");
   composing = mode === "decimal" || mode === "numeric" ? null : event.target;
@@ -700,7 +931,10 @@ document.addEventListener("compositionend", (event) => {
   const box = event.target;
   composing = null;
   const form = liveForm(box);
-  if (box.dataset?.upper !== undefined && upper(box) && form && !held.has(form)) held.set(form, box);
+  if (box.dataset?.upper !== undefined && upper(box)) {
+    typedIn(box);
+    if (form && !held.has(form)) held.set(form, box);
+  }
   const waiting = [...held];
   held.clear();
   for (const [heldForm, input] of waiting) if (heldForm.isConnected) liveNow(heldForm, input);

@@ -451,3 +451,167 @@ fn edit_bill_builds_a_crate_and_changes_one() {
     save(&mut trial, "save");
     assert_eq!(lime(&mut trial), posted - 3);
 }
+
+#[test]
+fn crate_builder_changed_list_respects_template_and_price_order() {
+    let root = Root::new("crate-builder-changed-list");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let template = party_crate(&mut trial);
+    new_bill(&mut trial);
+    trial.bill_crate_build(None).unwrap();
+
+    // Old price on screen does NOT freeze the suggestion when _changed does not name price.
+    trial
+        .bill_crate_live(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("product_0", "1"),
+            ("qty_0", "2"),
+            ("unit_0", "Case"),
+            ("price", "0"),
+            ("_changed", "qty_0"),
+        ]))
+        .unwrap();
+    let b = trial.crate_builder.as_ref().unwrap();
+    assert!(!b.touched, "old price must not freeze suggestion");
+    assert_ne!(b.price, "0");
+
+    // Choosing a template and pressing Add to Bill straight away loads the template.
+    trial
+        .bill_crate_builder(map(&[
+            ("template", &template.to_string()),
+            ("price", "99"),
+            ("_changed", "price template"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let row = &trial.current.as_ref().unwrap().0.crate_rows()[0];
+    assert_eq!(row.name(), Some("Party Crate"));
+    assert_eq!(
+        row.rate(),
+        Some(alm_core::Money::from_minor_units(40_000)),
+        "price typed before template does not win"
+    );
+
+    // A price typed after the template wins.
+    trial.bill_crate_build(None).unwrap();
+    trial
+        .bill_crate_builder(map(&[
+            ("template", &template.to_string()),
+            ("price", "350"),
+            ("_changed", "template price"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let row = &trial.current.as_ref().unwrap().0.crate_rows()[1];
+    assert_eq!(row.name(), Some("Party Crate"));
+    assert_eq!(
+        row.rate(),
+        Some(alm_core::Money::from_minor_units(35_000)),
+        "price typed after template wins"
+    );
+}
+
+#[test]
+fn read_builder_keeps_open_crate_when_template_is_missing() {
+    let root = Root::new("crate-builder-keep-on-error");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    new_bill(&mut trial);
+    trial.bill_crate_build(None).unwrap();
+    trial
+        .bill_crate_live(map(&[("name", "Weekend Crate"), ("_changed", "name")]))
+        .unwrap();
+    let before = trial.crate_builder.clone();
+    assert_eq!(
+        trial.bill_crate_live(map(&[
+            ("name", "Broken"),
+            ("template", "99999"),
+            ("_changed", "name template"),
+        ])),
+        Err("Choose a saved crate.".into())
+    );
+    assert_eq!(
+        trial.crate_builder, before,
+        "dialog must stay open as before"
+    );
+    let body = trial
+        .bill_crate_live(map(&[("name", "Weekend Crate 2"), ("_changed", "name")]))
+        .unwrap();
+    assert!(body.contains("Weekend Crate 2"), "{body}");
+}
+
+#[test]
+fn crate_builder_cancel_matches_close_on_new_bill_and_edit_bill() {
+    let root = Root::new("crate-builder-cancel-close");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    new_bill(&mut trial);
+
+    // On New Bill, both × and Cancel send bill_crate_builder_close.
+    trial.bill_crate_build(None).unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains(r#"aria-label="Close" data-action="bill_crate_builder_close""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"data-drop data-action="bill_crate_builder_close">Cancel</button>"#),
+        "{html}"
+    );
+    assert!(!html.contains("sale_edit_crate_close"), "{html}");
+    let live = trial
+        .bill_crate_live(map(&[("name", "New Bill Crate"), ("_changed", "name")]))
+        .unwrap();
+    assert!(
+        live.contains(r#"data-drop data-action="bill_crate_builder_close">Cancel</button>"#),
+        "{live}"
+    );
+    assert!(!live.contains("sale_edit_crate_close"), "{live}");
+    trial.crate_builder = None;
+
+    // Post a bill, open Edit Bill, then open Crate Builder over Edit Bill:
+    // both × and Cancel must send sale_edit_crate_close.
+    trial
+        .bill_add(alm_core::ProductId::new(1), NonZeroU32::MIN)
+        .unwrap();
+    trial
+        .bill_header(Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            HeaderIntent::Save,
+        ))
+        .unwrap();
+    let id = trial.current.as_ref().unwrap().0.id();
+    trial
+        .sale_prepare(&Terms {
+            date: "2025-04-30".into(),
+            paid: "0".into(),
+            mode: String::new(),
+        })
+        .unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.refresh().unwrap();
+
+    trial.sale_edit_open(id).unwrap();
+    trial
+        .sale_edit_save(map(&[("id", &id.to_string()), ("intent", "build_crate")]))
+        .unwrap();
+    let html = trial.render("sales").unwrap();
+    assert!(
+        html.contains(r#"aria-label="Close" data-action="sale_edit_crate_close""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"data-drop data-action="sale_edit_crate_close">Cancel</button>"#),
+        "{html}"
+    );
+    assert!(!html.contains("bill_crate_builder_close"), "{html}");
+    let live = trial
+        .bill_crate_live(map(&[("name", "Edit Bill Crate"), ("_changed", "name")]))
+        .unwrap();
+    assert!(
+        live.contains(r#"data-drop data-action="sale_edit_crate_close">Cancel</button>"#),
+        "{live}"
+    );
+    assert!(!live.contains("bill_crate_builder_close"), "{live}");
+}

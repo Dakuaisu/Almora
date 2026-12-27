@@ -36,7 +36,9 @@ mod suppliers;
 mod widgets;
 
 pub use backup::{RestoredSummary, backup_section};
-pub use bill::{BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, unsaved_bill};
+pub use bill::{
+    BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, bill_status, unsaved_bill,
+};
 pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
 pub use counter::counter_screen;
 pub use crate_builder::{crate_builder, crate_builder_body};

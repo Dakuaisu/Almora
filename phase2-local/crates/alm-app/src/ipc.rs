@@ -110,6 +110,14 @@ mod tests {
                 .unwrap()
                 .contains("Synthetic Lime")
         );
+        let result = crate::with_html(&command, |_| -> Result<String, String> {
+            panic!("synthetic live failure")
+        });
+        assert!(result.unwrap_err().contains("stopped unexpectedly"));
+        assert_eq!(
+            crate::with_html(&command, |_| Ok("recovered".into())).unwrap(),
+            "recovered"
+        );
     }
 
     #[test]

@@ -12,8 +12,7 @@ use crate::{
 
 #[tauri::command(async)]
 pub fn bill_live(state: State<'_, AppState>, terms: LineTerms) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    trial.bill_live(&terms)
+    crate::with_html(&state, |trial| trial.bill_live(&terms))
 }
 
 #[tauri::command(async)]
@@ -42,8 +41,7 @@ pub fn bill_header(state: State<'_, AppState>, header: Header) -> Result<String,
 
 #[tauri::command(async)]
 pub fn bill_header_live(state: State<'_, AppState>, header: HeaderTyped) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    trial.bill_header_live(&header)
+    crate::with_html(&state, |trial| trial.bill_header_live(&header))
 }
 
 #[tauri::command(async)]

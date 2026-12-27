@@ -23,7 +23,6 @@ function harness(invoke, { session = null } = {}) {
   const view = {
     addEventListener() {},
     querySelector: (selector) => templates[selector] ?? null,
-    prepend(node) { notes.push(node); resolveReady(); },
     set innerHTML(value) { html = value; resolveReady(); },
     get innerHTML() { return html; },
   };
@@ -32,6 +31,7 @@ function harness(invoke, { session = null } = {}) {
     app: { addEventListener: (type, listener) => { if (type === "click") click = listener; } },
     view,
     nav: container(),
+    toasts: { append(node) { notes.push(node); resolveReady(); } },
     "top-actions": container(),
     ttl: {},
     tsub: {},
@@ -47,12 +47,22 @@ function harness(invoke, { session = null } = {}) {
       return {
         attributes: {},
         setAttribute(name, value) { this.attributes[name] = value; },
+        remove() {},
       };
     },
   };
   runInNewContext(glue, {
     document,
-    setTimeout: (fn, delay) => { retryDelays.push(delay); return setImmediate(fn); },
+    setTimeout: (fn, delay) => {
+      // Only start() retries (250 ms) run immediately; toast dismissal timers stay scheduled.
+      if (delay >= 2600) {
+        const t = setTimeout(fn, delay);
+        t.unref?.();
+        return t;
+      }
+      retryDelays.push(delay);
+      return setImmediate(fn);
+    },
     window: { __TAURI__: { core: { invoke } } },
   });
   return { click: (event) => click(event), ready, notes, retryDelays, elements, nav, actions };

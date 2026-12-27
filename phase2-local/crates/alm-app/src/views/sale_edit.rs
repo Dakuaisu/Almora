@@ -24,6 +24,8 @@ pub struct SaleEditView<'a> {
     pub old: Option<Money>,
     /// Saved crate templates (`(id, name)`).
     pub crates: &'a [(u64, String)],
+    /// 0-based line number whose quantity box takes focus on this draw only (`data-focus`).
+    pub focus_line: Option<usize>,
 }
 
 impl SaleEditView<'_> {
@@ -97,27 +99,11 @@ impl SaleEditView<'_> {
     }
 }
 
-const DISCARD: &str = r#"<p class="help" style="line-height:1.6">This form has changes that are not saved yet.</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="{keep}" data-dismiss>Keep editing</button><button class="btn danger" type="button" data-action="{close}">Discard changes</button></div>"#;
-
-/// The HTML's "Discard changes?" (`dismissModal` L1573-1593): Esc or the backdrop keeps editing.
-fn discard(keep: &str, close: &str) -> String {
-    super::modal(
-        "⚠️",
-        "Discard changes?",
-        keep,
-        false,
-        &DISCARD.replace("{keep}", keep).replace("{close}", close),
-    )
-}
-
-/// The Edit Bill dialog, or its question when it was closed unsaved by Esc or the backdrop.
+/// The Edit Bill dialog, guarded on the page so "Keep editing" keeps every box as typed.
 pub fn sale_edit_form(view: &SaleEditView<'_>) -> String {
     let copy = view.copy;
-    if copy.asking {
-        return discard("sale_edit_keep", "sale_edit_close");
-    }
     let body = format!(
-        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance. Any bill you were building on the New Bill tab is untouched.</div><form id="edit-form" data-action="sale_edit_save" data-payload="terms" data-live="sale_edit_live" data-target="edit-items" data-flush><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><button type="submit" name="intent" value="dismiss" data-dismiss hidden tabindex="-1" aria-hidden="true" formnovalidate></button>{}<div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px"><button class="btn" type="button" data-action="sale_edit_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save Changes</button></div></form>"#,
+        r#"<div class="help" style="margin-bottom:10px">Editing bill #{} — {}. Saving replaces it and recalculates stock and the customer's balance. Any bill you were building on the New Bill tab is untouched.</div><form id="edit-form" data-action="sale_edit_save" data-payload="terms" data-live="sale_edit_live" data-target="edit-items" data-flush novalidate><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>{}<div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px"><button class="btn" type="button" data-drop data-action="sale_edit_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save Changes</button></div></form>"#,
         copy.invoice,
         copy.opened.date.display(),
         copy.id,
@@ -127,12 +113,14 @@ pub fn sale_edit_form(view: &SaleEditView<'_>) -> String {
             fields + &items_and_totals(view)
         },
     );
-    super::modal(
+    super::widgets::guarded_modal_dirty(
         "🧾",
         &format!("Edit Bill #{}", copy.invoice),
         "sale_edit_close",
         true,
         &body,
+        "sale_edit",
+        copy.unsaved(),
     )
 }
 
@@ -172,9 +160,14 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
             )
         };
         let n = index + 1;
+        let focus = if view.focus_line == Some(index) {
+            " data-focus"
+        } else {
+            ""
+        };
         let _ = write!(
             html,
-            r#"<div class="bill-line"><b>{}</b><input class="inp num" value="{}" readonly tabindex="-1" aria-label="MRP for item {n}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="edit-unit-{index}" name="unit_{index}" aria-label="Unit for item {n}" style="padding:9px 4px">{}{}</select><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for item {n}"><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Quantity for item {n}" placeholder="{}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove:{index}" aria-label="Remove item {n}" formnovalidate>×</button></span></div>"#,
+            r#"<div class="bill-line"><b>{}</b><input class="inp num" value="{}" readonly tabindex="-1" aria-label="MRP for item {n}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="edit-unit-{index}" name="unit_{index}" aria-label="Unit for item {n}" style="padding:9px 4px">{}{}</select><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for item {n}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Quantity for item {n}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove:{index}" aria-label="Remove item {n}" formnovalidate>×</button></span></div>"#,
             esc(&view.name(product, edited.keep)),
             view.mrp(product, edited.keep)
                 .map_or_else(String::new, crate::gst_print::fmt_rupees),
@@ -197,7 +190,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
             .map_or_else(|| "—".to_owned(), |a| format!("<b>₹{}</b>", inr(*a)));
         let _ = write!(
             html,
-            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="submit" name="intent" value="edit_crate:{row}" style="display:block;font-size:11px;text-align:left" aria-label="Edit crate {}" formnovalidate>{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}"><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Crates of {}" required><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
+            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="submit" name="intent" value="edit_crate:{row}" style="display:block;font-size:11px;text-align:left" aria-label="Edit crate {}" formnovalidate>{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Crates of {}" required data-select><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
             esc(name),
             esc(name),
             esc(&view.fixture.crate_row_contents(&edited.row)),
@@ -213,7 +206,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
     }
     let _ = write!(
         html,
-        r#"<div class="bill-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-item-list" id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off"><input type="hidden" name="add_product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity"><span class="num muted">—</span><span></span></div>"#,
+        r#"<div class="bill-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-item-list" id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off" data-keep><input type="hidden" name="add_product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity" data-keep><span class="num muted">—</span><span></span></div>"#,
         search_popup("edit-item-list", "Item")
     );
     // The same form as New Bill (`buildBillForm`): a crate built here, as there.
@@ -225,7 +218,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
         }
         let _ = write!(
             html,
-            r#"<div class="bill-line"><select class="inp" name="add_crate" aria-label="Crate template"><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="edit-add-crates" name="add_crates" inputmode="numeric" value="1" aria-label="Crates"><span class="num muted">—</span><button class="btn sm" type="submit" name="intent" value="crate" formnovalidate>📦 Add Crate</button></div>"#
+            r#"<div class="bill-line"><select class="inp" id="edit-add-crate" name="add_crate" aria-label="Crate template" data-keep><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="edit-add-crates" name="add_crates" inputmode="numeric" value="1" aria-label="Crates" data-keep><span class="num muted">—</span><button class="btn sm" type="submit" name="intent" value="crate" formnovalidate>📦 Add Crate</button></div>"#
         );
     }
     html += "</div></div>";
@@ -339,30 +332,27 @@ fn totals(
     );
 }
 
-/// The HTML's Cancel Bill dialog with its optional Reason, or its question once a typed Reason
-/// is closed by Esc or the backdrop.
+/// The HTML's Cancel Bill dialog with its optional Reason, guarded on the page.
 pub fn sale_cancel_form(
     fixture: &ConfirmationFixture,
     role: Role,
     dialog: &CancelDialog,
 ) -> Result<String, alm_core::confirmation::ConfirmationError> {
-    if dialog.asking {
-        return Ok(discard("sale_cancel_keep", "sale_cancel_close"));
-    }
     let (invoice, customer, total, _) = fixture.sale_summary(role, dialog.id)?;
     let body = format!(
-        r#"<form data-action="sale_cancel" data-payload="terms"><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><button type="submit" name="intent" value="dismiss" data-dismiss hidden tabindex="-1" aria-hidden="true" formnovalidate></button><p class="help" style="line-height:1.6">Bill #{invoice} ({}, {}) will be marked CANCELLED. It stays in the list for the record, but stock and the customer's balance are restored as if it was never billed. The bill number stays used.</p><div class="field" style="margin-top:10px"><label for="cancel-reason">Reason</label><input id="cancel-reason" class="inp" name="reason" value="{}" placeholder="e.g. entry mistake / order returned" autocomplete="off"></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-action="sale_cancel_close">Close</button><button class="btn danger" type="submit" name="intent" value="cancel">Cancel this bill</button></div></form>"#,
+        r#"<form data-action="sale_cancel" data-payload="terms"><input type="hidden" name="id" value="{}"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><p class="help" style="line-height:1.6">Bill #{invoice} ({}, {}) will be marked CANCELLED. It stays in the list for the record, but stock and the customer's balance are restored as if it was never billed. The bill number stays used.</p><div class="field" style="margin-top:10px"><label for="cancel-reason">Reason</label><input id="cancel-reason" class="inp" name="reason" value="{}" placeholder="e.g. entry mistake / order returned" autocomplete="off"></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-drop data-action="sale_cancel_close">Close</button><button class="btn danger" type="submit" name="intent" value="cancel">Cancel this bill</button></div></form>"#,
         dialog.id,
         esc(&customer),
         money_r(total),
         esc(&dialog.reason),
     );
-    Ok(super::modal(
+    Ok(super::guarded_modal(
         "🚫",
         &format!("Cancel Bill #{invoice}"),
         "sale_cancel_close",
         false,
         &body,
+        "sale_cancel",
     ))
 }
 

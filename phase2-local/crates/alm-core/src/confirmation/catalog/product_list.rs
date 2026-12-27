@@ -82,8 +82,9 @@ fn price_text(text: &str, signed: bool) -> Result<Money, ProductEntryError> {
 }
 
 impl ProductEntry {
-    /// The live price recalculation (`recalc`): typing buy or margin sets sell = buy + margin;
-    /// typing sell sets margin = sell - buy. The entry's prices are replaced; nothing is saved.
+    /// The live price recalculation (`recalc`): applies each changed price field in the order
+    /// typed, on the entry's current prices (HTML L7690-7694: typing buy or margin sets sell,
+    /// typing sell sets margin). The entry's prices are replaced; nothing is saved.
     ///
     /// # Errors
     /// Rejects inexact or negative buy/sell text and arithmetic overflow, leaving prices unchanged.
@@ -92,27 +93,17 @@ impl ProductEntry {
         buy: &str,
         margin: &str,
         sell: &str,
-        changed: PriceField,
+        changed: &[PriceField],
     ) -> Result<(), ProductEntryError> {
-        let (buy, margin, sell) = (
-            price_text(buy, false)?,
-            price_text(margin, true)?,
-            price_text(sell, false)?,
-        );
         let mut next = self.clone();
-        let steps = match changed {
-            PriceField::Buy => [
-                ProductPriceInput::Margin(margin),
-                ProductPriceInput::Buy(buy),
-            ],
-            PriceField::Margin => [
-                ProductPriceInput::Buy(buy),
-                ProductPriceInput::Margin(margin),
-            ],
-            PriceField::Sell => [ProductPriceInput::Buy(buy), ProductPriceInput::Sell(sell)],
-        };
-        for step in steps {
-            next.apply_price(step).map_err(ProductEntryError::Catalog)?;
+        for &field in changed {
+            let input = match field {
+                PriceField::Buy => ProductPriceInput::Buy(price_text(buy, false)?),
+                PriceField::Margin => ProductPriceInput::Margin(price_text(margin, true)?),
+                PriceField::Sell => ProductPriceInput::Sell(price_text(sell, false)?),
+            };
+            next.apply_price(input)
+                .map_err(ProductEntryError::Catalog)?;
         }
         *self = next;
         Ok(())
@@ -274,7 +265,7 @@ mod tests {
             .open_product_entry(Role::Owner, ProductId::new(2))
             .unwrap();
         entry
-            .preview_prices("38", "", "62.50", PriceField::Sell)
+            .preview_prices("38", "", "62.50", &[PriceField::Buy, PriceField::Sell])
             .unwrap();
         let p = entry.pricing();
         assert_eq!(
@@ -285,23 +276,94 @@ mod tests {
             ),
             (3_800, 2_450, 6_250)
         );
+        // Un-named box texts are ignored: only buy is applied, using the entry's own margin.
         entry
-            .preview_prices("40", "24.50", "62.50", PriceField::Buy)
+            .preview_prices("40", "999", "999", &[PriceField::Buy])
             .unwrap();
-        assert_eq!(entry.pricing().sell().minor_units(), 6_450);
+        assert_eq!(
+            (
+                entry.pricing().buy().minor_units(),
+                entry.pricing().margin().minor_units(),
+                entry.pricing().sell().minor_units()
+            ),
+            (4_000, 2_450, 6_450)
+        );
+        // Only margin is applied, using the entry's own buy.
         entry
-            .preview_prices("40", "-2", "", PriceField::Margin)
+            .preview_prices("999", "-2", "999", &[PriceField::Margin])
             .unwrap();
-        assert_eq!(entry.pricing().sell().minor_units(), 3_800);
+        assert_eq!(
+            (
+                entry.pricing().buy().minor_units(),
+                entry.pricing().margin().minor_units(),
+                entry.pricing().sell().minor_units()
+            ),
+            (4_000, -200, 3_800)
+        );
+        // Only sell is applied, using the entry's own buy.
         entry
-            .preview_prices("40", "", "30", PriceField::Sell)
+            .preview_prices("999", "999", "30", &[PriceField::Sell])
             .unwrap();
-        assert_eq!(entry.pricing().margin().minor_units(), -1_000);
+        assert_eq!(
+            (
+                entry.pricing().buy().minor_units(),
+                entry.pricing().margin().minor_units(),
+                entry.pricing().sell().minor_units()
+            ),
+            (4_000, -1_000, 3_000)
+        );
+        // Order matters: Sell then Buy keeps the new margin; Buy then Sell sets margin from the new buy.
+        let mut sell_then_buy = entry.clone();
+        sell_then_buy
+            .preview_prices("50", "", "70", &[PriceField::Sell, PriceField::Buy])
+            .unwrap();
+        assert_eq!(
+            (
+                sell_then_buy.pricing().buy().minor_units(),
+                sell_then_buy.pricing().margin().minor_units(),
+                sell_then_buy.pricing().sell().minor_units()
+            ),
+            (5_000, 3_000, 8_000)
+        );
+        let mut buy_then_sell = entry.clone();
+        buy_then_sell
+            .preview_prices("50", "", "70", &[PriceField::Buy, PriceField::Sell])
+            .unwrap();
+        assert_eq!(
+            (
+                buy_then_sell.pricing().buy().minor_units(),
+                buy_then_sell.pricing().margin().minor_units(),
+                buy_then_sell.pricing().sell().minor_units()
+            ),
+            (5_000, 2_000, 7_000)
+        );
+        // Buy then Margin sets sell = new buy + new margin.
+        let mut buy_then_margin = entry.clone();
+        buy_then_margin
+            .preview_prices("50", "15", "999", &[PriceField::Buy, PriceField::Margin])
+            .unwrap();
+        assert_eq!(
+            (
+                buy_then_margin.pricing().buy().minor_units(),
+                buy_then_margin.pricing().margin().minor_units(),
+                buy_then_margin.pricing().sell().minor_units()
+            ),
+            (5_000, 1_500, 6_500)
+        );
         let before = entry.clone();
-        assert!(entry.preview_prices("-1", "", "", PriceField::Buy).is_err());
         assert!(
             entry
-                .preview_prices("1", "x", "", PriceField::Margin)
+                .preview_prices("-1", "", "", &[PriceField::Buy])
+                .is_err()
+        );
+        assert!(
+            entry
+                .preview_prices("1", "x", "", &[PriceField::Margin])
+                .is_err()
+        );
+        assert!(
+            entry
+                .preview_prices("1", "", "abc", &[PriceField::Sell])
                 .is_err()
         );
         assert_eq!(entry, before);

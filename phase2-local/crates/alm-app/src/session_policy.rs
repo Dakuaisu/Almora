@@ -33,6 +33,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_item_search"
         | "bill_crate_add"
         | "bill_crate_quantity"
+        | "bill_crate_row_live"
         | "bill_crate_remove"
         | "bill_crate_build"
         | "bill_crate_builder"
@@ -50,15 +51,12 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "outbox_check" | "outbox_retry" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,
         "sales_filter" => C::Sales,
-        "sale_cancel_open" | "sale_cancel" | "sale_cancel_close" | "sale_cancel_keep" => {
-            C::CancelSale
-        }
+        "sale_cancel_open" | "sale_cancel" | "sale_cancel_close" => C::CancelSale,
         "sale_restore_open" | "sale_restore" | "sale_restore_close" => C::RestoreSale,
         "sale_edit_open"
         | "sale_edit_close"
         | "sale_edit_save"
         | "sale_edit_live"
-        | "sale_edit_keep"
         | "sale_edit_customer_search"
         | "sale_edit_crate_builder"
         | "sale_edit_crate_close"

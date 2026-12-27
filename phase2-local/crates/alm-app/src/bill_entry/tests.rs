@@ -341,6 +341,7 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
             twins: 2,
         }),
         entered: None,
+        focus_line: None,
     });
     assert!(
         twins_html.contains("2 customers have this name — check the mobile"),
@@ -624,4 +625,333 @@ fn a_typed_name_that_names_no_one_stays_in_the_box_without_the_earlier_customer(
     let saved = trial.saved_ids().unwrap();
     trial.fresh_bill(&saved).unwrap();
     assert_eq!(customer(&trial), DraftCustomer::Unassigned);
+}
+
+#[test]
+fn bill_line_changed_list_applies_unit_and_rate_in_typed_order() {
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    let id = crate::dec039_tests::six_pack(&mut trial);
+    trial.current = None;
+    trial.render("bill").unwrap();
+    trial.bill_add(id, NonZeroU32::MIN).unwrap();
+    let line = |qty: &str, unit: &str, rate: &str, changed: &str| LineTerms {
+        line: "1".into(),
+        qty: qty.into(),
+        unit: Some(unit.into()),
+        rate: Some(rate.into()),
+        changed: changed.into(),
+    };
+
+    // Rate 77 then qty 4 in one go keeps both.
+    trial
+        .bill_line(&line("4", "Packet", "77", "rate qty"))
+        .unwrap();
+    let got = trial.current.as_ref().unwrap().0.lines()[0];
+    assert_eq!(
+        (got.quantity().get(), got.rate()),
+        (4, Some(Money::from_minor_units(7_700)))
+    );
+
+    // Qty alone ignores a stale rate sitting in the box.
+    trial.bill_line(&line("5", "Packet", "99", "qty")).unwrap();
+    let got = trial.current.as_ref().unwrap().0.lines()[0];
+    assert_eq!(
+        (got.quantity().get(), got.rate()),
+        (5, Some(Money::from_minor_units(7_700)))
+    );
+
+    // Unit changed to Piece then rate 9 typed straight after keeps Piece and 9.
+    trial
+        .bill_line(&line("5", "Piece", "9", "unit rate"))
+        .unwrap();
+    let got = trial.current.as_ref().unwrap().0.lines()[0];
+    assert_eq!(
+        (got.unit(), got.rate()),
+        (
+            alm_core::SaleUnit::Piece,
+            Some(Money::from_minor_units(900))
+        )
+    );
+
+    // Rate typed first then unit changed after it resets to the unit's normal rate.
+    trial
+        .bill_line(&line("5", "Packet", "55", "rate unit"))
+        .unwrap();
+    let got = trial.current.as_ref().unwrap().0.lines()[0];
+    assert_eq!((got.unit(), got.rate()), (alm_core::SaleUnit::Case, None));
+
+    // Even when unit ends where it began, a named unit without a later rate resets to normal.
+    trial.bill_line(&line("5", "Packet", "55", "rate")).unwrap();
+    assert_eq!(
+        trial.current.as_ref().unwrap().0.lines()[0].rate(),
+        Some(Money::from_minor_units(5_500))
+    );
+    trial.bill_line(&line("5", "Packet", "55", "unit")).unwrap();
+    assert_eq!(trial.current.as_ref().unwrap().0.lines()[0].rate(), None);
+}
+
+#[test]
+fn new_bill_marks_focus_once_select_on_rate_qty_and_drop_controls() {
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial.render("bill").unwrap();
+    trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+    let first = trial.render("bill").unwrap();
+    assert!(first.contains(r#"id="bill-rate-1" name="rate" inputmode="decimal" value="118.00" aria-label="Rate for item 1" data-select>"#), "{first}");
+    assert!(first.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "{first}");
+    assert!(first.contains(r#"data-drop data-action="bill_fresh">Clear</button>"#));
+    assert!(first.contains(r#"data-drop data-action="bill_fresh">＋ Fresh Bill</button>"#));
+    assert!(first.contains(r#"data-drop data-action="screen" data-tab="sales">"#));
+    assert!(first.contains(r#"data-drop="self" data-action="bill_remove" data-id="1""#));
+    // Owner review, Save, Set customer, Add Item and Add Crate must NOT carry data-drop.
+    trial
+        .bill_header(header("batch1-customer", Intent::Save))
+        .unwrap();
+    let saved_html = trial.render("bill").unwrap();
+    assert!(!saved_html.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "data-focus is for one draw only");
+    assert!(
+        saved_html.contains(r#"data-drop data-action="screen" data-tab="review">"#),
+        "sidebar nav carries data-drop"
+    );
+    assert!(
+        !saved_html
+            .contains(r#"data-drop data-action="screen" data-tab="review">Owner review</button>"#),
+        "Owner review action button must not carry data-drop"
+    );
+    assert!(saved_html.contains(r#"<button class="btn" type="button" data-action="screen" data-tab="review">Owner review</button>"#));
+    assert!(!saved_html.contains(r#"data-drop data-action="bill_header""#));
+    let live = trial.bill_live(&LineTerms::quantity("1", "2")).unwrap();
+    assert!(
+        !live.contains("data-focus"),
+        "bill_live must not set data-focus"
+    );
+}
+
+#[test]
+fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review() {
+    use crate::bill_entry::crate_row::CrateRowTerms;
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial
+        .send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Party".into(),
+            price: Money::from_minor_units(40_000),
+            components: vec![(1, 2, false)],
+        }))
+        .unwrap();
+    let template = trial.bill_crates()[0].0;
+    trial.render("bill").unwrap();
+    trial.bill_crate_add(template, NonZeroU32::MIN).unwrap();
+    trial
+        .bill_header(header("batch1-customer", Intent::Save))
+        .unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(
+        html.contains(r#"data-live="bill_crate_row_live" data-target="bill-body" data-flush>"#),
+        "{html}"
+    );
+    assert!(html.contains(r#"id="bill-crate-rate-0" name="rate" inputmode="decimal" value="400.00" aria-label="Rate for crate Party" data-select>"#), "{html}");
+    assert!(html.contains(r#"id="bill-crates-0" name="quantity" inputmode="numeric" value="1" aria-label="Crates for Party" data-select required>"#), "{html}");
+    assert!(
+        html.contains(r#"data-drop="self" data-action="bill_crate_remove""#),
+        "{html}"
+    );
+    assert!(
+        html.contains("bill_crate_post"),
+        "unchanged saved crate posts via crate-sale"
+    );
+
+    // Bad quantities and rates are refused, naming the exact wrong box, without changing the draft.
+    for bad in ["0", "2.5", ""] {
+        assert_eq!(
+            trial
+                .bill_crate_row_live(&CrateRowTerms {
+                    line: "0".into(),
+                    quantity: bad.into(),
+                    rate: Some("400".into()),
+                    changed: "quantity rate".into(),
+                })
+                .unwrap_err(),
+            crate::field_error("bill-crates-0", "Quantity must be a positive whole number."),
+            "should refuse qty {bad:?}"
+        );
+    }
+    assert_eq!(
+        trial
+            .bill_crate_row_live(&CrateRowTerms {
+                line: "0".into(),
+                quantity: "1".into(),
+                rate: Some("-5".into()),
+                changed: "rate".into(),
+            })
+            .unwrap_err(),
+        crate::field_error("bill-crate-rate-0", "Enter the rate in rupees (0 or more).")
+    );
+    // Blank rate keeps the last rate while updating crates.
+    let body = trial
+        .bill_crate_row_live(&CrateRowTerms {
+            line: "0".into(),
+            quantity: "3".into(),
+            rate: Some("".into()),
+            changed: "quantity rate".into(),
+        })
+        .unwrap();
+    assert!(body.contains("<b>₹1,200.00</b>"), "{body}");
+    // Un-named rate is ignored when only quantity changed.
+    let body = trial
+        .bill_crate_row_live(&CrateRowTerms {
+            line: "0".into(),
+            quantity: "2".into(),
+            rate: Some("999".into()),
+            changed: "quantity".into(),
+        })
+        .unwrap();
+    assert!(body.contains("<b>₹800.00</b>"), "{body}");
+
+    // Changing the crate's rate makes it no longer the saved crate -> Owner review, not bill_crate_post.
+    let body = trial
+        .bill_crate_row_live(&CrateRowTerms {
+            line: "0".into(),
+            quantity: "2".into(),
+            rate: Some("350".into()),
+            changed: "rate".into(),
+        })
+        .unwrap();
+    assert!(body.contains("<b>₹700.00</b>"), "{body}");
+    assert!(!body.contains("bill_crate_post"), "{body}");
+    trial
+        .bill_header(header("batch1-customer", Intent::Save))
+        .unwrap();
+    let html = trial.render("bill").unwrap();
+    assert!(html.contains(">Owner review</button>"), "{html}");
+    assert!(!html.contains("bill_crate_post"), "{html}");
+
+    // Ordinary bill_line names the wrong box too, even when another box was edited after it.
+    trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+    assert_eq!(
+        trial
+            .bill_live(&LineTerms {
+                line: "1".into(),
+                qty: "2.5".into(),
+                unit: Some("Packet".into()),
+                rate: Some("99".into()),
+                changed: "qty rate".into(),
+            })
+            .unwrap_err(),
+        crate::field_error("bill-qty-1", "Quantity must be a positive whole number.")
+    );
+    assert_eq!(
+        trial
+            .bill_live(&LineTerms {
+                line: "1".into(),
+                qty: "2".into(),
+                unit: Some("Packet".into()),
+                rate: Some("-1".into()),
+                changed: "qty rate".into(),
+            })
+            .unwrap_err(),
+        crate::field_error("bill-rate-1", "Enter the rate in rupees (0 or more).")
+    );
+}
+
+#[test]
+fn new_bill_live_replies_update_saved_status_tag_without_redrawing_header() {
+    use crate::bill_entry::crate_row::CrateRowTerms;
+    const DATE: &str = "2025-04-30";
+    const SAVED: &str = r#"<span class="tag" id="bill-status">SAVED</span>"#;
+    const UNSAVED: &str = r#"<span class="tag" id="bill-status">UNSAVED</span>"#;
+
+    let root = Root::new();
+    let mut trial = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
+    trial
+        .send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Party".into(),
+            price: Money::from_minor_units(40_000),
+            components: vec![(1, 2, false)],
+        }))
+        .unwrap();
+    let template = trial.bill_crates()[0].0;
+    trial.render("bill").unwrap();
+    trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
+    trial.bill_crate_add(template, NonZeroU32::MIN).unwrap();
+
+    let save = |trial: &mut Trial, customer: &str, date: &str, loading: &str, note: &str| {
+        let mut h = header(customer, Intent::Save).noted(note);
+        h.date = date.into();
+        h.loading = Some(loading.into());
+        trial.bill_header(h).unwrap();
+    };
+    let check_live = |reply: &str, expected: &str, label: &str| {
+        assert!(
+            reply.starts_with(r#"<div id="bill-body">"#),
+            "{label}: {reply}"
+        );
+        assert!(reply.ends_with(expected), "{label}: {reply}");
+        assert!(!reply.contains(r#"id="bill-header""#), "{label}: {reply}");
+        assert!(!reply.contains(r#"id="bill-date""#), "{label}: {reply}");
+    };
+
+    save(&mut trial, "batch1-customer", DATE, "0", "");
+    let full = trial.render("bill").unwrap();
+    assert!(full.contains(SAVED), "{full}");
+    assert_eq!(full.matches(r#"id="bill-status""#).count(), 1, "{full}");
+
+    // No-op live reply keeps SAVED.
+    let noop = trial.bill_live(&LineTerms::quantity("1", "1")).unwrap();
+    check_live(&noop, SAVED, "noop");
+
+    // 1. Item quantity
+    let reply = trial.bill_live(&LineTerms::quantity("1", "3")).unwrap();
+    check_live(&reply, UNSAVED, "item qty");
+
+    // 2. Date
+    save(&mut trial, "batch1-customer", DATE, "0", "");
+    let reply = trial
+        .bill_header_live(
+            &HeaderTyped::new("batch1-customer", "Synthetic Customer", "2025-05-01", "0").noted(""),
+        )
+        .unwrap();
+    check_live(&reply, UNSAVED, "date");
+
+    // 3. Customer
+    save(&mut trial, "batch1-customer", "2025-05-01", "0", "");
+    let reply = trial
+        .bill_header_live(
+            &HeaderTyped::new("batch1-market", "Synthetic Market", "2025-05-01", "0").noted(""),
+        )
+        .unwrap();
+    check_live(&reply, UNSAVED, "customer");
+
+    // 4. Loading
+    save(&mut trial, "batch1-market", "2025-05-01", "0", "");
+    let reply = trial
+        .bill_header_live(
+            &HeaderTyped::new("batch1-market", "Synthetic Market", "2025-05-01", "2").noted(""),
+        )
+        .unwrap();
+    check_live(&reply, UNSAVED, "loading");
+
+    // 5. Note
+    save(&mut trial, "batch1-market", "2025-05-01", "2", "");
+    let reply = trial
+        .bill_header_live(
+            &HeaderTyped::new("batch1-market", "Synthetic Market", "2025-05-01", "2").noted("gate"),
+        )
+        .unwrap();
+    check_live(&reply, UNSAVED, "note");
+
+    // 6. Crate row
+    save(&mut trial, "batch1-market", "2025-05-01", "2", "gate");
+    let reply = trial
+        .bill_crate_row_live(&CrateRowTerms {
+            line: "0".into(),
+            quantity: "2".into(),
+            rate: Some("400".into()),
+            changed: "quantity".into(),
+        })
+        .unwrap();
+    check_live(&reply, UNSAVED, "crate row");
 }

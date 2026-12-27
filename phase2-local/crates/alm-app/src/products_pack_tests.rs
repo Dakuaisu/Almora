@@ -190,3 +190,45 @@ fn a_pack_of_six_sells_loose_pieces_and_refuses_a_new_pack_while_they_are_on_han
         26
     );
 }
+
+#[test]
+fn product_preview_and_save_apply_changed_price_fields_in_typed_order() {
+    let root = Root::new("products-changed-order");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
+    trial.product_save(&form("1")).unwrap();
+
+    // Save pressed straight after typing margin (with stale sell box "60") saves buy + margin.
+    trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, id).unwrap());
+    let mut typed = form("1");
+    typed.buy = "999".into(); // stale
+    typed.margin = "15".into();
+    typed.sell = "60".into(); // stale
+    typed.changed = "margin".into();
+    trial.product_save(&typed).unwrap();
+    let saved = trial.posted.open_product_entry(Role::Owner, id).unwrap();
+    assert_eq!(saved.pricing().buy().minor_units(), 3_000);
+    assert_eq!(saved.pricing().margin().minor_units(), 1_500);
+    assert_eq!(saved.pricing().sell().minor_units(), 4_500);
+
+    // Preview with "buy margin" applies buy first, then margin, computing sell = 40 + 12 = 52.
+    trial.products.form = Some(saved);
+    let mut preview = form("1");
+    preview.buy = "40".into();
+    preview.margin = "12".into();
+    preview.sell = "45".into(); // stale
+    preview.changed = "buy margin".into();
+    let html = trial.product_preview(&preview).unwrap();
+    assert!(
+        html.contains(r#"id="product-sell" name="sell" inputmode="decimal" value="52.00""#),
+        "{html}"
+    );
+
+    // Save with "buy margin" saves 52.00 even with stale sell box.
+    trial.product_save(&preview).unwrap();
+    let saved = trial.posted.open_product_entry(Role::Owner, id).unwrap();
+    assert_eq!(saved.pricing().buy().minor_units(), 4_000);
+    assert_eq!(saved.pricing().margin().minor_units(), 1_200);
+    assert_eq!(saved.pricing().sell().minor_units(), 5_200);
+}

@@ -136,7 +136,7 @@ fn suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart() {
     );
     assert!(html.contains("Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison."));
     assert!(html.contains(&format!(
-        r#"<button class="btn" type="button" data-action="supplier_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="supplier_delete" data-id="{shree}">Yes, continue</button>"#
+        r#"<button class="btn" type="button" data-drop data-action="supplier_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="supplier_delete" data-id="{shree}">Yes, continue</button>"#
     )));
     trial.supplier_delete(&shree).unwrap();
     let html = trial.render("suppliers").unwrap();

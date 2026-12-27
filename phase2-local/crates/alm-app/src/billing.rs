@@ -361,8 +361,7 @@ pub struct PayLive {
 
 #[tauri::command(async)]
 pub fn pay_live(state: State<'_, AppState>, terms: PayLive) -> Result<String, String> {
-    let trial = state.lock()?;
-    trial.pay_live(&terms.paid)
+    crate::with_html(&state, |trial| trial.pay_live(&terms.paid))
 }
 
 #[tauri::command(async)]
@@ -414,11 +413,6 @@ pub fn sale_cancel_close(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-pub fn sale_cancel_keep(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "sales", crate::Trial::sale_cancel_keep)
-}
-
-#[tauri::command(async)]
 pub fn sale_edit_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
     let id = id.value();
     with(&state, "sales", |trial| trial.sale_edit_open(id))
@@ -430,11 +424,6 @@ pub fn sale_edit_close(state: State<'_, AppState>) -> Result<String, String> {
         trial.sale_edit_close();
         Ok(())
     })
-}
-
-#[tauri::command(async)]
-pub fn sale_edit_keep(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "sales", crate::Trial::sale_edit_keep)
 }
 
 #[tauri::command(async)]
@@ -454,8 +443,7 @@ pub fn sale_edit_live(
     state: State<'_, AppState>,
     terms: std::collections::HashMap<String, String>,
 ) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    trial.sale_edit_live(&terms)
+    crate::with_html(&state, |trial| trial.sale_edit_live(&terms))
 }
 
 #[tauri::command(async)]

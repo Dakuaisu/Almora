@@ -66,6 +66,8 @@ pub(crate) struct Trial {
     /// The sale as reviewed by `sale_prepare`, sent on confirm.
     pub(crate) reviewed: Option<SaleIntent>,
     pub(crate) current: Option<(ProvisionalDraft, bool)>,
+    /// 1-based line number on New Bill whose quantity box takes focus on the next draw only.
+    pub(crate) bill_focus_line: Option<usize>,
     pub(crate) owner: bool,
     /// Development only: the REST authority this device sends to while a person is signed in
     /// to it; the local simulation otherwise.
@@ -251,6 +253,7 @@ impl Trial {
             posted: crate::device::Posted::empty()?,
             reviewed: None,
             current: None,
+            bill_focus_line: None,
             owner: role == Role::Owner,
             revoked: false,
             rest: None,

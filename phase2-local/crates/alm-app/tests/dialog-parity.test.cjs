@@ -211,11 +211,18 @@ test("Enter presses nothing in the customer forms and Receive Payment, Alt+N kee
       await press("Tab", 9);
       assert.equal(await focused(), "amount", `${delay} ms: Tab goes on to the amount`);
       await type("1500");
-      await sleep(delay + 700);
+      await sleep(Math.min(delay + 300, 500));
+      let balanceShown = false;
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        balanceShown = await js("Boolean(document.getElementById('receipt-balance')?.textContent?.includes('₹70'))");
+        if (balanceShown) break;
+        await sleep(50);
+      }
       assert.equal(await value("amount"), "1500", `${delay} ms: the amount typed meanwhile stays`);
       assert.equal(await value("customer"), "c1");
       assert.ok(await shown("Receive Payment"));
-      assert.ok((await js("document.getElementById('receipt-balance').textContent")).includes("₹70"), "the balance line");
+      assert.ok(balanceShown, "the balance line");
       const sent = await calls();
       assert.ok(sent.includes("receipt_live") && !sent.some((c) => c.startsWith("receipt_save")), `${delay} ms: ${sent}`);
     }

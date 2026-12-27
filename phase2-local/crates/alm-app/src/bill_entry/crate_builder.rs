@@ -129,7 +129,7 @@ impl Trial {
     }
 
     fn open_builder(&mut self, row: Option<(usize, CrateRow)>, edit: bool) -> Result<(), String> {
-        let builder = match row {
+        let mut builder = match row {
             None => CrateBuilder {
                 row: None,
                 name: "Mixed Crate".into(),
@@ -149,8 +149,12 @@ impl Trial {
                 edit,
             },
         };
+        if !builder.touched {
+            let suggested = self.suggested_price(&builder)?;
+            builder.price = suggested.rounded_rupees().to_string();
+        }
         self.crate_builder = Some(builder);
-        self.refresh_suggestion()
+        Ok(())
     }
 
     fn builder_capability(&self) -> alm_core::permissions::Capability {
@@ -175,13 +179,17 @@ impl Trial {
         Ok(())
     }
 
-    /// Reads the dialog's fields into the builder; `changed` is the box that was edited.
+    /// Reads the dialog's fields into the builder; `_changed` lists the boxes edited since Rust
+    /// last took them, last edited last.
     fn read_builder(&mut self, terms: &mut HashMap<String, String>) -> Result<(), String> {
         let role = self.require(self.builder_capability())?;
         let template = terms.remove("template").unwrap_or_default();
-        let changed = terms.remove("_changed").unwrap_or_default();
+        let changed_raw = terms.remove("_changed").unwrap_or_default();
+        let changed: Vec<&str> = changed_raw.split_whitespace().collect();
+        let template_pos = changed.iter().rposition(|&f| f == "template");
+        let price_pos = changed.iter().rposition(|&f| f == "price");
         let products = self.builder_products()?;
-        let mut builder = self.crate_builder.take().ok_or("No crate is open.")?;
+        let mut builder = self.crate_builder.clone().ok_or("No crate is open.")?;
         if let Some(name) = terms.remove("name") {
             builder.name = name;
         }
@@ -216,17 +224,10 @@ impl Trial {
                 row.unit = if unit == "Case" { "Case" } else { "Piece" }.into();
             }
         }
-        if let Some(price) = terms.remove("price") {
-            // Typed whenever it differs from the price last shown, also when it is sent before
-            // its live update (`priceTouched`).
-            if changed == "price" || price != builder.price {
-                builder.touched = true;
-            }
-            builder.price = price;
-        }
+        let price = terms.remove("price");
         builder.save_template = terms.remove("save_template").is_some();
         // "— Load a saved crate —" (`sel.onchange`): its name, contents and price.
-        if changed == "template" && !template.is_empty() {
+        if template_pos.is_some() && !template.is_empty() {
             let id = template
                 .parse()
                 .map_err(|_| "Choose a saved crate.".to_owned())
@@ -245,8 +246,25 @@ impl Trial {
             builder.price = saved.price.to_rupee_text();
             builder.touched = true;
         }
+        if let Some(price) = price {
+            if changed.is_empty() {
+                // Plain submit with no _changed: a price that differs from what was shown was typed.
+                if price != builder.price {
+                    builder.touched = true;
+                }
+                builder.price = price;
+            } else if price_pos.is_some_and(|p| template_pos.is_none_or(|t| p > t)) {
+                // Named in _changed after any template load: it wins and freezes the suggestion.
+                builder.touched = true;
+                builder.price = price;
+            }
+        }
+        if !builder.touched {
+            let suggested = self.suggested_price(&builder)?;
+            builder.price = suggested.rounded_rupees().to_string();
+        }
         self.crate_builder = Some(builder);
-        self.refresh_suggestion()
+        Ok(())
     }
 
     /// The dialog's buttons: ＋ Add Item, ×, a picked item, or "Add to Bill".
@@ -255,7 +273,6 @@ impl Trial {
         mut terms: HashMap<String, String>,
     ) -> Result<(), String> {
         let intent = terms.remove("intent").unwrap_or_default();
-        terms.remove("_changed");
         self.read_builder(&mut terms)?;
         let builder = self.crate_builder.as_mut().ok_or("No crate is open.")?;
         match intent.as_str() {
@@ -445,7 +462,7 @@ pub fn bill_crate_live(
     state: State<'_, AppState>,
     terms: HashMap<String, String>,
 ) -> Result<String, String> {
-    state.lock()?.bill_crate_live(terms)
+    crate::with_html(&state, |trial| trial.bill_crate_live(terms))
 }
 
 #[tauri::command(async)]

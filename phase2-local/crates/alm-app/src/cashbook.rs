@@ -158,8 +158,7 @@ pub fn cash_entry(state: State<'_, AppState>, terms: Entry) -> Result<String, St
 
 #[tauri::command(async)]
 pub fn cash_live(state: State<'_, AppState>, terms: Entry) -> Result<String, String> {
-    let trial = state.lock()?;
-    trial.cash_live(&terms)
+    crate::with_html(&state, |trial| trial.cash_live(&terms))
 }
 
 #[tauri::command(async)]

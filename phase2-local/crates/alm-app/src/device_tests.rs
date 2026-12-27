@@ -828,8 +828,11 @@ fn the_htmls_guarded_forms_carry_the_discard_question() {
     trial.refresh().unwrap();
     trial.sale_edit_open(DraftId::new(7)).unwrap();
     let edit = trial.render("sales").unwrap();
-    assert!(edit.contains("data-dismiss") && !edit.contains("data-guard"));
+    assert!(guarded(&edit, "sale_edit"));
     trial.sale_edit_close();
+    trial.sale_cancel_open(DraftId::new(7)).unwrap();
+    assert!(guarded(&trial.render("sales").unwrap(), "sale_cancel"));
+    trial.sale_cancel_close().unwrap();
     trial.customers.open = Some("batch1-customer".into());
     assert!(
         !trial.render("customers").unwrap().contains("data-guard"),

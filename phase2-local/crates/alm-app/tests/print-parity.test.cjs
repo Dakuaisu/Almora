@@ -136,6 +136,35 @@ test("Print and Save PDF give every page of a long bill, with the HTML's print w
     }
     assert.ok(seen.window.pages >= 2, `the bill is ${seen.window.pages} page(s) in the HTML's window`);
     for (const theme of ["light", "dark"]) assert.deepEqual(seen[theme], seen.window, theme);
+
+    // A toast on the screen must not print on either paper sheet (#paper or #paper-plain).
+    for (const plain of [false, true]) {
+      const sheetPage = '<template id="screen-nav" data-title="Print" data-subtitle="" data-tab="print"></template>'
+        + `<div id="printable"${plain ? ' data-paper="plain"' : ""}>${invoice}</div>`;
+      const stub = `window.__TAURI__ = { core: { invoke: async () => ${JSON.stringify(sheetPage)} } };`;
+      const file = plain ? "plain.html" : "normal.html";
+      writeFileSync(join(dir, file), index.replace('<script src="glue.js"></script>',
+        () => `<script>${stub.replaceAll("</", "<\\/")}</script><script>${glue}</script>`));
+      await call("Page.navigate", { url: url(plain ? "plain" : "normal") });
+      await until('Boolean(document.querySelector("#view #printable .invoice"))');
+      const onScreen = await js(`(() => {
+        const t = document.createElement("div");
+        t.className = "toast warn";
+        t.setAttribute("role", "alert");
+        t.textContent = "Synthetic warning toast";
+        document.getElementById("toasts").append(t);
+        return getComputedStyle(document.getElementById("toasts")).display !== "none"
+          && t.getClientRects().length > 0;
+      })()`);
+      assert.equal(onScreen, true, `${file}: toast visible on screen`);
+      await call("Emulation.setEmulatedMedia", { media: "print" });
+      const onPaper = await js(`(() => {
+        const t = document.getElementById("toasts");
+        return { display: getComputedStyle(t).display, rects: t.getClientRects().length };
+      })()`);
+      await call("Emulation.setEmulatedMedia", { media: "" });
+      assert.deepEqual(onPaper, { display: "none", rects: 0 }, `${file}: toast hidden on paper`);
+    }
   } finally {
     socket?.close();
     chrome.kill();

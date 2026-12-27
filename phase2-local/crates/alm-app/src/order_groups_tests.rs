@@ -312,5 +312,10 @@ fn a_typed_quantity_survives_the_list_drawn_again() {
     assert!(trial.render("order").unwrap().contains(shown));
     trial.order.low_only = true;
     trial.order.low_only = false;
-    assert!(trial.render("order").unwrap().contains(shown));
+    let html = trial.render("order").unwrap();
+    assert!(html.contains(shown));
+    assert!(
+        html.contains(r#"id="order-qty-1" class="inp num" name="qty_1" placeholder="1" value="7" inputmode="numeric" aria-label="Order quantity Synthetic Lime" style="width:80px" data-select>"#),
+        "{html}"
+    );
 }

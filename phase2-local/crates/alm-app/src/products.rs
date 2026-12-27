@@ -49,6 +49,18 @@ pub struct Form {
 const PERCENT: &str = "GST % and Cess % must be percentages (0 or more), or blank.";
 const COSTS: &str = "Costs must be amounts in rupees (0 or more), or blank.";
 
+fn price_fields(changed: &str) -> Vec<PriceField> {
+    changed
+        .split_whitespace()
+        .filter_map(|field| match field {
+            "buy" => Some(PriceField::Buy),
+            "margin" => Some(PriceField::Margin),
+            "sell" => Some(PriceField::Sell),
+            _ => None,
+        })
+        .collect()
+}
+
 fn cost(text: &str) -> Result<Option<alm_core::Money>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -95,7 +107,27 @@ impl Trial {
         let failed = |error: alm_core::confirmation::ProductEntryError| {
             error.warning_text().unwrap_or_else(|| refusal(error))
         };
-        entry.apply_text(&text).map_err(failed)?;
+        if form.changed.trim().is_empty() {
+            entry.apply_text(&text).map_err(failed)?;
+        } else {
+            // Save pressed straight after typing applies the changed price fields in order on
+            // the entry's own prices, instead of stale text in the other boxes.
+            entry
+                .apply_text(&ProductText {
+                    item: &form.item,
+                    brand: &form.brand,
+                    buy: "",
+                    sell: "",
+                    reorder_level: &form.reorder,
+                })
+                .map_err(failed)?;
+            let fields = price_fields(&form.changed);
+            if !fields.is_empty() {
+                entry
+                    .preview_prices(&form.buy, &form.margin, &form.sell, &fields)
+                    .map_err(failed)?;
+            }
+        }
         entry.apply_packet_quantity(&form.pack).map_err(failed)?;
         entry.label = Some(alm_core::confirmation::ProductLabel {
             pack_size: form.pack_size.trim().to_owned(),
@@ -192,22 +224,12 @@ impl Trial {
             opening: form.opening.clone().unwrap_or_default(),
         };
         self.products.extra.clone_from(&extra);
-        let changed = match form.changed.as_str() {
-            "buy" => PriceField::Buy,
-            "margin" => PriceField::Margin,
-            "sell" => PriceField::Sell,
-            _ => {
-                return Ok(crate::views::product_form(
-                    entry,
-                    Some(pack),
-                    Some(mrp),
-                    &extra,
-                ));
-            }
-        };
-        entry
-            .preview_prices(&form.buy, &form.margin, &form.sell, changed)
-            .map_err(|_| "Enter prices in rupees (up to two decimals).".to_owned())?;
+        let fields = price_fields(&form.changed);
+        if !fields.is_empty() {
+            entry
+                .preview_prices(&form.buy, &form.margin, &form.sell, &fields)
+                .map_err(|_| "Enter prices in rupees (up to two decimals).".to_owned())?;
+        }
         Ok(crate::views::product_form(
             entry,
             Some(pack),
@@ -219,8 +241,7 @@ impl Trial {
 
 #[tauri::command(async)]
 pub fn product_preview(state: State<'_, AppState>, terms: Form) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    trial.product_preview(&terms)
+    crate::with_html(&state, |trial| trial.product_preview(&terms))
 }
 
 #[tauri::command(async)]
@@ -276,12 +297,10 @@ pub fn product_save(state: State<'_, AppState>, terms: Form) -> Result<String, S
 
 #[tauri::command(async)]
 pub fn product_delete(state: State<'_, AppState>, q: String) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    let html = trial.product_delete(&q)?;
-    match html {
+    crate::with_html(&state, |trial| match trial.product_delete(&q)? {
         Some(html) => Ok(html),
         None => trial.render("products"),
-    }
+    })
 }
 
 impl Trial {

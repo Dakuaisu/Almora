@@ -163,27 +163,30 @@ pub fn order_typed(
     state: State<'_, AppState>,
     terms: HashMap<String, String>,
 ) -> Result<String, String> {
-    state.lock()?.order_keep_typed(&terms)?;
-    Ok(r#"<span id="order-typed" hidden></span>"#.to_owned())
+    crate::with_html(&state, |trial| {
+        trial.order_keep_typed(&terms)?;
+        Ok(r#"<span id="order-typed" hidden></span>"#.to_owned())
+    })
 }
 
 /// The search as it is typed: only the list is drawn again (`renderGroups`).
 #[tauri::command(async)]
 pub fn order_search_live(state: State<'_, AppState>, terms: Search) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    trial.require_owner()?;
-    trial.order.query = terms.q;
-    trial.planner()?;
-    let planner = trial
-        .order
-        .planner
-        .clone()
-        .ok_or("No order plan is open.")?;
-    Ok(crate::views::order_groups_html(
-        &trial.posted,
-        &planner,
-        &trial.order,
-    ))
+    crate::with_html(&state, |trial| {
+        trial.require_owner()?;
+        trial.order.query = terms.q;
+        trial.planner()?;
+        let planner = trial
+            .order
+            .planner
+            .clone()
+            .ok_or("No order plan is open.")?;
+        Ok(crate::views::order_groups_html(
+            &trial.posted,
+            &planner,
+            &trial.order,
+        ))
+    })
 }
 
 impl Trial {

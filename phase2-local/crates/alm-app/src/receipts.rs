@@ -258,12 +258,13 @@ pub fn receipt_close(state: State<'_, AppState>) -> Result<String, String> {
 /// The balance line for the customer the box names as it is typed.
 #[tauri::command(async)]
 pub fn receipt_live(state: State<'_, AppState>, terms: DialogTerms) -> Result<String, String> {
-    let trial = state.lock()?;
-    trial.require(alm_core::permissions::Capability::RecordReceipt)?;
-    let balance = trial
-        .payment_customer(&terms.customer, &terms.customer_q)
-        .map(|id| trial.customer_balance_for_picker(&id));
-    Ok(crate::views::payment_balance(balance))
+    crate::with_html(&state, |trial| {
+        trial.require(alm_core::permissions::Capability::RecordReceipt)?;
+        let balance = trial
+            .payment_customer(&terms.customer, &terms.customer_q)
+            .map(|id| trial.customer_balance_for_picker(&id));
+        Ok(crate::views::payment_balance(balance))
+    })
 }
 
 #[tauri::command(async)]

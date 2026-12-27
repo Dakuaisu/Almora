@@ -50,6 +50,7 @@ impl Trial {
     /// Transient data belongs to the session and role that opened the screen.
     pub(crate) fn reset_screen_state(&mut self) {
         self.current = None;
+        self.bill_focus_line = None;
         self.reviewed = None;
         self.posting.invalidate();
         self.sale_edit = None;
@@ -144,9 +145,10 @@ pub fn outbox_retry(state: State<'_, AppState>, q: String) -> Result<String, Str
 #[tauri::command(async)]
 pub fn account_switch(state: State<'_, AppState>, q: String) -> Result<String, String> {
     // Allowed after a revocation too: it is how the device leaves the revoked account.
-    let mut trial = state.lock()?;
-    trial.switch_simulation_account(&q)?;
-    trial.render("review")
+    crate::with_html(&state, |trial| {
+        trial.switch_simulation_account(&q)?;
+        trial.render("review")
+    })
 }
 
 impl Trial {

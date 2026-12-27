@@ -180,11 +180,24 @@ impl Trial {
             .ok()
             .and_then(NonZeroUsize::new)
             .ok_or("Unknown line.")?;
-        let qty = quantity(&terms.qty)?;
+        let qty = quantity(&terms.qty)
+            .map_err(|msg| crate::field_error(&format!("bill-qty-{number}"), &msg))?;
         let shown = self.shown_rate(number.get() - 1);
-        let typed = match terms.rate.as_deref() {
-            Some(text) => Some(rate_text(text)?),
-            None => None,
+        let changed: Vec<&str> = terms.changed.split_whitespace().collect();
+        let unit_pos = changed.iter().rposition(|&f| f == "unit");
+        let rate_pos = changed.iter().rposition(|&f| f == "rate");
+        let use_rate =
+            changed.is_empty() || rate_pos.is_some_and(|r| unit_pos.is_none_or(|u| r > u));
+        let typed = if use_rate {
+            match terms.rate.as_deref() {
+                Some(text) => Some(
+                    rate_text(text)
+                        .map_err(|msg| crate::field_error(&format!("bill-rate-{number}"), &msg))?,
+                ),
+                None => None,
+            }
+        } else {
+            None
         };
         self.edit_bill(|draft| {
             let current = *draft.lines().get(number.get() - 1).ok_or("Unknown line.")?;
@@ -192,23 +205,37 @@ impl Trial {
                 None => current.unit(),
                 Some("Packet") => alm_core::SaleUnit::Case,
                 Some("Piece") => alm_core::SaleUnit::Piece,
-                Some(_) => return Err("Choose Packet or Piece.".to_owned()),
+                Some(_) => {
+                    return Err(crate::field_error(
+                        &format!("bill-unit-{number}"),
+                        "Choose Packet or Piece.",
+                    ));
+                }
             };
-            let rate = if unit != current.unit() {
-                // A changed unit starts at that unit's default rate.
+            let rate = if changed.is_empty() {
+                if unit != current.unit() {
+                    // A changed unit starts at that unit's default rate.
+                    None
+                } else {
+                    match typed {
+                        // Set: a rate that differs from what the row showed was typed.
+                        Some(Some(rate)) if Some(rate) != shown || current.rate().is_some() => {
+                            Some(rate)
+                        }
+                        Some(None) => None,
+                        _ => current.rate(),
+                    }
+                }
+            } else if rate_pos.is_some_and(|r| unit_pos.is_none_or(|u| r > u)) {
+                // Typed in the rate box after any unit change: as typed, even if it equals the
+                // default; a cleared box goes back to the default.
+                typed.unwrap_or_else(|| current.rate())
+            } else if unit_pos.is_some() || unit != current.unit() {
+                // HTML L3700-3708: a unit edit resets to that unit's normal rate, also when it
+                // ends where it began.
                 None
             } else {
-                match (terms.changed.as_str(), typed) {
-                    // Typed in the rate box: as typed, even if it equals the default; a cleared
-                    // box goes back to the default.
-                    ("rate", Some(rate)) => rate,
-                    // Set: a rate that differs from what the row showed was typed.
-                    ("", Some(Some(rate))) if Some(rate) != shown || current.rate().is_some() => {
-                        Some(rate)
-                    }
-                    ("", Some(None)) => None,
-                    _ => current.rate(),
-                }
+                current.rate()
             };
             let line = alm_core::DraftLine::new(current.product_id(), qty)
                 .with_unit(unit)
@@ -230,6 +257,7 @@ impl Trial {
             .collect();
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
+        let focus_line = self.bill_focus_line.take();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
         let posts_at = (self.role() == alm_core::Role::Manager && *saved)
             .then(|| {
@@ -275,6 +303,7 @@ impl Trial {
             payment: self.payment_view(),
             customer_note,
             entered: self.entered,
+            focus_line,
         }) + &self.crate_builder_modal(false)?)
     }
 
@@ -326,7 +355,7 @@ impl Trial {
         self.bill_body()
     }
 
-    fn bill_body(&self) -> Result<String, String> {
+    pub(super) fn bill_body(&self) -> Result<String, String> {
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
@@ -343,7 +372,8 @@ impl Trial {
             payment: self.payment_view(),
             customer_note: None,
             entered: self.entered,
-        }))
+            focus_line: None,
+        }) + views::bill_status(*saved))
     }
     pub(super) fn fresh_bill(&mut self, saved_ids: &[DraftId]) -> Result<(), String> {
         let next = saved_ids
@@ -369,6 +399,7 @@ impl Trial {
             .with_bill_date(Some(date))
             .with_loading_rate(loading);
         self.current = Some((draft, false));
+        self.bill_focus_line = None;
         self.posting.invalidate();
         Ok(())
     }
@@ -399,13 +430,17 @@ impl Trial {
         let date = header
             .date
             .parse()
-            .map_err(|_| "Enter a valid bill date.".to_owned())?;
+            .map_err(|_| crate::field_error("bill-date", "Enter a valid bill date."))?;
         let (current, saved) = self.current.as_ref().ok_or("No draft is open.")?;
         let loading = match header.loading.as_deref().map(str::trim) {
             None => current.loading_rate(),
             Some("") => alm_core::Money::from_minor_units(0),
-            Some(text) => alm_core::Money::parse_rupees(text)
-                .map_err(|_| "Enter the loading charge in rupees per packet.".to_owned())?,
+            Some(text) => alm_core::Money::parse_rupees(text).map_err(|_| {
+                crate::field_error(
+                    "bill-loading",
+                    "Enter the loading charge in rupees per packet.",
+                )
+            })?,
         };
         let note = header
             .note
@@ -461,10 +496,14 @@ impl Trial {
                 .select_line(self.drafting(), product, quantity),
         }
         .map_err(|_| "Select a connected product.".to_owned())?;
+        let mut added = None;
         self.edit_bill(|draft| {
             draft.add_line(line);
+            added = Some(draft.lines().len());
             Ok(true)
-        })
+        })?;
+        self.bill_focus_line = added;
+        Ok(())
     }
 
     pub(crate) fn bill_open(&mut self, id: DraftId) -> Result<(), String> {
@@ -474,6 +513,7 @@ impl Trial {
             .map_err(text)?
             .ok_or("Draft not found.")?;
         self.current = Some((draft, true));
+        self.bill_focus_line = None;
         self.posting.invalidate();
         self.follow_rename()?;
         Ok(())

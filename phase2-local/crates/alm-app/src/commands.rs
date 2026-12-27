@@ -137,11 +137,11 @@ pub fn rate_search(state: State<'_, AppState>, terms: RateSearch) -> Result<Stri
 /// The search as it is typed: only the ticks list is drawn again (`renderPicker`).
 #[tauri::command(async)]
 pub fn rate_search_live(state: State<'_, AppState>, terms: RateSearch) -> Result<String, String> {
-    let mut trial = state.lock()?;
-    let role = trial.require(alm_core::permissions::Capability::RateList)?;
-    trial.rates.query = terms.q;
-    let trial = &mut *trial;
-    crate::views::rate_picker(&trial.posted, role, &mut trial.rates).map_err(refusal)
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::RateList)?;
+        trial.rates.query = terms.q;
+        crate::views::rate_picker(&trial.posted, role, &mut trial.rates).map_err(refusal)
+    })
 }
 
 #[tauri::command(async)]

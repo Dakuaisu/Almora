@@ -199,7 +199,7 @@ fn entry_form(
     if view.editing.is_some() {
         html += r#"<details style="margin-right:auto"><summary class="btn danger">Delete</summary><button class="btn danger" type="submit" name="intent" value="delete">Delete this entry</button></details>"#;
     }
-    html += r#"<button class="btn" type="button" data-action="cash_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save</button></div></form>"#;
+    html += r#"<button class="btn" type="button" data-drop data-action="cash_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save</button></div></form>"#;
     Ok(super::guarded_modal(
         "📒",
         title,
