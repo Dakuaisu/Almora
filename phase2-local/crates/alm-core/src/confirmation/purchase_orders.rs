@@ -297,6 +297,17 @@ impl PurchaseBook {
             .count()
     }
 
+    /// A receipt lot's From (`poNoStr(po) + " · " + po.supplier`, L1203).
+    pub(in crate::confirmation) fn order_name(&self, order: u64) -> Option<String> {
+        let saved = self.orders.get(usize::try_from(order).ok()?)?;
+        let number = output::supplier_html::purchase_order_number(order.checked_add(1)?);
+        Some(if saved.supplier_name.is_empty() {
+            number
+        } else {
+            format!("{number} · {}", saved.supplier_name)
+        })
+    }
+
     pub(super) fn receipt_lines(&self) -> impl Iterator<Item = &SavedPurchaseLine> {
         self.orders
             .iter()

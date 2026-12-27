@@ -409,7 +409,16 @@ fn stock_renders_core_status_and_fifo_value_for_the_owner_only() {
         r#"<div class="label">Stock Value</div><div class="val">{}</div>"#,
         money_r(value)
     )));
-    assert!(html.contains(r#"<td class="num" style="font-weight:800">49</td><td class="num">₹70</td><td class="num">₹3,430</td>"#), "{html}");
+    // D4, showLots (L1339-1395): the seeded opening lot, 50 bought and 49 left.
+    for part in [
+        r#"<tr><td>Opening</td><td class="muted">Opening stock</td><td class="num">50</td><td class="num" style="font-weight:800">49</td><td class="num">₹70</td><td class="num">₹3,430</td></tr>"#,
+        r#"<div class="modal lg" role="dialog" aria-modal="true" aria-label="Stock Lots — Synthetic Lime">"#,
+        "Oldest stock sells first (FIFO). Each new bill freezes its cost from these lots",
+        r#"<th>Received</th><th>From</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th>"#,
+        "On hand 49 pkt · FIFO value ₹3,430",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
     // DEC-034: a Manager sees the quantities, without the value or the lots.
     let state = views::StockState::default();
     let counts = fixture.stock_counts(Role::Manager).unwrap();

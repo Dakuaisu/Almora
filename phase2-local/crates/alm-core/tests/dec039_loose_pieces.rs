@@ -10,7 +10,8 @@ use alm_core::confirmation::owner_billing::{
 use alm_core::confirmation::{
     ConfirmationError, ConfirmationFixture, LineEdit, PacketRatio, PhysicalCountInput,
     ProductEntryError, ProductLabel, ProductPriceInput, PurchaseDraft, PurchaseLine,
-    PurchaseSupplier, ReceiveLine, ReceiveRequest, StockCounts,
+    PurchaseSupplier, ReceiveLine, ReceiveRequest, StockCounts, StockLotOrigin, StockLotsError,
+    StockQuantity,
 };
 use alm_core::projection::book;
 use alm_core::{
@@ -561,4 +562,70 @@ fn the_stock_table_counts_packets_bought_and_sold_and_the_fridge_for_both_roles(
     let manager = book::from_json(&book::manager_json(&book::to_json(&owner))).unwrap();
     let (device, _) = ConfirmationFixture::from_owner_book(&manager).unwrap();
     assert_eq!(device.stock_counts(Role::Manager).unwrap(), counts);
+}
+
+/// D4, `showLots` (L1339): each unsold lot's From and Bought (opening stock, the order's number
+/// and supplier, a count that found more) and nothing for what a lot from before them lacks.
+#[test]
+fn the_lots_dialog_names_where_each_lot_came_from_and_what_was_first_put_in() {
+    let mut shop = shop();
+    post(&mut shop, &bill(1, vec![four_pieces()])).unwrap();
+    // 26 pieces on hand; the count finds 4 packets and 4 loose, so 2 pieces more.
+    shop.submit_physical_count(
+        OWNER,
+        PhysicalCountInput {
+            product: SIX,
+            counted: "4",
+            loose: Some("4"),
+            on_hand_pieces: Some(26),
+            pack: Some(6),
+            fridge: None,
+            date: day(),
+            reason: None,
+            note: None,
+        },
+    )
+    .unwrap();
+    let six = |pieces| StockQuantity { pieces, pack: n(6) };
+    assert_eq!(
+        shop.stock_lot_origins(OWNER, SIX).unwrap(),
+        [
+            StockLotOrigin {
+                bought: Some(six(30)),
+                from: Some("PO-001 · Synthetic Wholesale".into()),
+            },
+            StockLotOrigin {
+                bought: Some(six(2)),
+                from: Some("Stock count".into()),
+            },
+        ]
+    );
+    assert_eq!(
+        shop.stock_lot_origins(OWNER, SEED).unwrap(),
+        [StockLotOrigin {
+            bought: Some(StockQuantity {
+                pieces: 5,
+                pack: NonZeroU32::MIN,
+            }),
+            from: Some("Opening stock".into()),
+        }]
+    );
+    assert_eq!(
+        shop.stock_lot_origins(Role::Manager, SIX),
+        Err(StockLotsError::AccessDenied)
+    );
+
+    let mut old = shop.owner_book(OWNER, &ManualCashBook::default()).unwrap();
+    for lot in old.products.iter_mut().flat_map(|p| &mut p.lots) {
+        (lot.first, lot.source) = (None, None);
+    }
+    let (old, _) = ConfirmationFixture::from_owner_book(&old).unwrap();
+    let blank = StockLotOrigin {
+        bought: None,
+        from: None,
+    };
+    assert_eq!(
+        old.stock_lot_origins(OWNER, SIX).unwrap(),
+        [blank.clone(), blank]
+    );
 }

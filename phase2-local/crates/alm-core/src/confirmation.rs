@@ -68,8 +68,8 @@ pub use catalog::{
     ProductEntryError, ProductLabel, ProductList, ProductListRow, ProductPriceInput,
     ProductPricing, ProductTaxOverrides, ProductText, ReorderError, ReorderRow, ReorderStatus,
     ResolvedProductTax, StockCountMovement, StockCountReason, StockCounts, StockList, StockListRow,
-    StockLotRow, StockLots, StockLotsError, StockQuantity, StockStatus, parse_percent,
-    percent_text,
+    StockLotOrigin, StockLotRow, StockLots, StockLotsError, StockQuantity, StockStatus,
+    parse_percent, percent_text,
 };
 pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, ProductTerms};
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};

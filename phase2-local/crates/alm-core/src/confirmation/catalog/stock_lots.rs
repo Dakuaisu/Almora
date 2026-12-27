@@ -25,6 +25,15 @@ pub struct StockLots {
     pub total_value: Option<Money>,
 }
 
+/// Where an active lot came from and what was first put in it (`lotsFor`, `lotsMapAll`
+/// L1185-1237); `None` for what a lot from before them does not hold.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StockLotOrigin {
+    pub bought: Option<super::StockQuantity>,
+    /// "Opening stock", "PO-003 · Supplier" or "Stock count".
+    pub from: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StockLotsError {
     AccessDenied,
@@ -56,6 +65,42 @@ impl ConfirmationFixture {
                     pieces: i64::from(lot.remaining),
                     pack: lot.pack,
                 })
+            })
+            .collect())
+    }
+
+    /// Each active lot's origin, in the same FIFO order as `open_stock_lots`.
+    ///
+    /// # Errors
+    /// Denies a Manager; rejects a missing product.
+    pub fn stock_lot_origins(
+        &self,
+        role: Role,
+        id: ProductId,
+    ) -> Result<Vec<StockLotOrigin>, StockLotsError> {
+        if role != Role::Owner {
+            return Err(StockLotsError::AccessDenied);
+        }
+        let product = self
+            .catalog
+            .products
+            .get(&id.value())
+            .ok_or(StockLotsError::ProductNotFound)?;
+        Ok(product
+            .fifo_lot_indices()
+            .into_iter()
+            .map(|index| &product.lots[index])
+            .filter(|lot| lot.remaining > 0)
+            .map(|lot| StockLotOrigin {
+                bought: lot.first.map(|pieces| super::StockQuantity {
+                    pieces: i64::from(pieces),
+                    pack: lot.pack,
+                }),
+                from: lot.source.and_then(|source| match source {
+                    super::LotSource::Opening => Some("Opening stock".to_owned()),
+                    super::LotSource::Count => Some("Stock count".to_owned()),
+                    super::LotSource::Receipt { order, .. } => self.purchases.order_name(order),
+                }),
             })
             .collect())
     }

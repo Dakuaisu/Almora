@@ -175,8 +175,9 @@ fn stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost
         r#"<div class="label">Stock Value</div><div class="val">₹0</div>"#,
         r#"<div class="label">SKUs in stock</div><div class="val">0</div><div class="sub">of 3</div>"#,
         r#"<div class="label">Out of Stock</div><div class="val">3</div>"#,
-        "Oldest stock sells first (FIFO). -3 + 3pc on hand.",
-        "<b>Remaining value ₹0</b>",
+        // showLots (L1339-1395): every lot is empty below zero.
+        r#"<td colspan="6"><div class="empty"><div class="big">📭</div>No unsold lots</div></td>"#,
+        "On hand -2.5 pkt · FIFO value ₹0",
     ] {
         assert!(stock.contains(part), "{part}: {stock}");
     }

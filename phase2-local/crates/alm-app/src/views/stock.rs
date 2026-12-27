@@ -168,23 +168,26 @@ pub fn stock_screen(
             .iter()
             .find(|(row, _)| row.product == id.value())
             .map_or("Product", |(row, _)| row.item.as_str());
-        let mut body = format!(
-            r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). {} on hand.</div><div class="tbl-wrap"><table><thead><tr><th>Received</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
-            fixture.product_stock_quantity(role, id).map_or_else(
-                || "—".to_owned(),
-                |stock| stock_label(stock.pieces, stock.pack.into()),
-            )
+        // showLots (L1339-1395): an old lot's source and first pieces are "—".
+        let mut body = String::from(
+            r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). Each new bill freezes its cost from these lots — e.g. 10 left @ ₹480 then 10 received @ ₹460: the next 10 sold cost ₹480 each, the following ones ₹460.</div><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th>Received</th><th>From</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
         );
-        for (lot, quantity) in lots
-            .rows
-            .iter()
-            .zip(fixture.stock_lot_quantities(role, id)?)
-        {
+        if lots.rows.is_empty() {
+            body += r#"<tr><td colspan="6"><div class="empty"><div class="big">📭</div>No unsold lots</div></td></tr>"#;
+        }
+        let quantities = fixture.stock_lot_quantities(role, id)?;
+        let origins = fixture.stock_lot_origins(role, id)?;
+        for ((lot, quantity), origin) in lots.rows.iter().zip(quantities).zip(origins) {
             let _ = write!(
                 body,
-                r#"<tr><td>{}</td><td class="num" style="font-weight:800">{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
+                r#"<tr><td>{}</td><td class="muted">{}</td><td class="num">{}</td><td class="num" style="font-weight:800">{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
                 lot.date
                     .map_or_else(|| "Opening".to_owned(), alm_core::BillDate::display),
+                esc(origin.from.as_deref().unwrap_or("—")),
+                origin.bought.map_or_else(
+                    || "—".to_owned(),
+                    |bought| stock_label(bought.pieces, bought.pack.into())
+                ),
                 stock_label(quantity.pieces, quantity.pack.into()),
                 lot.unit_cost.map_or_else(|| "—".to_owned(), money_r),
                 lot.value.map_or_else(|| "—".to_owned(), money_r)
@@ -192,15 +195,19 @@ pub fn stock_screen(
         }
         let _ = write!(
             body,
-            r#"</tbody></table></div><div style="margin-top:8px"><b>Remaining value {}</b></div>"#,
+            r#"</tbody></table></div><div class="row" style="justify-content:flex-end;margin-top:10px;font-weight:700">On hand {} pkt · FIFO value {}</div>"#,
+            fixture.product_stock_quantity(role, id).map_or_else(
+                || "—".to_owned(),
+                |stock| signed_packets(stock.pieces, stock.pack.into()),
+            ),
             lots.total_value
                 .map_or_else(|| "Unknown".to_owned(), money_r)
         );
         html += &super::modal(
             "📅",
-            &format!("{name} — stock lots"),
+            &format!("Stock Lots — {name}"),
             "stock_lots_close",
-            false,
+            true,
             &body,
         );
     }

@@ -49,7 +49,7 @@ pub use product_list::{PriceField, ProductList, ProductListRow, ProductText};
 pub use reorder::{ReorderError, ReorderRow, ReorderStatus};
 pub use stock_counts::StockCounts;
 pub use stock_list::{StockList, StockListRow, StockStatus};
-pub use stock_lots::{StockLotRow, StockLots, StockLotsError};
+pub use stock_lots::{StockLotOrigin, StockLotRow, StockLots, StockLotsError};
 
 /// Where a lot came from (DEC-042): the opening stock, a purchase order's receipt (the order, its
 /// line and that line's receipt, each counted from 0) or a stock count that found more.
