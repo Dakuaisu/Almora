@@ -279,19 +279,21 @@ async function act(element, submitter) {
 
 // A live reply is one element, the form's data-target, or several, each replacing the element
 // with its id, so the boxes outside them (a date, an email) are not replaced while typed in.
-function replaceParts(target, html) {
+// The elements it replaces, each with its part (none: the reply replaces the target whole).
+function replaced(target, html) {
   const holder = document.createElement("template");
   holder.innerHTML = html;
   const parts = holder.content?.children ? [...holder.content.children] : [];
-  if (parts.length < 2) {
-    target.outerHTML = html;
-    return;
-  }
-  for (const part of parts) {
-    const old = part.id && document.getElementById(part.id);
-    if (old) old.replaceWith(part);
-  }
+  if (parts.length < 2) return [[target, null]];
+  return parts.map((part) => [part.id && document.getElementById(part.id), part]).filter(([old]) => old);
 }
+
+// A word typed with an input method (Hindi typing, most Android keyboards) is composed before
+// it is written: a box replaced in the middle of it gets the whole word written again. A reply
+// that would replace the box is held, and the form's update goes again when the word ends.
+// Number boxes are replaced as before, so the totals follow each key.
+let composing = null;
+const held = new Map();
 
 // data-live forms: send the fields (plus the edited box's name) after typing pauses, then
 // replace only the data-target fragment, keeping focus and caret in the box being typed in.
@@ -317,11 +319,19 @@ async function live(form, input) {
     if (!current()) return;
     const target = document.getElementById(form.dataset.target);
     if (!target) return;
+    const parts = replaced(target, html);
+    if (composing && parts.some(([old]) => old.contains(composing))) {
+      held.set(form, input);
+      return;
+    }
     const focused = document.activeElement;
     const focusId = focused && focused.id;
     const caret = focused && focused.selectionStart;
     const typed = focused && focused.value;
-    replaceParts(target, html);
+    for (const [old, part] of parts) {
+      if (part) old.replaceWith(part);
+      else old.outerHTML = html;
+    }
     const again = focusId && document.getElementById(focusId);
     // Only a box that was replaced takes the focus back: focusing a date box again starts its
     // entry over at the first part.
@@ -463,21 +473,27 @@ function dropPick(input) {
   }
 }
 
-// A box Rust marks data-upper shows what is typed in capitals, as the HTML's GSTIN box does.
+// A box Rust marks data-upper shows what is typed in capitals, as the HTML's GSTIN box does;
+// a word being composed is left alone until it ends. True when the box changed.
 function upper(input) {
   const value = input.value.toUpperCase();
-  if (value === input.value) return;
+  if (value === input.value) return false;
   const { selectionStart: start, selectionEnd: end } = input;
   input.value = value;
   if (start != null && input.setSelectionRange) input.setSelectionRange(start, end);
+  return true;
+}
+
+// The live form a box sends: a box outside its form tag (New Bill's loading charge) names it.
+function liveForm(input) {
+  return input.form?.dataset.live !== undefined ? input.form : input.closest?.("form[data-live]");
 }
 
 function onInput(event) {
   markGuarded(event);
   const input = event.target;
-  if (input.dataset?.upper !== undefined) upper(input);
-  // A box outside its form tag (New Bill's loading charge) names its form.
-  const form = input.form?.dataset.live !== undefined ? input.form : input.closest("form[data-live]");
+  if (input.dataset?.upper !== undefined && !event.isComposing) upper(input);
+  const form = liveForm(input);
   if (input.dataset.search) {
     dropPick(input);
     startSearch(input, { delay: 150 });
@@ -656,6 +672,19 @@ app.addEventListener("mousedown", (event) => {
   if (event.target.closest("button[data-fill],button[data-search-open]")) event.preventDefault();
 });
 app.addEventListener("focusout", onFocusOut);
+document.addEventListener("compositionstart", (event) => {
+  const mode = event.target.getAttribute?.("inputmode");
+  composing = mode === "decimal" || mode === "numeric" ? null : event.target;
+});
+document.addEventListener("compositionend", (event) => {
+  const box = event.target;
+  composing = null;
+  const form = liveForm(box);
+  if (box.dataset?.upper !== undefined && upper(box) && form && !held.has(form)) held.set(form, box);
+  const waiting = [...held];
+  held.clear();
+  for (const [heldForm, input] of waiting) if (heldForm.isConnected) liveNow(heldForm, input);
+});
 // On document, as the HTML (L1599): opening a dialog removes the button that was pressed, and
 // the focus falls to the body.
 document.addEventListener("keydown", onKey);
