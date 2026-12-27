@@ -147,6 +147,20 @@ pub struct PurchaseOrder {
     pub note: String,
     pub items: Vec<SavedPurchaseLine>,
     cancelled: bool,
+    /// Raised by every change (an edit, a receipt, a close, a supplier rename); an edit is saved
+    /// only with the count its form opened with.
+    #[cfg_attr(feature = "demo-fixture", serde(default))]
+    edits: u64,
+}
+
+impl PurchaseOrder {
+    pub const fn edits(&self) -> u64 {
+        self.edits
+    }
+
+    pub(in crate::confirmation) fn changed(&mut self) {
+        self.edits = self.edits.saturating_add(1);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,6 +169,8 @@ pub enum PurchaseError {
     OrderNotFound,
     OrderNotPending,
     StaleOrderNote,
+    /// The order changed, or is no longer Pending, since its form opened.
+    StaleOrder,
     NoUsableRows,
     MissingSupplier,
     MissingItems,
@@ -170,6 +186,7 @@ impl fmt::Display for PurchaseError {
             Self::OrderNotFound => "Purchase order not found",
             Self::OrderNotPending => "Only pending purchase orders can be edited",
             Self::StaleOrderNote => "Purchase order changed; reopen it to edit the note",
+            Self::StaleOrder => "This purchase order changed — open it again.",
             Self::NoUsableRows => "Nothing usable found — select the rows in the sheet, copy, and paste them here unchanged.",
             Self::MissingSupplier => "Enter supplier",
             Self::MissingItems => "Add at least one item with an order quantity",
@@ -250,6 +267,23 @@ impl ConfirmationFixture {
         self.purchases.save(draft)
     }
 
+    /// E3: saves the PO form over a Pending order (supplier, date, note and lines), refusing as a
+    /// new order is refused.
+    ///
+    /// # Errors
+    /// Denies Managers; refuses the form as `save_purchase_order` does; an order changed since
+    /// `edits`, or no longer Pending, is stale and nothing is saved.
+    pub fn edit_purchase_order(
+        &mut self,
+        role: Role,
+        id: PurchaseOrderId,
+        edits: u64,
+        draft: &PurchaseDraft,
+    ) -> Result<(), PurchaseError> {
+        owner(role)?;
+        self.purchases.edit(id, edits, draft)
+    }
+
     pub fn purchase_suppliers(
         &self,
         role: Role,
@@ -316,6 +350,51 @@ impl PurchaseBook {
     }
 
     fn save(&mut self, draft: &PurchaseDraft) -> Result<PurchaseOrderId, PurchaseError> {
+        let (name, date, items) = self.order_terms(draft)?;
+        let supplier_id = self.supplier_id_or_insert(&name);
+        let id = PurchaseOrderId(self.orders.len());
+        let order = PurchaseOrder {
+            id,
+            supplier_id,
+            supplier_name: name,
+            date,
+            note: draft.note.clone(),
+            items,
+            cancelled: false,
+            edits: 0,
+        };
+
+        self.orders.push(order);
+        Ok(id)
+    }
+
+    fn edit(
+        &mut self,
+        id: PurchaseOrderId,
+        edits: u64,
+        draft: &PurchaseDraft,
+    ) -> Result<(), PurchaseError> {
+        let (name, date, items) = self.order_terms(draft)?;
+        let order = self.orders.get(id.0).ok_or(PurchaseError::OrderNotFound)?;
+        if !order.status().can_edit() || order.edits != edits {
+            return Err(PurchaseError::StaleOrder);
+        }
+        let supplier_id = self.supplier_id_or_insert(&name);
+        let order = &mut self.orders[id.0];
+        order.supplier_id = supplier_id;
+        order.supplier_name = name;
+        order.date = date;
+        order.note.clone_from(&draft.note);
+        order.items = items;
+        order.changed();
+        Ok(())
+    }
+
+    /// The supplier, date and lines a PO form saves, refused in `poForm`'s order (L6521).
+    fn order_terms(
+        &self,
+        draft: &PurchaseDraft,
+    ) -> Result<(String, BillDate, Vec<SavedPurchaseLine>), PurchaseError> {
         let name = draft
             .supplier
             .as_ref()
@@ -350,19 +429,6 @@ impl PurchaseBook {
                 }
             })
             .collect();
-        let supplier_id = self.supplier_id_or_insert(name);
-        let id = PurchaseOrderId(self.orders.len());
-        let order = PurchaseOrder {
-            id,
-            supplier_id,
-            supplier_name: name.to_owned(),
-            date,
-            note: draft.note.clone(),
-            items,
-            cancelled: false,
-        };
-
-        self.orders.push(order);
-        Ok(id)
+        Ok((name.to_owned(), date, items))
     }
 }

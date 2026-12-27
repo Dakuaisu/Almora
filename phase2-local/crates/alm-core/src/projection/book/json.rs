@@ -522,7 +522,7 @@ fn encode_purchasing(p: &BookPurchasing) -> Value {
         "quotes": p.quotes.iter().map(|(id, q)| json!([id, q.iter()
             .map(|(name, rate)| json!([name, m(*rate)])).collect::<Vec<_>>()]))
             .collect::<Vec<_>>(),
-        "orders": p.orders.iter().map(|o| json!({"id": o.id, "supplier": o.supplier,
+        "orders": p.orders.iter().map(|o| { let mut order = json!({"id": o.id, "supplier": o.supplier,
             "supplier_name": o.supplier_name, "date": o.date.to_string(), "note": o.note,
             "cancelled": o.cancelled, "lines": o.lines.iter().map(|l| json!({"item": l.item,
                 "product": l.product, "ordered": l.ordered, "received": l.received,
@@ -532,7 +532,12 @@ fn encode_purchasing(p: &BookPurchasing) -> Value {
                             BookReceiptInventory::Unmatched => json!(false),
                             BookReceiptInventory::Applied { product, pack_size } => json!([product, pack_size]),
                         })]))
-                    .collect::<Vec<_>>()})).collect::<Vec<_>>()}))
+                    .collect::<Vec<_>>()})).collect::<Vec<_>>()});
+            // Named only once the order has changed, so an order from before it is as it was.
+            if o.edits > 0 {
+                order["edits"] = json!(o.edits);
+            }
+            order })
             .collect::<Vec<_>>(),
     })
 }
@@ -567,6 +572,10 @@ fn decode_purchasing(p: &Value) -> R<BookPurchasing> {
                 date: date(&o["date"])?,
                 note: text(&o["note"]),
                 cancelled: flag(&o["cancelled"]),
+                edits: match &o["edits"] {
+                    Value::Null => 0,
+                    edits => edits.as_u64().ok_or(BookFormatError)?,
+                },
                 lines: rows(&o["lines"], |l| {
                     Ok(BookOrderLine {
                         item: text(&l["item"]),

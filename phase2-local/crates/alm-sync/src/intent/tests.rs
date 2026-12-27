@@ -101,6 +101,21 @@ fn canonical_text_round_trips_and_rejects_other_text() {
                 rate: Money::from_minor_units(3_600),
             }],
         }),
+        Intent::EditPurchaseOrder {
+            po: 2,
+            edits: 3,
+            terms: PurchaseOrderTerms {
+                supplier: Some((Some(1), "Depot = 2".into())),
+                date: Some(day),
+                note: String::new(),
+                lines: vec![PurchaseLineTerms {
+                    item: "Soda".into(),
+                    product: Some(2),
+                    ordered: 6,
+                    rate: Money::from_minor_units(0),
+                }],
+            },
+        },
         Intent::ReceivePurchaseOrder {
             po: 0,
             date: Some(day),
@@ -892,4 +907,51 @@ fn cash_day_notes_are_written_only_when_sent_and_round_trip() {
         serde_json::json!({"goods": "Water Sure: 2", "misc": ""})
     );
     assert_eq!(Intent::parse(&format!("{older} notes=a")), None);
+}
+
+/// E3: a saved order's request is written as before; an edit is `poedit` with the order and the
+/// count its form opened with, sent as save_purchase_order with `po` and `edits`.
+#[test]
+fn a_purchase_order_edit_names_its_order_and_count_and_a_save_is_written_as_before() {
+    let terms = PurchaseOrderTerms {
+        supplier: Some((Some(1), "Depot".into())),
+        date: Some(BillDate::new(2025, 4, 30).unwrap()),
+        note: "gate 2".into(),
+        lines: vec![PurchaseLineTerms {
+            item: "Synthetic Soda".into(),
+            product: Some(2),
+            ordered: 6,
+            rate: Money::from_minor_units(3_600),
+        }],
+    };
+    let older = "po supplier=Depot supplierid=1 date=2025-04-30 note=gate%202 lines=Synthetic%20Soda:2:6:3600";
+    let save = Intent::SavePurchaseOrder(terms.clone());
+    assert_eq!(save.canonical(), older);
+    assert_eq!(Intent::parse(older), Some(save.clone()));
+    let edit = Intent::EditPurchaseOrder {
+        po: 2,
+        edits: 3,
+        terms,
+    };
+    assert_eq!(
+        edit.canonical(),
+        format!("poedit po=2 edits=3 {}", &older[3..])
+    );
+    let (command, body) = crate::wire::command(&edit);
+    assert_eq!(
+        (command, &body["po"], &body["edits"]),
+        (
+            "save_purchase_order",
+            &serde_json::json!(2),
+            &serde_json::json!(3)
+        )
+    );
+    let (command, saved) = crate::wire::command(&save);
+    assert_eq!(command, "save_purchase_order");
+    assert!(saved.get("po").is_none() && saved.get("edits").is_none());
+    let mut sent = body.clone();
+    sent.as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != "po" && key != "edits");
+    assert_eq!(sent, saved);
 }

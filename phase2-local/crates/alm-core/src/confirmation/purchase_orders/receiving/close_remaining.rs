@@ -25,6 +25,7 @@ impl ConfirmationFixture {
         for line in &mut order.items {
             line.cancelled = line.cancelled.saturating_add(line.remaining());
         }
+        order.changed();
         Ok(())
     }
 }

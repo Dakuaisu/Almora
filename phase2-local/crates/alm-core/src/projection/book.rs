@@ -270,6 +270,8 @@ pub struct BookOrder {
     pub date: BillDate,
     pub note: String,
     pub cancelled: bool,
+    /// Raised by every change to the order; 0 in books from before it was kept.
+    pub edits: u64,
     pub lines: Vec<BookOrderLine>,
 }
 

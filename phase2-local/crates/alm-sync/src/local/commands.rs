@@ -84,6 +84,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::DeleteSupplier { .. }
         | Intent::SetSupplierPrices { .. }
         | Intent::SavePurchaseOrder(_)
+        | Intent::EditPurchaseOrder { .. }
         | Intent::ReceivePurchaseOrder { .. }
         | Intent::ReceiveGoods { .. }
         | Intent::ClosePurchaseOrder { .. } => purchasing::apply(state, intent),

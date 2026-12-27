@@ -95,6 +95,12 @@ pub enum Intent {
         rates: Vec<(u64, Option<Money>)>,
     },
     SavePurchaseOrder(PurchaseOrderTerms),
+    /// The PO form saved over order `po`, which must still be Pending with `edits` changes.
+    EditPurchaseOrder {
+        po: u64,
+        edits: u64,
+        terms: PurchaseOrderTerms,
+    },
     /// `(quantity, rate)` per PO line, with each line's remaining quantity as reviewed.
     ReceivePurchaseOrder {
         po: u64,
@@ -210,7 +216,7 @@ impl Intent {
             Self::EditSupplier { .. } => C::EditSupplier,
             Self::DeleteSupplier { .. } => C::DeleteSupplier,
             Self::SetSupplierPrices { .. } => C::SetSupplierPrices,
-            Self::SavePurchaseOrder(_) => C::SavePurchaseOrder,
+            Self::SavePurchaseOrder(_) | Self::EditPurchaseOrder { .. } => C::SavePurchaseOrder,
             Self::ReceivePurchaseOrder { .. } => C::ReceiveGoodsAtRates,
             Self::ReceiveGoods { .. } => C::ReceiveGoods,
             Self::ClosePurchaseOrder { .. } => C::ClosePurchaseOrder,

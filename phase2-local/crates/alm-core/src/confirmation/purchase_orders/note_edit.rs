@@ -50,6 +50,7 @@ impl ConfirmationFixture {
             return Err(PurchaseError::StaleOrderNote);
         }
         order.note.clone_from(&edit.note);
+        order.changed();
         Ok(id)
     }
 }

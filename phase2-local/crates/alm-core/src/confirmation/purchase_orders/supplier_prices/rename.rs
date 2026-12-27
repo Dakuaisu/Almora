@@ -23,6 +23,7 @@ impl ConfirmationFixture {
         for order in &mut self.purchases.orders {
             if order.supplier_name == old {
                 order.supplier_name = name.to_owned();
+                order.changed();
             }
         }
         for quotes in self.purchases.quotes.values_mut() {

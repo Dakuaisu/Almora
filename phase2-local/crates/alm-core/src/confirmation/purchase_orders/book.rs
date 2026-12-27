@@ -72,6 +72,7 @@ impl PurchaseBook {
                         date: o.date,
                         note: o.note.clone(),
                         cancelled: o.cancelled,
+                        edits: o.edits,
                         lines: o
                             .items
                             .iter()
@@ -150,6 +151,7 @@ impl PurchaseBook {
                         date: o.date,
                         note: o.note.clone(),
                         cancelled: o.cancelled,
+                        edits: o.edits,
                         items: o
                             .lines
                             .iter()

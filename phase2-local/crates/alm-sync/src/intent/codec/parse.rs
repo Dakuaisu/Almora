@@ -63,6 +63,32 @@ fn component(p: &[&str]) -> Option<(u64, u32, bool)> {
     }
 }
 
+fn po_terms(f: &Fields<'_>) -> Option<PurchaseOrderTerms> {
+    let name = f.opt("supplier", unescape)?;
+    let id = f.opt("supplierid", |t| t.parse().ok())?;
+    Some(PurchaseOrderTerms {
+        supplier: match (name, id) {
+            (Some(name), id) => Some((id, name)),
+            (None, None) => None,
+            (None, Some(_)) => return None,
+        },
+        date: f.opt("date", |t| t.parse().ok())?,
+        note: f.text("note")?,
+        lines: f.list("lines", |p| match p {
+            [item, product, ordered, rate] => Some(PurchaseLineTerms {
+                item: unescape(item)?,
+                product: match *product {
+                    NONE => None,
+                    id => Some(id.parse().ok()?),
+                },
+                ordered: ordered.parse().ok()?,
+                rate: parse_money(rate)?,
+            }),
+            _ => None,
+        })?,
+    })
+}
+
 fn parse_money(text: &str) -> Option<Money> {
     text.parse().ok().map(Money::from_minor_units)
 }
@@ -165,31 +191,12 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
                 _ => None,
             })?,
         },
-        "po" => {
-            let name = f.opt("supplier", unescape)?;
-            let id = f.opt("supplierid", |t| t.parse().ok())?;
-            Intent::SavePurchaseOrder(PurchaseOrderTerms {
-                supplier: match (name, id) {
-                    (Some(name), id) => Some((id, name)),
-                    (None, None) => None,
-                    (None, Some(_)) => return None,
-                },
-                date: f.opt("date", |t| t.parse().ok())?,
-                note: f.text("note")?,
-                lines: f.list("lines", |p| match p {
-                    [item, product, ordered, rate] => Some(PurchaseLineTerms {
-                        item: unescape(item)?,
-                        product: match *product {
-                            NONE => None,
-                            id => Some(id.parse().ok()?),
-                        },
-                        ordered: ordered.parse().ok()?,
-                        rate: parse_money(rate)?,
-                    }),
-                    _ => None,
-                })?,
-            })
-        }
+        "po" => Intent::SavePurchaseOrder(po_terms(&f)?),
+        "poedit" => Intent::EditPurchaseOrder {
+            po: f.num("po")?,
+            edits: f.num("edits")?,
+            terms: po_terms(&f)?,
+        },
         "receive" => Intent::ReceivePurchaseOrder {
             po: f.num("po")?,
             date: f.opt("date", |t| t.parse().ok())?,

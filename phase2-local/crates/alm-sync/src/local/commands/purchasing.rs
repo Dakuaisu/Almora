@@ -131,36 +131,23 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             Ok(Outcome::Done)
         }
         Intent::SavePurchaseOrder(po) => {
-            let supplier = match &po.supplier {
-                Some((id, name)) => Some(PurchaseSupplier {
-                    id: id.map(|i| supplier_id(state, i)).transpose()?,
-                    name: name.clone(),
-                }),
-                None => None,
-            };
-            let items = po
-                .lines
-                .iter()
-                .map(|line| {
-                    Ok(PurchaseLine {
-                        item: line.item.clone(),
-                        product_id: line.product.map(ProductId::new),
-                        ordered: NonZeroU32::new(line.ordered).ok_or(AuthorityError::Invalid)?,
-                        rate: line.rate,
-                    })
-                })
-                .collect::<Result<_, AuthorityError>>()?;
-            let draft = PurchaseDraft {
-                supplier,
-                date: po.date,
-                note: po.note.clone(),
-                items,
-            };
+            let draft = purchase_draft(state, po)?;
             let id = state
                 .fixture
                 .save_purchase_order(ROLE, &draft)
                 .map_err(|e| said(e.to_string()))?;
             Ok(Outcome::Created(index(id.index())?))
+        }
+        Intent::EditPurchaseOrder { po, edits, terms } => {
+            let draft = purchase_draft(state, terms)?;
+            let id = order_id(state, *po)?;
+            match state.fixture.edit_purchase_order(ROLE, id, *edits, &draft) {
+                Ok(()) => Ok(Outcome::Done),
+                Err(alm_core::confirmation::PurchaseError::StaleOrder) => {
+                    Err(AuthorityError::StaleReview)
+                }
+                Err(e) => Err(said(e.to_string())),
+            }
         }
         Intent::ReceivePurchaseOrder {
             po,
@@ -245,4 +232,35 @@ fn supplier_refusal(error: SupplierContactError) -> AuthorityError {
         SupplierContactError::SupplierNotFound => said("Unknown supplier"),
         SupplierContactError::AccessDenied => AuthorityError::Denied,
     }
+}
+
+fn purchase_draft(
+    state: &State,
+    po: &crate::intent::PurchaseOrderTerms,
+) -> Result<PurchaseDraft, AuthorityError> {
+    let supplier = match &po.supplier {
+        Some((id, name)) => Some(PurchaseSupplier {
+            id: id.map(|i| supplier_id(state, i)).transpose()?,
+            name: name.clone(),
+        }),
+        None => None,
+    };
+    let items = po
+        .lines
+        .iter()
+        .map(|line| {
+            Ok(PurchaseLine {
+                item: line.item.clone(),
+                product_id: line.product.map(ProductId::new),
+                ordered: NonZeroU32::new(line.ordered).ok_or(AuthorityError::Invalid)?,
+                rate: line.rate,
+            })
+        })
+        .collect::<Result<_, AuthorityError>>()?;
+    Ok(PurchaseDraft {
+        supplier,
+        date: po.date,
+        note: po.note.clone(),
+        items,
+    })
 }

@@ -172,6 +172,8 @@ fn l09_05_rename_preserves_partial_receipt_and_target_quotes() {
     let renamed = &fixture.purchase_orders(Role::Owner).unwrap()[order.0];
     let mut expected_order = before.purchase_orders(Role::Owner).unwrap()[order.0].clone();
     expected_order.supplier_name = "New".into();
+    // E3: a supplier rename is a change to the order, so it raises its edits count.
+    expected_order.changed();
     assert_eq!(*renamed, expected_order);
     assert_eq!(renamed.id, order);
     assert_eq!(renamed.supplier_id, supplier);

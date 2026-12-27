@@ -207,14 +207,13 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 json!({"supplier_id": s, "rate_minor": r.map(Money::minor_units)}))
                 .collect::<Vec<_>>()}),
         ),
-        Intent::SavePurchaseOrder(po) => (
-            "save_purchase_order",
-            json!({"supplier": po.supplier.as_ref().map(|(id, name)| json!({"id": id, "name": name})),
-                "date": po.date.map(day), "note": po.note,
-                "lines": po.lines.iter().map(|l| json!({"item": l.item, "product_id": l.product,
-                    "ordered": l.ordered, "rate_minor": l.rate.minor_units()}))
-                    .collect::<Vec<_>>()}),
-        ),
+        Intent::SavePurchaseOrder(po) => ("save_purchase_order", po_terms(po)),
+        Intent::EditPurchaseOrder { po, edits, terms } => {
+            let mut body = po_terms(terms);
+            body["po"] = json!(po);
+            body["edits"] = json!(edits);
+            ("save_purchase_order", body)
+        }
         Intent::ReceivePurchaseOrder {
             po,
             date,
@@ -472,4 +471,12 @@ pub const fn role_claim(role: Role) -> &'static str {
         Role::Owner => "owner",
         Role::Manager => "manager",
     }
+}
+
+fn po_terms(po: &crate::intent::PurchaseOrderTerms) -> Value {
+    json!({"supplier": po.supplier.as_ref().map(|(id, name)| json!({"id": id, "name": name})),
+        "date": po.date.map(day), "note": po.note,
+        "lines": po.lines.iter().map(|l| json!({"item": l.item, "product_id": l.product,
+            "ordered": l.ordered, "rate_minor": l.rate.minor_units()}))
+            .collect::<Vec<_>>()})
 }

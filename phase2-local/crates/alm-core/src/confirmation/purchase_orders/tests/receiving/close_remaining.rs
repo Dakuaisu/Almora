@@ -37,8 +37,10 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
     );
     assert_eq!(fixture, received);
 
+    // E3: closing the rest is a change, so it raises the order's edits count.
     let mut expected = received.clone();
     expected.purchases.orders[0].items[0].cancelled = 3;
+    expected.purchases.orders[0].changed();
     assert_eq!(fixture.close_remaining(OWNER, id, true), Ok(()));
     assert_eq!(fixture, expected);
 
@@ -85,7 +87,10 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
     );
     assert_eq!(fixture.purchase_received_on(OWNER, id, date(20)), Ok(2));
 
-    let completed = fixture.clone();
+    // Nothing is left to close; the command still counts as a change to the order (E3), as SQL's
+    // close bumps the order's revision.
+    let mut completed = fixture.clone();
+    completed.purchases.orders[0].changed();
     assert_eq!(fixture.close_remaining(OWNER, id, true), Ok(()));
     assert_eq!(fixture, completed);
 }

@@ -225,6 +225,7 @@ impl ConfirmationFixture {
         if !any {
             return Ok(ReceiveResult::NothingToReceive);
         }
+        purchases.orders[request.id.0].changed();
         let movement = self
             .movement_epoch
             .checked_add(1)

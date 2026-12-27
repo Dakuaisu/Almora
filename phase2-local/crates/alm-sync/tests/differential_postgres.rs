@@ -3614,3 +3614,59 @@ fn count_order() {
     assert!(seq(LIME)[0] < seq(SODA)[0] && seq(SODA)[0] < seq(SODA)[1]);
     p.finish();
 }
+
+/// E3: an order's edits count, raised by the form saved over it, a receipt, a close and a
+/// supplier rename, is the same in both books; a stale edit and an edit of an order no longer
+/// Pending are refused by both.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn purchase_order_edits() {
+    let Some(mut p) = Pair::new("purchase_order_edits") else {
+        return;
+    };
+    let lines = |ordered| [("Synthetic Lime", Some(LIME), ordered, 6_500)];
+    let po = created(p.owner("po", &purchase("Synthetic Depot", "2025-02-01", &lines(10))));
+    let edit = |edits: u64, ordered: u32| {
+        let Intent::SavePurchaseOrder(terms) =
+            purchase("Synthetic Wholesale", "2025-02-01", &lines(ordered))
+        else {
+            unreachable!("a purchase order");
+        };
+        Intent::EditPurchaseOrder { po, edits, terms }
+    };
+    p.owner("edit", &edit(0, 12));
+    assert!(p.owner("stale edit", &edit(0, 8)).is_none());
+    let core = p.core();
+    p.owner(
+        "receive",
+        &receive(&core, po, Some("2025-02-02"), "2025-02-03", &[(4, 0)]),
+    );
+    assert!(p.owner("edit after a receipt", &edit(2, 8)).is_none());
+    let core = p.core();
+    p.owner(
+        "close",
+        &Intent::ClosePurchaseOrder {
+            po,
+            remaining: differential::script::remaining(&core, po),
+        },
+    );
+    let book = p.core().owner.unwrap().book;
+    let order = book.purchasing.orders.iter().find(|o| o.id == po).unwrap();
+    let supplier = order.supplier;
+    p.owner(
+        "rename supplier",
+        &Intent::EditSupplier {
+            id: supplier,
+            name: "Synthetic Renamed".into(),
+            mobile: String::new(),
+            note: String::new(),
+        },
+    );
+    let book = p.core().owner.unwrap().book;
+    let order = book.purchasing.orders.iter().find(|o| o.id == po).unwrap();
+    assert_eq!(
+        (order.supplier_name.as_str(), order.edits),
+        ("Synthetic Renamed", 4)
+    );
+    p.finish();
+}

@@ -1,5 +1,6 @@
 use super::*;
 
+mod edit;
 mod legacy_delete;
 mod legacy_edit;
 mod note_edit;

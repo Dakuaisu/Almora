@@ -142,20 +142,10 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             "quotes product={product} rates={}",
             list(rates, |(s, r)| vec![s.to_string(), opt(*r, money)])
         ),
-        Intent::SavePurchaseOrder(po) => format!(
-            "po supplier={} supplierid={} date={} note={} lines={}",
-            opt(po.supplier.as_ref(), |(_, n)| escape(n)),
-            opt(po.supplier.as_ref().and_then(|(id, _)| *id), |id| id
-                .to_string()),
-            opt(po.date, |d| d.to_string()),
-            escape(&po.note),
-            list(&po.lines, |l| vec![
-                escape(&l.item),
-                opt(l.product, |p| p.to_string()),
-                l.ordered.to_string(),
-                money(l.rate),
-            ])
-        ),
+        Intent::SavePurchaseOrder(po) => format!("po {}", po_terms(po)),
+        Intent::EditPurchaseOrder { po, edits, terms } => {
+            format!("poedit po={po} edits={edits} {}", po_terms(terms))
+        }
         Intent::ReceivePurchaseOrder {
             po,
             date,
@@ -303,4 +293,21 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
         ),
         _ => return None,
     })
+}
+
+fn po_terms(po: &crate::intent::PurchaseOrderTerms) -> String {
+    format!(
+        "supplier={} supplierid={} date={} note={} lines={}",
+        opt(po.supplier.as_ref(), |(_, n)| escape(n)),
+        opt(po.supplier.as_ref().and_then(|(id, _)| *id), |id| id
+            .to_string()),
+        opt(po.date, |d| d.to_string()),
+        escape(&po.note),
+        list(&po.lines, |l| vec![
+            escape(&l.item),
+            opt(l.product, |p| p.to_string()),
+            l.ordered.to_string(),
+            money(l.rate),
+        ])
+    )
 }

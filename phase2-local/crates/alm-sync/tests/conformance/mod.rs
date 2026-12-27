@@ -1995,6 +1995,50 @@ pub fn save_purchase_order<A: SalesAuthority>(a: &mut A) {
     assert_eq!((order.lines[0].ordered, order.lines[0].remaining), (10, 10));
 }
 
+/// E3: the PO form saved over a Pending order opened at its edits count; a stale count is a stale
+/// review, a form without a supplier is refused, and the count rises to 1 and is in the book.
+pub fn edit_purchase_order<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let po = created(setup(
+        a,
+        "po-edit",
+        "setup",
+        &purchase(&w, Some("Conformance Depot"), 10),
+    ));
+    let edit = |edits: u64, supplier: Option<&str>, ordered: u32| {
+        let Intent::SavePurchaseOrder(terms) = purchase(&w, supplier, ordered) else {
+            unreachable!("a purchase order");
+        };
+        Intent::EditPurchaseOrder { po, edits, terms }
+    };
+    let order = |s: &ProjectionSnapshot| {
+        s.owner
+            .as_ref()
+            .unwrap()
+            .book
+            .purchasing
+            .orders
+            .iter()
+            .find(|o| o.id == po)
+            .cloned()
+            .unwrap()
+    };
+    exercise(
+        a,
+        "po-edit",
+        &edit(0, Some("Conformance Wholesale"), 12),
+        &edit(0, Some("Conformance Wholesale"), 13),
+        Some(&edit(1, Some("Conformance Wholesale"), 12)),
+        Some(&edit(0, None, 12)),
+        |s| order(s).lines[0].ordered == 12,
+    );
+    let edited = order(&state(a).1);
+    assert_eq!(
+        (edited.supplier_name.as_str(), edited.edits),
+        ("Conformance Wholesale", 1)
+    );
+}
+
 fn receive(po: u64, quantity: u32, remaining: u32) -> Intent {
     Intent::ReceivePurchaseOrder {
         po,
@@ -3965,7 +4009,7 @@ macro_rules! conformance_tests {
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill, bill_note,
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
-            set_supplier_prices, save_purchase_order, receive_purchase_order, lot_sources,
+            set_supplier_prices, save_purchase_order, edit_purchase_order, receive_purchase_order, lot_sources,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,

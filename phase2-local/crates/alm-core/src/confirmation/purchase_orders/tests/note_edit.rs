@@ -33,7 +33,9 @@ fn l08_04_owner_can_save_only_the_note_on_the_same_pending_order() {
         fixture.save_purchase_order_note(OWNER, &edit),
         Ok(selection.id)
     );
+    // E3: the saved note is a change, so it raises the order's edits count.
     expected.purchases.orders[selection.id.0].note = "Updated note".into();
+    expected.purchases.orders[selection.id.0].changed();
     assert_eq!(fixture, expected);
 }
 
