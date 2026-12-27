@@ -205,6 +205,23 @@ impl ConfirmationFixture {
         })
     }
 
+    /// Every product an order can name, in the shop's order, with its item and buy price.
+    ///
+    /// # Errors
+    /// Denies a Manager: it carries costs.
+    pub fn orderable_products(
+        &self,
+        role: Role,
+    ) -> Result<Vec<(ProductId, &str, Money)>, PurchaseError> {
+        owner(role)?;
+        Ok((self.catalog.order_planner_stock(0))
+            .filter_map(|(id, ..)| {
+                let (item, buy) = self.supplier_price_product(id)?;
+                Some((id, item, buy))
+            })
+            .collect())
+    }
+
     /// Saves through the ordinary PO path, removing only the saved item names after success.
     pub fn save_order_plan(
         &mut self,
@@ -224,9 +241,8 @@ impl OrderPlanner {
             .retain(|entry| !saved.iter().any(|line| line.line.item == entry.item));
     }
 
-    /// After the authority saved `draft` as a PO: removes only its item names from the cart.
-    pub fn remove_saved_draft(&mut self, draft: &PurchaseDraft) {
-        self.cart
-            .retain(|entry| !draft.items.iter().any(|line| line.item == entry.item));
+    /// After the authority saved the cart as an order: only the items saved leave it (L10571).
+    pub fn remove_items(&mut self, saved: &[String]) {
+        self.cart.retain(|entry| !saved.contains(&entry.item));
     }
 }

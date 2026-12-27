@@ -1,13 +1,11 @@
-//! Order Planner: ALM_Business_Manager.html L10577–10925 (VIEWS.order, orderCheckout) and the PO
-//! form's sheet paste (poForm paste, L6640–6760). Rows, suggestions, rates, cart total, checkout
-//! and paste parsing come from `open_order_planner`, `OrderPlanner` and `parse_purchase_paste`.
+//! Order Planner: ALM_Business_Manager.html L10577–10925 (VIEWS.order). Rows, suggestions, rates
+//! and the cart total come from `open_order_planner` and `OrderPlanner`.
 use std::fmt::Write as _;
 
 use alm_core::Role;
+use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::order_planner::{OrderPlanRow, OrderPlanner, OrderPlannerError};
-use alm_core::confirmation::{ConfirmationFixture, PurchaseDraft};
 
-use super::widgets::search_popup;
 use super::{denied, money_r};
 use crate::gst_print::{esc, indian_digits};
 use crate::quantity_display::stock_label;
@@ -20,8 +18,6 @@ pub struct OrderState {
     pub by_supplier: bool,
     /// "Search item / brand…" (`orderQ2`).
     pub query: String,
-    pub draft: Option<PurchaseDraft>,
-    pub warnings: Vec<String>,
     /// Each row's Order Qty as typed (`ORDERQ`), kept while the list is drawn again.
     pub typed: std::collections::BTreeMap<u64, String>,
 }
@@ -34,8 +30,6 @@ impl Default for OrderState {
             low_only: true,
             by_supplier: false,
             query: String::new(),
-            draft: None,
-            warnings: Vec::new(),
             typed: std::collections::BTreeMap::new(),
         }
     }
@@ -141,9 +135,6 @@ pub fn order_screen(
         if cart.len() == 1 { "" } else { "s" },
         money_r(planner.cart_total()?)
     );
-    if let Some(draft) = &state.draft {
-        html += &draft_card(draft, &state.warnings);
-    }
     if !cart.is_empty() {
         html += r#"<div class="card" style="margin-bottom:12px"><div class="sectit">Cart</div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th>Supplier</th><th></th></tr></thead><tbody>"#;
         for line in cart {
@@ -174,35 +165,6 @@ pub fn order_screen(
     );
     html += &order_groups_html(fixture, planner, state);
     Ok(html)
-}
-
-fn draft_card(draft: &PurchaseDraft, warnings: &[String]) -> String {
-    let supplier = draft.supplier.as_ref().map_or("", |s| s.name.as_str());
-    let date = draft.date.map_or_else(String::new, |d| d.to_string());
-    let mut html = format!(
-        r#"<div class="card" style="margin-bottom:12px"><div class="sectit">New Purchase Order</div><form data-action="order_po" data-payload="terms"><div class="f3"><div class="autobox"><label for="order-supplier">Supplier *</label><input id="order-supplier" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="order-supplier-list" name="supplier" data-search="order_supplier_search" placeholder="Supplier…" autocomplete="off" value="{}">{}</div><div><label>Order date <input class="inp" type="date" name="date" value="{date}"></label></div><div><label>Note <input class="inp" name="note" value="{}"></label></div></div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">Order Qty</th><th class="num">Rate</th></tr></thead><tbody>"#,
-        esc(supplier),
-        search_popup("order-supplier-list", "Supplier"),
-        esc(&draft.note)
-    );
-    for line in &draft.items {
-        let _ = write!(
-            html,
-            r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
-            esc(&line.item),
-            line.ordered,
-            money_r(line.rate)
-        );
-    }
-    html += r#"</tbody></table></div><div class="field"><label>Paste from the supplier's sheet <textarea class="inp" name="paste" rows="3" placeholder="Select rows in the sheet, copy, paste here"></textarea></label></div>"#;
-    for warning in warnings {
-        let _ = write!(
-            html,
-            r#"<div class="help" role="alert">⚠ {}</div>"#,
-            esc(warning)
-        );
-    }
-    html + r#"<div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-action="order_discard">Discard</button><button class="btn" type="submit" name="intent" value="paste">Fill from paste</button><button class="btn primary" type="submit" name="intent" value="save">Save Purchase Order</button></div></form></div>"#
 }
 
 /// The planner's list (`#order-groups`), replaced alone as the search is typed (`renderGroups`).

@@ -92,13 +92,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Traders".into(),
-            date: "2025-04-30".into(),
-            note: "restart".into(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Traders", "2025-04-30", "restart")
         .unwrap();
     trial
         .po_receive_save(map(&[

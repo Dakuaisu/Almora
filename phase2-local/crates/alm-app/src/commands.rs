@@ -16,7 +16,7 @@ pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String>
         trial.bill_question = None;
         trial.customers.form = None;
         trial.customers.delete = None;
-        trial.po_delete = None;
+        trial.close_order_dialogs();
         // `VIEWS.gstsales` drops the GST form: the list always shows (L5233).
         if tab == "gstsales" {
             trial.gst_form = None;

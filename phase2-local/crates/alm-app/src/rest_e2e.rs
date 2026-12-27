@@ -253,13 +253,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Wholesale".into(),
-            date: "2025-04-30".into(),
-            note: "rest".into(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Wholesale", "2025-04-30", "rest")
         .unwrap();
     for (qty, rate) in [("4", "69"), ("3", "71.50")] {
         trial

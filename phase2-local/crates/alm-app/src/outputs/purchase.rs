@@ -55,8 +55,8 @@ impl Trial {
         Ok(archived)
     }
 
-    /// The live supplier print of PO number `number`.
-    pub(crate) fn po_print_html(&self, number: u64) -> Result<String, String> {
+    /// Order `number` for its supplier, and the title its print and PDF are named by (L6905).
+    pub(crate) fn po_print(&self, number: u64) -> Result<(String, String), String> {
         let role = self.require_owner()?;
         let displays = self.purchase_displays();
         let row = self
@@ -68,18 +68,15 @@ impl Trial {
             .find(|row| row.selection.number == number)
             .ok_or("Purchase order not found")?;
         let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
-        let mut html = None;
-        self.posted
-            .print_purchase_order(
-                PurchaseOutputRequest {
-                    selection: row.selection,
-                    business: business_of(&profile),
-                    products: &displays,
-                },
-                &mut |doc| html = Some(doc.html),
-            )
+        let html = self
+            .posted
+            .purchase_order_html(PurchaseOutputRequest {
+                selection: row.selection,
+                business: business_of(&profile),
+                products: &displays,
+            })
             .map_err(|error| error.to_string())?;
-        html.ok_or_else(|| "Purchase order unavailable.".into())
+        Ok((format!("Order-{}-{}", row.number, row.supplier), html))
     }
 }
 

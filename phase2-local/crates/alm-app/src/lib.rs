@@ -55,6 +55,9 @@ mod order;
 #[cfg(test)]
 mod order_groups_tests;
 mod outputs;
+mod po_form;
+#[cfg(test)]
+mod po_form_tests;
 #[cfg(test)]
 mod product_tax_tests;
 mod products;
@@ -331,7 +334,6 @@ pub fn run() {
                 copy::gst_item_search,
                 copy::godown_item_search,
                 copy::crate_item_search,
-                copy::order_supplier_search,
                 stock::stock_filter,
                 stock::stock_lots,
                 stock::stock_lots_close,
@@ -377,15 +379,20 @@ pub fn run() {
                 order::order_search_live,
                 order::order_typed,
                 order::order_checkout,
-                order::order_po,
-                order::order_discard,
                 purchases::po_receive,
-                purchases::po_receive_close,
+                purchases::po_view,
+                purchases::po_dialog_close,
                 purchases::po_receive_save,
                 purchases::po_close,
+                purchases::po_close_keep,
                 purchases::po_delete_open,
-                purchases::po_delete_close,
                 purchases::po_delete,
+                po_form::po_new,
+                po_form::po_edit,
+                po_form::po_form,
+                po_form::po_form_close,
+                po_form::po_item_search,
+                po_form::po_supplier_search,
                 crates::crate_new,
                 crates::crate_edit,
                 crates::crate_submit,

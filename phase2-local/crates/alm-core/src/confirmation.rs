@@ -131,7 +131,7 @@ pub use purchase_orders::{
     ReceiveFormError, ReceiveFormRow, ReceiveLine, ReceiveRequest, ReceiveResult,
     SavedPurchaseLine, SavedPurchaseSupplier, SupplierBookRow, SupplierContact,
     SupplierContactError, SupplierPrice, SupplierPriceComparison, SupplierPriceEdit,
-    SupplierPriceError, SupplierPriceRow, parse_quote,
+    SupplierPriceError, SupplierPriceRow, cases_from_text, parse_quote, rate_from_text,
 };
 pub use reporting::{CustomerRank, DeadStockRow, MonthlyProfit, ReportsError, dead_stock_cutoff};
 pub use sales_history::{

@@ -4,12 +4,13 @@ use crate::Money;
 
 use super::{
     PurchaseBook, PurchaseDraft, PurchaseError, PurchaseLine, PurchaseProduct, PurchaseSupplier,
+    SavedPurchaseSupplier,
 };
 
 mod fields;
 
 /// The draft has already been filled when these notices are returned.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PurchasePasteWarnings {
     pub unmatched: Vec<String>,
     pub total_mismatches: Vec<String>,
@@ -59,8 +60,8 @@ impl Columns {
         let mut cols = Self::default();
         let mut has_item = false;
         let mut has_rate_or_date = false;
-        for (index, heading) in header.split('\t').enumerate() {
-            let heading = heading.trim().to_ascii_lowercase();
+        for (index, heading) in fields::cells(header).into_iter().enumerate() {
+            let heading = heading.to_ascii_lowercase();
             let item = heading.contains("item");
             let rate = heading.contains("rate");
             let date = heading.contains("date");
@@ -91,6 +92,7 @@ pub(super) fn fill(
     draft: &mut PurchaseDraft,
     text: &str,
 ) -> Result<PurchasePasteWarnings, PurchaseError> {
+    let text = text.replace('\u{a0}', " ");
     let mut rows = text.lines().filter(|row| !row.trim().is_empty()).peekable();
     let cols = match rows.peek().and_then(|row| Columns::from_header(row)) {
         Some(header) => {
@@ -103,7 +105,7 @@ pub(super) fn fill(
     let mut items = Vec::new();
     let mut warnings = PurchasePasteWarnings::default();
     for row in rows {
-        let cells: Vec<_> = row.split('\t').map(str::trim).collect();
+        let cells = fields::cells(row);
         let cell = |index: Option<usize>| index.and_then(|i| cells.get(i).copied()).unwrap_or("");
         let party = cell(cols.party);
         if !party.is_empty() && !warnings.parties.iter().any(|name| name == party) {
@@ -112,9 +114,8 @@ pub(super) fn fill(
         date = date.or_else(|| fields::date(cell(cols.date)));
 
         let item = cell(cols.item);
-        let qty = cell(cols.qty).parse::<NonZeroU32>();
-        let (Ok(ordered), Ok(rate), Ok(total)) = (
-            qty,
+        let (Some(ordered), Ok(rate), Ok(total)) = (
+            fields::cases(cell(cols.qty)),
             fields::money(cell(cols.rate)),
             fields::money(cell(cols.total)),
         ) else {
@@ -149,13 +150,7 @@ pub(super) fn fill(
     }
 
     if let Some(name) = warnings.parties.first() {
-        let key = supplier_key(name);
-        let existing = book.suppliers.iter().find(|s| s.name == *name).or_else(|| {
-            if key.is_empty() {
-                return None;
-            }
-            book.suppliers.iter().find(|s| supplier_key(&s.name) == key)
-        });
+        let existing = supplier_match(&book.suppliers, name);
         draft.supplier = Some(PurchaseSupplier {
             id: existing.map(|s| s.id),
             name: existing.map_or_else(|| name.clone(), |s| s.name.clone()),
@@ -188,6 +183,27 @@ fn product_match<'a>(products: &'a [PurchaseProduct], name: &str) -> Option<&'a 
             let first = candidates.next()?;
             candidates.next().is_none().then_some(first)
         })
+}
+
+/// "M/s Penta Ent." is the supplier on file as "Penta Enterprises" (L6511-6515): the same name
+/// without its "M/s" and punctuation, else the first that holds it or is held in it.
+fn supplier_match<'a>(
+    suppliers: &'a [SavedPurchaseSupplier],
+    name: &str,
+) -> Option<&'a SavedPurchaseSupplier> {
+    let listed = || suppliers.iter().filter(|supplier| !supplier.deleted);
+    let key = supplier_key(name);
+    listed().find(|s| s.name == name).or_else(|| {
+        if key.is_empty() {
+            return None;
+        }
+        listed().find(|s| supplier_key(&s.name) == key).or_else(|| {
+            listed().find(|s| {
+                let other = supplier_key(&s.name);
+                !other.is_empty() && (other.contains(&key) || key.contains(&other))
+            })
+        })
+    })
 }
 
 fn ascii_name_key(name: &str) -> String {

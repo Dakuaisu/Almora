@@ -21,7 +21,7 @@ use super::{ConfirmationError, ConfirmationFixture};
 
 pub use fresh_form::{FreshPurchaseOrderForm, FreshPurchaseOrderLine};
 pub use note_edit::PurchaseOrderNoteEdit;
-pub use order_list::{PurchaseOrderList, PurchaseOrderRow};
+pub use order_list::{PurchaseOrderList, PurchaseOrderRow, cases_from_text, rate_from_text};
 pub use output::{
     PurchaseBusiness, PurchaseOrderHandoff, PurchaseOrderSelection, PurchaseOrderStatus,
     PurchaseOrderView, PurchaseOutputRequest, PurchaseProductDisplay, PurchaseProgressLine,
@@ -187,6 +187,9 @@ pub enum PurchaseError {
     MissingDate,
     InvalidReceipt,
     ReceiptOverflow,
+    /// A typed number of cases that is not a whole number.
+    InvalidQuantity,
+    InvalidRate,
 }
 
 impl fmt::Display for PurchaseError {
@@ -206,6 +209,8 @@ impl fmt::Display for PurchaseError {
             Self::MissingDate => "Pick the order date",
             Self::InvalidReceipt => "Invalid receipt",
             Self::ReceiptOverflow => "Receipt amount or quantity overflow",
+            Self::InvalidQuantity => "Quantity must be a whole number.",
+            Self::InvalidRate => "Enter the rate in rupees (0 or more).",
         })
     }
 }

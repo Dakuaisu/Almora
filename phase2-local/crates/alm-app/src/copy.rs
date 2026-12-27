@@ -149,35 +149,6 @@ impl Trial {
             .collect();
         Ok(views::search_options(&options))
     }
-
-    /// The supplier autocomplete in the Order Planner's New Purchase Order card (`poForm`).
-    pub(crate) fn order_supplier_options(&self, q: &str) -> Result<String, String> {
-        let role = self.require(alm_core::permissions::Capability::OrderPlanner)?;
-        let needle = q.trim().to_lowercase();
-        let rows: Vec<_> = self
-            .posted
-            .purchase_suppliers(role)
-            .map_err(refusal)?
-            .iter()
-            .filter(|s| !s.deleted && s.name.to_lowercase().contains(&needle))
-            .take(40)
-            .collect();
-        let fills: Vec<_> = rows
-            .iter()
-            .map(|s| [("supplier", s.name.as_str())])
-            .collect();
-        let options: Vec<_> = rows
-            .iter()
-            .zip(&fills)
-            .map(|(s, fill)| SearchOption {
-                fill,
-                label: &s.name,
-                sub: "",
-                submit: None,
-            })
-            .collect();
-        Ok(views::search_options(&options))
-    }
 }
 
 #[tauri::command(async)]
@@ -250,9 +221,4 @@ pub fn crate_item_search(
     field: String,
 ) -> Result<String, String> {
     lock(&state)?.crate_item_options(&q, &field, None)
-}
-
-#[tauri::command(async)]
-pub fn order_supplier_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
-    lock(&state)?.order_supplier_options(&q)
 }

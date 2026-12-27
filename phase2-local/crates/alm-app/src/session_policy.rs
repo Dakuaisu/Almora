@@ -115,22 +115,16 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "supplier_save" => C::AddSupplier,
         "supplier_delete_open" | "supplier_delete" => C::DeleteSupplier,
         "supplier_quotes" => C::SetSupplierPrices,
-        "order_add"
-        | "order_qty"
-        | "order_remove"
-        | "order_low"
-        | "order_mode"
-        | "order_search"
-        | "order_search_live"
-        | "order_typed"
-        | "order_checkout"
-        | "order_discard"
-        | "order_supplier_search" => C::OrderPlanner,
-        "order_po" => C::SavePurchaseOrder,
-        "po_receive" | "po_receive_close" => C::Purchases,
+        "order_add" | "order_qty" | "order_remove" | "order_low" | "order_mode"
+        | "order_search" | "order_search_live" | "order_typed" | "order_checkout" => {
+            C::OrderPlanner
+        }
+        "po_new" | "po_edit" | "po_form" | "po_form_close" | "po_item_search"
+        | "po_supplier_search" => C::SavePurchaseOrder,
+        "po_view" | "po_receive" | "po_dialog_close" => C::Purchases,
         "po_receive_save" => C::ReceiveGoods,
-        "po_close" => C::ClosePurchaseOrder,
-        "po_delete_open" | "po_delete_close" | "po_delete" => C::DeletePurchaseOrder,
+        "po_close" | "po_close_keep" => C::ClosePurchaseOrder,
+        "po_delete_open" | "po_delete" => C::DeletePurchaseOrder,
         "crate_new" | "crate_edit" | "crate_close" | "crate_item_search" => C::Crates,
         "crate_submit" => C::SaveCrate,
         "crate_delete" => C::DeleteCrate,

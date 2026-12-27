@@ -181,9 +181,10 @@ pub(crate) fn save_planned_order(fixture: &mut ConfirmationFixture) -> PurchaseO
         role: MANAGER,
         ..selection
     };
+    // DEC-034: a Manager's View is the Owner's: the quantities, and no cost.
     assert_eq!(
         fixture.view_purchase_order(manager, &[]),
-        Err(PurchaseError::AccessDenied)
+        fixture.view_purchase_order(selection, &[])
     );
     let [order] = fixture.purchase_orders(OWNER).unwrap() else {
         panic!("Save should create exactly one PO");

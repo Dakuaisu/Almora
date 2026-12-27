@@ -136,6 +136,13 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         }
         return html;
     }
+    let owner = role == alm_core::Role::Owner;
+    // Ordering is the Owner's (DEC-034).
+    let new_order = |from: &str| {
+        format!(
+            r#"<button type="button" class="btn primary" data-action="po_new" data-from="{from}">＋ New Purchase Order</button>"#
+        )
+    };
     if active == "gstsales" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="gst_new">＋ New GST Invoice</button></template>"#;
     }
@@ -180,14 +187,26 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
     }
     if active == "stock" {
         // The Adjust Log is the Owner's: a Manager's book holds no count history.
-        html += if role == alm_core::Role::Owner {
-            r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button><button type="button" class="btn" data-action="stock_log">🧾 Adjust Log</button></template>"#
-        } else {
-            r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button></template>"#
-        };
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="screen" data-tab="reorder">🔁 Reorder List</button>"#;
+        if owner {
+            html += r#"<button type="button" class="btn" data-action="stock_log">🧾 Adjust Log</button>"#;
+            html += &new_order(active);
+        }
+        html += "</template>";
     }
     if active == "reorder" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="reorder_copy_text" data-copied="Reorder list copied ✓">📋 Copy List</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="reorder_copy_text" data-copied="Reorder list copied ✓">📋 Copy List</button>"#;
+        if owner {
+            html += &new_order(active);
+        }
+        html += "</template>";
+    }
+    if active == "purchases" && owner {
+        let _ = write!(
+            html,
+            r#"<template id="screen-actions">{}</template>"#,
+            new_order(active)
+        );
     }
     if active == "bill" {
         html += r#"<template id="screen-actions"><button type="button" class="btn ghost" data-action="bill_fresh">＋ Fresh Bill</button></template>"#;

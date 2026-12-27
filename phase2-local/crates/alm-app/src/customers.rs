@@ -266,7 +266,7 @@ impl crate::Trial {
     /// The authority refused `intent` when it was last sent, for a change this device had not
     /// pulled: once pulled, the form says what. A lost answer may have saved it (its outcome is
     /// unknown), and a pull would then read the customer as a name already taken.
-    fn refused_last(&self, intent: &alm_sync::Intent) -> Result<bool, String> {
+    pub(crate) fn refused_last(&self, intent: &alm_sync::Intent) -> Result<bool, String> {
         let canonical = intent.canonical();
         let entries = self.outbox.entries().map_err(text)?;
         Ok(entries

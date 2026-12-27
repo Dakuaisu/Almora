@@ -106,12 +106,19 @@ impl Trial {
             "order" => {
                 views::order_screen(&self.posted, self.role(), &self.order).map_err(refusal)?
             }
-            "purchases" => views::purchases_screen(
-                &self.posted,
-                self.role(),
-                (self.receiving, self.po_delete.map(|(id, _)| id)),
-                self.today()?,
-            )?,
+            "purchases" => {
+                let products = self.purchase_displays();
+                views::purchases_screen(
+                    &self.posted,
+                    self.role(),
+                    &views::PurchasesView {
+                        viewing: self.po_view,
+                        receiving: self.receiving.as_ref(),
+                        deleting: self.po_delete.map(|(id, _)| id),
+                        products: &products,
+                    },
+                )?
+            }
             "crates" => views::crates_screen(
                 &self.posted,
                 self.role(),
@@ -282,7 +289,13 @@ impl Trial {
                     .rate_list_html(role, &mut self.rates, (name, tagline, mobile), today)
                     .map_err(refusal)?
                     .ok_or("Tick at least one item first")?;
-                views::print_page(&html, "Rate List", "Rate list for the ticked items.", true)
+                views::print_page(
+                    &html,
+                    "Rate List",
+                    "Rate list for the ticked items.",
+                    true,
+                    "",
+                )
             }
             "gst" if !self.owner => views::denied("GST invoice"),
             "gst" => {
@@ -351,12 +364,13 @@ impl Trial {
                     .as_deref()
                     .and_then(|text| text.parse::<u64>().ok())
                     .ok_or("No purchase order selected.")?;
-                let html = self.po_print_html(number)?;
+                let (title, html) = self.po_print(number)?;
                 views::print_page(
                     &html,
-                    &format!("PO-{number:03}"),
+                    &title,
                     "Purchase order for the supplier.",
                     false,
+                    r#"<button class="btn" type="button" data-action="screen" data-tab="purchases">Close</button>"#,
                 )
             }
             "bill" => self.render_bill()?,
@@ -364,7 +378,9 @@ impl Trial {
         };
         // The questions and dialogs a screen opened over itself.
         let body = if blocked.is_none() && !self.revoked {
-            body + &self.bill_question_modal(tab) + &self.payment_modal(tab)
+            body + &self.bill_question_modal(tab)
+                + &self.payment_modal(tab)
+                + &self.po_form_modal(tab)
         } else {
             body
         };

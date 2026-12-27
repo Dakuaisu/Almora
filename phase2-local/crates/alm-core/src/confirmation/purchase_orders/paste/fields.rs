@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::num::NonZeroU32;
 
 use crate::{BillDate, Money};
 
@@ -37,6 +38,36 @@ fn decimal<T: std::str::FromStr>(text: &str, width: std::ops::RangeInclusive<usi
         return None;
     }
     text.parse().ok()
+}
+
+/// A row's cells (L6443): a sheet copies tabs; a row without one splits at two or more spaces.
+pub(super) fn cells(row: &str) -> Vec<&str> {
+    if row.contains('\t') {
+        return row.split('\t').map(str::trim).collect();
+    }
+    let (mut cells, mut start) = (Vec::new(), 0);
+    let mut gap = None;
+    for (at, ch) in row.char_indices() {
+        if ch.is_whitespace() {
+            gap = Some(gap.map_or((at, 1), |(from, width)| (from, width + 1)));
+        } else if let Some((from, 2..)) = gap.take() {
+            cells.push(row[start..from].trim());
+            start = at;
+        }
+    }
+    cells.push(row[start..].trim());
+    cells
+}
+
+/// A whole number of cases above 0 as the sheet shows it ("1,200", "10.00").
+pub(super) fn cases(text: &str) -> Option<NonZeroU32> {
+    let hundredths = money(text).ok()??.minor_units();
+    if hundredths % 100 != 0 {
+        return None;
+    }
+    u32::try_from(hundredths / 100)
+        .ok()
+        .and_then(NonZeroU32::new)
 }
 
 #[derive(Debug)]

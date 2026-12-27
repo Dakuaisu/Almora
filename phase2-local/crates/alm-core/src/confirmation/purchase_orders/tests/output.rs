@@ -269,7 +269,13 @@ fn l07_03_manager_and_missing_order_do_not_reach_any_sink() {
     ] {
         let output = PurchaseOutputRequest { selection, ..valid };
         let mut capture = Capture::default();
-        assert_eq!(fixture.view_purchase_order(selection, PRODUCTS), Err(error));
+        // DEC-034: a Manager's View shows the quantities it receives against, and no cost.
+        let view = fixture.view_purchase_order(selection, PRODUCTS);
+        if selection.id == missing {
+            assert_eq!(view, Err(PurchaseError::OrderNotFound));
+        } else {
+            assert_eq!(view, fixture.view_purchase_order(valid.selection, PRODUCTS));
+        }
         assert_eq!(
             fixture.print_purchase_order(output, &mut |_| panic!("unexpected print")),
             Err(error)

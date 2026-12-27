@@ -388,7 +388,7 @@ fn a_manager_receives_counts_and_lists_stock_without_costs() {
     owner_purchase(&mut trial);
     // Receiving: quantities only, no rate column or rate sent; the order's rate applies.
     trial.render("purchases").unwrap();
-    trial.receiving = Some(trial.purchase_id(0).unwrap());
+    trial.po_receive_open(0).unwrap();
     let page = trial.render("purchases").unwrap();
     assert!(
         page.contains("Receive now") && !page.contains("Rate ₹"),
@@ -544,12 +544,18 @@ fn no_manager_screen_shows_a_cost() {
     saved_bill(&mut trial, 2);
     trial.bill_post("20").unwrap();
     trial.stock.adjust = Some(alm_core::ProductId::new(2));
-    trial.receiving = Some(trial.purchase_id(0).unwrap());
     let mut owner_saw = String::new();
     for role in [Role::Owner, Role::Manager] {
         trial.set_owner(role == Role::Owner).unwrap();
+        trial.po_receive_open(0).unwrap();
         for tab in crate::screen_tests::MANAGER_SCREENS.iter().chain(&["bill"]) {
-            let html = trial.render(tab).unwrap_or_else(|e| panic!("{tab}: {e}"));
+            let mut html = trial.render(tab).unwrap_or_else(|e| panic!("{tab}: {e}"));
+            if *tab == "purchases" {
+                // Receive Goods is open over the list; View is read as well.
+                assert!(html.contains("Receive now"), "{html}");
+                trial.po_view_open(0).unwrap();
+                html += &trial.render(tab).unwrap();
+            }
             if role == Role::Owner {
                 owner_saw += &html;
                 continue;

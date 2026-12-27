@@ -111,8 +111,12 @@ pub(crate) struct Trial {
     pub(crate) gst_view: GstBillId,
     pub(crate) products: views::ProductsState,
     pub(crate) order: views::OrderState,
-    pub(crate) receiving: Option<alm_core::confirmation::PurchaseOrderId>,
-    /// The order whose Delete question is open, and its edits count when it was asked (E5).
+    /// The PO form, over the screen it was opened from.
+    pub(crate) po_form: Option<crate::po_form::PoForm>,
+    /// The order open in View.
+    pub(crate) po_view: Option<alm_core::confirmation::PurchaseOrderId>,
+    pub(crate) receiving: Option<crate::purchases::Receiving>,
+    /// The order whose Delete question is open, and its edits count when it was asked.
     pub(crate) po_delete: Option<(alm_core::confirmation::PurchaseOrderId, u64)>,
     pub(crate) crate_form: Option<views::CrateForm>,
     /// New Bill's "Build a Crate" / "Edit Crate" dialog, when open.
@@ -275,6 +279,8 @@ impl Trial {
             gst_view: TRIAL_BILL,
             products: views::ProductsState::default(),
             order: views::OrderState::default(),
+            po_form: None,
+            po_view: None,
             receiving: None,
             po_delete: None,
             crate_form: None,

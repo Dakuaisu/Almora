@@ -49,13 +49,7 @@ pub(crate) fn sell_four_pieces_of_a_new_pack(trial: &mut Trial, pack: &str) -> P
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Wholesale".into(),
-            date: DATE.into(),
-            note: String::new(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Wholesale", DATE, "")
         .unwrap();
     let owner = trial.projected().unwrap().snapshot.owner.unwrap();
     let po = owner.purchase_orders.iter().map(|po| po.id).max().unwrap();

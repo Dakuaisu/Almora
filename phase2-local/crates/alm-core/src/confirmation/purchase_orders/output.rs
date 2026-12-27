@@ -123,16 +123,19 @@ pub struct PurchaseProgressLine {
 }
 
 impl ConfirmationFixture {
-    /// Projects the owner's internal progress view without changing the order.
+    /// The order's progress line by line, without a cost, for both roles (DEC-034: a Manager
+    /// receives against it).
     ///
     /// # Errors
-    /// Denies Managers before looking up the selected order.
+    /// Rejects a missing order.
     pub fn view_purchase_order(
         &self,
         selection: PurchaseOrderSelection,
         products: &[PurchaseProductDisplay<'_>],
     ) -> Result<PurchaseOrderView, PurchaseError> {
-        let order = self.selected_purchase_order(selection)?;
+        crate::permissions::require(selection.role, crate::permissions::Capability::Purchases)
+            .map_err(|_| PurchaseError::AccessDenied)?;
+        let order = self.order_on_file(selection.id)?;
         let lines: Vec<_> = order
             .items
             .iter()
@@ -163,6 +166,20 @@ impl ConfirmationFixture {
         })
     }
 
+    /// The order for its supplier (`poOrderHTML` L6777), without its print window.
+    ///
+    /// # Errors
+    /// Denies Managers and rejects a missing order.
+    pub fn purchase_order_html(
+        &self,
+        request: PurchaseOutputRequest<'_>,
+    ) -> Result<String, PurchaseError> {
+        let order = self.selected_purchase_order(request.selection)?;
+        Ok(supplier_html::order_html(&supplier_document(
+            order, request,
+        )))
+    }
+
     /// Captures the legacy Save PDF / Print document and intent without opening a popup.
     ///
     /// # Errors
@@ -182,9 +199,19 @@ impl ConfirmationFixture {
         selection: PurchaseOrderSelection,
     ) -> Result<&PurchaseOrder, PurchaseError> {
         owner(selection.role)?;
+        self.order_on_file(selection.id)
+    }
+
+    /// How often the order has changed since it was saved, while it is on file: a change to it
+    /// is refused at another count.
+    pub fn purchase_order_edits(&self, id: PurchaseOrderId) -> Option<u64> {
+        self.order_on_file(id).ok().map(PurchaseOrder::edits)
+    }
+
+    fn order_on_file(&self, id: PurchaseOrderId) -> Result<&PurchaseOrder, PurchaseError> {
         self.purchases
             .orders
-            .get(selection.id.0)
+            .get(id.0)
             .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)
     }

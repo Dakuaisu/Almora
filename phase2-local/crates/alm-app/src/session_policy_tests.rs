@@ -116,6 +116,7 @@ fn every_registered_command_uses_the_guarded_state() {
         include_str!("bill_entry/crate_builder.rs"),
         include_str!("order.rs"),
         include_str!("purchases.rs"),
+        include_str!("po_form.rs"),
         include_str!("crates.rs"),
         include_str!("legacy_import.rs"),
         include_str!("file_pick.rs"),

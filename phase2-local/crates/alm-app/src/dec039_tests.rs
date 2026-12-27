@@ -53,13 +53,7 @@ pub(crate) fn six_pack(trial: &mut Trial) -> ProductId {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Wholesale".into(),
-            date: DATE.into(),
-            note: String::new(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Wholesale", DATE, "")
         .unwrap();
     let owner = trial.projected().unwrap().snapshot.owner.unwrap();
     let po = owner.purchase_orders.iter().map(|po| po.id).max().unwrap();
@@ -202,21 +196,15 @@ fn products_save_pack_size_unit_and_mrp_and_show_them_on_the_list_and_outputs() 
             .contains(r#"<span style="flex:1">Synthetic Six Pack</span><span class="muted" style="font-size:12px;min-width:82px;text-align:right">500 ml Bottle</span>"#),
         "the picker's Pack: {picker}"
     );
-    let po = trial.po_print_html(1).unwrap();
+    let (_, po) = trial.po_print(1).unwrap();
     assert!(po.contains("500 ml Bottle") && po.contains("₹12.5"), "{po}");
-    let receive = {
-        trial.receiving = trial
-            .posted
-            .purchase_order_list(Role::Owner)
-            .unwrap()
-            .rows
-            .first()
-            .map(|row| row.id);
-        trial.render("purchases").unwrap()
-    };
+    // Pack and MRP are in View (L6860), and no longer in Receive Goods, as in the HTML.
+    trial.po_view_open(0).unwrap();
+    let view = trial.render("purchases").unwrap();
     assert!(
-        receive.contains("<th>Pack</th><th class=\"num\">MRP</th>"),
-        "{receive}"
+        view.contains("<th>Pack</th><th class=\"num\">MRP</th>")
+            && view.contains(r#"<td class="muted">500 ml Bottle</td><td class="num">₹12.5</td>"#),
+        "{view}"
     );
     let options = trial
         .crate_item_options("six", "product_q_0", None)

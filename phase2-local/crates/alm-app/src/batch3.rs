@@ -54,13 +54,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Depot".into(),
-            date: "2025-04-30".into(),
-            note: "back gate".into(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Depot", "2025-04-30", "back gate")
         .unwrap();
     trial
         .po_receive_save(map(&[
@@ -96,7 +90,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     let (png_name, png) = trial.bill_image_png(DraftId::new(1)).unwrap();
     let estimate = trial.estimate_html(DraftId::new(1)).unwrap();
     let gst = trial.gst_invoice_html(crate::TRIAL_BILL).unwrap();
-    let po = trial.po_print_html(1).unwrap();
+    let (po_title, po) = trial.po_print(1).unwrap();
     let rate = trial
         .authority
         .rate_list_html(
@@ -118,7 +112,8 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     );
     assert!(estimate.contains("Synthetic Lime") && estimate.contains("Synthetic Customer"));
     assert!(gst.contains("ALM/25-26/1") && gst.contains("Synthetic GST Buyer"));
-    assert!(po.contains("Order-PO-001-Synthetic Depot") && po.contains("Synthetic Soda"));
+    assert_eq!(po_title, "Order-PO-001-Synthetic Depot");
+    assert!(po.starts_with("<div") && po.contains("Synthetic Soda"));
     assert!(rate.contains("font-weight:700\">₹120.5</td>") && rate.contains("(30-Apr-2025)"));
 
     let backup = trial.backup_create().unwrap();
@@ -162,7 +157,8 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     assert_eq!(again.bill_png, png, "PNG bytes equal");
     assert_eq!(again.estimate, estimate);
     assert_eq!(again.gst, gst);
-    assert_eq!(again.po, po);
+    // The archive's print is the window the HTML opens: that title, then the order.
+    assert!(again.po.contains(&format!("<title>{po_title}</title>")) && again.po.contains(&po));
     assert_eq!(again.rate_list, rate);
     assert!(store.backup(Role::Owner).unwrap() == bytes);
 

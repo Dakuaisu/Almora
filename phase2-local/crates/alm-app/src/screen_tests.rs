@@ -689,7 +689,7 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
 }
 
 #[test]
-fn order_planner_cart_po_and_paste_follow_core_without_stock() {
+fn order_planner_cart_and_its_po_form_follow_core_without_stock() {
     let root = Root::new("order");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
     // The HTML opens on Low / Out only; the Lime is not low.
@@ -714,40 +714,32 @@ fn order_planner_cart_po_and_paste_follow_core_without_stock() {
     let html = trial.render("order").unwrap();
     assert!(html.contains("🛒 Cart: 2 items · ₹450"));
     trial.order_checkout().unwrap();
-    let draft = trial.order.draft.clone().unwrap();
+    // "→ Create Purchase" is the PO form over Purchases, with the cart's lines (L10546).
+    let form = trial.po_form.clone().unwrap();
     assert_eq!(
-        draft.supplier, None,
+        (form.from, form.supplier.as_str(), form.date.as_str()),
+        ("purchases", "", "2025-04-30"),
         "mixed best suppliers leave the supplier blank"
     );
-    let po = |supplier: &str, paste: &str, intent: &str| crate::order::Po {
-        supplier: supplier.into(),
-        date: "2025-04-30".into(),
-        note: "".into(),
-        paste: paste.into(),
-        intent: intent.into(),
-    };
-    trial
-        .order_po(&po(
-            "",
-            "Item\tQty\tRate\nSynthetic Soda\t4\t35\nUnknown Fizz\t1\t1\n",
-            "paste",
-        ))
-        .unwrap();
-    assert!(
-        trial
-            .order
-            .warnings
-            .iter()
-            .any(|w| w.contains("Unknown Fizz")),
-        "{:?}",
-        trial.order.warnings
+    let lines: Vec<_> = (form.rows.iter())
+        .map(|row| (row.item.as_str(), row.rate.as_str(), row.ordered.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [("Synthetic Lime", "69", "6"), ("Synthetic Soda", "36", "1")]
     );
     let stock = (
         trial.authority.product_stock(alm_core::ProductId::new(1)),
         trial.authority.product_stock(alm_core::ProductId::new(2)),
     );
-    assert!(trial.order_po(&po("", "", "save")).is_err());
-    trial.order_po(&po("Synthetic Depot", "", "save")).unwrap();
+    let save = |trial: &mut crate::Trial, supplier: &str| {
+        trial.po_form_save_as(supplier, "2025-04-30", "")
+    };
+    assert_eq!(save(&mut trial, "").unwrap_err(), "Enter supplier");
+    let cart = |trial: &crate::Trial| trial.order.planner.as_ref().unwrap().cart().len();
+    assert_eq!(cart(&trial), 2, "kept until its order is saved");
+    save(&mut trial, "Synthetic Depot").unwrap();
+    assert_eq!((cart(&trial), &trial.po_form), (0, &None));
     let orders = trial.authority.purchase_orders(Role::Owner).unwrap();
     assert_eq!(orders.len(), 1);
     assert_eq!(orders[0].supplier_name, "Synthetic Depot");
@@ -780,13 +772,7 @@ fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
             .unwrap();
         trial.order_checkout().unwrap();
         trial
-            .order_po(&crate::order::Po {
-                supplier: "Synthetic Depot".into(),
-                date: "2025-04-30".into(),
-                note: "".into(),
-                paste: "".into(),
-                intent: "save".into(),
-            })
+            .po_form_save_as("Synthetic Depot", "2025-04-30", "")
             .unwrap();
     };
     order(&mut trial);
@@ -807,7 +793,7 @@ fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
     assert_eq!(trial.authority.product_stock(ProductId::new(2)), Some(43));
     let html = trial.render("purchases").unwrap();
     assert!(
-        html.contains(r#"<button class="btn sm danger" type="button" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button>"#),
+        html.contains(r#"<button class="btn sm danger" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button>"#),
         "{html}"
     );
     trial.po_delete_open(0).unwrap();
@@ -837,23 +823,20 @@ fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
     assert!(html.contains(
         "Removes this purchase order. Nothing was received on it, so stock is not affected."
     ));
-    // Refused, the question stays with its order: the same press gives the same answer.
+    // Received on another device meanwhile, it is refused and the question stays with its
+    // order: the same press gives the same answer.
     trial
-        .po_receive_save(
-            [
-                ("po", "1"),
-                ("date", "2025-04-30"),
-                ("qty_0", "1"),
-                ("rate_0", ""),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
-        )
+        .send(&alm_sync::Intent::ReceivePurchaseOrder {
+            po: 1,
+            date: None,
+            today: day(),
+            lines: vec![(1, alm_core::Money::from_minor_units(0))],
+            remaining: vec![10],
+        })
         .unwrap();
     for _ in 0..2 {
         let refused = trial.po_delete().unwrap_err();
-        assert!(refused.contains("review again"), "{refused}");
+        assert_eq!(refused, "This purchase order changed — open it again.");
     }
     // It closes with the screen, and no Manager is asked it.
     let state = std::sync::Mutex::new(trial);
@@ -888,16 +871,11 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Depot".into(),
-            date: "2025-04-30".into(),
-            note: "".into(),
-            paste: "".into(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Depot", "2025-04-30", "")
         .unwrap();
     let html = trial.render("purchases").unwrap();
-    assert!(html.contains(r#"<td><b>PO-001</b></td><td>Synthetic Depot</td><td><span class="tag low">Pending</span></td><td class="num">0 / 10</td><td class="num">₹360</td>"#), "{html}");
+    // E4: the HTML's badge and "left", and no Value column.
+    assert!(html.contains(r#"<td><b>PO-001</b></td><td>Synthetic Depot</td><td><span class="tag" style="background:#fef3c7;color:#92400e;font-size:10px">Pending</span></td><td class="num">0 / 10 · 10 left</td><td class="num"><button class="btn sm" data-action="po_view" data-id="0">View</button> <button class="btn sm primary" data-action="po_receive" data-id="0">Receive</button> <button class="btn sm" data-action="po_edit" data-id="0">Edit</button> <button class="btn sm danger" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button></td>"#), "{html}");
     let receive = |date: &str, qty: &str, rate: &str| -> HashMap<String, String> {
         [
             ("po", "0"),
@@ -934,19 +912,34 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
         [(40, Some(3_800)), (3, Some(3_600)), (4, Some(3_750))]
     );
     let html = trial.render("purchases").unwrap();
-    assert!(html.contains(
-        r#"<span class="tag credit">Partially Received</span></td><td class="num">7 / 10</td>"#
-    ));
-    assert!(html.contains("Close 3 unreceived"));
-    let id = trial.purchase_id(0).unwrap();
-    trial
-        .authority
-        .close_remaining(Role::Owner, id, true)
-        .unwrap();
+    assert!(html.contains(r#"background:#dbeafe;color:#1e40af;font-size:10px">Partially Received</span></td><td class="num">7 / 10 · 3 left</td>"#), "{html}");
+    assert!(!html.contains("po_edit"), "only a Pending order is edited");
+    // Close Remaining asks from inside Receive Goods; Cancel brings the dialog back as typed.
+    let mut typed = receive("2025-05-04", "2", "38");
+    typed.insert("intent".into(), "close".into());
+    trial.po_receive_save(typed).unwrap();
+    let html = trial.render("purchases").unwrap();
+    for part in [
+        "Close remaining quantity?",
+        "Marks all not-yet-received cases as Cancelled (supplier won't supply them). The PO becomes Completed. Stock is not changed.",
+        r#"data-action="po_close_keep""#,
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    trial.receiving.as_mut().unwrap().closing = false;
     let html = trial.render("purchases").unwrap();
     assert!(
-        html.contains(r#"<span class="tag ok">Completed</span></td><td class="num">7 / 10</td>"#)
+        html.contains(r#"name="date" value="2025-05-04""#)
+            && html.contains(r#"name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="38">"#)
+            && html.contains(r#"name="qty_0" inputmode="numeric" aria-label="Receive now, Synthetic Soda" value="2">"#),
+        "{html}"
     );
+    assert!(trial.po_close().is_err(), "only once it is asked");
+    trial.receiving.as_mut().unwrap().closing = true;
+    trial.po_close().unwrap();
+    assert_eq!(trial.message, "Remaining closed — PO completed");
+    let html = trial.render("purchases").unwrap();
+    assert!(html.contains(r#"background:#dcfce7;color:#166534;font-size:10px">Completed</span></td><td class="num">7 / 10</td>"#), "{html}");
     assert_eq!(trial.authority.product_stock(ProductId::new(2)), Some(47));
     // DEC-034: a Manager lists the orders without values, printing or closing, and receives
     // quantities only; a completed order takes nothing more.
@@ -2001,14 +1994,10 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     });
     let crates = trial.render("crates").unwrap();
     assert_widget(&crates, "crate-item-list-0", "Component 1");
-    trial.order.draft = Some(alm_core::confirmation::PurchaseDraft {
-        supplier: None,
-        date: Some(day()),
-        note: String::new(),
-        items: Vec::new(),
-    });
-    let order = trial.render("order").unwrap();
-    assert_widget(&order, "order-supplier-list", "Supplier");
+    trial.po_new("reorder").unwrap();
+    let order = trial.render("reorder").unwrap();
+    assert_widget(&order, "po-supplier-list", "Supplier");
+    assert_widget(&order, "po-item-list-0", "Item 1");
     let receipt_options = crate::views::receipt_customer_options(
         &trial.posted,
         &trial.directory,
@@ -2026,7 +2015,8 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
         trial.item_options("", "item_1", Some("fill")).unwrap(),
         trial.item_options("", "item", None).unwrap(),
         trial.crate_item_options("", "product_q_0", None).unwrap(),
-        trial.order_supplier_options("").unwrap(),
+        trial.po_supplier_options("").unwrap(),
+        trial.po_item_options("", "item_0").unwrap(),
     ] {
         assert!(options.contains(r#"<div role="option" aria-selected="false"><button type="button" tabindex="-1" aria-label=""#), "{options}");
         assert!(options.contains("</button></div>"), "{options}");
@@ -2360,11 +2350,12 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
     // DEC-039: the suggestion's sub-text is the MRP (`"MRP ₹" + fmtN(p.mrp)`), not a cost.
     assert!(mgr_opts.contains("Synthetic Lime") && mgr_opts.contains("MRP ₹6"));
     assert!(!mgr_opts.contains("₹70"), "no buy rate");
-    assert!(trial.order_supplier_options("").is_err());
+    assert!(trial.po_supplier_options("").is_err());
+    assert!(trial.po_item_options("", "item_0").is_err());
 
-    // Order Planner New PO supplier autocomplete filters suppliers case-insensitively for Owner.
+    // The PO form's supplier autocomplete filters suppliers case-insensitively for the Owner.
     trial.set_owner(true).unwrap();
-    let sup_opts = trial.order_supplier_options("depot").unwrap();
+    let sup_opts = trial.po_supplier_options("depot").unwrap();
     assert!(
         sup_opts.contains(r#"data-fill="supplier=Synthetic%20Depot""#)
             && !sup_opts.contains("Synthetic Wholesale"),

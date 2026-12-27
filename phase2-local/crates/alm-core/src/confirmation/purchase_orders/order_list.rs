@@ -1,8 +1,7 @@
 //! Purchase Orders screen (legacy VIEWS.purchases): the PO list and the Receive Goods form text.
 use super::output::PurchaseOrderStatus;
 use super::{
-    ConfirmationFixture, PurchaseError, PurchaseOrderId, PurchaseOrderSelection, ReceiveFormRow,
-    ReceiveLine,
+    ConfirmationFixture, PurchaseError, PurchaseOrderId, PurchaseOrderSelection, ReceiveLine,
 };
 use crate::{BillDate, Money, Role};
 
@@ -102,25 +101,34 @@ impl ConfirmationFixture {
     }
 }
 
-impl ReceiveFormRow {
-    /// Reads one typed receive row: blank quantity is 0 and a blank rate keeps the PO rate.
-    pub fn line_from_text(&self, quantity: &str, rate: &str) -> Result<ReceiveLine, PurchaseError> {
-        let quantity = quantity.trim();
-        let quantity = if quantity.is_empty() {
-            0
-        } else if quantity.bytes().all(|b| b.is_ascii_digit()) {
-            quantity
-                .parse()
-                .map_err(|_| PurchaseError::InvalidReceipt)?
-        } else {
-            return Err(PurchaseError::InvalidReceipt);
-        };
-        let rate = if rate.trim().is_empty() {
-            self.rate
-        } else {
-            Money::parse_rupees(rate).map_err(|_| PurchaseError::InvalidReceipt)?
-        };
-        Ok(ReceiveLine { quantity, rate })
+/// A typed number of cases, on an order or a receipt: blank is none, as `+value || 0`.
+pub fn cases_from_text(text: &str) -> Result<u32, PurchaseError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(PurchaseError::InvalidQuantity);
+    }
+    text.parse().map_err(|_| PurchaseError::InvalidQuantity)
+}
+
+/// A typed rate; blank is 0 (DEC-042).
+pub fn rate_from_text(text: &str) -> Result<Money, PurchaseError> {
+    if text.trim().is_empty() {
+        return Ok(Money::from_minor_units(0));
+    }
+    Money::parse_rupees(text).map_err(|_| PurchaseError::InvalidRate)
+}
+
+impl ReceiveLine {
+    /// One typed row of Receive Goods: at a blank or 0 rate the order's rate, the buy price and
+    /// the supplier's price stay as they are (L7031-7043).
+    pub fn from_text(quantity: &str, rate: &str) -> Result<Self, PurchaseError> {
+        Ok(Self {
+            quantity: cases_from_text(quantity)?,
+            rate: rate_from_text(rate)?,
+        })
     }
 }
 
@@ -131,7 +139,7 @@ mod tests {
     use crate::confirmation::demo_fixture::{fixture, seed_purchasing};
     use crate::confirmation::{
         PurchaseDraft, PurchaseError, PurchaseLine, PurchaseOrderStatus, PurchaseSupplier,
-        ReceiveRequest,
+        ReceiveLine, ReceiveRequest,
     };
     use crate::{BillDate, Money, ProductId, Role};
 
@@ -155,22 +163,25 @@ mod tests {
             }],
         };
         let id = fixture.save_purchase_order(Role::Owner, &draft).unwrap();
-        let form = fixture
-            .open_purchase_receive_form(Role::Owner, id, day(2))
-            .unwrap();
-        let row = &form.rows[0];
+        // DEC-042: a blank rate is 0, as in the HTML; it was the order's rate.
         assert_eq!(
-            row.line_from_text("", ""),
-            Ok(crate::confirmation::ReceiveLine {
+            ReceiveLine::from_text("", " "),
+            Ok(ReceiveLine {
                 quantity: 0,
-                rate: Money::from_minor_units(3_600)
+                rate: Money::from_minor_units(0)
             })
         );
+        for part in ["x", "2.5", "-3", "1,200", "4294967296"] {
+            assert_eq!(
+                ReceiveLine::from_text(part, ""),
+                Err(PurchaseError::InvalidQuantity)
+            );
+        }
         assert_eq!(
-            row.line_from_text("x", ""),
-            Err(PurchaseError::InvalidReceipt)
+            ReceiveLine::from_text("1", "x"),
+            Err(PurchaseError::InvalidRate)
         );
-        let first = [row.line_from_text("4", "36").unwrap()];
+        let first = [ReceiveLine::from_text("4", "36").unwrap()];
         fixture
             .receive_purchase_order(ReceiveRequest {
                 role: Role::Owner,

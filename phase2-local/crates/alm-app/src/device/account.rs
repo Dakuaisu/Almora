@@ -80,8 +80,7 @@ impl Trial {
         self.order = Default::default();
         self.products = Default::default();
         self.crate_form = None;
-        self.receiving = None;
-        self.po_delete = None;
+        self.close_order_dialogs();
         self.rates = Default::default();
         self.reports = Default::default();
         self.godown_query.clear();

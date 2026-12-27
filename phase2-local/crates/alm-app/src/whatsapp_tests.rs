@@ -275,9 +275,12 @@ fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
     let number = trial.posted.purchase_order_list(Role::Owner).unwrap().rows[0]
         .selection
         .number;
+    // Inside View, as in the HTML (L6903-6910).
+    assert!(!trial.render("purchases").unwrap().contains("WhatsApp"));
+    trial.po_view_open(number - 1).unwrap();
     let html = trial.render("purchases").unwrap();
     assert!(html.contains(&format!(
-        r#"<button class="btn sm wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{number}">💬 WhatsApp</button>"#
+        r#"<button class="btn wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{number}">💬 WhatsApp</button>"#
     )), "{html}");
     let text = "https://wa.me/?text=*Order%20%E2%80%94%20ALM%20Enterprises%20(synthetic)*%20(30-Apr-2025)%0A%0ASynthetic%20Soda%20%E2%80%94%201%2C200%20cases%0A";
     assert_eq!(
@@ -309,6 +312,7 @@ fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
     );
 
     trial.set_owner(false).unwrap();
+    trial.po_view_open(number - 1).unwrap();
     assert!(trial.po_whatsapp_url(number).is_err());
     assert!(
         !trial

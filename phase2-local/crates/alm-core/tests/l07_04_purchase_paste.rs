@@ -266,3 +266,50 @@ fn l07_04_manager_cannot_parse_or_save_for_either_layout() {
         assert!(fixture.purchase_suppliers(OWNER).unwrap().is_empty());
     }
 }
+
+/// The sheet's own number formats, rows copied without tabs and the supplier's name as the
+/// sheet abbreviates it (L6437, L6443, L6511-6515).
+#[test]
+fn l07_04_a_paste_reads_as_the_sheet_shows_it() {
+    let mut fixture = fixture();
+    let mut order = starting_draft();
+    for name in ["Penta Enterprises Closed", "Penta Enterprises"] {
+        order.supplier = Some(PurchaseSupplier {
+            id: None,
+            name: name.into(),
+        });
+        fixture.save_purchase_order(OWNER, &order).unwrap();
+    }
+    let ids: Vec<_> = (fixture.purchase_suppliers(OWNER).unwrap().iter())
+        .map(|supplier| supplier.id)
+        .collect();
+    fixture.delete_supplier(OWNER, ids[0]).unwrap();
+
+    let mut draft = starting_draft();
+    let text = concat!(
+        "Date  Party  Item  Qty  Rate  Total\n",
+        "01-Mar-24  M/s Penta Ent.  Lime\u{a0}Green  1,200  10.50  12,600\n",
+        "02-Mar-24  M/s Penta Ent.  Fixture Lime Gold  10.00  20  200\n",
+        "02-Mar-24  M/s Penta Ent.  Fixture Lime Gold  2.5  20  50\n",
+    );
+    let warnings = fixture
+        .parse_purchase_paste(OWNER, &mut draft, text)
+        .unwrap();
+    assert_eq!(
+        draft.supplier,
+        Some(PurchaseSupplier {
+            id: Some(ids[1]),
+            name: "Penta Enterprises".into(),
+        }),
+        "the supplier on file, not a deleted one"
+    );
+    let lines: Vec<_> = (draft.items.iter())
+        .map(|line| (line.product_id, line.ordered.get(), line.rate.minor_units()))
+        .collect();
+    assert_eq!(
+        lines,
+        [(Some(GREEN), 1_200, 1_050), (Some(GOLD), 10, 2_000)]
+    );
+    assert!(warnings.unmatched.is_empty() && warnings.total_mismatches.is_empty());
+    assert_eq!(warnings.skipped_rows, 1, "a part case is no line");
+}

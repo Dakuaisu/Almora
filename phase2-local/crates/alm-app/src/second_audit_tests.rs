@@ -166,13 +166,7 @@ fn print_pages_share_nothing_else_and_use_the_business_profile() {
         .unwrap();
     trial.order_checkout().unwrap();
     trial
-        .order_po(&crate::order::Po {
-            supplier: "Synthetic Wholesale".into(),
-            date: "2025-04-30".into(),
-            note: String::new(),
-            paste: String::new(),
-            intent: "save".into(),
-        })
+        .po_form_save_as("Synthetic Wholesale", "2025-04-30", "")
         .unwrap();
     let number = trial
         .posted
@@ -187,6 +181,15 @@ fn print_pages_share_nothing_else_and_use_the_business_profile() {
     let html = trial.render("poprint").unwrap();
     assert!(!html.contains(r#"data-action="share""#));
     assert!(html.contains(r#"data-title="Purchase Order""#));
+    // Named as the HTML names its print window, with the way back; the window's own page rules
+    // stay out of the app's page.
+    let title = format!("Order-PO-{number:03}-Synthetic Wholesale");
+    assert!(html.contains(&format!(r#"data-action="print" data-title="{title}""#)));
+    assert!(html.contains(r#"data-action="screen" data-tab="purchases">Close</button>"#));
+    assert!(
+        !html.contains("@page") && !html.contains("<title>"),
+        "{html}"
+    );
     assert!(html.contains("Shiv Cold Drinks") && html.contains("Shop 7, Synthetic Chowk"));
     assert!(html.contains("9000000002"), "{html}");
 

@@ -190,9 +190,10 @@ pub(super) fn exercise(
         ..selection
     };
     let mut capture = Capture::new(RenderMode::Routing, true, false);
+    // DEC-034: a Manager's View is the Owner's: the quantities, and no cost.
     assert_eq!(
         fixture.view_purchase_order(manager, PRODUCTS),
-        Err(PurchaseError::AccessDenied)
+        fixture.view_purchase_order(selection, PRODUCTS)
     );
     assert_eq!(
         fixture.print_purchase_order(request(manager), &mut |_| panic!(
@@ -211,6 +212,6 @@ pub(super) fn exercise(
         Err(PurchaseError::AccessDenied)
     );
     assert!(capture.events.is_empty());
-    traces.push("manager: View, print intent, and handoff denied before sinks".into());
+    traces.push("manager: print intent and handoff denied before sinks".into());
     traces
 }
