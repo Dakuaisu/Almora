@@ -1,11 +1,12 @@
 -- Supplier contacts (20261228000000): Add with Mobile and Note / Area, Edit with its rename of
 -- purchase orders, Delete keeping orders and (while quoted) the price column, listing a deleted
 -- supplier again by Add or by a purchase order, the refusals, and the owner book and pull rows.
+-- A rename puts the supplier's quotes last (20270106020000).
 -- Owner only. Mirrors alm-core `save_supplier_contact` / `delete_supplier` and the conformance
 -- case `supplier_contacts`.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(34);
 
 create function pg_temp.as_role(p_role text) returns void language sql as $$
     select set_config('request.jwt.claims', jsonb_build_object('sub', 'supplier-' || p_role,
@@ -105,6 +106,24 @@ select lives_ok($$select public.save_purchase_order('sup-po2', '{"supplier": {"i
         "lines": [{"item": "Synthetic Orange", "product_id": 1, "ordered": 1, "rate_minor": 2900}]}')$$,
     'an order naming the deleted supplier');
 select is((select deleted from public.suppliers where id = 0), false, 'lists it again');
+
+-- Two suppliers at one price: the first of them is the best (bestSupplier), so the order counts.
+create function pg_temp.quotes(p_product bigint) returns jsonb language sql as $$
+    select e -> 1 from jsonb_array_elements(alm_private.owner_book() #> '{purchasing,quotes}') e
+        where (e ->> 0)::bigint = p_product
+$$;
+insert into public.products (id, item, sell_minor, stock) values (2, 'Synthetic Tie', 125, 0);
+select public.add_supplier('sup-tie-a', '{"name": "Tie A"}');
+select public.add_supplier('sup-tie-b', '{"name": "Tie B"}');
+select public.set_supplier_prices('sup-tie-q', '{"product_id": 2, "rates": [{"supplier_id": 2, "rate_minor": 2700}, {"supplier_id": 3, "rate_minor": 2700}]}');
+select is(pg_temp.quotes(2), '[["Tie A", 2700], ["Tie B", 2700]]'::jsonb,
+    'two suppliers at one price, in the order they were quoted');
+select public.add_supplier('sup-tie-same', '{"id": 2, "name": "Tie A", "mobile": "9", "note": ""}');
+select is(pg_temp.quotes(2), '[["Tie A", 2700], ["Tie B", 2700]]'::jsonb,
+    'an edit that keeps the name keeps the order');
+select public.add_supplier('sup-tie-rename', '{"id": 2, "name": "Tie C", "mobile": "9", "note": ""}');
+select is(pg_temp.quotes(2), '[["Tie B", 2700], ["Tie C", 2700]]'::jsonb,
+    'a rename puts the supplier last, so the other is the best on the tie');
 
 select * from finish();
 rollback;
