@@ -149,6 +149,7 @@ fn every_intent() -> Vec<Intent> {
             rate: money(1),
             components: vec![],
             mode: alm_core::confirmation::PaymentMode::Cash,
+            note: String::new(),
         }),
         Intent::CancelSale {
             draft: DraftId::new(9),

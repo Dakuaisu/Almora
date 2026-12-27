@@ -438,6 +438,8 @@ pub struct CrateSaleTerms<'a> {
     pub date: BillDate,
     pub paid: Money,
     pub mode: super::PaymentMode,
+    /// The bill's note; blank without one.
+    pub note: &'a str,
 }
 
 /// Posts a crate sale (`dispatchCrate`): the template is copied as a bill of one crate row, each
@@ -475,7 +477,8 @@ pub fn sell_crate_at(
     directory.check_customer(authority, terms.customer)?;
     let mut draft = ProvisionalDraft::new(terms.draft, Vec::new())
         .with_customer(terms.customer.clone())
-        .with_bill_date(Some(terms.date));
+        .with_bill_date(Some(terms.date))
+        .with_note(terms.note);
     authority
         .load_crate_template(role, terms.template, terms.quantity, &mut draft)
         .map_err(|_| ConfirmationError::InvalidDraft)?;

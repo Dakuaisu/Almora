@@ -29,6 +29,8 @@ const COLUMNS: &str = concat!(
     "table|provisional_draft_lines|quantity\n",
     "table|provisional_draft_loading|draft_id\n",
     "table|provisional_draft_loading|rate\n",
+    "table|provisional_draft_notes|draft_id\n",
+    "table|provisional_draft_notes|note\n",
     "table|provisional_drafts|id\n",
 );
 

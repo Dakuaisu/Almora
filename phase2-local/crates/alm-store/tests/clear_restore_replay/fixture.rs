@@ -71,6 +71,7 @@ pub(super) fn marked_records() -> Records {
             as_on_bill_date: None,
             loading_rate_minor: None,
             line_labels: false,
+            note: String::new(),
         }],
         receipts: vec![Receipt {
             id: "marked receipt".into(),

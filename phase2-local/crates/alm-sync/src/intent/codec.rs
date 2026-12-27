@@ -20,6 +20,15 @@ pub(super) fn escape(text: &str) -> String {
     out
 }
 
+/// A bill's note as request text: absent when blank, so a request from before it keeps its text.
+pub(super) fn note_text(note: &str) -> String {
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!(" note={}", escape(note))
+    }
+}
+
 pub(super) fn unescape(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -196,7 +205,7 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             escape(&serde_json::to_string(d.as_ref()).unwrap_or_default())
         ),
         Intent::SellCrate(c) => format!(
-            "cratesale draft={} template={} qty={} customer={} name={} date={} paid={} rate={} items={}{}",
+            "cratesale draft={} template={} qty={} customer={} name={} date={} paid={} rate={} items={}{}{}",
             c.draft,
             c.template,
             c.quantity,
@@ -210,7 +219,8 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
                 q.to_string(),
                 if *piece { "piece" } else { "case" }.into(),
             ]),
-            mode_text(c.mode)
+            mode_text(c.mode),
+            note_text(&c.note)
         ),
         Intent::SaveCustomer(c) => format!(
             "customer id={} name={} mobile={} addr1={} addr2={}{}{}{}",

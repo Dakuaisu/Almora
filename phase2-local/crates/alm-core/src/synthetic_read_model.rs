@@ -250,6 +250,9 @@ pub struct Sale {
     /// recorded none). Older archives take a line's MRP from its product, as they did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub line_labels: bool,
+    /// The bill's note (`s.note`); absent from archives of bills without one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 /// A bill's balance before itself (`custBalanceBefore`, rounded to whole rupees) and the date

@@ -948,6 +948,90 @@ pub fn cancel_any_bill<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+/// A bill's note (HTML `s.note`, L3834-3840): posted with a bill and a crate bill and held in
+/// both roles' books; a whole-bill edit without it leaves it, one with it changes it and a blank
+/// one clears it.
+pub fn bill_note<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::{BillEdit, EditedLine, PaymentMode};
+    let w = world(a);
+    let noted = |draft: u64, note: &str| {
+        let Intent::PostSale(mut terms) = sale(&w, draft, 1, w.sell) else {
+            unreachable!("a sale")
+        };
+        terms.draft = terms.draft.with_note(note);
+        Intent::PostSale(terms)
+    };
+    let manager_note = |a: &A, draft: u64| {
+        let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+        let book = manager.manager.expect("a Manager book").book;
+        book.sales
+            .into_iter()
+            .find(|x| x.draft == DraftId::new(draft))
+            .map(|x| x.note)
+    };
+    exercise(
+        a,
+        "billnote",
+        &noted(231, "delivered by Ravi"),
+        &noted(231, "delivered by Ram"),
+        None,
+        None,
+        |s| {
+            s.owner.as_ref().is_some_and(|o| {
+                o.book
+                    .sales
+                    .iter()
+                    .any(|x| x.draft == DraftId::new(231) && x.note == "delivered by Ravi")
+            })
+        },
+    );
+    assert_eq!(manager_note(a, 231).as_deref(), Some("delivered by Ravi"));
+    setup(a, "billnote", "plain", &sale(&w, 232, 1, w.sell));
+    assert_eq!(book_sale(&state(a).1, 232).note, "");
+    let template = created(setup(
+        a,
+        "billnote",
+        "template",
+        &crate_terms(&w, None, 40_000, true),
+    ));
+    let Intent::SellCrate(mut crate_bill) = crate_sale(&w, template, 233, 1, 40_000) else {
+        unreachable!("a crate sale")
+    };
+    crate_bill.note = "gate 2".into();
+    setup(a, "billnote", "crate", &Intent::SellCrate(crate_bill));
+    assert_eq!(book_sale(&state(a).1, 233).note, "gate 2");
+    let edit = |revision: u64, note: Option<&str>| Intent::EditBill {
+        draft: DraftId::new(231),
+        edit: Box::new(BillEdit {
+            revision,
+            customer: DraftCustomer::Selected {
+                id: DraftCustomerId::new(w.customer.0.clone()),
+                name: w.customer.1.clone(),
+            },
+            date: day(),
+            mode: PaymentMode::Cash,
+            paid: money(2_000),
+            loading_rate: money(0),
+            lines: vec![EditedLine {
+                keep: Some(0),
+                line: DraftLine::new(ProductId::new(w.product), std::num::NonZeroU32::MIN),
+                price: w.sell,
+            }],
+            crates: Vec::new(),
+            note: note.map(str::to_owned),
+        }),
+    };
+    for (tag, revision, note, kept) in [
+        ("edit-without", 0, None, "delivered by Ravi"),
+        ("edit-with", 1, Some("by Ram, gate 2"), "by Ram, gate 2"),
+        ("edit-blank", 2, Some(""), ""),
+    ] {
+        setup(a, "billnote", tag, &edit(revision, note));
+        assert_eq!(book_sale(&state(a).1, 231).note, kept, "{tag}");
+    }
+    assert_eq!(manager_note(a, 231).as_deref(), Some(""));
+}
+
 fn bill_edit(
     revision: u64,
     customer: &(String, String),
@@ -968,6 +1052,7 @@ fn bill_edit(
             loading_rate: money(100),
             lines,
             crates: Vec::new(),
+            note: None,
         }),
     }
 }
@@ -1020,6 +1105,7 @@ pub fn edit_whole_bill<A: SalesAuthority>(a: &mut A) {
             loading_rate: money(0),
             lines: vec![kept(2, w.sell.minor_units())],
             crates: Vec::new(),
+            note: None,
         }),
     };
     let outcome = exercise(
@@ -2020,6 +2106,7 @@ fn crate_sale(w: &World, template: u64, draft: u64, quantity: u32, rate: i64) ->
         rate: money(rate),
         components: vec![(w.product, 2, false)],
         mode: alm_core::confirmation::PaymentMode::Cash,
+        note: String::new(),
     })
 }
 
@@ -2086,6 +2173,7 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
             rate: money(9_000),
             components: vec![(w.product, 3, true)],
             mode: alm_core::confirmation::PaymentMode::Cash,
+            note: String::new(),
         })
     };
     let outcome = exercise(
@@ -2803,6 +2891,7 @@ pub fn one_off_crate_bill<A: SalesAuthority>(a: &mut A) {
                 keep: None,
                 row: one_off_row(&w, 2, 3, 31_000),
             }],
+            note: None,
         }),
     };
     assert_eq!(
@@ -3782,7 +3871,7 @@ macro_rules! conformance_tests {
     ($make:expr $(, $mode:meta)?) => {
         $crate::conformance_tests!(
             $make; [$($mode)?];
-            post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill,
+            post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill, bill_note,
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, receive_purchase_order,

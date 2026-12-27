@@ -399,6 +399,7 @@ fn crate_and_mixed_bills_carry_their_mode() {
             date: day(),
             paid: rs(25_000),
             mode: PaymentMode::Online,
+            note: "",
         },
     )
     .unwrap();

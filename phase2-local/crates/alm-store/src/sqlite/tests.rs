@@ -238,3 +238,36 @@ fn dec039_piece_and_typed_lines_survive_reopen_and_older_files_read_as_packet_li
     assert_eq!(rows, 0);
     assert_eq!(store.reopen_rows(DraftId::new(43)).unwrap(), Some(crated));
 }
+
+#[test]
+fn a_draft_note_survives_reopen_and_older_files_read_as_without_one() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("older.sqlite3");
+    cli_database(&path, "");
+    let mut store = SqliteDraftStore::open(&path).unwrap();
+    let [crated, typed] = expected_drafts();
+    assert_eq!(crated.note(), "");
+    assert_eq!(store.reopen_rows(DraftId::new(44)).unwrap(), Some(typed));
+    let noted = ProvisionalDraft::new(DraftId::new(46), vec![line(1, 2)])
+        .with_note("delivered by Ravi — gate 2");
+    store.save_rows(&noted).unwrap();
+    drop(store);
+    let mut store = SqliteDraftStore::open(&path).unwrap();
+    assert_eq!(
+        store.reopen_rows(DraftId::new(46)).unwrap(),
+        Some(noted.clone())
+    );
+    store.save_rows(&noted.with_note("")).unwrap();
+    let rows: i64 = store
+        .conn
+        .query_row("SELECT count(*) FROM provisional_draft_notes", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 0, "a cleared note leaves no row");
+    assert_eq!(
+        store.reopen_rows(DraftId::new(46)).unwrap().unwrap().note(),
+        ""
+    );
+    assert_eq!(store.reopen_rows(DraftId::new(43)).unwrap(), Some(crated));
+}

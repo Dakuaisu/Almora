@@ -984,6 +984,7 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
             rate: Money::from_minor_units(4_000),
             components: loose.to_vec(),
             mode: alm_core::confirmation::PaymentMode::Cash,
+            note: String::new(),
         }),
     );
     assert!(matches!(sold, Ok(Outcome::Sale(_))), "{sold:?}");
@@ -1125,6 +1126,7 @@ fn a_journal_replays_earlier_cancels_and_edits_beside_reasons_and_whole_bill_edi
                 },
             ],
             crates: Vec::new(),
+            note: None,
         }),
     };
     let receipt = authority

@@ -88,6 +88,7 @@ fn edit_of(shop: &ConfirmationFixture, id: u64) -> BillEdit {
                 row: row.clone(),
             })
             .collect(),
+        note: None,
     }
 }
 

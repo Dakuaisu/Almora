@@ -88,6 +88,9 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             if let Some(mode) = payment_mode(sale.mode) {
                 terms["payment_mode"] = json!(mode);
             }
+            if !sale.draft.note().is_empty() {
+                terms["note"] = json!(sale.draft.note());
+            }
             ("post_sale", terms)
         }
         Intent::SellCrate(c) => {
@@ -100,6 +103,9 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                     .collect::<Vec<_>>()});
             if let Some(mode) = payment_mode(c.mode) {
                 terms["payment_mode"] = json!(mode);
+            }
+            if !c.note.is_empty() {
+                terms["note"] = json!(c.note);
             }
             ("sell_crate", terms)
         }
@@ -390,6 +396,10 @@ fn bill_edit_terms(draft: alm_core::DraftId, edit: &alm_core::confirmation::Bill
     }
     if let Some(mode) = payment_mode(edit.mode) {
         terms["payment_mode"] = json!(mode);
+    }
+    // Sent when the form has it, blank to clear; a request from before it leaves the note.
+    if let Some(note) = &edit.note {
+        terms["note"] = json!(note);
     }
     terms
 }

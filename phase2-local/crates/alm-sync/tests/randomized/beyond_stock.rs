@@ -816,6 +816,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         })
                         .collect(),
                     crates: Vec::new(),
+                    note: None,
                 };
                 let intent = Intent::EditBill {
                     draft,

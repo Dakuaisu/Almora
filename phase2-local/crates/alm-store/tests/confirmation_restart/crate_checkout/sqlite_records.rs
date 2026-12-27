@@ -29,6 +29,7 @@ pub(super) fn assert_cost_free_records(database: &Path) {
             "provisional_draft_line_terms:draft_id,position,piece,rate\n",
             "provisional_draft_lines:draft_id,position,product_id,quantity\n",
             "provisional_draft_loading:draft_id,rate\n",
+            "provisional_draft_notes:draft_id,note\n",
             "provisional_drafts:id\n",
             "draft|43\n",
             "customer|43|2|crate-buyer|Synthetic\n",

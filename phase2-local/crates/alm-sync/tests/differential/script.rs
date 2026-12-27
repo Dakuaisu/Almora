@@ -279,6 +279,7 @@ pub fn crate_sale(
         rate: rs(rate),
         components: components.to_vec(),
         mode: alm_core::confirmation::PaymentMode::Cash,
+        note: String::new(),
     })
 }
 

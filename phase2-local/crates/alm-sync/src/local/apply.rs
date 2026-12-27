@@ -121,6 +121,7 @@ pub(super) fn apply(
                     date: c.date,
                     paid: c.paid,
                     mode: c.mode,
+                    note: &c.note,
                 },
                 Some(stamp),
             )

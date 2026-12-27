@@ -204,6 +204,7 @@ impl ConfirmationFixture {
                 edits: *edits,
                 cancelled,
                 cancel_reason: self.cancel_reasons.get(id).cloned(),
+                note: review.draft.note().to_owned(),
                 epoch,
                 creation_key: key.map(CreationKey::value),
                 items: self
@@ -353,7 +354,8 @@ impl ConfirmationFixture {
             let mut draft = ProvisionalDraft::new(id, lines)
                 .with_customer(draft_customer(&sale.customer))
                 .with_bill_date(sale.date)
-                .with_loading_rate(sale.loading_rate);
+                .with_loading_rate(sale.loading_rate)
+                .with_note(sale.note.clone());
             for row in &sale.crate_rows {
                 draft.add_crate_row(crate_row(row)?);
             }

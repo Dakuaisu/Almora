@@ -191,6 +191,8 @@ pub struct BookSale {
     pub cancelled: bool,
     /// The Reason given when the bill was cancelled; `None` without one.
     pub cancel_reason: Option<String>,
+    /// The bill's note; blank without one.
+    pub note: String,
     /// The movement epoch of the bill's last change.
     pub epoch: u64,
     pub creation_key: Option<u64>,

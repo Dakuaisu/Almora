@@ -522,6 +522,79 @@ fn payment_mode_is_named_only_when_not_cash_and_earlier_requests_replay_as_cash(
     }
 }
 
+/// A bill's note (L3834-3840) is written on a sale and a crate sale only when set, and on a
+/// whole-bill edit only when the edit names it (blank clears), so earlier requests replay byte
+/// for byte and send no `note`.
+#[test]
+fn a_bill_note_is_written_only_when_set_and_earlier_requests_replay_byte_for_byte() {
+    let older = [
+        "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines=1x2@12050,2x1@5900 load=149",
+        "cratesale draft=3 template=1 qty=2 customer=c name=C date=2025-04-30 paid=20000 rate=31000 items=1:2:case",
+        "editbill draft=7 rev=3 customer=s:c:C billdate=2025-05-02 paid=0 lines=1x3@11800 keep=1",
+    ];
+    for text in older {
+        let parsed = Intent::parse(text).unwrap_or_else(|| panic!("{text}"));
+        let note = match &parsed {
+            Intent::PostSale(sale) => Some(sale.draft.note().to_owned()),
+            Intent::SellCrate(sale) => Some(sale.note.clone()),
+            Intent::EditBill { edit, .. } => edit.note.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(note.is_none_or(|note| note.is_empty()), "{text}");
+        assert_eq!(parsed.canonical(), text, "replayed byte for byte");
+        assert!(crate::wire::command(&parsed).1.get("note").is_none());
+    }
+    let note = "by Ravi — gate 2 = ₹40";
+    let written = " note=by%20Ravi%20%E2%80%94%20gate%202%20%3D%20%E2%82%B940";
+    let Some(Intent::PostSale(mut sale)) = Intent::parse(older[0]) else {
+        panic!("a sale");
+    };
+    sale.draft = sale.draft.with_note(note);
+    let Some(Intent::SellCrate(mut crate_sale)) = Intent::parse(older[1]) else {
+        panic!("a crate sale");
+    };
+    crate_sale.note = note.into();
+    let Some(Intent::EditBill { draft, mut edit }) = Intent::parse(older[2]) else {
+        panic!("an edit");
+    };
+    edit.note = Some(note.into());
+    let mut cleared = edit.clone();
+    cleared.note = Some(String::new());
+    for (intent, text, sent) in [
+        (
+            Intent::PostSale(sale),
+            format!("{}{written}", older[0]),
+            note,
+        ),
+        (
+            Intent::SellCrate(crate_sale),
+            format!("{}{written}", older[1]),
+            note,
+        ),
+        (
+            Intent::EditBill { draft, edit },
+            format!("{}{written}", older[2]),
+            note,
+        ),
+        (
+            Intent::EditBill {
+                draft,
+                edit: cleared,
+            },
+            format!("{} note=", older[2]),
+            "",
+        ),
+    ] {
+        assert_eq!(intent.canonical(), text);
+        assert_eq!(Intent::parse(&text), Some(intent.clone()));
+        assert_eq!(crate::wire::command(&intent).1["note"], sent, "{text}");
+    }
+    // A blank note is never written on a sale or a crate sale.
+    for bad in [format!("{} note=", older[0]), format!("{} note=", older[1])] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
+}
+
 /// Requests queued before a Reason and whole-bill edits existed (cancel, restore and the
 /// line-only edit) keep their text and their terms byte for byte.
 #[test]
@@ -612,6 +685,7 @@ fn a_whole_bill_edit_round_trips_its_text_and_names_its_revision() {
             )
             .with_price("Lime".into(), Money::from_minor_units(31_000)),
         }],
+        note: None,
     };
     let intent = Intent::EditBill {
         draft: DraftId::new(7),

@@ -97,6 +97,7 @@ impl SqliteDraftStore {
         }
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
+        tx.execute_batch(schema::NOTE_TABLE)?;
         Ok(tx.commit()?)
     }
 }

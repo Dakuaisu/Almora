@@ -66,6 +66,7 @@ fn customer_entry_survives_process_restart_and_isolated_edit() {
             "provisional_draft_line_terms",
             "provisional_draft_lines",
             "provisional_draft_loading",
+            "provisional_draft_notes",
             "provisional_drafts"
         ]
     );

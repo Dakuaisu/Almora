@@ -481,6 +481,12 @@ pub struct ProvisionalDraft {
     bill_date: Option<BillDate>,
     /// "Loading/Delivery ₹ per packet" (`draft.loadingRate`), charged per billed packet.
     loading_rate: Money,
+    /// "Note (optional)" (`draft.note`, L3834-3840); journals from before it hold none.
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(default, skip_serializing_if = "String::is_empty")
+    )]
+    note: String,
 }
 
 /// Journals written before mixed bills hold one optional crate row.
@@ -512,7 +518,17 @@ impl ProvisionalDraft {
             customer: DraftCustomer::Unassigned,
             bill_date: None,
             loading_rate: Money::from_minor_units(0),
+            note: String::new(),
         }
+    }
+
+    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
+        self
+    }
+
+    pub fn note(&self) -> &str {
+        &self.note
     }
 
     /// Sets the per-packet loading charge (`newDraft` starts it at the business default).

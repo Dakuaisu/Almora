@@ -42,6 +42,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
         as_on_bill_date: None,
         loading_rate_minor: None,
         line_labels: false,
+        note: String::new(),
     };
     let active = Sale {
         id: "sale-active-id".into(),
@@ -88,6 +89,7 @@ pub(super) fn capture(fixture: &ConfirmationFixture) -> (Records, HistoricalGst)
         as_on_bill_date: None,
         loading_rate_minor: None,
         line_labels: false,
+        note: String::new(),
     };
     let ledger = fixture
         .customer_ledger(Role::Owner, &DraftCustomerId::new(BUYER_ID.into()))

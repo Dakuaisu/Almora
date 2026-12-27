@@ -107,6 +107,7 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
         date,
         paid: Money::from_minor_units(paid),
         mode: crate::confirmation::PaymentMode::Cash,
+        note: "",
     };
     // DEC-040: 200.01 on this 200.00 crate is now an advance, so a negative amount is refused.
     assert!(sell_crate(&mut shop, &directory(), role, &terms(1, -1)).is_err());

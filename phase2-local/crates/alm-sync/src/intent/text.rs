@@ -99,12 +99,15 @@ fn bill_edit_text(draft: DraftId, edit: &alm_core::confirmation::BillEdit) -> St
         )
     };
     format!(
-        "editbill draft={draft} rev={} customer={} billdate={} paid={} lines={lines} keep={keep}{load}{crates}{}",
+        "editbill draft={draft} rev={} customer={} billdate={} paid={} lines={lines} keep={keep}{load}{crates}{}{}",
         edit.revision,
         customer_text(&edit.customer),
         edit.date,
         edit.paid.minor_units(),
-        codec::mode_text(edit.mode)
+        codec::mode_text(edit.mode),
+        edit.note
+            .as_ref()
+            .map_or_else(String::new, |note| format!(" note={}", escape(note)))
     )
 }
 
@@ -164,6 +167,10 @@ fn parse_bill_edit<'a>(
             .zip(crate_keeps)
             .map(|(row, keep)| EditedCrate { keep, row })
             .collect(),
+        note: match get("note") {
+            Some(note) => Some(unescape(note)?),
+            None => None,
+        },
     })
 }
 
@@ -231,14 +238,15 @@ impl Intent {
                     )
                 };
                 format!(
-                    "sale draft={} customer={customer} billdate={} date={} paid={} lines={lines}{load}{crates}{}",
+                    "sale draft={} customer={customer} billdate={} date={} paid={} lines={lines}{load}{crates}{}{}",
                     draft.id(),
                     draft
                         .bill_date()
                         .map_or_else(|| "-".into(), |d| d.to_string()),
                     sale.date,
                     sale.paid.minor_units(),
-                    codec::mode_text(sale.mode)
+                    codec::mode_text(sale.mode),
+                    codec::note_text(draft.note())
                 )
             }
             // The Reason is written only when given, so a request from before it keeps its text.
@@ -348,7 +356,11 @@ impl Intent {
                 let mut draft = ProvisionalDraft::new(draft_id("draft")?, lines)
                     .with_customer(customer)
                     .with_bill_date(bill_date)
-                    .with_loading_rate(load);
+                    .with_loading_rate(load)
+                    .with_note(match get("note") {
+                        Some(note) => unescape(note)?,
+                        None => String::new(),
+                    });
                 if let Some(rows) = get("crates") {
                     for row in rows.split('/') {
                         draft.add_crate_row(alm_core::decode_crate_row(row).ok()?);

@@ -40,6 +40,8 @@ pub struct BillEdit {
     pub loading_rate: Money,
     pub lines: Vec<EditedLine>,
     pub crates: Vec<EditedCrate>,
+    /// The bill's new note; `None` (a request from before it) leaves the note as it is.
+    pub note: Option<String>,
 }
 
 /// The edited bill's totals as it would save: each line's and crate row's amount, the packets,
@@ -376,7 +378,8 @@ impl ConfirmationFixture {
         let mut draft = ProvisionalDraft::new(id, lines)
             .with_customer(edit.customer.clone())
             .with_bill_date(Some(edit.date))
-            .with_loading_rate(edit.loading_rate);
+            .with_loading_rate(edit.loading_rate)
+            .with_note(edit.note.as_deref().unwrap_or(original.draft.note()));
         let mut kept_crates = BTreeSet::new();
         let mut crate_packs = Vec::new();
         let mut sold_crate_packs = Vec::new();

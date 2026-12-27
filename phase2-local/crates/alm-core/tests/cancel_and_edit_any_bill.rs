@@ -240,6 +240,7 @@ fn piece_lines_are_cancelled_restored_and_edited_by_the_piece() {
             },
         ],
         crates: Vec::new(),
+        note: None,
     };
     let amounts = shop
         .bill_edit_amounts(Role::Manager, DraftId::new(1), &edit)

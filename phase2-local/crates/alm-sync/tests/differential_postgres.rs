@@ -2338,6 +2338,7 @@ fn cancel_and_edit_any_bill() {
                 loading_rate: rs(149),
                 lines,
                 crates,
+                note: None,
             }),
         };
     let mut piece = line(None, LIME, 2, rs(600));
@@ -2404,6 +2405,7 @@ fn cancel_and_edit_any_bill() {
             loading_rate: rs(0),
             lines: vec![line(Some(0), SODA, 2, sell(SODA))],
             crates: vec![],
+            note: None,
         }),
     };
     assert_eq!(p.owner("an edit into a walk-in refused", &walk_in), None);
@@ -2728,6 +2730,7 @@ fn selling_more_than_stock() {
                         row: row.clone(),
                     })
                     .collect(),
+                note: None,
             }),
         }
     };
@@ -2999,6 +3002,7 @@ fn product_tax_and_costs() {
                         row: row.clone(),
                     })
                     .collect(),
+                note: None,
             }),
         }
     };
@@ -3127,6 +3131,7 @@ fn first_pack_after_sales() {
                     row: row.clone(),
                 })
                 .collect(),
+            note: None,
         }
     };
     let send = |p: &mut Pair, step: &str, draft: u64, edit: BillEdit| {
@@ -3290,6 +3295,7 @@ fn one_off_crate_bills() {
                     keep,
                     row: crate_row,
                 }],
+                note: None,
             }),
         }
     };
@@ -3439,6 +3445,83 @@ fn customers_and_payments() {
     p.owner(
         "the name again",
         &Intent::SaveCustomer(contact(None, MARKET.1)),
+    );
+    p.finish();
+}
+
+/// A bill's note (L3834-3840) on a bill, a Manager's bill and a crate bill, kept by an edit from
+/// before notes, changed by one naming it and cleared by a blank one.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn bill_note() {
+    use alm_core::confirmation::{BillEdit, EditedLine};
+    use alm_core::{DraftId, ProductId};
+    let Some(mut p) = Pair::new("bill_note") else {
+        return;
+    };
+    let noted = |core: &alm_core::projection::ProjectionSnapshot, draft: u64, note: &str| {
+        let bill = Bill {
+            draft,
+            to: For::Customer(CUSTOMER),
+            lines: &[(LIME, 1)],
+            date: "2025-04-10",
+            paid: 0,
+            loading: 0,
+        };
+        let Intent::PostSale(mut terms) = sale(core, &bill) else {
+            unreachable!("a sale")
+        };
+        terms.draft = terms.draft.with_note(note);
+        Intent::PostSale(terms)
+    };
+    let core = p.core();
+    p.owner("bill with a note", &noted(&core, 1, "delivered by Ravi"));
+    p.run(
+        Role::Manager,
+        "Manager's bill with a note",
+        &noted(&core, 2, "gate 2"),
+    );
+    let template = created(p.owner(
+        "crate",
+        &crate_terms(None, "Synthetic Crate", 31_000, &[(LIME, 1, false)]),
+    ));
+    let Intent::SellCrate(mut crated) =
+        crate_sale(3, template, 1, CUSTOMER, 0, 31_000, &[(LIME, 1, false)])
+    else {
+        unreachable!("a crate sale")
+    };
+    crated.note = "by tempo".into();
+    p.owner("crate bill with a note", &Intent::SellCrate(crated));
+    let edit = |p: &Pair, note: Option<&str>| {
+        let shop = p.local.fixture();
+        let id = DraftId::new(1);
+        let (review, receipt) = shop.current_sale(Role::Owner, id).unwrap();
+        let d = review.draft();
+        Intent::EditBill {
+            draft: id,
+            edit: Box::new(BillEdit {
+                revision: shop.sale_revision(Role::Owner, id).unwrap(),
+                customer: d.customer().clone(),
+                date: d.bill_date().unwrap(),
+                mode: review.mode(),
+                paid: receipt.received.unwrap(),
+                loading_rate: review.loading_rate(),
+                lines: vec![EditedLine {
+                    keep: Some(0),
+                    line: alm_core::DraftLine::new(ProductId::new(LIME), std::num::NonZeroU32::MIN),
+                    price: review.unit_prices()[0],
+                }],
+                crates: Vec::new(),
+                note: note.map(str::to_owned),
+            }),
+        }
+    };
+    p.owner("edit from before notes", &edit(&p, None));
+    p.owner("edit the note", &edit(&p, Some("by Ram")));
+    p.run(
+        Role::Manager,
+        "Manager clears the note",
+        &edit(&p, Some("")),
     );
     p.finish();
 }

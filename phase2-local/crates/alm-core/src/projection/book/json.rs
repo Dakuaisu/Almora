@@ -296,6 +296,10 @@ fn encode_sale(s: &BookSale) -> Value {
     if let Some(reason) = &s.cancel_reason {
         sale["cancel_reason"] = json!(reason);
     }
+    // Named only on a bill with a note, likewise.
+    if !s.note.is_empty() {
+        sale["note"] = json!(s.note);
+    }
     // Named only on a bill holding short pieces (DEC-041), likewise.
     if !s.shorts.is_empty() {
         sale["shorts"] = s
@@ -406,6 +410,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
         edits: number(&r["edits"]),
         cancelled: flag(&r["cancelled"]),
         cancel_reason: r["cancel_reason"].as_str().map(str::to_owned),
+        note: text(&r["note"]),
         epoch: number(&r["epoch"]),
         creation_key: r["creation_key"].as_u64(),
         items: rows(&r["items"], |i| Ok((number(&i[0]), opt_text(&i[1]))))?,

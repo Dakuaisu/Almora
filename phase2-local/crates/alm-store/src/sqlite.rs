@@ -74,6 +74,7 @@ impl SqliteDraftStore {
         tx.execute_batch(schema::DRAFT_TABLES)?;
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
+        tx.execute_batch(schema::NOTE_TABLE)?;
         tx.execute_batch(schema::OWNER_PENDING_TABLE)?;
         tx.commit()?;
         store.enable_wal()?;
@@ -132,6 +133,7 @@ impl SqliteDraftStore {
             "provisional_draft_crates",
             "provisional_draft_dates",
             "provisional_draft_loading",
+            "provisional_draft_notes",
         ] {
             tx.execute(&format!("DELETE FROM {table} WHERE draft_id = ?1"), [&id])?;
         }
@@ -146,6 +148,12 @@ impl SqliteDraftStore {
             tx.execute(
                 "INSERT INTO provisional_draft_loading VALUES (?1, ?2)",
                 (&id, loading),
+            )?;
+        }
+        if !draft.note().is_empty() {
+            tx.execute(
+                "INSERT INTO provisional_draft_notes VALUES (?1, ?2)",
+                (&id, draft.note()),
             )?;
         }
         match draft.customer() {
@@ -289,6 +297,17 @@ impl SqliteDraftStore {
             };
             draft.replace_line(number, line.with_unit(unit).with_rate(rate));
         }
-        Ok(Some(draft))
+        let note: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT note FROM provisional_draft_notes WHERE draft_id = ?1",
+                [id.value().to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(Some(match note {
+            Some(note) => draft.with_note(note),
+            None => draft,
+        }))
     }
 }

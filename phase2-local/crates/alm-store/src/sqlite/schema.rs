@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS provisional_draft_loading (
 ) STRICT;
 ";
 
+/// A draft's "Note (optional)", when it has one; also added to files created before it existed.
+pub(super) const NOTE_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS provisional_draft_notes (
+    draft_id TEXT PRIMARY KEY NOT NULL REFERENCES provisional_drafts(id),
+    note TEXT NOT NULL CHECK (note <> '')
+) STRICT;
+";
+
 /// DEC-039: a draft line sold by Piece or at a typed rate (in paise); also added to files
 /// created before it existed. A line without a row is a Packet line at the current price.
 pub(super) const LINE_TERMS_TABLE: &str = "

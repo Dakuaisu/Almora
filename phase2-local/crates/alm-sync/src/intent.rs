@@ -302,6 +302,8 @@ pub struct CrateSale {
     pub components: Vec<(u64, u32, bool)>,
     /// The bill's Payment Mode (DEC-040); a request from before it is a cash bill.
     pub mode: PaymentMode,
+    /// The bill's note; blank in a request from before it.
+    pub note: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

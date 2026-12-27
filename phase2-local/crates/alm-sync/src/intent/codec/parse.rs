@@ -241,6 +241,10 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             rate: f.money("rate")?,
             components: f.list("items", component)?,
             mode: super::parse_mode(f.get("mode"))?,
+            note: match f.get("note") {
+                Some(note) => unescape(note)?,
+                None => String::new(),
+            },
         }),
         "customer" => {
             Intent::SaveCustomer(alm_core::confirmation::owner_billing::CustomerContact {

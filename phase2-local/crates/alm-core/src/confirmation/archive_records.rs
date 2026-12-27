@@ -216,6 +216,7 @@ impl ConfirmationFixture {
                 ),
                 loading_rate_minor: Some(review.loading_rate().minor_units()),
                 line_labels: true,
+                note: review.draft().note().to_owned(),
             });
         }
         sales.sort_by_key(|sale| sale.number);
