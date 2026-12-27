@@ -330,11 +330,10 @@ fn gst_body(
 
 /// Every line with its amount, and the totals.
 fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> String {
-    const GRID: &str = "display:grid;grid-template-columns:2.1fr .9fr .7fr .7fr 1fr .8fr .7fr 1fr 26px;gap:8px;align-items:center";
     let mut html = String::from(r#"<div id="gst-lines">"#);
     let _ = write!(
         html,
-        r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button class="btn sm" type="submit" name="intent" value="add">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div style="{GRID};padding:0 2px 6px;font-size:11px;color:var(--mut2);text-transform:uppercase;letter-spacing:.4px;font-weight:700"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>"#
+        r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><button class="btn sm" type="submit" name="intent" value="add">＋ Add Item</button></div><div class="bill-items" style="margin-top:12px"><div class="gst-line bill-labels"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>"#
     );
     for (i, line) in f.lines.iter().enumerate() {
         let amount = fixture.gst_line_amount(role, line).map_or_else(
@@ -350,7 +349,7 @@ fn gst_lines(fixture: &ConfirmationFixture, role: Role, f: &GstBillFields) -> St
         );
         let _ = write!(
             html,
-            r#"<div style="{GRID};margin-bottom:7px"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" id="gst-hsn-{i}" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" id="gst-qty-{i}" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" id="gst-rate-{i}" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" id="gst-gst-{i}" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" id="gst-pack-{i}" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-{i}">{amount}</span><button class="x" style="font-size:17px" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
+            r#"<div class="gst-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-{i}" id="gst-item-{i}" name="item_{i}" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item {n}" value="{}">{}</div><input class="inp" id="gst-hsn-{i}" name="hsn_{i}"{DIGITS_CODE_INPUT} aria-label="HSN {n}" value="{}">{unit}<input class="inp num" id="gst-qty-{i}" name="qty_{i}" inputmode="numeric" aria-label="Quantity {n}" value="{}"><input class="inp num" id="gst-rate-{i}" name="rate_{i}" inputmode="decimal" aria-label="Rate {n}" value="{}"><input class="inp num" id="gst-gst-{i}" name="gst_{i}" placeholder="auto" aria-label="GST % {n}" value="{}"><input class="inp num" id="gst-pack-{i}" name="pack_{i}" inputmode="numeric" aria-label="Pack {n}" value="{}"><span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-{i}">{amount}</span><button class="x" style="font-size:17px" type="submit" name="intent" value="remove:{i}" aria-label="Remove line {n}">×</button></div>"#,
             esc(&line.item),
             search_popup(&format!("gst-item-list-{i}"), &format!("Item {}", i + 1)),
             esc(&line.hsn),

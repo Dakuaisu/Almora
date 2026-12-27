@@ -262,3 +262,56 @@ for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape
     }
   });
 }
+
+// A GST invoice line as rendered by src/views/gst_sales/form.rs: at 800 px and 1280 px no box is
+// covered by another, every control is at least 48 px, and its text is readable.
+const gstLineFixture = `
+  <template id="screen-nav" data-title="GST Invoice" data-subtitle="Tablet test"></template>
+  <div style="max-width:1050px;margin:0 auto"><div class="card"><div class="bill-items" style="margin-top:12px">
+    <div class="gst-line bill-labels"><div>Item</div><div>HSN</div><div>Unit</div><div class="num">Qty</div><div class="num">Rate ₹</div><div class="num">GST %</div><div class="num">Pack</div><div class="num">Amount</div><div></div></div>
+    <div id="gst-row" class="gst-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gst-item-list-0" id="gst-item-0" name="item_0" data-search="gst_item_search" autocomplete="off" placeholder="Type item…" aria-label="Item 1" value="Synthetic Lime"><button class="btn sm" type="button" data-search-open aria-label="Browse Item 1 suggestions" aria-controls="gst-item-list-0" aria-expanded="false" aria-haspopup="listbox">Browse</button><div class="autolist" id="gst-item-list-0" role="listbox" aria-label="Item 1 suggestions"></div></div><input class="inp" id="gst-hsn-0" name="hsn_0" type="text" inputmode="numeric" aria-label="HSN 1" value="22029090"><div><label> <select class="inp" id="gst-unit-0" name="unit_0"><option value="Case" selected>Case</option><option value="Piece">Piece</option></select></label></div><input class="inp num" id="gst-qty-0" name="qty_0" inputmode="numeric" aria-label="Quantity 1" value="3"><input class="inp num" id="gst-rate-0" name="rate_0" inputmode="decimal" aria-label="Rate 1" value="33.35"><input class="inp num" id="gst-gst-0" name="gst_0" placeholder="auto" aria-label="GST % 1" value="40"><input class="inp num" id="gst-pack-0" name="pack_0" inputmode="numeric" aria-label="Pack 1" value="24"><span class="num" style="font-weight:700;padding:9px 4px" id="gst-amount-0">₹100.05</span><button class="x" style="font-size:17px" type="submit" name="intent" value="remove:0" aria-label="Remove line 1">×</button></div>
+  </div></div></div>
+`;
+
+const measureGstLine = `
+  setTimeout(() => {
+    const row = document.getElementById("gst-row");
+    const controls = [...row.querySelectorAll("input:not([type=hidden]), select, button")].map((e) => {
+      e.scrollIntoView({ block: "center", inline: "center" });
+      const b = e.getBoundingClientRect();
+      const t = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      const s = getComputedStyle(e);
+      const inner = b.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - 2;
+      return {
+        id: e.id || e.getAttribute("aria-label") || e.textContent.trim(),
+        tag: e.tagName,
+        width: b.width,
+        height: b.height,
+        inner,
+        covered: !(t === e || e.contains(t) || (t && t.tagName === "LABEL" && t.contains(e))),
+        top: t ? (t.tagName + "#" + (t.id || "") + "." + t.className) : "none",
+        box: { left: b.left, right: b.right, top: b.top, bottom: b.bottom },
+      };
+    });
+    document.getElementById("results").textContent = btoa(unescape(encodeURIComponent(JSON.stringify({ controls }))));
+  }, 100);
+`;
+
+for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape", 1280, 744]]) {
+  test(`tablet ${orientation}: GST invoice line has no covered boxes and every control is >= 48 px and readable`, { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+    const { controls } = inspect(width, height, gstLineFixture, measureGstLine);
+    assert.ok(controls.length >= 8);
+    controls.forEach((c, i) => {
+      assert.equal(c.covered, false, `${c.id} covered by ${c.top}`);
+      assert.ok(c.width >= 48 && c.height >= 48, `${c.id}: ${c.width}x${c.height}`);
+      if (c.tag === "INPUT" || c.tag === "SELECT") {
+        assert.ok(c.inner >= 26, `${c.id} inner width ${c.inner}px is too narrow to read`);
+      }
+      controls.slice(i + 1).forEach((o) => {
+        const apart = c.box.right <= o.box.left + 0.5 || o.box.right <= c.box.left + 0.5
+          || c.box.bottom <= o.box.top + 0.5 || o.box.bottom <= c.box.top + 0.5;
+        assert.ok(apart, `${c.id} and ${o.id} overlap`);
+      });
+    });
+  });
+}
