@@ -290,11 +290,16 @@ fn l07_03_manager_and_missing_order_do_not_reach_any_sink() {
             ),
             Err(error)
         );
+        assert_eq!(
+            fixture.purchase_order_image(output, &|_, _, _| panic!("unexpected drawing")),
+            Err(error)
+        );
         assert!(capture.events.is_empty());
     }
     assert_eq!(fixture, before);
 }
 
+mod picture;
 mod whatsapp;
 
 #[test]

@@ -192,7 +192,7 @@ fn order_view(
     if role == Role::Owner {
         let _ = write!(
             html,
-            r#"<button class="btn" type="button" data-action="print_open" data-q="poprint" data-id="{0}">📄 Save PDF / Print</button><button class="btn wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{0}">💬 WhatsApp</button>"#,
+            r#"<button class="btn" type="button" data-action="print_open" data-q="poprint" data-id="{0}">📄 Save PDF / Print</button><button class="btn wa" type="button" data-action="share_file" data-command="po_image_share" data-id="{0}" data-chat="po_chat_url" data-fallback="po_whatsapp_url" data-saved="Order image saved">💬 WhatsApp</button>"#,
             row.selection.number
         );
     }

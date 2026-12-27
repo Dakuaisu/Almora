@@ -220,6 +220,24 @@ fn piece_rate_and_mrp_refusals_read_the_same_from_the_core_the_simulation_and_sq
 }
 
 #[test]
+fn purchase_order_refusals_read_the_same_from_the_simulation_and_sql() {
+    use alm_core::confirmation::PurchaseError;
+    for error in [
+        PurchaseError::Untraceable,
+        PurchaseError::MissingSupplier,
+        PurchaseError::MissingItems,
+        PurchaseError::MissingDate,
+    ] {
+        let words = error.to_string();
+        let simulation = AuthorityError::Rejected(words.clone());
+        let sql = AuthorityError::Rejected(format!("ALM05 invalid_terms: {words}"));
+        for refusal in [simulation, sql] {
+            assert_eq!(crate::device::refused(&refusal), words, "{refusal:?}");
+        }
+    }
+}
+
+#[test]
 fn every_refusal_reads_as_words_not_debug_output() {
     let mut samples: Vec<String> = VARIANTS
         .iter()

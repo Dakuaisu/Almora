@@ -291,6 +291,24 @@ test("with no valid mobile the saved picture opens no chat", async () => {
   assert.equal(h.notes[0].textContent, "Bill image saved");
 });
 
+test("a purchase order's picture is saved with the supplier's chat opened, in the order's words", async () => {
+  const order = { action: "share_file", command: "po_image_share", id: "3", chat: "po_chat_url", fallback: "po_whatsapp_url", saved: "Order image saved" };
+  for (const [chat, note] of [
+    ["https://wa.me/919876543210", "Order image saved — attach it in the WhatsApp chat that opened"],
+    ["", "Order image saved"],
+  ]) {
+    const h = harness({ reply: (command) => {
+      if (command === "po_chat_url") return chat;
+      return command === "open_url" || command === "link_paste" ? null : "/app/outputs/Order-PO-003.png";
+    } });
+    await h.ready;
+    await h.click(order);
+    assert.deepEqual(h.calls.map((c) => c.command), ["po_image_share", "po_chat_url", ...(chat ? ["link_paste", "open_url"] : [])]);
+    assert.deepEqual(h.calls[0].args, { id: "3", q: "", webShare: false });
+    assert.equal(h.notes[0].textContent, note);
+  }
+});
+
 test("when no picture can be made the bill goes as text", async () => {
   const text = "https://wa.me/?text=*Shop*";
   const h = harness({ reply: (command) => {

@@ -2,11 +2,11 @@ use std::sync::Mutex;
 
 use tauri::ipc::{InvokeResponseBody, IpcResponse};
 
-use super::{ShareFile, ShareOutput, bill_image_share};
+use super::{ShareFile, ShareOutput, bill_image_share, po_image_share};
 use crate::{
     Trial,
     billing_tests::{day, posted},
-    ipc::{IpcDraft, State},
+    ipc::{IpcDraft, IpcId, State},
     outputs::export::export_file,
     screen_tests::Root,
 };
@@ -150,6 +150,52 @@ fn image_command_without_web_share_saves_the_png_in_the_output_folder_and_return
         }
     }
 }
+
+/// E6: the order's picture is handed to the page to share, or saved, as a bill's is; the
+/// Owner's alone (DEC-034).
+#[test]
+fn an_orders_picture_is_shared_or_saved_for_the_owner_alone() {
+    let root = Root::new("share-order");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.po_new("purchases").unwrap();
+    let line = [("item_0", "Synthetic Soda"), ("ordered_0", "10")];
+    let line = (line.iter()).map(|(name, text)| ((*name).to_owned(), (*text).to_owned()));
+    trial.po_form_submit(line.collect()).unwrap();
+    trial
+        .po_form_save_as("Synthetic Depot", "2025-04-30", "")
+        .unwrap();
+    let state = Mutex::new(trial);
+    let share = |web_share| {
+        let id: IpcId = InvokeResponseBody::Json(r#""1""#.into())
+            .deserialize()
+            .unwrap();
+        let state = State::for_test(&state, "po_image_share").unwrap();
+        po_image_share(state, id, web_share)
+    };
+    let Ok(ShareOutput::File(file)) = share(Some(true)) else {
+        panic!("expected the file")
+    };
+    assert_eq!(
+        (file.name.as_str(), file.mime),
+        ("Order-PO-001.png", "image/png")
+    );
+    let saved = state.lock().unwrap().outputs.join("Order-PO-001.png");
+    assert!(!saved.exists());
+    for web_share in [Some(false), None] {
+        let Ok(ShareOutput::Saved(path)) = share(web_share) else {
+            panic!("expected a saved file")
+        };
+        assert_eq!(std::path::Path::new(&path), saved);
+        assert_eq!(std::fs::read(&saved).unwrap(), file.bytes);
+        std::fs::remove_file(&saved).unwrap();
+    }
+    state.lock().unwrap().set_owner(false).unwrap();
+    for web_share in [Some(true), Some(false), None] {
+        assert!(share(web_share).is_err());
+    }
+    assert!(!saved.exists());
+}
+
 #[test]
 fn whatsapp_handoff_accepts_an_encoded_link() {
     assert!(super::whatsapp_link(

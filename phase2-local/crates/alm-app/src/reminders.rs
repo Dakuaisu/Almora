@@ -1,10 +1,14 @@
 //! WhatsApp links as the HTML opens them: payment reminders (`waReminder` L5846-5856), a bill
 //! to its customer (`waText` L4459-4480, `waInvoice` L4768-4790) and a purchase order to its
 //! supplier (`waPO` L6806-6846). Rust builds every link; `open_url` checks it again.
-use crate::ipc::IpcDraft;
 use crate::ipc::State;
+use crate::ipc::{IpcDraft, IpcId};
+use crate::outputs::platform::ShareFile;
 use alm_core::Money;
-use alm_core::confirmation::whatsapp;
+use alm_core::confirmation::{
+    ImageFile, ImageHandoff, PurchaseOrderHandoff, PurchaseSupplierContact,
+    PurchaseWhatsAppRequest, ShareRejected, TextHandoffIntent, whatsapp,
+};
 
 use crate::{AppState, Trial, refusal};
 
@@ -57,47 +61,10 @@ impl Trial {
         })
     }
 
-    /// `waPO`'s text: the order to its supplier, found by ID when the name still matches, else
-    /// by name (HTML L6807-6808).
-    pub(crate) fn po_whatsapp_url(&self, number: u64) -> Result<String, String> {
-        use alm_core::confirmation::{
-            PurchaseOrderHandoff, PurchaseOutputRequest, PurchaseSupplierContact,
-            PurchaseWhatsAppRequest, TextHandoffIntent,
-        };
-        struct Text(Option<String>);
-        impl alm_core::confirmation::ImageHandoff for Text {
-            fn can_share(&mut self, _: &alm_core::confirmation::ImageFile) -> bool {
-                false
-            }
-            fn share(
-                &mut self,
-                _: &alm_core::confirmation::ImageFile,
-                _: &str,
-                _: &str,
-            ) -> Result<(), alm_core::confirmation::ShareRejected> {
-                Ok(())
-            }
-            fn download(&mut self, _: &alm_core::confirmation::ImageFile) {}
-            fn chat(&mut self, _: &str) {}
-        }
-        impl PurchaseOrderHandoff for Text {
-            // The app draws no PO image: the HTML's own text branch (L6838-6843).
-            fn render_png(&mut self, _: &str, _: u32) -> Option<Vec<u8>> {
-                None
-            }
-            fn text(&mut self, intent: TextHandoffIntent) {
-                self.0 = Some(intent.url);
-            }
-        }
+    /// `waPO` (L6806): order `number` to its supplier, found by ID when the name still matches,
+    /// else by name. `handed` keeps what the HTML would share, save or open.
+    fn po_handoff(&self, number: u64, handed: &mut Handed) -> Result<(), String> {
         let role = self.require_owner()?;
-        let row = self
-            .posted
-            .purchase_order_list(role)
-            .map_err(refusal)?
-            .rows
-            .into_iter()
-            .find(|row| row.selection.number == number)
-            .ok_or("Purchase order not found")?;
         let suppliers = self.posted.purchase_suppliers(role).map_err(refusal)?;
         let contacts: Vec<_> = suppliers
             .iter()
@@ -108,26 +75,96 @@ impl Trial {
                 mobile: &s.mobile,
             })
             .collect();
-        let displays = self.purchase_displays();
-        let (business, _) = self.shop_header()?;
-        let mut sink = Text(None);
-        self.posted
-            .handoff_purchase_order(
-                PurchaseWhatsAppRequest {
-                    output: PurchaseOutputRequest {
-                        selection: row.selection,
-                        business: alm_core::confirmation::PurchaseBusiness {
-                            name: &business,
-                            ..crate::outputs::purchase::business()
-                        },
-                        products: &displays,
-                    },
-                    contacts: &contacts,
-                },
-                &mut sink,
-            )
-            .map_err(refusal)?;
-        sink.0.ok_or_else(|| "Purchase order unavailable.".into())
+        self.po_output(number, |output| {
+            let contacts = &contacts;
+            self.posted
+                .handoff_purchase_order(PurchaseWhatsAppRequest { output, contacts }, handed)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// The order as text, for when no picture can be made (L6838-6843).
+    pub(crate) fn po_whatsapp_url(&self, number: u64) -> Result<String, String> {
+        let mut handed = Handed::default();
+        self.po_handoff(number, &mut handed)?;
+        handed
+            .text
+            .ok_or_else(|| "Purchase order unavailable.".into())
+    }
+
+    /// The chat that opens beside a saved picture: the supplier's, when they have a valid
+    /// mobile; else none (`""`).
+    pub(crate) fn po_chat_url(&self, number: u64) -> Result<String, String> {
+        let mut handed = Handed {
+            png: Some(Vec::new()),
+            ..Handed::default()
+        };
+        self.po_handoff(number, &mut handed)?;
+        Ok((handed.chat).map_or_else(String::new, |phone| format!("https://wa.me/{phone}")))
+    }
+
+    /// The order's picture, and what it is shared with: "Order PO-001" and the shop's name.
+    pub(crate) fn po_image_file(&self, number: u64) -> Result<ShareFile, String> {
+        let png = self.po_output(number, |output| {
+            let image = (self.posted)
+                .purchase_order_image(output, &crate::image::measure)
+                .map_err(|error| error.to_string())?;
+            crate::image::render_png(&image)
+        })?;
+        let mut handed = Handed {
+            png: Some(png),
+            sharable: true,
+            ..Handed::default()
+        };
+        self.po_handoff(number, &mut handed)?;
+        handed
+            .shared
+            .ok_or_else(|| "Purchase order unavailable.".into())
+    }
+}
+
+/// What `waPO` hands over, kept instead of sent.
+#[derive(Default)]
+struct Handed {
+    /// The picture, when one could be made.
+    png: Option<Vec<u8>>,
+    /// Whether files can be shared here.
+    sharable: bool,
+    shared: Option<ShareFile>,
+    chat: Option<String>,
+    text: Option<String>,
+}
+
+impl ImageHandoff for Handed {
+    fn can_share(&mut self, _: &ImageFile) -> bool {
+        self.sharable
+    }
+
+    fn share(&mut self, file: &ImageFile, title: &str, text: &str) -> Result<(), ShareRejected> {
+        self.shared = Some(ShareFile {
+            name: file.name.clone(),
+            mime: file.mime,
+            bytes: file.bytes.clone(),
+            title: Some(title.to_owned()),
+            text: Some(text.to_owned()),
+        });
+        Ok(())
+    }
+
+    fn download(&mut self, _: &ImageFile) {}
+
+    fn chat(&mut self, phone: &str) {
+        self.chat = Some(phone.to_owned());
+    }
+}
+
+impl PurchaseOrderHandoff for Handed {
+    fn render_png(&mut self, _: &str, _: u32) -> Option<Vec<u8>> {
+        self.png.take()
+    }
+
+    fn text(&mut self, intent: TextHandoffIntent) {
+        self.text = Some(intent.url);
     }
 }
 
@@ -147,7 +184,11 @@ pub fn bill_chat_url(state: State<'_, AppState>, id: IpcDraft) -> Result<String,
 }
 
 #[tauri::command(async)]
-pub fn po_whatsapp_url(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    let number = id.parse().map_err(|_| "Purchase order not found")?;
-    state.lock()?.po_whatsapp_url(number)
+pub fn po_whatsapp_url(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
+    state.lock()?.po_whatsapp_url(id.value())
+}
+
+#[tauri::command(async)]
+pub fn po_chat_url(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
+    state.lock()?.po_chat_url(id.value())
 }

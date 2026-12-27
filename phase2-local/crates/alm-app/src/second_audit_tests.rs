@@ -13,7 +13,7 @@ use crate::screen_tests::Root;
 const DEFAULT_SUBMIT: &str =
     r#"<button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>"#;
 
-fn profile(trial: &mut Trial) {
+pub(crate) fn profile(trial: &mut Trial) {
     trial
         .settings_profile(
             &crate::settings::Profile {

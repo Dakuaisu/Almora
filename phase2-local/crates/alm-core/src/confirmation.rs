@@ -36,6 +36,7 @@ pub mod manual_cashbook;
 mod manual_godown;
 pub mod owner_billing;
 mod owner_book;
+mod painter;
 mod payment;
 #[cfg(not(feature = "test-support"))]
 mod pending;

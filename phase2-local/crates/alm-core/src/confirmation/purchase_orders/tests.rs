@@ -54,6 +54,21 @@ fn fixture_with_prior_receipt() -> (ConfirmationFixture, PurchaseDraft) {
     (fixture, draft)
 }
 
+/// A receipt from before lots named where they came from (D1) can't be taken back out.
+#[test]
+fn an_order_whose_goods_cannot_be_traced_is_not_deleted() {
+    let (mut fixture, _) = fixture_with_prior_receipt();
+    let before = fixture.clone();
+    let id = fixture.purchase_orders(OWNER).unwrap()[0].id;
+    let refused = fixture.delete_purchase_order(OWNER, id, 0).unwrap_err();
+    assert_eq!(refused, PurchaseError::Untraceable);
+    assert_eq!(
+        refused.to_string(),
+        "This order's goods can't be traced in stock, so it can't be deleted."
+    );
+    assert_eq!(fixture, before);
+}
+
 #[test]
 fn l07_01_parse_preserves_prior_receipt_records_received_count_and_stock() {
     let (fixture, mut draft) = fixture_with_prior_receipt();

@@ -252,8 +252,10 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
     );
 }
 
+/// E6 (`waPO` L6806): the order goes as its picture; the supplier's chat opens beside a saved
+/// one, and the text is for when no picture can be made.
 #[test]
-fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
+fn a_purchase_order_goes_to_its_supplier_as_a_picture_or_the_html_text() {
     let root = Root::new("wa-po");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let order = |trial: &mut Trial, supplier: &str| {
@@ -280,8 +282,25 @@ fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
     trial.po_view_open(number - 1).unwrap();
     let html = trial.render("purchases").unwrap();
     assert!(html.contains(&format!(
-        r#"<button class="btn wa" type="button" data-action="open_url" data-command="po_whatsapp_url" data-id="{number}">💬 WhatsApp</button>"#
+        r#"<button class="btn wa" type="button" data-action="share_file" data-command="po_image_share" data-id="{number}" data-chat="po_chat_url" data-fallback="po_whatsapp_url" data-saved="Order image saved">💬 WhatsApp</button>"#
     )), "{html}");
+    let file = trial.po_image_file(number).unwrap();
+    assert_eq!(
+        (
+            file.name.as_str(),
+            file.mime,
+            file.title.as_deref(),
+            file.text.as_deref()
+        ),
+        (
+            "Order-PO-001.png",
+            "image/png",
+            Some("Order PO-001"),
+            Some("ALM Enterprises (synthetic) — order PO-001")
+        )
+    );
+    assert_eq!(&file.bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(trial.po_chat_url(number).unwrap(), "", "no chat to open");
     let text = "https://wa.me/?text=*Order%20%E2%80%94%20ALM%20Enterprises%20(synthetic)*%20(30-Apr-2025)%0A%0ASynthetic%20Soda%20%E2%80%94%201%2C200%20cases%0A";
     assert_eq!(
         trial.po_whatsapp_url(number).unwrap(),
@@ -310,15 +329,50 @@ fn a_purchase_order_goes_to_its_supplier_as_the_html_text() {
         trial.po_whatsapp_url(number).unwrap(),
         text.replace("wa.me/?", "wa.me/919876543210?")
     );
+    assert_eq!(
+        trial.po_chat_url(number).unwrap(),
+        "https://wa.me/919876543210"
+    );
 
+    // The shop's details on the picture are those on the page, the text and the words beside it.
+    crate::second_audit_tests::profile(&mut trial);
+    let file = trial.po_image_file(number).unwrap();
+    assert_eq!(
+        file.text.as_deref(),
+        Some("Shiv Cold Drinks — order PO-001")
+    );
+    assert!(
+        (trial.po_whatsapp_url(number).unwrap()).contains("?text=*Order%20%E2%80%94%20Shiv%20Cold")
+    );
+    let (_, page) = trial.po_print(number).unwrap();
+    let page = page_text(&page);
+    let image = trial
+        .po_output(number, |output| {
+            (trial.posted)
+                .purchase_order_image(output, &crate::image::measure)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    for op in &image.ops {
+        if let alm_core::confirmation::bill_image::DrawOp::Text { text, .. } = op {
+            assert!(
+                page.contains(text.trim()),
+                "{text:?} is not on the page: {page}"
+            );
+        }
+    }
+
+    // Ordering is the Owner's (DEC-034), and an order that is gone has no picture.
+    assert!(trial.po_image_file(number + 1).is_err());
     trial.set_owner(false).unwrap();
     trial.po_view_open(number - 1).unwrap();
+    assert!(trial.po_image_file(number).is_err());
+    assert!(trial.po_chat_url(number).is_err());
     assert!(trial.po_whatsapp_url(number).is_err());
+    let html = trial.render("purchases").unwrap();
     assert!(
-        !trial
-            .render("purchases")
-            .unwrap()
-            .contains("po_whatsapp_url")
+        !html.contains("po_image_share") && !html.contains("po_whatsapp_url"),
+        "{html}"
     );
 }
 

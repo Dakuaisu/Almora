@@ -258,15 +258,16 @@ async function act(element, submitter) {
       const path = webShare ? await invoke(data.command, { ...args, webShare: false }) : output;
       if (path == null) return;
       if (data.chat) {
-        // waInvoice: the image is saved and the customer's chat opens to attach it in.
+        // waInvoice, waPO: the image is saved and the customer's or supplier's chat opens to
+        // attach it in.
         const chat = await invoke(data.chat, { id: args.id });
         if (chat) await openLink(chat);
-        return note("Bill image saved" + (chat ? " — attach it in the WhatsApp chat that opened" : ""));
+        return note((data.saved || "Bill image saved") + (chat ? " — attach it in the WhatsApp chat that opened" : ""));
       }
       return note("Saved " + path);
     } catch (error) {
       if (data.fallback) {
-        // No image could be made: the bill goes as text, as waInvoice's last branch.
+        // No image could be made: the bill or order goes as text, as waInvoice's last branch.
         try {
           return await openLink(await invoke(data.fallback, { id: data.id || "0" }));
         } catch (fallbackError) {

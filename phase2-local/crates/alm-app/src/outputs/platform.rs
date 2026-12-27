@@ -1,7 +1,10 @@
 //! Platform handoff: generated files, desktop reveal, and WhatsApp links.
 use crate::ipc::State;
 
-use crate::{AppState, Trial, ipc::IpcDraft};
+use crate::{
+    AppState, Trial,
+    ipc::{IpcDraft, IpcId},
+};
 
 #[cfg(test)]
 mod tests;
@@ -77,6 +80,17 @@ pub fn bill_image_share(
         },
         web_share,
     )
+}
+
+/// A purchase order's picture for its supplier, shared or saved as a bill's is.
+#[tauri::command(async)]
+pub fn po_image_share(
+    state: State<'_, AppState>,
+    id: IpcId,
+    web_share: Option<bool>,
+) -> Result<ShareOutput, String> {
+    let trial = state.lock()?;
+    handoff(&trial, trial.po_image_file(id.value())?, web_share)
 }
 
 /// A link too long to open whole here: its chat, and the message for the page to copy before

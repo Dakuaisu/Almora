@@ -1,5 +1,7 @@
 //! Purchase-order outputs: the archived capture and the supplier print.
-use alm_core::confirmation::{PurchaseBusiness, PurchaseOutputRequest, PurchaseProductDisplay};
+use alm_core::confirmation::{
+    PurchaseBusiness, PurchaseError, PurchaseOutputRequest, PurchaseProductDisplay,
+};
 use alm_core::synthetic_read_model::{ArchivedPurchaseOrder, PurchaseCapture};
 
 use crate::{Trial, refusal};
@@ -55,28 +57,35 @@ impl Trial {
         Ok(archived)
     }
 
+    /// What order `number` is printed and drawn from, for its page and its picture alike.
+    pub(crate) fn po_output<T>(
+        &self,
+        number: u64,
+        draw: impl FnOnce(PurchaseOutputRequest<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let role = self.require_owner()?;
+        let selection = (self.posted.purchase_order_list(role).map_err(refusal)?.rows)
+            .iter()
+            .map(|row| row.selection)
+            .find(|selection| selection.number == number)
+            .ok_or("Purchase order not found")?;
+        draw(PurchaseOutputRequest {
+            selection,
+            business: business_of(self.shop.business_profile(role).map_err(refusal)?),
+            products: &self.purchase_displays(),
+        })
+    }
+
     /// Order `number` for its supplier, and the title its print and PDF are named by (L6905).
     pub(crate) fn po_print(&self, number: u64) -> Result<(String, String), String> {
-        let role = self.require_owner()?;
-        let displays = self.purchase_displays();
-        let row = self
-            .posted
-            .purchase_order_list(role)
-            .map_err(refusal)?
-            .rows
-            .into_iter()
-            .find(|row| row.selection.number == number)
-            .ok_or("Purchase order not found")?;
-        let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
-        let html = self
-            .posted
-            .purchase_order_html(PurchaseOutputRequest {
-                selection: row.selection,
-                business: business_of(&profile),
-                products: &displays,
-            })
-            .map_err(|error| error.to_string())?;
-        Ok((format!("Order-{}-{}", row.number, row.supplier), html))
+        self.po_output(number, |output| {
+            let said = |error: PurchaseError| error.to_string();
+            let order = (self.posted)
+                .view_purchase_order(output.selection, output.products)
+                .map_err(said)?;
+            let html = self.posted.purchase_order_html(output).map_err(said)?;
+            Ok((format!("Order-{}-{}", order.number, order.supplier), html))
+        })
     }
 }
 

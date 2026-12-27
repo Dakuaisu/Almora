@@ -1,7 +1,10 @@
+mod picture;
 pub(super) mod supplier_html;
 mod whatsapp;
 
 use crate::confirmation::PopupDocument;
+use crate::confirmation::bill_image::BillImage;
+use crate::confirmation::painter::Measure;
 use crate::{BillDate, Money, ProductId, Role};
 
 use super::{ConfirmationFixture, PurchaseError, PurchaseOrder, PurchaseOrderId, owner};
@@ -178,6 +181,23 @@ impl ConfirmationFixture {
         Ok(supplier_html::order_html(&supplier_document(
             order, request,
         )))
+    }
+
+    /// The same order as the picture its supplier is sent (`waPO` L6806), laid out with the
+    /// caller's text measure; the caller rasterizes it.
+    ///
+    /// # Errors
+    /// Denies Managers and rejects a missing order.
+    pub fn purchase_order_image(
+        &self,
+        request: PurchaseOutputRequest<'_>,
+        measure: Measure<'_>,
+    ) -> Result<BillImage, PurchaseError> {
+        let order = self.selected_purchase_order(request.selection)?;
+        Ok(picture::order_picture(
+            &supplier_document(order, request),
+            measure,
+        ))
     }
 
     /// Captures the legacy Save PDF / Print document and intent without opening a popup.

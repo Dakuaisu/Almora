@@ -67,7 +67,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
             C::ShareBill
         }
         "customer_reminder_url" => C::Customers,
-        "po_whatsapp_url" => C::PrintPurchaseOrder,
+        "po_image_share" | "po_chat_url" | "po_whatsapp_url" => C::PrintPurchaseOrder,
         "export_file" => C::Export,
         // The PO print view is checked again for its own row (`PrintPurchaseOrder`).
         "print_open" | "invoice_balance" | "invoice_close" => C::PrintEstimate,

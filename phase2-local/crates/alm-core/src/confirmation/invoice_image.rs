@@ -4,11 +4,14 @@
 //! fallback. Core lays out the CSS boxes (padding, borders, flex rows, the auto-width items
 //! table, right-aligned totals) with the caller's text measure; the caller rasterizes.
 use super::bill_image::{
-    BILL_IMAGE_SCALE, BILL_IMAGE_WIDTH, BillImage, BillImageLine, BillImageParty, DrawOp,
-    FontStyle, TextAlign, mrp_savings,
+    BillImage, BillImageLine, BillImageParty, DrawOp, FontStyle, TextAlign, mrp_savings,
 };
 use super::estimate::{EstimateDocument, EstimateRow, display_date};
 use super::image_handoff::format_amount;
+use super::painter::{
+    BAND, BLUE, CONTENT, Cell, INK, LEFT, Measure, Painter, RIGHT, RULE, Run, TOP, baseline,
+    line_height, px, run,
+};
 use super::{BalanceMode, ConfirmationFixture, EstimateError, EstimateRequest, Money};
 
 impl ConfirmationFixture {
@@ -39,144 +42,8 @@ impl ConfirmationFixture {
     }
 }
 
-type Measure<'a> = &'a dyn Fn(&str, u32, FontStyle) -> f32;
-
-/// Noto Sans: ascender 1.069 em, descender 0.293 em, no line gap (`line-height: normal`).
-const ASCENT: f32 = 1.069;
-const LINE: f32 = 1.362;
-const INK: u32 = 0x000000;
-const BLUE: u32 = 0x1d4ed8;
-const RULE: u32 = 0x2563eb;
-const GRID: u32 = 0x8b97a8;
-const BAND: u32 = 0xeef2fb;
 const GREEN: u32 = 0x15803d;
 const RED: u32 = 0xb91c1c;
-
-fn line_height(size: u32) -> f32 {
-    f32::from(u16::try_from(size).unwrap_or(u16::MAX)) * LINE
-}
-
-fn baseline(size: u32) -> f32 {
-    f32::from(u16::try_from(size).unwrap_or(u16::MAX)) * ASCENT
-}
-
-#[allow(clippy::cast_possible_truncation)]
-fn px(value: f32) -> i32 {
-    value.round() as i32
-}
-
-/// A run of text in one font: `(text, size, style, colour)`.
-type Run = (String, u32, FontStyle, u32);
-
-struct Painter<'a> {
-    ops: Vec<DrawOp>,
-    measure: Measure<'a>,
-}
-
-impl Painter<'_> {
-    fn width(&self, runs: &[Run]) -> f32 {
-        runs.iter()
-            .map(|(text, size, style, _)| (self.measure)(text, *size, *style))
-            .sum()
-    }
-
-    /// Draws `runs` on one baseline, starting at `x`.
-    fn runs(&mut self, x: f32, y: f32, runs: &[Run]) {
-        let mut caret = x;
-        for (text, size, style, color) in runs {
-            if !text.is_empty() {
-                self.ops.push(DrawOp::Text {
-                    x: px(caret),
-                    y: px(y),
-                    size: *size,
-                    style: *style,
-                    align: TextAlign::Left,
-                    color: *color,
-                    text: text.clone(),
-                });
-            }
-            caret += (self.measure)(text, *size, *style);
-        }
-    }
-
-    /// Draws `runs` aligned within `[left, right]` (`text-align`).
-    fn aligned(&mut self, (left, right): (f32, f32), y: f32, align: TextAlign, runs: &[Run]) {
-        if let ([(text, size, style, color)], TextAlign::Center | TextAlign::Right) = (runs, align)
-        {
-            if !text.is_empty() {
-                self.ops.push(DrawOp::Text {
-                    x: px(if align == TextAlign::Right {
-                        right
-                    } else {
-                        f32::midpoint(left, right)
-                    }),
-                    y: px(y),
-                    size: *size,
-                    style: *style,
-                    align,
-                    color: *color,
-                    text: text.clone(),
-                });
-            }
-            return;
-        }
-        let width = self.width(runs);
-        let x = match align {
-            TextAlign::Left => left,
-            TextAlign::Center => left + (right - left - width) / 2.0,
-            TextAlign::Right => right - width,
-        };
-        self.runs(x, y, runs);
-    }
-
-    fn fill(&mut self, (x, y, w, h): (f32, f32, f32, f32), color: u32) {
-        self.ops.push(DrawOp::FillRect {
-            x: px(x),
-            y: px(y),
-            w: px(x + w) - px(x),
-            h: px(y + h) - px(y),
-            color,
-        });
-    }
-
-    fn stroke(&mut self, (x, y, w, h): (f32, f32, f32, f32), color: u32, width_tenths: u32) {
-        self.ops.push(DrawOp::StrokeRect {
-            x: px(x),
-            y: px(y),
-            w: px(x + w) - px(x),
-            h: px(y + h) - px(y),
-            color,
-            width: width_tenths,
-            dash: None,
-        });
-    }
-
-    /// Word-wraps `text` to `max` pixels (CSS `overflow-wrap: break-word` keeps long words).
-    fn wrap(&self, text: &str, max: f32, size: u32, style: FontStyle) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut current = String::new();
-        for word in text.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if (self.measure)(&candidate, size, style) > max && !current.is_empty() {
-                lines.push(std::mem::replace(&mut current, word.to_owned()));
-            } else {
-                current = candidate;
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        lines
-    }
-}
-
-fn run(text: impl Into<String>, size: u32, style: FontStyle, color: u32) -> Run {
-    (text.into(), size, style, color)
-}
 
 fn rupees(amount: Money) -> String {
     format!("₹{}", format_amount(amount))
@@ -200,21 +67,6 @@ pub(super) fn loading_packets(loading: Money, rate: Money) -> Money {
 /// "Note: …" is 11.5px in the HTML (L4314); text here is drawn at whole pixels.
 const NOTE_SIZE: u32 = 12;
 
-/// One table cell: its lines (each a list of runs) and alignment.
-struct Cell {
-    lines: Vec<Vec<Run>>,
-    align: TextAlign,
-}
-
-impl Cell {
-    fn text(text: impl Into<String>, size: u32, style: FontStyle, align: TextAlign) -> Self {
-        Self {
-            lines: vec![vec![run(text, size, style, INK)]],
-            align,
-        }
-    }
-}
-
 /// `invoiceHTML(s, simple)` laid out at 760 CSS pixels and drawn at ×2 (`htmlToPNG`).
 /// `loading_rate` is the bill's per-packet rate (`s.loadingRate`), when known.
 #[allow(clippy::too_many_lines)]
@@ -227,19 +79,9 @@ pub fn invoice_image_layout(
 ) -> BillImage {
     use FontStyle::{Bold, Italic, Regular};
     use TextAlign::{Center, Left, Right};
-    let mut p = Painter {
-        ops: Vec::new(),
-        measure,
-    };
-    let width = f32::from(u16::try_from(BILL_IMAGE_WIDTH).unwrap_or(760));
-    // `.invoice`: max-width 720 centred, 1.5px border, padding 26px 30px.
-    let (outer_left, outer_width) = ((width - 720.0) / 2.0, 720.0);
-    let (left, right) = (
-        outer_left + 1.5 + 30.0,
-        outer_left + outer_width - 1.5 - 30.0,
-    );
-    let content = right - left;
-    let mut y = 1.5 + 26.0;
+    let mut p = Painter::new(measure);
+    let (left, right, content) = (LEFT, RIGHT, CONTENT);
+    let mut y = TOP;
 
     // Header: shop on the left, ESTIMATE / No / Date on the right; 3px rule under it.
     let top = y;
@@ -259,10 +101,7 @@ pub fn invoice_image_layout(
         ly += line_height(13);
     }
     ly += 5.0;
-    for line in p.wrap(party.address, 330.0, 12, Regular) {
-        p.runs(left, ly + baseline(12), &[run(line, 12, Regular, INK)]);
-        ly += line_height(12);
-    }
+    ly = p.paragraph((left, ly), party.address, 330.0, (12, Regular, INK));
     for line in party
         .profile
         .map(crate::synthetic_read_model::BusinessProfile::estimate_lines)
@@ -282,21 +121,7 @@ pub fn invoice_image_layout(
     }
 
     let mut ry = top;
-    // `letter-spacing: 1px` after every letter.
-    let letters: Vec<String> = "ESTIMATE".chars().map(String::from).collect();
-    let spaced: f32 = letters
-        .iter()
-        .map(|letter| measure(letter, 19, Bold) + 1.0)
-        .sum();
-    let mut caret = right - spaced;
-    for letter in &letters {
-        p.runs(
-            caret,
-            ry + baseline(19),
-            &[run(letter.clone(), 19, Bold, BLUE)],
-        );
-        caret += measure(letter, 19, Bold) + 1.0;
-    }
+    p.title(ry, "ESTIMATE", 19);
     ry += line_height(19);
     if bill.cancelled {
         let label = "CANCELLED";
@@ -364,10 +189,7 @@ pub fn invoice_image_layout(
     }
     p.runs(left, y + baseline(14), &bill_to);
     y += line_height(14);
-    for line in p.wrap(party.customer_address, 380.0, 12, Regular) {
-        p.runs(left, y + baseline(12), &[run(line, 12, Regular, INK)]);
-        y += line_height(12);
-    }
+    y = p.paragraph((left, y), party.customer_address, 380.0, (12, Regular, INK));
     y += 13.0;
 
     // The items table (`.estbl`, collapsed 1px borders, auto column widths over 100%).
@@ -435,140 +257,22 @@ pub fn invoice_image_layout(
         row.push(Cell::text(rupees(line.amount), 14, Regular, num));
         body.push(row);
     }
-    let columns = header.len();
-    // Max- and min-content widths per column, padding included (th 7px, td 8px each side).
-    let mut max = vec![0.0_f32; columns];
-    let mut min = vec![0.0_f32; columns];
-    let mut measure_cell = |cell: &Cell, column: usize, pad: f32, p: &Painter<'_>| {
-        for line in &cell.lines {
-            max[column] = max[column].max(p.width(line) + pad);
-            for (text, size, style, _) in line {
-                for word in text.split_whitespace() {
-                    min[column] = min[column].max(measure(word, *size, *style) + pad);
-                }
-            }
-        }
-    };
-    for (column, cell) in header.iter().enumerate() {
-        measure_cell(cell, column, 14.0, &p);
-    }
+    let quantity = Money::from_minor_units(i64::from(bill.items_quantity) * 100);
+    let foot = [
+        Cell::text("Items Total", 14, Bold, Right).over(header.len() - 2),
+        Cell::text(format_amount(quantity), 14, Bold, num),
+        Cell::text(rupees(bill.items_total), 14, Bold, num),
+    ];
+    // Paddings: th 7px, td 6px 8px, and the footer's 8px.
+    let cells = (body.iter().map(Vec::as_slice))
+        .chain([foot.as_slice()])
+        .map(|row| (row, 16.0));
+    let columns = p.columns(std::iter::once((header.as_slice(), 14.0)).chain(cells));
+    y += p.row(&columns, y, &header, (7.0, 7.0), true);
     for row in &body {
-        for (column, cell) in row.iter().enumerate() {
-            measure_cell(cell, column, 16.0, &p);
-        }
+        y += p.row(&columns, y, row, (6.0, 8.0), false);
     }
-    let (sum_max, sum_min): (f32, f32) = (max.iter().sum(), min.iter().sum());
-    let widths: Vec<f32> = if sum_max <= content {
-        max.iter()
-            .map(|w| w + (content - sum_max) * w / sum_max.max(1.0))
-            .collect()
-    } else if sum_min < content {
-        let share = (content - sum_min) / (sum_max - sum_min).max(1.0);
-        max.iter()
-            .zip(&min)
-            .map(|(max, min)| min + (max - min) * share)
-            .collect()
-    } else {
-        min
-    };
-    let edges: Vec<f32> = std::iter::once(left)
-        .chain(widths.iter().scan(left, |x, w| {
-            *x += w;
-            Some(*x)
-        }))
-        .collect();
-    let draw_row = |p: &mut Painter<'_>, y: f32, cells: &[Cell], pad: (f32, f32), band: bool| {
-        // Wrapped lines per cell, then the row height (vertical-align: middle).
-        let wrapped: Vec<Vec<Vec<Run>>> = cells
-            .iter()
-            .enumerate()
-            .map(|(column, cell)| {
-                let room = widths[column] - 2.0 * pad.1;
-                cell.lines
-                    .iter()
-                    .flat_map(|line| match line.as_slice() {
-                        [(text, size, style, color)] if p.width(line) > room => p
-                            .wrap(text, room, *size, *style)
-                            .into_iter()
-                            .map(|text| vec![run(text, *size, *style, *color)])
-                            .collect(),
-                        _ => vec![line.clone()],
-                    })
-                    .collect()
-            })
-            .collect();
-        let heights: Vec<f32> = wrapped
-            .iter()
-            .map(|lines| {
-                lines
-                    .iter()
-                    .map(|line| line.iter().map(|r| line_height(r.1)).fold(0.0, f32::max))
-                    .sum::<f32>()
-            })
-            .collect();
-        let height = heights.iter().copied().fold(0.0, f32::max) + 2.0 * pad.0;
-        if band {
-            p.fill((left, y, content, height), BAND);
-        }
-        for (column, lines) in wrapped.iter().enumerate() {
-            let (x0, x1) = (edges[column], edges[column + 1]);
-            p.stroke((x0, y, x1 - x0, height), GRID, 10);
-            let mut ty = y + (height - heights[column]) / 2.0;
-            for line in lines {
-                let size = line.iter().map(|r| r.1).max().unwrap_or(14);
-                p.aligned(
-                    (x0 + pad.1, x1 - pad.1),
-                    ty + baseline(size),
-                    cells[column].align,
-                    line,
-                );
-                ty += line_height(size);
-            }
-        }
-        height
-    };
-    y += draw_row(&mut p, y, &header, (7.0, 7.0), true);
-    for row in &body {
-        y += draw_row(&mut p, y, row, (6.0, 8.0), false);
-    }
-    // tfoot: "Items Total" over the first columns, then the quantity and the amount (800).
-    let span = columns - 2;
-    let foot_h = 2.0 * 8.0 + line_height(14);
-    p.fill((left, y, content, foot_h), BAND);
-    for (x0, x1) in [
-        (edges[0], edges[span]),
-        (edges[span], edges[span + 1]),
-        (edges[span + 1], edges[span + 2]),
-    ] {
-        p.stroke((x0, y, x1 - x0, foot_h), GRID, 10);
-    }
-    let fy = y + 8.0 + baseline(14);
-    p.aligned(
-        (edges[0] + 8.0, edges[span] - 8.0),
-        fy,
-        Right,
-        &[run("Items Total", 14, Bold, INK)],
-    );
-    p.aligned(
-        (edges[span] + 8.0, edges[span + 1] - 8.0),
-        fy,
-        num,
-        &[run(
-            format_amount(Money::from_minor_units(
-                i64::from(bill.items_quantity) * 100,
-            )),
-            14,
-            Bold,
-            INK,
-        )],
-    );
-    p.aligned(
-        (edges[span + 1] + 8.0, edges[span + 2] - 8.0),
-        fy,
-        num,
-        &[run(rupees(bill.items_total), 14, Bold, INK)],
-    );
-    y += foot_h;
+    y += p.row(&columns, y, &foot, (8.0, 8.0), true);
 
     // Totals: a right-aligned table (min-width 300, 2px spacing, cells padded 3px 10px).
     y += 10.0;
@@ -728,15 +432,8 @@ pub fn invoice_image_layout(
         y += h;
     }
     if !bill.note.is_empty() {
-        y += 8.0;
-        for line in p.wrap(&format!("Note: {}", bill.note), content, NOTE_SIZE, Regular) {
-            p.runs(
-                left,
-                y + baseline(NOTE_SIZE),
-                &[run(line, NOTE_SIZE, Regular, INK)],
-            );
-            y += line_height(NOTE_SIZE);
-        }
+        let note = format!("Note: {}", bill.note);
+        y = p.paragraph((left, y + 8.0), &note, content, (NOTE_SIZE, Regular, INK));
     }
 
     // Footer: slogan and E& OE on the left; "For <shop>", a blank line, the rule, Proprietor.
@@ -757,51 +454,8 @@ pub fn invoice_image_layout(
         y + lh + baseline(11),
         &[run("E& OE", 11, Regular, INK)],
     );
-    p.aligned(
-        (left, right),
-        y + baseline(11),
-        Right,
-        &[
-            run("For ", 11, Regular, INK),
-            run(party.business, 11, Bold, INK),
-        ],
-    );
-    for (row, text) in [(2.0, "______________________"), (3.0, "Proprietor")] {
-        p.aligned(
-            (left, right),
-            y + row * lh + baseline(11),
-            Right,
-            &[run(text, 11, Regular, INK)],
-        );
-    }
-    y += 4.0 * lh;
-    let invoice_bottom = y + 26.0 + 1.5;
-    // `.invoice` border (1.5px #334155, radius 6), then `htmlToPNG`'s height: +8, at least 128.
-    p.ops.push(DrawOp::RoundRect {
-        x: px(outer_left + 0.75),
-        y: 1,
-        w: px(outer_width - 1.5),
-        h: px(invoice_bottom - 1.5),
-        radius: 6,
-        fill: None,
-        stroke: Some((0x334155, 15)),
-        dash: None,
-    });
-    let height = px(invoice_bottom.max(120.0)) + 8;
-    let mut ops = vec![DrawOp::FillRect {
-        x: 0,
-        y: 0,
-        w: BILL_IMAGE_WIDTH,
-        h: height,
-        color: 0xffffff,
-    }];
-    ops.append(&mut p.ops);
-    BillImage {
-        width: BILL_IMAGE_WIDTH,
-        height,
-        scale: BILL_IMAGE_SCALE,
-        ops,
-    }
+    y = p.signature(y, party.business, "Proprietor");
+    p.finish(y)
 }
 
 #[cfg(test)]
