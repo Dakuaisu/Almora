@@ -11,6 +11,12 @@ impl PurchaseOrderId {
     pub const fn index(self) -> usize {
         self.0
     }
+
+    /// PO-00N's N, the order's id + 1: given when it is saved, never changed or used again
+    /// (DEC-042).
+    pub fn number(self) -> Option<u64> {
+        u64::try_from(self.0).ok()?.checked_add(1)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,18 +50,17 @@ impl ConfirmationFixture {
         crate::permissions::require(role, crate::permissions::Capability::Purchases)
             .map_err(|_| PurchaseError::AccessDenied)?;
         let mut rows = Vec::new();
-        for (index, order) in self.purchases.orders.iter().enumerate() {
+        for order in &self.purchases.orders {
             let status = order.status();
+            let number = order.id.number().ok_or(PurchaseError::ReceiptOverflow)?;
             let mut row = PurchaseOrderRow {
                 id: order.id,
                 selection: PurchaseOrderSelection {
                     role,
                     id: order.id,
-                    number: u64::try_from(index + 1).map_err(|_| PurchaseError::ReceiptOverflow)?,
+                    number,
                 },
-                number: super::output::supplier_html::purchase_order_number(
-                    u64::try_from(index + 1).map_err(|_| PurchaseError::ReceiptOverflow)?,
-                ),
+                number: super::output::supplier_html::purchase_order_number(number),
                 supplier: order.supplier_name.clone(),
                 date: order.date,
                 status,
