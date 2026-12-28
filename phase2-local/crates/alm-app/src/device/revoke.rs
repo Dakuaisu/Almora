@@ -33,7 +33,11 @@ impl Cleanup {
 impl Trial {
     pub(crate) fn downgrade(&mut self, granted: Role) -> Result<(), String> {
         self.owner = granted == Role::Owner;
-        self.leave_session("This account is no longer an Owner on the authority.", true);
+        let message = match granted {
+            Role::Manager => "This account is no longer an Owner on the server: sign in again.",
+            Role::Owner => "This account's role changed to Owner on the server: sign in again.",
+        };
+        self.leave_session(message, true);
         if self.rest_config.is_none() && self.refresh().is_err() {
             self.mark_sync_problem();
         }
@@ -57,12 +61,9 @@ impl Trial {
     /// Drops authorization and screen data before any credential, file or network work.
     /// A normal sign-out keeps the account's outbox; a change of access purges it.
     pub(crate) fn leave_session(&mut self, message: &str, drop_queue: bool) {
-        self.session_gen = self.session_gen.wrapping_add(1);
-        self.sync_status = super::SyncStatus::Idle;
-        self.renewing = None;
+        self.sync.reset_session();
         let session = self.session.take();
         self.rest = None;
-        self.resume_pending = false;
         self.reset_screen_state();
         self.directory.customers.clear();
         let mut cleanup = Cleanup::default();
@@ -71,9 +72,8 @@ impl Trial {
             super::Posted::empty().map(|posted| self.posted = posted),
         );
         let remembered = if session.is_none() && self.rest_config.is_some() {
-            match std::fs::read_to_string(self.device_root.join(crate::dev_authority::SIGNED_IN)) {
-                Ok(account) => Some(account),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            match crate::dev_authority::saved_account_id(&self.device_root) {
+                Ok(account) => account,
                 Err(error) => {
                     cleanup.attempt("read sign-in marker", Err::<(), _>(error));
                     None
@@ -219,6 +219,8 @@ impl Trial {
 
     pub(crate) fn remove_sign_in_marker(&mut self) -> Result<(), String> {
         self.saved_refresh = None;
+        let tmp = self.device_root.join("signed-in-account.txt.tmp");
+        let _ = std::fs::remove_file(tmp);
         match std::fs::remove_file(self.device_root.join(crate::dev_authority::SIGNED_IN)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

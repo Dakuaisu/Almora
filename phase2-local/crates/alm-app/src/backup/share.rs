@@ -35,7 +35,7 @@ pub(super) fn save_with(
 ) -> Result<Option<ShareOutput>, String> {
     let trial = state.lock()?;
     let backup = file(&trial, name)?;
-    let generation = trial.session_gen;
+    let generation = trial.sync.session_gen;
     drop(trial);
 
     let Some(selected) = choose(name) else {
@@ -49,7 +49,7 @@ pub(super) fn save_with(
     };
     let trial = state.lock()?;
     allowed(&trial)?;
-    if trial.session_gen != generation {
+    if trial.sync.session_gen != generation {
         return Err(
             "The session changed while choosing a location; share the backup again.".into(),
         );

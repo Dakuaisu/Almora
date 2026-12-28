@@ -187,19 +187,39 @@ pub(crate) fn login_screen(config: &RestConfig, message: &str) -> String {
     )
 }
 
+/// The offline lock screen shown once the device has gone past its offline viewing limit, its
+/// clock moved backwards, or nothing was ever received. No shop figures, names or drafts appear.
+pub(crate) fn locked_screen(lock: crate::device::OfflineLock, utc_offset_minutes: i32) -> String {
+    let reason = match lock {
+        crate::device::OfflineLock::ClockBack => {
+            "This device's date or time looks wrong (earlier than the server's last answer). Check the device clock, or connect to the internet and this screen will open by itself.".to_owned()
+        }
+        crate::device::OfflineLock::Expired { since_ms } => format!(
+            "There has been no answer from the server since {}. Connect to the internet to continue; this screen opens by itself as soon as the server answers.",
+            esc(&alm_core::projection::activity_time(
+                since_ms,
+                utc_offset_minutes
+            ))
+        ),
+        crate::device::OfflineLock::Empty => "This device has not received the shop's data yet. Connect to the internet to continue; this screen opens by itself as soon as the server answers.".to_owned(),
+    };
+    format!(
+        r#"<div class="card" style="max-width:440px;margin:24px auto" role="status"><div class="sectit">Connection needed</div><p class="help" style="margin:8px 0 14px">{reason}</p><div class="row" style="gap:8px;margin-top:12px"><button class="btn primary" type="button" data-action="sync_now">Check again</button><button class="btn" type="button" data-action="rest_logout">Sign out / switch account</button></div></div>"#
+    )
+}
+
 /// A new standalone GST bill's number from the authority in use (the fields apart, so a form
 /// borrowed from the trial can stay open).
 pub(crate) fn allocate_gst(
     rest: &mut Option<RestAuthority>,
     local: &mut alm_sync::LocalAuthority,
     bill: u64,
-) -> Result<u64, String> {
+) -> Result<u64, alm_sync::AuthorityError> {
     let key = alm_sync::gst_bill_key(bill);
     match rest {
         Some(rest) => rest.allocate_gst_number(Role::Owner, &key),
         None => local.allocate_gst_number(Role::Owner, &key),
     }
-    .map_err(|e| crate::device::refused(&e))
 }
 
 #[derive(serde::Deserialize)]
@@ -241,7 +261,81 @@ impl LoginForm {
 pub(crate) const SESSION_ENDED: &str = "Your session ended: sign in again.";
 pub(crate) const RENEWAL_IN_PROGRESS: &str = "Renewing your sign-in — press again in a moment.";
 
-/// The account signed in last (its user ID; not a secret): whose refresh token to resume with.
+/// Non-secret session metadata kept next to the device files so launch can open offline
+/// without waiting for the sign-in service. The refresh token stays in the credential store.
+/// Stored as four newline-separated lines: account ID, role, email, and `last_answered_ms`.
+#[derive(Clone, Debug)]
+struct SignedInRecord {
+    account: String,
+    role: String,
+    email: String,
+    last_answered_ms: u64,
+}
+
+impl SignedInRecord {
+    fn encode(&self) -> Result<String, String> {
+        if self.account.is_empty()
+            || self.account.contains(['\n', '\r'])
+            || self.role.contains(['\n', '\r'])
+            || self.email.contains(['\n', '\r'])
+        {
+            return Err("Invalid sign-in metadata.".into());
+        }
+        Ok(format!(
+            "{}\n{}\n{}\n{}\n",
+            self.account, self.role, self.email, self.last_answered_ms
+        ))
+    }
+
+    fn decode(raw: &str) -> Option<Self> {
+        let mut lines = raw.lines();
+        let account = lines.next()?;
+        let role = lines.next()?;
+        let email = lines.next()?;
+        let last_answered_ms = lines.next()?.parse().ok()?;
+        if lines.next().is_some() || account.is_empty() || !matches!(role, "owner" | "manager") {
+            return None;
+        }
+        Some(Self {
+            account: account.to_owned(),
+            role: role.to_owned(),
+            email: email.to_owned(),
+            last_answered_ms,
+        })
+    }
+}
+
+const SIGNED_IN_TMP: &str = "signed-in-account.txt.tmp";
+
+/// Reads the account ID from `signed-in-account.txt`, accepting either the four-line record or
+/// an earlier build's plain account ID line (for cleanup).
+pub(crate) fn saved_account_id(device_root: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(device_root.join(SIGNED_IN)) {
+        Ok(raw) => {
+            if let Some(record) = SignedInRecord::decode(&raw) {
+                return Ok(Some(record.account));
+            }
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !trimmed.contains(['\n', '\r']) {
+                return Ok(Some(trimmed.to_owned()));
+            }
+            Ok(None)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_atomic(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(tmp).map_err(text)?;
+    file.write_all(bytes).map_err(text)?;
+    file.sync_all().map_err(text)?;
+    drop(file);
+    std::fs::rename(tmp, path).map_err(text)
+}
+
+/// The account signed in last (non-secret metadata): whose refresh token to open with.
 pub(crate) const SIGNED_IN: &str = "signed-in-account.txt";
 /// Shown when the platform credential store refused the refresh token.
 pub(crate) const NOT_REMEMBERED: &str = "This device could not store the sign-in securely, so this session will not be remembered: you will sign in again after the app closes.";
@@ -317,6 +411,7 @@ impl Trial {
             }
             return Ok(());
         }
+        let was_expired = session.is_expired();
         let answer = session.renew_access_token();
         match answer {
             Ok(token) => {
@@ -327,11 +422,19 @@ impl Trial {
                 }
                 self.keep_refresh_token()
             }
-            // An unexpected/transient reply is not a refusal. The old token may still work
-            // on the proactive path. On a requested renewal it is already known not to work.
-            Err(AuthError::Unavailable | AuthError::Invalid) if !renew => Ok(()),
-            Err(AuthError::Unavailable | AuthError::Invalid) => {
+            // An unexpected/transient reply is not a refusal. A still-valid access token may
+            // proceed; an expired one refuses before writing anything to the outbox.
+            Err(AuthError::Unavailable | AuthError::Invalid) if !renew && !was_expired => Ok(()),
+            Err(AuthError::Unavailable) => {
                 self.mark_offline();
+                Err(if renew {
+                    "No answer from the sign-in service. Try again when it answers.".into()
+                } else {
+                    crate::device::NOT_SENT_MSG.into()
+                })
+            }
+            Err(AuthError::Invalid) => {
+                self.mark_sync_problem();
                 Err("No answer from the sign-in service. Try again when it answers.".into())
             }
             Err(AuthError::Refused(_)) => {
@@ -344,9 +447,7 @@ impl Trial {
     /// Switches authorities: the stored projection belongs to the previous one, so it is
     /// rebuilt from the new one.
     fn use_authority(&mut self, rest: Option<RestAuthority>, message: &str) -> Result<(), String> {
-        self.session_gen = self.session_gen.wrapping_add(1);
-        self.sync_status = crate::device::SyncStatus::Idle;
-        self.renewing = None;
+        self.sync.reset_session();
         self.rest = rest;
         self.projection.clear().map_err(text)?;
         self.posted = crate::device::Posted::empty()?;
@@ -372,9 +473,7 @@ impl Trial {
         }
         std::fs::write(self.device_root.join(FILE), fields.join("\n") + "\n").map_err(text)?;
         self.end_session("This device now uses the REST authority (development): sign in.");
-        self.session_gen = self.session_gen.wrapping_add(1);
-        self.sync_status = crate::device::SyncStatus::Idle;
-        self.renewing = None;
+        self.sync.reset_session();
         self.rest_config = read(&self.device_root)?;
         self.rest = None;
         self.projection.clear().map_err(text)?;
@@ -444,6 +543,9 @@ impl Trial {
             .to_owned();
         let device = device_id(&self.device_root)?;
         let account = session.user_id().to_owned();
+        // Open this account's files before switching session state so a broken file leaves the
+        // device signed out instead of pairing the new account with another account's stores.
+        self.open_account_stores(&account, role)?;
         self.rest = Some(
             RestAuthority::new(&config.url, &config.apikey)
                 .with_token(role, &token)
@@ -451,18 +553,19 @@ impl Trial {
         );
         self.owner = role == Role::Owner;
         self.session = Some(session);
-        self.session_gen = self.session_gen.wrapping_add(1);
-        self.sync_status = crate::device::SyncStatus::Idle;
-        self.renewing = None;
-        // Persist the rotated refresh token and sign-in marker before the first pull so closing
+        self.sync.reset_session();
+        self.sync.last_answered_ms = Some(self.now_ms());
+        self.sync.need_outbox_lookup = true;
+        // Persist the rotated refresh token and sign-in metadata before the first pull so closing
         // the app during a slow pull cannot leave a used-up token behind.
         self.saved_refresh = Some(String::new());
         self.not_remembered = false;
         self.keep_refresh_token()?;
         if self.saved_refresh.is_some() {
-            std::fs::write(self.device_root.join(SIGNED_IN), &account).map_err(text)?;
+            self.write_signed_in_record(true)?;
         }
-        self.switch_account(&account)?;
+        self.reconnect_within(std::time::Duration::from_secs(180))?;
+        self.migrate_gst_tables()?;
         if !self.signed_out() && !self.revoked {
             self.message = format!(
                 "Signed in as {} ({}).",
@@ -477,50 +580,102 @@ impl Trial {
         Ok(())
     }
 
-    /// At launch: the account signed in last resumes with its stored refresh token, without a
-    /// password. A refused token (signed out elsewhere, revoked or used up) is deleted and the
-    /// sign-in screen shows; with no answer the token stays for the next attempt.
-    pub(crate) fn resume_session(&mut self) -> Result<(), String> {
+    /// Writes the non-secret session metadata file atomically, throttled unless `force` is true.
+    pub(crate) fn write_signed_in_record(&mut self, force: bool) -> Result<(), String> {
+        if self.saved_refresh.is_none() {
+            return Ok(());
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Ok(());
+        };
+        let now = self.now_ms();
+        if !force && !self.marker_write_due(now) {
+            return Ok(());
+        }
+        let record = SignedInRecord {
+            account: session.user_id().to_owned(),
+            role: alm_sync::wire::role_claim(self.role()).to_owned(),
+            email: session.email().to_owned(),
+            last_answered_ms: self.sync.last_answered_ms.unwrap_or(0),
+        };
+        let encoded = record.encode()?;
+        write_atomic(
+            &self.device_root.join(SIGNED_IN),
+            &self.device_root.join(SIGNED_IN_TMP),
+            encoded.as_bytes(),
+        )?;
+        self.sync.marker_written_at_ms = Some(now);
+        Ok(())
+    }
+
+    /// At launch: opens the last signed-in account from disk without touching the network. The
+    /// session starts with no access token yet so the first background check renews it, checks
+    /// access, resolves unknown requests and pulls updates. Earlier-build or unreadable files
+    /// ask for the password once.
+    pub(crate) fn open_saved_session(&mut self) -> Result<(), String> {
         let Some(config) = self.rest_config.clone() else {
             return Ok(());
         };
-        let Ok(account) = std::fs::read_to_string(self.device_root.join(SIGNED_IN)) else {
-            return Ok(());
+        let raw = match std::fs::read_to_string(self.device_root.join(SIGNED_IN)) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => {
+                let _ = self.remove_sign_in_marker();
+                return Ok(());
+            }
         };
-        let token = match self.credentials.load(&account) {
+        let Some(record) = SignedInRecord::decode(&raw) else {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !trimmed.contains(['\n', '\r']) {
+                let _ = self.remove_sign_in_marker();
+                if self.credentials.delete(trimmed).is_err() {
+                    self.not_remembered = true;
+                    "This device's credential store could not be read: sign in again."
+                        .clone_into(&mut self.message);
+                }
+                return Ok(());
+            }
+            return self.remove_sign_in_marker();
+        };
+        let role = match record.role.as_str() {
+            "owner" => Role::Owner,
+            "manager" => Role::Manager,
+            _ => return self.forget_credentials(&record.account),
+        };
+        let token = match self.credentials.load(&record.account) {
             Ok(Some(token)) => token,
-            Ok(None) => return self.forget_credentials(&account),
+            Ok(None) => return self.forget_credentials(&record.account),
             Err(_) => {
                 self.not_remembered = true;
                 "This device's credential store could not be read: sign in again."
                     .clone_into(&mut self.message);
-                return self.forget_credentials(&account);
+                return self.forget_credentials(&record.account);
             }
         };
-        match GoTrueSession::resume(&config.auth, &config.apikey, &token) {
-            Ok(session) if session.user_id() == account => match self.start_session(session) {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    self.forget_credentials(&account)?;
-                    self.message = error;
-                    Ok(())
-                }
-            },
-            Ok(session) => {
-                let _ = session.sign_out();
-                self.end_session(SESSION_ENDED);
-                Ok(())
-            }
-            Err(AuthError::Unavailable | AuthError::Invalid) => {
-                "No answer from the sign-in service: sign in again when it answers."
-                    .clone_into(&mut self.message);
-                Ok(())
-            }
-            Err(AuthError::Refused(_)) => {
-                self.end_session(SESSION_ENDED);
-                Ok(())
-            }
-        }
+        let device = device_id(&self.device_root)?;
+        // Open this account's files and projection before setting session state so a broken file
+        // keeps the device signed out and preserves the stored sign-in for the next attempt.
+        self.open_account_stores(&record.account, role)?;
+        self.reload_from_disk()?;
+        let session = GoTrueSession::from_stored(
+            &config.auth,
+            &config.apikey,
+            &token,
+            &record.account,
+            &record.email,
+            role,
+        );
+        self.rest = Some(RestAuthority::new(&config.url, &config.apikey).with_device(&device));
+        self.owner = role == Role::Owner;
+        self.session = Some(session);
+        self.saved_refresh = Some(token);
+        self.not_remembered = false;
+        self.sync.reset_session();
+        self.sync.last_answered_ms =
+            (record.last_answered_ms > 0).then_some(record.last_answered_ms);
+        self.sync.marker_written_at_ms = self.sync.last_answered_ms;
+        self.sync.need_outbox_lookup = true;
+        Ok(())
     }
 
     /// Writes the session's refresh token to the credential store when it changed. A store that
@@ -542,6 +697,7 @@ impl Trial {
                 self.not_remembered = true;
                 self.saved_refresh = None;
                 let _ = self.credentials.delete(&account);
+                let _ = std::fs::remove_file(self.device_root.join(SIGNED_IN_TMP));
                 return match std::fs::remove_file(self.device_root.join(SIGNED_IN)) {
                     Ok(()) => Ok(()),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

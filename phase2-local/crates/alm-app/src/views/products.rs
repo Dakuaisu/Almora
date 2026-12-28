@@ -27,6 +27,9 @@ pub struct ProductsState {
     /// Avg Cost and Opening Stock Cost when the existing product form was opened, so untouched
     /// boxes are not sent back over a newer moving average.
     pub opened_costs: Option<(String, String)>,
+    /// ID assigned to the open new-product form on its first Save press, reused on retry so a
+    /// lost response cannot create a second product under a different ID.
+    pub pending_new_id: Option<alm_core::ProductId>,
 }
 
 /// The form's GST %, Cess %, HSN / SAC, Avg Cost and Opening Stock Cost boxes, as text.

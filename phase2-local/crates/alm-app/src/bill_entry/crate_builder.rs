@@ -349,7 +349,7 @@ impl Trial {
         };
         if builder.save_template {
             self.require(alm_core::permissions::Capability::SaveCrate)?;
-            self.send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            let intent = alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
                 id: None,
                 name: name.clone(),
                 price: rate,
@@ -363,7 +363,8 @@ impl Trial {
                         )
                     })
                     .collect(),
-            }))?;
+            });
+            self.send_saying(&intent, |_| "Crate template saved ✓".into())?;
         }
         let index = builder.row;
         if builder.edit {
@@ -385,9 +386,6 @@ impl Trial {
                 }),
             }
             self.crate_builder = None;
-            if builder.save_template {
-                self.message = "Crate template saved ✓".into();
-            }
             return Ok(());
         }
         self.edit_bill(|draft| {
@@ -404,9 +402,6 @@ impl Trial {
             Ok(true)
         })?;
         self.crate_builder = None;
-        if builder.save_template {
-            self.message = "Crate template saved ✓".into();
-        }
         Ok(())
     }
 

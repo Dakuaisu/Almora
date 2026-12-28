@@ -247,7 +247,7 @@ fn compare_book(out: &mut Vec<String>, core: &OwnerBook, sql: &OwnerBook) {
 /// A device following one authority as one role by incremental pulls.
 #[derive(Default)]
 struct Device {
-    checkpoint: Option<u64>,
+    since: Option<alm_sync::PullSince>,
     rows: Option<alm_core::projection::StoredRows>,
     snapshot: Option<ProjectionSnapshot>,
     changes: usize,
@@ -256,9 +256,7 @@ struct Device {
 /// Pulls from `device`'s checkpoint, rebuilds what it holds, and compares it with a full pull.
 fn follow<A: SalesAuthority>(a: &A, role: Role, device: &mut Device) -> Result<(), String> {
     use alm_core::projection::PulledRows;
-    let batch = a
-        .pull(role, device.checkpoint)
-        .map_err(|e| format!("{e:?}"))?;
+    let batch = a.pull(role, device.since).map_err(|e| format!("{e:?}"))?;
     if let (Role::Manager, Some(PulledRows::Changes(delta))) = (role, &batch.rows) {
         let text = delta.to_string();
         for word in ["\"owner\"", "cost", "buy", "margin", "fifo", "lots"] {
@@ -280,7 +278,7 @@ fn follow<A: SalesAuthority>(a: &A, role: Role, device: &mut Device) -> Result<(
         }
         device.snapshot = Some(snapshot);
     }
-    device.checkpoint = Some(batch.checkpoint);
+    device.since = Some(alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms));
     let full = a
         .pull(role, None)
         .map_err(|e| format!("{e:?}"))?

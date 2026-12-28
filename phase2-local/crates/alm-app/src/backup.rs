@@ -109,29 +109,45 @@ impl Trial {
         Ok(name)
     }
 
-    /// Validates a backup and opens it at a fresh path; an invalid archive changes nothing.
+    /// Validates a backup, pulls a fresh full copy before touching anything on disk, then opens
+    /// the backup and replaces shared settings. Without a connection nothing changes.
     pub(crate) fn backup_restore(&mut self, name: &str) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::Backup)?;
+        let bytes = fs::read(self.listed_backup(name)?).map_err(|e| e.to_string())?;
         if self.rest.is_some() {
             self.session_token()?;
         }
-        let bytes = fs::read(self.listed_backup(name)?).map_err(|e| e.to_string())?;
+        let pulled = self.pull_full_for_restore(role)?;
         let dir = self.device_root.join("restored");
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let stem = name.trim_end_matches(".json");
         let path = fresh(&dir, &format!("{stem}-restored"));
-        let store = Store::restore(&path, role, &bytes)
-            .map_err(|_| "Not a valid ALM backup — nothing was changed.".to_owned())?;
+        let store = match Store::restore(&path, role, &bytes) {
+            Ok(store) => store,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                return Err("Not a valid ALM backup — nothing was changed.".to_owned());
+            }
+        };
+        self.replace_with_pulled_snapshot(&pulled)?;
         self.shop
             .apply_restored_settings(role, &store)
             .map_err(refusal)?;
-        self.projection.clear().map_err(|e| e.to_string())?;
-        self.posted = crate::device::Posted::empty()?;
-        self.refresh()?;
         let level = self.shop.records(role).map_err(refusal)?.reorder_default;
-        self.send_reorder_default(level)?;
+        let partial = "The backup was restored on this device, but there was no connection to finish updating the server. Press again when it is back.";
+        if let Err(error) = self.send_reorder_default(level) {
+            if error == crate::device::NOT_SENT_MSG {
+                return Err(partial.into());
+            }
+            return Err(error);
+        }
         // `logAct("restore", "Backup file restored")`, recorded by the authority.
-        self.send(&alm_sync::Intent::RecordRestore)?;
+        if let Err(error) = self.send(&alm_sync::Intent::RecordRestore) {
+            if error == crate::device::NOT_SENT_MSG {
+                return Err(partial.into());
+            }
+            return Err(error);
+        }
         self.restored = Some((name.to_owned(), store));
         self.message =
             format!("Restored {name}: settings replaced, posted data rebuilt from the authority ✓");

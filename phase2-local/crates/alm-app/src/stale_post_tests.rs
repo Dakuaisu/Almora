@@ -413,7 +413,7 @@ fn the_customer_form_says_when_another_device_renamed_or_deleted_the_customer() 
 /// as made elsewhere and a deleted customer as gone.
 #[test]
 fn a_customer_change_with_its_answer_lost_keeps_the_unknown_outcome() {
-    const UNKNOWN: &str = "No answer from the authority: the outcome is unknown. Check status, or retry with the same request.";
+    const UNKNOWN: &str = "No answer from the server: it may or may not have been saved. Press again: it will not be saved twice.";
     let root = Root::new("form-lost");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let contact = |id: &str, name: &str, intent: &str| crate::customers::Contact {

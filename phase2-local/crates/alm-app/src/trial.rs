@@ -97,19 +97,10 @@ pub(crate) struct Trial {
     /// The credential store refused the refresh token: this session lives in memory only and
     /// is not remembered after the app closes.
     pub(crate) not_remembered: bool,
-    /// The launch's silent sign-in still has to run (on the first `start`).
-    pub(crate) resume_pending: bool,
     /// The authority revoked this account: every command is blocked.
     pub(crate) revoked: bool,
-    /// Bumped on every sign-in, sign-out, account switch, role switch, authority switch or panic
-    /// recovery so late background answers from an earlier session are dropped.
-    pub(crate) session_gen: u64,
-    /// Truthful footer status: when the server last answered, or offline and since when.
-    pub(crate) sync_status: crate::device::SyncStatus,
-    /// The single in-flight token renewal, with a lease so a hung one cannot block forever.
-    pub(crate) renewing: Option<crate::device::RenewInFlight>,
-    pub(crate) next_renew_id: u64,
-    pub(crate) renewal_lease: std::time::Duration,
+    /// Background sync, session generation and offline-access state.
+    pub(crate) sync: crate::device::SyncState,
     pub(crate) message: String,
     pub(crate) posting: OwnerPosting,
     pub(crate) sales_filter: views::Filter,
@@ -288,18 +279,13 @@ impl Trial {
             bill_focus_line: None,
             owner: role == Role::Owner,
             revoked: false,
-            session_gen: 0,
-            sync_status: crate::device::SyncStatus::Idle,
-            renewing: None,
-            next_renew_id: 0,
-            renewal_lease: std::time::Duration::from_secs(25),
+            sync: crate::device::SyncState::new(),
             rest: None,
             rest_config,
             session: None,
             credentials: Box::new(crate::credentials::MemoryStore::default()),
             saved_refresh: None,
             not_remembered: false,
-            resume_pending: false,
             message: String::new(),
             posting: Default::default(),
             sales_filter: views::Filter::default(),
@@ -354,7 +340,9 @@ impl Trial {
             rebuild_count: std::sync::atomic::AtomicUsize::new(0),
         };
         trial.reconnect()?;
-        trial.migrate_gst_tables()?;
+        if !trial.signed_out() {
+            trial.migrate_gst_tables()?;
+        }
         Ok(trial)
     }
 
@@ -443,9 +431,7 @@ impl Trial {
                 return self.switch_account_as(account, role);
             }
             self.owner = owner;
-            self.session_gen = self.session_gen.wrapping_add(1);
-            self.sync_status = crate::device::SyncStatus::Idle;
-            self.renewing = None;
+            self.sync.reset_session();
             self.reset_screen_state();
             if self.rest_config.is_some() {
                 self.directory.customers.clear();
@@ -468,6 +454,9 @@ impl Trial {
         }
         if self.signed_out() {
             return Err("Sign in first.".into());
+        }
+        if self.offline_locked() {
+            return Err(crate::session_policy::OFFLINE_LOCKED.into());
         }
         match self.role() {
             Role::Owner => Ok(Role::Owner),

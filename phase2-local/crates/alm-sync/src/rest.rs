@@ -8,7 +8,7 @@ use alm_core::Role;
 use alm_core::projection::ProjectionBatch;
 use serde_json::{Value, json};
 
-use crate::{AuthorityError, Intent, Lookup, Outcome, RequestId, SalesAuthority, wire};
+use crate::{AuthorityError, Intent, Lookup, Outcome, PullSince, RequestId, SalesAuthority, wire};
 
 /// The largest answer read (a full projection of 20,000 bills is about 21 MB).
 const MAX_ANSWER_BYTES: u64 = 512 * 1024 * 1024;
@@ -31,12 +31,7 @@ impl RestAuthority {
     /// `base` is the PostgREST root (e.g. `http://127.0.0.1:3000` or a Supabase project's
     /// `https://<ref>.supabase.co/rest/v1`); `apikey` is the public (anon) key.
     pub fn new(base: &str, apikey: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build()
-            .into();
+        let agent = crate::http::agent(Duration::from_secs(20));
         Self {
             base: base.trim_end_matches('/').to_owned(),
             apikey: apikey.to_owned(),
@@ -113,7 +108,13 @@ impl RestAuthority {
             .header("Accept", "application/json")
             .header("x-alm-device", &self.device)
             .send(args.to_string())
-            .map_err(|_| AuthorityError::Unavailable)?;
+            .map_err(|err| {
+                if crate::http::is_not_sent(&err) {
+                    AuthorityError::NotSent
+                } else {
+                    AuthorityError::Unavailable
+                }
+            })?;
         let status = response.status().as_u16();
         // ureq reads at most 10 MB by default; a shop's full projection is larger.
         let body = response
@@ -135,6 +136,29 @@ impl RestAuthority {
             200..=299 => Ok(value),
             _ => Err(refusal(status, &value)),
         }
+    }
+
+    /// Pulls changes with an explicit overall time limit.
+    ///
+    /// # Errors
+    /// As [`SalesAuthority::pull`].
+    pub fn pull_within(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+        limit: Duration,
+    ) -> Result<ProjectionBatch, AuthorityError> {
+        let value = self.rpc_within(
+            role,
+            "pull_changes",
+            &json!({
+                "p_checkpoint": since.map(|s| s.checkpoint),
+                "p_role": wire::role_claim(role),
+                "p_as_of_ms": since.map(|s| s.as_of_ms),
+            }),
+            Some(limit),
+        )?;
+        wire::decode_batch(&value, role)
     }
 }
 
@@ -206,16 +230,14 @@ impl SalesAuthority for RestAuthority {
         .ok_or(AuthorityError::Invalid)
     }
 
-    fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
+    fn pull(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
         // From a checkpoint the authority answers with the changes since it (or everything when
         // the checkpoint is older than its change history or for another role). A shop's full
         // projection is tens of megabytes: either answer gets more time than a command.
-        let value = self.rpc_within(
-            role,
-            "pull_changes",
-            &json!({"p_checkpoint": checkpoint, "p_role": wire::role_claim(role)}),
-            Some(FULL_PULL_LIMIT),
-        )?;
-        wire::decode_batch(&value, role)
+        self.pull_within(role, since, FULL_PULL_LIMIT)
     }
 }

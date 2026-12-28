@@ -281,9 +281,9 @@ pub fn run() {
                 let handle = app.state::<credentials::SecretsHandle>().0.clone();
                 trial.credentials = Box::new(credentials::PlatformStore(handle));
             }
-            // Signing in again talks to the auth service: done by the first `start`, not here,
-            // so the page gets the app's state at once.
-            trial.resume_pending = true;
+            // Open any saved session metadata from disk on the first `start`, never blocking setup
+            // or contacting the network.
+            trial.sync.open_saved_pending = true;
             app.manage(Mutex::new(trial));
             Ok(())
         })

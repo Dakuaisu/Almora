@@ -15,6 +15,9 @@ use crate::views::{CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, money_r};
 pub struct GstTyped {
     pub gstin: bool,
     pub eway: bool,
+    /// Timestamp frozen on the first Save press so retrying unchanged fields produces the same
+    /// request payload.
+    pub save_now: Option<u64>,
 }
 
 impl GstTyped {
@@ -30,6 +33,7 @@ impl GstTyped {
         Self {
             gstin: flags.contains('g') || differs("gstin", "gstin_seen"),
             eway: flags.contains('e') || differs("eway_number", "eway_seen"),
+            save_now: None,
         }
     }
 

@@ -3,8 +3,9 @@ use crate::ipc::State;
 use alm_core::Role;
 use alm_core::projection::as_of_text;
 use alm_store::{Outbox, ProjectionStore, StoredProjection};
-use alm_sync::Outcome;
+use alm_sync::{Intent, Outcome};
 
+use super::{Again, again};
 use crate::{AppState, Trial, text, with};
 
 impl Trial {
@@ -14,7 +15,8 @@ impl Trial {
         self.switch_account_as(account, self.role())
     }
 
-    pub(crate) fn switch_account_as(&mut self, account: &str, role: Role) -> Result<(), String> {
+    /// Opens `account`'s device stores without touching the network.
+    pub(crate) fn open_account_stores(&mut self, account: &str, role: Role) -> Result<(), String> {
         use alm_store::SqliteSales as _;
         let drafts =
             alm_core::LocalSales::open_manager_account(&self.device_root, account).map_err(text)?;
@@ -31,9 +33,6 @@ impl Trial {
         self.account = account.to_owned();
         self.owner = role == Role::Owner;
         self.revoked = false;
-        self.session_gen = self.session_gen.wrapping_add(1);
-        self.sync_status = super::SyncStatus::Idle;
-        self.renewing = None;
         self.reset_screen_state();
         self.directory = if self.rehearsal.is_some() {
             self.authority.directory().clone()
@@ -44,6 +43,12 @@ impl Trial {
             self.directory.customers.clear();
         }
         self.posted = posted;
+        Ok(())
+    }
+
+    pub(crate) fn switch_account_as(&mut self, account: &str, role: Role) -> Result<(), String> {
+        self.open_account_stores(account, role)?;
+        self.sync.reset_session();
         self.message = format!("Switched to account {account}.");
         self.reconnect()?;
         self.migrate_gst_tables()
@@ -125,22 +130,23 @@ impl Trial {
 
 #[tauri::command(async)]
 pub fn outbox_check(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "review", |trial| {
-        // DEC-034: a Manager checks its own requests too (the outbox is this account's).
-        trial.require(alm_core::permissions::Capability::RequestStatus)?;
-        trial.reconnect()?;
-        trial.message = "Status checked with the authority.".into();
-        Ok(())
-    })
+    with(&state, "review", Trial::check_outbox_status)
 }
 
 #[tauri::command(async)]
 pub fn outbox_retry(state: State<'_, AppState>, q: String) -> Result<String, String> {
     with(&state, "review", |trial| {
         let outcome = trial.retry(&q)?;
-        trial.message = match outcome {
-            Outcome::Sale(receipt) => format!("Bill #{} confirmed.", receipt.invoice),
-            Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_) => "Confirmed.".into(),
+        let entry = trial.outbox.get(&q).map_err(text)?;
+        let asked = entry.and_then(|entry| Intent::parse(&entry.intent));
+        trial.message = match (outcome, asked.as_ref().map(again)) {
+            (Outcome::Sale(receipt), _) => format!("Bill #{} confirmed.", receipt.invoice),
+            // The answer may be the one kept from the first time, and the state set again since.
+            (_, Some((Again::State, name))) => {
+                format!("Confirmed: the {name} was saved. A change made after it stays.")
+            }
+            (_, Some((_, name))) => format!("Confirmed: the {name} was saved."),
+            (_, None) => "Confirmed.".into(),
         };
         Ok(())
     })

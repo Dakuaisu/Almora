@@ -19,7 +19,7 @@ use alm_core::Role;
 use alm_core::confirmation::demo_fixture::{directory, fixture, seed_purchasing};
 use alm_core::projection::ProjectionBatch;
 use alm_sync::{
-    AuthorityError, Intent, LocalAuthority, Lookup, Outcome, RequestId, RestAuthority,
+    AuthorityError, Intent, LocalAuthority, Lookup, Outcome, PullSince, RequestId, RestAuthority,
     SalesAuthority,
 };
 use postgres::{Client, NoTls};
@@ -105,8 +105,12 @@ impl SalesAuthority for Rest {
         self.inner.allocate_gst_number(role, bill_id)
     }
 
-    fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
-        self.inner.pull(role, checkpoint)
+    fn pull(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
+        self.inner.pull(role, since)
     }
 }
 

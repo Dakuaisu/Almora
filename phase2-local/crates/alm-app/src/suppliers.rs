@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::ipc::State;
 use alm_core::ProductId;
 use alm_core::confirmation::{
-    PurchaseSupplierId, SavedPurchaseSupplier, SupplierContact, SupplierContactError, parse_quote,
+    SavedPurchaseSupplier, SupplierContact, SupplierContactError, parse_quote,
 };
 
 use crate::{AppState, Trial, refusal, with};
@@ -31,7 +31,7 @@ fn contact_message(error: SupplierContactError) -> String {
 }
 
 impl Trial {
-    fn listed_supplier(&self, id: &str) -> Result<SavedPurchaseSupplier, String> {
+    pub(crate) fn listed_supplier(&self, id: &str) -> Result<SavedPurchaseSupplier, String> {
         let role = self.require_owner()?;
         let index: usize = id.parse().map_err(|_| "Unknown supplier")?;
         self.posted
@@ -76,26 +76,27 @@ impl Trial {
             mobile: form.mobile.trim().to_owned(),
             note: form.note.trim().to_owned(),
         };
-        let mut scratch = self.posted.fixture.clone();
-        scratch
-            .save_supplier_contact(role, &contact)
-            .map_err(contact_message)?;
+        let SupplierContact {
+            name, mobile, note, ..
+        } = contact.clone();
         let intent = match id {
-            None => alm_sync::Intent::AddSupplier {
-                name: contact.name,
-                mobile: contact.mobile,
-                note: contact.note,
-            },
+            None => alm_sync::Intent::AddSupplier { name, mobile, note },
             Some(id) => alm_sync::Intent::EditSupplier {
                 id: u64::try_from(id.index()).map_err(refusal)?,
-                name: contact.name,
-                mobile: contact.mobile,
-                note: contact.note,
+                name,
+                mobile,
+                note,
             },
         };
-        self.send(&intent)?;
+        // The supplier that has the name may be the one the first press saved.
+        if !self.unanswered(&intent)? {
+            let mut scratch = self.posted.fixture.clone();
+            scratch
+                .save_supplier_contact(role, &contact)
+                .map_err(contact_message)?;
+        }
+        self.send_saying(&intent, |_| "Supplier saved ✓".into())?;
         self.suppliers.form = None;
-        self.message = "Supplier saved ✓".into();
         Ok(())
     }
 
@@ -108,11 +109,14 @@ impl Trial {
     }
 
     pub(crate) fn supplier_delete(&mut self, id: &str) -> Result<(), String> {
-        let supplier = self.listed_supplier(id)?;
-        let id: PurchaseSupplierId = supplier.id;
-        self.send(&alm_sync::Intent::DeleteSupplier {
-            id: u64::try_from(id.index()).map_err(refusal)?,
-        })?;
+        self.require_owner()?;
+        let intent = alm_sync::Intent::DeleteSupplier {
+            id: id.parse().map_err(|_| "Unknown supplier")?,
+        };
+        if !self.unanswered(&intent)? {
+            self.listed_supplier(id)?;
+        }
+        self.send(&intent)?;
         self.suppliers.delete = None;
         Ok(())
     }

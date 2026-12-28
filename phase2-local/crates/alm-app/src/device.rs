@@ -1,18 +1,216 @@
 //! The device data layer: actions become intents stored in the outbox before they are sent to
 //! the `SalesAuthority`; posted data shown on screens comes from the account's projection.
-//! A stored intent is only ever re-sent by an explicit retry with its original request ID.
+//! A stored intent is only ever sent again under its original request ID: by an explicit retry,
+//! or by pressing the same button again once the server says that it does not hold it.
 use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::projection::ProjectionBatch;
 use alm_core::{Money, ProductId, Role};
-use alm_store::{OutboxStatus, ProjectionStore, StoredProjection};
-use alm_sync::{AuthorityError, Intent, Lookup, Outcome, RequestId};
+use alm_store::{OutboxEntry, OutboxStatus, ProjectionStore, StoredProjection};
+use alm_sync::{
+    AuthorityError, Intent, Lookup, Outcome, PullSince, RequestId, SalesAuthority as _,
+};
 
 use crate::{Trial, refusal, text};
 
+/// How long a device may keep showing its saved copy without a server answer.
+pub(crate) const OFFLINE_LIMIT_MS: u64 = 72 * 60 * 60 * 1000;
+/// Clock rollback beyond this locks the device until the server answers again.
+const CLOCK_BACK_LIMIT_MS: u64 = 10 * 60 * 1000;
+/// Minimum interval between routine writes of the session metadata file.
+const MARKER_WRITE_INTERVAL_MS: u64 = 10 * 60 * 1000;
+/// Plain refusal shown when a brand-new command cannot reach the server and nothing left the device.
+pub(crate) const NOT_SENT_MSG: &str =
+    "No connection: nothing was saved. Press again when it is back.";
+/// Plain refusal shown when a retry cannot reach the server (the first attempt may have been saved).
+pub(crate) const RETRY_NOT_SENT_MSG: &str =
+    "No connection: it is still not known whether this was saved. Press again when it is back.";
+/// Outcome marker prefix for a request confirmed by a lookup before the user was told.
+pub(crate) const UNSEEN_CONFIRMED_PREFIX: &str = "unseen:";
+/// Shown when pressing again could not find out whether the first request was saved.
+pub(crate) const NOT_CHECKED_MSG: &str = "The server could not say whether this was saved, so it is still not known. Press again in a moment.";
 /// Outcome marker stored for a brand-new `send` rejected by PostgREST due to a refused token
 /// before the RPC executed, distinguishing it from a refusal by the server's business rules.
 pub(crate) const TOKEN_NOT_RUN: &str = "not_run:token";
+/// Outcome marker stored for a brand-new `send` that failed before leaving the device.
+pub(crate) const OFFLINE_NOT_RUN: &str = "not_run:offline";
+
+pub(crate) fn is_not_run(outcome: Option<&str>) -> bool {
+    outcome.is_some_and(|s| s.starts_with("not_run:"))
+}
+
+/// Canonical outcome text stored for a confirmed request, stripping the unseen-lookup marker.
+#[cfg(test)]
+pub(crate) fn confirmed_outcome(outcome: Option<&str>) -> Option<&str> {
+    outcome.map(|s| s.strip_prefix(UNSEEN_CONFIRMED_PREFIX).unwrap_or(s))
+}
+
+/// The stored answer of a request a check found saved, while nobody was told.
+fn unseen(entry: &OutboxEntry) -> Option<&str> {
+    entry
+        .outcome
+        .as_deref()
+        .filter(|_| entry.status == OutboxStatus::Confirmed)?
+        .strip_prefix(UNSEEN_CONFIRMED_PREFIX)
+}
+
+/// `error` as told for a request that was sent before (`asked`) and may have been saved then.
+pub(crate) fn still_unknown(asked: bool, error: String) -> String {
+    if asked && error == NOT_SENT_MSG {
+        RETRY_NOT_SENT_MSG.into()
+    } else {
+        error
+    }
+}
+
+/// What pressing a button again means once the server holds the first request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Again {
+    /// There can be only one: the stored answer is the answer.
+    Once,
+    /// It sets a state that may have changed since: only a new request sets it now.
+    State,
+    /// Every request adds one more: nothing is sent, and the press says so.
+    Another,
+}
+
+/// What pressing again means for `intent`, and what a person calls it ("the payment").
+pub(crate) fn again(intent: &Intent) -> (Again, &'static str) {
+    use Again::{Another, Once, State};
+    match intent {
+        // One bill per draft, and a bill is never deleted.
+        Intent::PostSale(_) => (Once, "bill"),
+        Intent::SellCrate(_) => (Once, "crate bill"),
+        // Each names the version or the remaining quantities it was made from. Those only move
+        // on, so the server takes the same terms once.
+        Intent::EditBill { .. } => (Once, "change to the bill"),
+        Intent::EditPurchaseOrder { .. } => (Once, "change to the purchase order"),
+        Intent::ReceivePurchaseOrder { .. } | Intent::ReceiveGoods { .. } => {
+            (Once, "receipt of the goods")
+        }
+        Intent::ClosePurchaseOrder { .. } => (Once, "closing of the purchase order"),
+        Intent::SaveGstBill { .. }
+        | Intent::SaveReviewedGstBill { .. }
+        | Intent::ImportGstBill { .. } => (Once, "GST invoice"),
+        Intent::ImportLegacy(_) => (Once, "legacy import"),
+        Intent::ResolveLegacyQuarantine(_) => (Once, "decision on the held record"),
+        // These IDs are never given out again, so what was deleted stays deleted.
+        Intent::DeletePurchaseOrder { .. } => (Once, "deletion of the purchase order"),
+        Intent::DeleteCashDay { .. } => (Once, "deletion of the Cash Book day"),
+        Intent::DeleteCustomer { .. } => (Once, "deletion of the customer"),
+        Intent::DeleteGstBill { .. } => (Once, "deletion of the GST invoice"),
+        // A new product or crate can take the ID of a deleted one, and a deleted supplier is
+        // listed again under its own when an order names it.
+        Intent::DeleteProduct { .. } => (State, "deletion of the product"),
+        Intent::DeleteCrate { .. } => (State, "deletion of the crate template"),
+        Intent::DeleteSupplier { .. } => (State, "deletion of the supplier"),
+        // Undone, or set to something else and back: the same terms again are a new wish.
+        Intent::CancelSale { .. } => (State, "cancellation of the bill"),
+        Intent::RestoreSale { .. } => (State, "undo of the bill's cancellation"),
+        Intent::CancelGstBill { .. } => (State, "cancellation of the GST invoice"),
+        Intent::EditSale { .. } => (State, "change to the bill"),
+        Intent::EditSupplier { .. } => (State, "change to the supplier"),
+        Intent::SetSupplierPrices { .. } => (State, "row of supplier prices"),
+        Intent::SetReorderDefault { .. } => (State, "default reorder level"),
+        Intent::SetLoadingDefault { .. } => (State, "default loading charge"),
+        Intent::SaveOpening { .. } => (State, "opening balance"),
+        Intent::SaveGodown { .. } => (State, "godown row"),
+        // The same count can be due again once the stock is back at the figure it started from.
+        Intent::CountStock { .. } => (State, "stock count"),
+        // With an ID the form sets what is there; without one it adds a row.
+        Intent::SaveCashDay { id: Some(_), .. } => (State, "change to the Cash Book day"),
+        Intent::SaveCashDay { id: None, .. } => (Another, "Cash Book day"),
+        Intent::SaveCrate(terms) if terms.id.is_some() => (State, "change to the crate template"),
+        Intent::SaveCrate(_) => (Another, "crate template"),
+        // A name or product ID is taken only while its row is there. It may be deleted by now, so
+        // "saved the first time" is all that can be said.
+        Intent::SaveCustomer(contact) if contact.id.is_some() => (State, "change to the customer"),
+        Intent::SaveCustomer(_) => (Another, "customer"),
+        Intent::SaveProduct(terms) if !terms.new => (State, "change to the product"),
+        Intent::SaveProduct(_) => (Another, "product"),
+        Intent::AddSupplier { .. } => (Another, "supplier"),
+        Intent::RecordReceipt { .. } => (Another, "payment"),
+        Intent::SavePurchaseOrder(_) => (Another, "purchase order"),
+        // Each adds a line to the activity log.
+        Intent::RecordRestore => (Another, "restore of the backup"),
+    }
+}
+
+/// Why the device is showing the offline lock screen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OfflineLock {
+    Empty,
+    Expired { since_ms: u64 },
+    ClockBack,
+}
+
+/// Summary of applying lookup results against the local outbox.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LookupSummary {
+    pub(crate) changed: bool,
+    /// Each request found saved, as [`again`] names it.
+    pub(crate) confirmed: Vec<&'static str>,
+    pub(crate) rejected: usize,
+    pub(crate) still_unknown: usize,
+}
+
+/// All background-sync, session-generation and offline-access state kept on `Trial`.
+pub(crate) struct SyncState {
+    /// Launch still needs to open the saved session metadata and refresh token from disk.
+    pub(crate) open_saved_pending: bool,
+    /// Bumped on every sign-in, sign-out, account switch, role switch, authority switch or panic
+    /// recovery so late background answers from an earlier session are dropped.
+    pub(crate) session_gen: u64,
+    /// Truthful footer status: when the server last answered, or offline and since when.
+    pub(crate) status: SyncStatus,
+    /// The single in-flight token renewal, with a lease so a hung one cannot block forever.
+    pub(crate) renewing: Option<RenewInFlight>,
+    pub(crate) next_renew_id: u64,
+    pub(crate) renewal_lease: std::time::Duration,
+    /// Time limit for pulls triggered inside a foreground press (saves, stale checks, counts).
+    pub(crate) press_pull_timeout: std::time::Duration,
+    /// When the server last answered, by this device's own clock.
+    pub(crate) last_answered_ms: Option<u64>,
+    /// When the session metadata file was last written, to throttle routine writes.
+    pub(crate) marker_written_at_ms: Option<u64>,
+    /// Whether the most recently drawn screen was the offline lock screen.
+    pub(crate) drawn_locked: bool,
+    /// Consecutive failed background checks (HTML L9654-9661, `_sbErrN === 3`).
+    pub(crate) consecutive_failures: u32,
+    /// True after opening or a failed check, so the next good answer looks up unresolved requests.
+    pub(crate) need_outbox_lookup: bool,
+}
+
+impl SyncState {
+    pub(crate) fn new() -> Self {
+        Self {
+            open_saved_pending: false,
+            session_gen: 0,
+            status: SyncStatus::Idle,
+            renewing: None,
+            next_renew_id: 0,
+            renewal_lease: std::time::Duration::from_secs(25),
+            press_pull_timeout: std::time::Duration::from_secs(20),
+            last_answered_ms: None,
+            marker_written_at_ms: None,
+            drawn_locked: false,
+            consecutive_failures: 0,
+            need_outbox_lookup: false,
+        }
+    }
+
+    pub(crate) fn reset_session(&mut self) {
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.status = SyncStatus::Idle;
+        self.renewing = None;
+        self.last_answered_ms = None;
+        self.marker_written_at_ms = None;
+        self.drawn_locked = false;
+        self.consecutive_failures = 0;
+        self.need_outbox_lookup = false;
+        self.open_saved_pending = false;
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum SyncStatus {
@@ -61,8 +259,9 @@ pub(crate) fn refused(error: &AuthorityError) -> String {
         AuthorityError::Invalid => "The request was not valid.".into(),
         AuthorityError::Rejected(reason) => crate::refusals::user_message(&format!("{reason:?}")),
         AuthorityError::Unavailable => {
-            "No answer from the authority: the outcome is unknown. Check status, or retry with the same request.".into()
+            "No answer from the server: it may or may not have been saved. Press again: it will not be saved twice.".into()
         }
+        AuthorityError::NotSent => NOT_SENT_MSG.into(),
         AuthorityError::GatewayAuth => {
             "The authority connection was refused by the gateway. Check the connection settings and try again.".into()
         }
@@ -203,6 +402,11 @@ impl Trial {
         self.rebuild_posted()
     }
 
+    /// Loads the stored projection from disk without contacting the server.
+    pub(crate) fn reload_from_disk(&mut self) -> Result<(), String> {
+        self.rebuild_posted()
+    }
+
     /// Rebuilds the screens' view when the stored projection moved on.
     fn rebuild_posted(&mut self) -> Result<(), String> {
         let role = self.role();
@@ -299,22 +503,169 @@ impl Trial {
         Ok(())
     }
 
-    /// Stores `intent` with a new request ID, then sends it. An intent already waiting with an
-    /// unknown outcome is never sent again under a new ID: it is checked or retried as it is.
+    /// Stores `intent` under a new request ID, then sends it. Pressed again after a lost answer it
+    /// goes on as [`Self::press`] says, so nothing is recorded twice.
     pub(crate) fn send(&mut self, intent: &Intent) -> Result<Outcome, String> {
+        self.press(intent).map(|(outcome, _)| outcome)
+    }
+
+    /// As [`Self::send`], with the words for the page: `said` for what this press saved, or that
+    /// the first press had saved it and nothing new was recorded.
+    pub(crate) fn send_saying(
+        &mut self,
+        intent: &Intent,
+        said: impl FnOnce(&Outcome) -> String,
+    ) -> Result<Outcome, String> {
+        let (outcome, before) = self.press(intent)?;
+        self.message = if before {
+            format!(
+                "The {} was saved the first time ✓ Nothing new was recorded. To add a second one, enter it again.",
+                again(intent).1
+            )
+        } else {
+            said(&outcome)
+        };
+        Ok(outcome)
+    }
+
+    /// Whether a request with these terms waits in the outbox with an answer nobody has seen.
+    /// What it saved may have been pulled since, so a form's own check must not refuse the press.
+    pub(crate) fn unanswered(&self, intent: &Intent) -> Result<bool, String> {
+        let canonical = intent.canonical();
+        Ok(self.outbox.entries().map_err(text)?.iter().any(|entry| {
+            entry.intent == canonical
+                && (matches!(entry.status, OutboxStatus::Pending | OutboxStatus::Unknown)
+                    || unseen(entry).is_some())
+        }))
+    }
+
+    /// One press of a button. Terms that already wait with an answer nobody has seen are asked
+    /// about first: a request the server does not hold goes again under its own ID, and for one
+    /// it holds [`again`] decides what the press means. The outcome comes with `true` when the
+    /// first press had saved it and this one recorded nothing.
+    fn press(&mut self, intent: &Intent) -> Result<(Outcome, bool), String> {
         let role = self.require(intent.capability())?;
         let canonical = intent.canonical();
-        if let Some(entry) = self
-            .outbox
-            .unresolved()
-            .map_err(text)?
-            .into_iter()
-            .find(|e| e.intent == canonical)
-        {
-            return Err(format!(
-                "Outcome unknown for request {}: check status / retry with the same request.",
-                entry.request_id
-            ));
+        let mut saved = Vec::new();
+        let mut absent = None;
+        for entry in self.outbox.entries().map_err(text)? {
+            if entry.intent != canonical {
+                continue;
+            }
+            let lookup = match (entry.status, unseen(&entry)) {
+                (_, Some(stored)) => Lookup::Committed(
+                    Outcome::parse(stored).ok_or("The stored answer is unreadable.")?,
+                ),
+                (OutboxStatus::Pending | OutboxStatus::Unknown, None) => {
+                    self.ask(role, &entry.request_id, intent)?
+                }
+                (OutboxStatus::Confirmed | OutboxStatus::Rejected, None) => continue,
+            };
+            match lookup {
+                Lookup::Committed(outcome) => saved.push((entry.request_id, outcome)),
+                Lookup::NotCommitted => absent = Some(entry.request_id),
+                Lookup::OtherIntent => {
+                    let said = refused(&AuthorityError::Conflict);
+                    self.outbox
+                        .mark(&entry.request_id, OutboxStatus::Rejected, Some(&said))
+                        .map_err(refusal)?;
+                    return Err(said);
+                }
+            }
+        }
+        for (request, outcome) in &saved {
+            self.outbox
+                .mark(request, OutboxStatus::Confirmed, Some(&outcome.canonical()))
+                .map_err(refusal)?;
+        }
+        let Some((_, first)) = saved.pop() else {
+            return self
+                .deliver_as(role, absent, intent)
+                .map(|outcome| (outcome, false));
+        };
+        let kind = again(intent).0;
+        if kind != Again::State {
+            // The screen goes on from what the server holds, as after any save.
+            if self.refresh().is_err() {
+                self.mark_sync_problem();
+            }
+            return Ok((first, kind == Again::Another));
+        }
+        match self.deliver_as(role, absent, intent) {
+            Ok(outcome) => Ok((outcome, false)),
+            Err(error) => {
+                let refused = self.refused_last(intent)? && self.refresh().is_ok();
+                if refused && self.already_so(intent) {
+                    Ok((first, false))
+                } else {
+                    Err(still_unknown(true, error))
+                }
+            }
+        }
+    }
+
+    /// Whether the data this device holds is already as `intent` asks, for the requests the
+    /// server refuses when their first one left nothing to do.
+    fn already_so(&self, intent: &Intent) -> bool {
+        let role = self.role();
+        match intent {
+            Intent::DeleteProduct { id } => self
+                .posted
+                .open_product_entry(role, ProductId::new(*id))
+                .is_err(),
+            Intent::DeleteCrate { id } => self.posted.crate_template_id(role, *id).is_err(),
+            Intent::DeleteSupplier { id } => self.listed_supplier(&id.to_string()).is_err(),
+            Intent::CountStock {
+                product,
+                counted,
+                loose,
+                fridge,
+                ..
+            } => self
+                .posted
+                .open_physical_count(role, ProductId::new(*product))
+                .is_ok_and(|held| {
+                    let pieces = counted
+                        .checked_mul(held.pack.into())
+                        .and_then(|pieces| pieces.checked_add(loose.unwrap_or(0).into()));
+                    pieces == Some(held.on_hand_pieces)
+                        && fridge.is_none_or(|fridge| fridge == held.fridge)
+                }),
+            _ => false,
+        }
+    }
+
+    /// Asks the server about one waiting request. Without a usable answer nothing changes and the
+    /// error says that it is still not known. Access is judged by pulls and sign-in alone.
+    fn ask(&mut self, role: Role, request: &str, intent: &Intent) -> Result<Lookup, String> {
+        let id = RequestId::new(request).map_err(refusal)?;
+        self.session_token()
+            .map_err(|error| still_unknown(true, error))?;
+        let (device, account) = (self.device_id.clone(), self.account.clone());
+        self.authority.set_caller(&device, &account);
+        let mut answer = self.sales_authority().lookup(role, &id, intent);
+        if matches!(answer, Err(AuthorityError::SignedOut)) {
+            self.renew_session_token()?;
+            answer = self.sales_authority().lookup(role, &id, intent);
+        }
+        answer.map_err(|error| match error {
+            AuthorityError::NotSent | AuthorityError::Unavailable => {
+                self.mark_offline();
+                still_unknown(true, refused(&error))
+            }
+            _ => NOT_CHECKED_MSG.into(),
+        })
+    }
+
+    /// Sends `intent` again under the ID of a waiting `request`, or under a new one stored first.
+    fn deliver_as(
+        &mut self,
+        role: Role,
+        request: Option<String>,
+        intent: &Intent,
+    ) -> Result<Outcome, String> {
+        if let Some(request) = request {
+            return self.deliver_with(role, &request, intent, false);
         }
         self.session_token()?;
         let prefix = alm_sync::request_prefix(&self.account, &self.device_id);
@@ -334,11 +685,12 @@ impl Trial {
         self.deliver_with(role, request, intent, false)
     }
 
-    /// Marks a brand-new request whose token was refused before execution. If the session ended
-    /// or was revoked, scrubs resolved outbox payloads immediately and reports any failure.
-    fn mark_token_not_run(&mut self, request: &str) -> Result<(), String> {
+    /// Marks a brand-new request that did not execute on the server (`TOKEN_NOT_RUN` or
+    /// `OFFLINE_NOT_RUN`). If the session ended or was revoked, scrubs resolved outbox payloads
+    /// immediately and reports any failure.
+    fn mark_not_run(&mut self, request: &str, marker: &str) -> Result<(), String> {
         self.outbox
-            .mark(request, OutboxStatus::Rejected, Some(TOKEN_NOT_RUN))
+            .mark(request, OutboxStatus::Rejected, Some(marker))
             .map_err(refusal)?;
         if (self.signed_out() || self.revoked)
             && let Err(error) = self.outbox.scrub_resolved()
@@ -363,7 +715,9 @@ impl Trial {
         fresh: bool,
     ) -> Result<Outcome, String> {
         let id = RequestId::new(request).map_err(refusal)?;
-        self.session_token()?;
+        if let Err(error) = self.session_token() {
+            return Err(still_unknown(!fresh, error));
+        }
         // DEC-034: the activity log names the account by its login identity.
         let account = self
             .session
@@ -376,7 +730,7 @@ impl Trial {
             // PostgREST rejected the token before executing the RPC; reuse the same request ID.
             if let Err(error) = self.renew_session_token() {
                 if fresh {
-                    self.mark_token_not_run(request)?;
+                    self.mark_not_run(request, TOKEN_NOT_RUN)?;
                     if self.signed_out() || self.revoked {
                         return Err(self.message.clone());
                     }
@@ -401,7 +755,24 @@ impl Trial {
                 }
                 Ok(outcome)
             }
+            Err(AuthorityError::NotSent) => {
+                self.mark_offline();
+                if fresh {
+                    self.mark_not_run(request, OFFLINE_NOT_RUN)?;
+                    Err(NOT_SENT_MSG.into())
+                } else {
+                    self.outbox
+                        .mark(request, OutboxStatus::Unknown, None)
+                        .map_err(refusal)?;
+                    Err(RETRY_NOT_SENT_MSG.into())
+                }
+            }
             Err(error @ (AuthorityError::Unavailable | AuthorityError::GatewayAuth)) => {
+                if error == AuthorityError::Unavailable {
+                    self.mark_offline();
+                } else {
+                    self.mark_sync_problem();
+                }
                 self.outbox
                     .mark(request, OutboxStatus::Unknown, None)
                     .map_err(refusal)?;
@@ -410,7 +781,7 @@ impl Trial {
             Err(error @ AuthorityError::SignedOut) => {
                 if fresh {
                     // PostgREST rejects an expired token before executing the RPC.
-                    self.mark_token_not_run(request)?;
+                    self.mark_not_run(request, TOKEN_NOT_RUN)?;
                 } else {
                     self.outbox
                         .mark(request, OutboxStatus::Unknown, None)
@@ -452,37 +823,168 @@ impl Trial {
         self.deliver(role, request, &intent)
     }
 
-    /// On reconnect: resolves every unresolved intent by a status lookup against its stored
-    /// intent (never re-sends one, and never posts a saved draft), then refreshes the projection.
-    pub(crate) fn reconnect(&mut self) -> Result<(), String> {
-        // DEC-034: the Owner and a Manager resolve this account's own requests.
-        if let Ok(role) = self.require(alm_core::permissions::Capability::RequestLookup) {
-            let (device, account) = (self.device_id.clone(), self.account.clone());
-            self.authority.set_caller(&device, &account);
-            for entry in self.outbox.unresolved().map_err(text)? {
-                let id = RequestId::new(&entry.request_id).map_err(refusal)?;
-                let Some(intent) = Intent::parse(&entry.intent) else {
-                    continue;
-                };
-                let (status, note) = match self.sales_authority().lookup(role, &id, &intent) {
-                    Ok(Lookup::Committed(outcome)) => {
-                        (OutboxStatus::Confirmed, Some(outcome.canonical()))
-                    }
-                    Ok(Lookup::NotCommitted) => (OutboxStatus::Unknown, None),
-                    Ok(Lookup::OtherIntent) => (
-                        OutboxStatus::Rejected,
-                        Some(refused(&AuthorityError::Conflict)),
-                    ),
-                    Err(_) => continue,
-                };
-                self.outbox
-                    .mark(&entry.request_id, status, note.as_deref())
-                    .map_err(refusal)?;
+    /// Applies lookup answers to the outbox, updating only entries that are still unresolved so
+    /// a foreground retry confirmed meanwhile is never overwritten. Entries found committed carry
+    /// the `UNSEEN_CONFIRMED_PREFIX` until the user is told once.
+    pub(crate) fn apply_lookup_results(&mut self, results: &[(String, Lookup)]) -> LookupSummary {
+        let mut summary = LookupSummary::default();
+        for (req_id, lookup) in results {
+            let Ok(Some(current)) = self.outbox.get(req_id) else {
+                continue;
+            };
+            if !matches!(
+                current.status,
+                OutboxStatus::Pending | OutboxStatus::Unknown
+            ) {
+                continue;
             }
+            let (status, note) = match lookup {
+                Lookup::Committed(outcome) => (
+                    OutboxStatus::Confirmed,
+                    Some(format!("{UNSEEN_CONFIRMED_PREFIX}{}", outcome.canonical())),
+                ),
+                Lookup::NotCommitted => (OutboxStatus::Unknown, None),
+                Lookup::OtherIntent => (
+                    OutboxStatus::Rejected,
+                    Some(refused(&AuthorityError::Conflict)),
+                ),
+            };
+            if current.status != status || current.outcome != note {
+                if self.outbox.mark(req_id, status, note.as_deref()).is_ok() {
+                    summary.changed = true;
+                    match status {
+                        OutboxStatus::Confirmed => summary.confirmed.push(
+                            Intent::parse(&current.intent)
+                                .map_or("waiting action", |intent| again(&intent).1),
+                        ),
+                        OutboxStatus::Rejected => summary.rejected += 1,
+                        OutboxStatus::Pending | OutboxStatus::Unknown => summary.still_unknown += 1,
+                    }
+                }
+            } else if status == OutboxStatus::Unknown {
+                summary.still_unknown += 1;
+            }
+        }
+        summary
+    }
+
+    /// Resolves unresolved outbox entries synchronously against the current authority.
+    /// Access is judged by pulls and sign-in alone, so a refused lookup leaves entries unknown.
+    pub(crate) fn lookup_unresolved_foreground(&mut self) -> (LookupSummary, bool, bool) {
+        if self.require_session().is_err()
+            || !alm_core::permissions::allows(
+                self.role(),
+                alm_core::permissions::Capability::RequestLookup,
+            )
+        {
+            return (LookupSummary::default(), false, false);
+        }
+        let role = self.role();
+        let Ok(entries) = self.outbox.unresolved() else {
+            return (LookupSummary::default(), false, true);
+        };
+        let (device, account) = (self.device_id.clone(), self.account.clone());
+        self.authority.set_caller(&device, &account);
+        let mut results = Vec::new();
+        let mut offline = false;
+        let mut failed = false;
+        for entry in entries {
+            let (Ok(id), Some(intent)) = (
+                RequestId::new(&entry.request_id),
+                Intent::parse(&entry.intent),
+            ) else {
+                continue;
+            };
+            let mut answer = self.sales_authority().lookup(role, &id, &intent);
+            if matches!(answer, Err(AuthorityError::SignedOut)) {
+                if self.renew_session_token().is_err() {
+                    if self.signed_out() || self.revoked {
+                        return (LookupSummary::default(), false, true);
+                    }
+                    offline = true;
+                    break;
+                }
+                answer = self.sales_authority().lookup(role, &id, &intent);
+            }
+            match answer {
+                Ok(lookup) => results.push((entry.request_id, lookup)),
+                Err(AuthorityError::NotSent | AuthorityError::Unavailable) => {
+                    offline = true;
+                    break;
+                }
+                Err(_) => {
+                    failed = true;
+                }
+            }
+        }
+        let summary = self.apply_lookup_results(&results);
+        if !offline && !failed {
+            self.sync.need_outbox_lookup = false;
+        }
+        (summary, offline, failed)
+    }
+
+    /// On reconnect: refreshes first (unlocking a fresh sign-in), then resolves every unresolved
+    /// intent by status lookup without re-sending anything.
+    pub(crate) fn reconnect(&mut self) -> Result<(), String> {
+        self.reconnect_within(self.sync.press_pull_timeout)
+    }
+
+    pub(crate) fn reconnect_within(&mut self, timeout: std::time::Duration) -> Result<(), String> {
+        if self.refresh_within(timeout).is_err() {
+            self.mark_sync_problem();
+        }
+        let (_, offline, failed) = self.lookup_unresolved_foreground();
+        if offline || failed {
+            self.sync.need_outbox_lookup = true;
+        }
+        Ok(())
+    }
+
+    /// Explicit "Check status" press: gets a token first, asks the server about waiting requests,
+    /// and reports honestly what happened (saved, not known yet, or no connection).
+    pub(crate) fn check_outbox_status(&mut self) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::RequestStatus)?;
+        if self.rest.is_some()
+            && let Err(error) = self.session_token()
+        {
+            if error == NOT_SENT_MSG {
+                return Err(
+                    "No connection: could not check status. Try again when it is back.".into(),
+                );
+            }
+            return Err(error);
+        }
+        let had_waiting = !self.outbox.unresolved().map_err(text)?.is_empty();
+        let (summary, offline, failed) = self.lookup_unresolved_foreground();
+        let none_saved = summary.confirmed.is_empty();
+        if offline && none_saved && summary.rejected == 0 {
+            self.mark_offline();
+            return Err("No connection: could not check status. Try again when it is back.".into());
+        }
+        if failed && none_saved && summary.rejected == 0 && summary.still_unknown == 0 {
+            return Err(
+                "Could not check status with the server right now. Try again in a moment.".into(),
+            );
         }
         if self.refresh().is_err() {
             self.mark_sync_problem();
+        } else if !had_waiting && matches!(self.sync.status, SyncStatus::Offline { .. }) {
+            return Err("No connection: could not check status. Try again when it is back.".into());
         }
+        self.message = if !none_saved && summary.still_unknown == 0 {
+            "Confirmed: the waiting action was already saved ✓".into()
+        } else if !none_saved {
+            "Some waiting actions were saved; others are still not known yet.".into()
+        } else if summary.still_unknown > 0 {
+            "Not known yet: the server has no record of this request yet.".into()
+        } else if summary.rejected > 0 {
+            "A waiting request conflicted with another action on the server.".into()
+        } else if had_waiting {
+            "Some waiting requests could not be checked right now. Try again in a moment.".into()
+        } else {
+            "No waiting requests to check.".into()
+        };
         Ok(())
     }
 
@@ -499,47 +1001,100 @@ impl Trial {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
     }
 
-    pub(crate) fn mark_synced(&mut self, as_of_ms: u64) {
-        let at_ms = if as_of_ms > 0 {
-            as_of_ms
-        } else {
-            self.now_ms()
+    pub(crate) fn offline_lock(&self) -> Option<OfflineLock> {
+        if self.rest_config.is_none() || self.session.is_none() || self.revoked {
+            return None;
+        }
+        if self.projection.checkpoint().ok().flatten().is_none() {
+            return Some(OfflineLock::Empty);
+        }
+        let Some(last) = self.sync.last_answered_ms else {
+            return Some(OfflineLock::Empty);
         };
-        self.sync_status = SyncStatus::Synced { at_ms };
+        let now = self.now_ms();
+        if last.saturating_sub(now) > CLOCK_BACK_LIMIT_MS {
+            Some(OfflineLock::ClockBack)
+        } else if now.saturating_sub(last) > OFFLINE_LIMIT_MS {
+            Some(OfflineLock::Expired { since_ms: last })
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn offline_locked(&self) -> bool {
+        self.offline_lock().is_some()
+    }
+
+    pub(crate) fn mark_synced(&mut self, as_of_ms: u64) {
+        let now = self.now_ms();
+        let at_ms = if as_of_ms > 0 { as_of_ms } else { now };
+        self.sync.status = SyncStatus::Synced { at_ms };
+        self.sync.consecutive_failures = 0;
+        self.sync.last_answered_ms = Some(now);
+        let _ = self.write_signed_in_record(false);
     }
 
     pub(crate) fn mark_offline(&mut self) {
-        self.sync_status = match self.sync_status {
+        self.sync.need_outbox_lookup = true;
+        let since_ms = self
+            .sync
+            .last_answered_ms
+            .filter(|&ms| ms > 0)
+            .unwrap_or_else(|| self.now_ms());
+        self.sync.status = match self.sync.status {
             offline @ SyncStatus::Offline { .. } => offline,
             SyncStatus::Synced { .. } | SyncStatus::Idle | SyncStatus::Problem { .. } => {
-                SyncStatus::Offline {
-                    since_ms: self.now_ms(),
-                }
+                SyncStatus::Offline { since_ms }
             }
         };
     }
 
     pub(crate) fn mark_sync_problem(&mut self) {
-        self.sync_status = match self.sync_status {
+        self.sync.need_outbox_lookup = true;
+        let since_ms = self
+            .sync
+            .last_answered_ms
+            .filter(|&ms| ms > 0)
+            .unwrap_or_else(|| self.now_ms());
+        self.sync.status = match self.sync.status {
             problem @ SyncStatus::Problem { .. } => problem,
             SyncStatus::Synced { .. } | SyncStatus::Idle | SyncStatus::Offline { .. } => {
-                SyncStatus::Problem {
-                    since_ms: self.now_ms(),
-                }
+                SyncStatus::Problem { since_ms }
             }
         };
     }
 
+    /// Counts consecutive failed background checks; on the third in a row returns the one plain
+    /// message shown on narrow screens until a check succeeds again (HTML L9654-9661).
+    pub(crate) fn record_sync_failure(&mut self, offline: bool) -> Option<String> {
+        self.sync.consecutive_failures = self.sync.consecutive_failures.saturating_add(1);
+        (self.sync.consecutive_failures == 3).then(|| {
+            if offline {
+                "Sync problem: will retry (no connection)".to_owned()
+            } else {
+                "Sync problem: will retry (the server's answer could not be used)".to_owned()
+            }
+        })
+    }
+
+    pub(crate) fn marker_write_due(&self, now: u64) -> bool {
+        !self
+            .sync
+            .marker_written_at_ms
+            .is_some_and(|w| now >= w && now - w < MARKER_WRITE_INTERVAL_MS)
+    }
+
     pub(crate) fn renewal_active(&self) -> bool {
-        self.renewing
+        self.sync
+            .renewing
             .as_ref()
-            .is_some_and(|r| r.started.elapsed() < self.renewal_lease)
+            .is_some_and(|r| r.started.elapsed() < self.sync.renewal_lease)
     }
 
     pub(crate) fn claim_renewal(&mut self) -> u64 {
-        self.next_renew_id = self.next_renew_id.wrapping_add(1).max(1);
-        let id = self.next_renew_id;
-        self.renewing = Some(RenewInFlight {
+        self.sync.next_renew_id = self.sync.next_renew_id.wrapping_add(1).max(1);
+        let id = self.sync.next_renew_id;
+        self.sync.renewing = Some(RenewInFlight {
             id,
             started: std::time::Instant::now(),
         });
@@ -547,8 +1102,8 @@ impl Trial {
     }
 
     pub(crate) fn clear_renewal(&mut self, id: u64) {
-        if self.renewing.as_ref().is_some_and(|r| r.id == id) {
-            self.renewing = None;
+        if self.sync.renewing.as_ref().is_some_and(|r| r.id == id) {
+            self.sync.renewing = None;
         }
     }
 
@@ -559,7 +1114,7 @@ impl Trial {
             .map(alm_sync::RestAuthority::base)
             .or_else(|| self.rest_config.as_ref().map(|c| c.url.as_str()));
         let (authority, dot) =
-            crate::views::footer_status(rest, self.sync_status, self.utc_offset_minutes);
+            crate::views::footer_status(rest, self.sync.status, self.utc_offset_minutes);
         (authority, dot.to_owned())
     }
 
@@ -615,12 +1170,16 @@ impl Trial {
     fn pull_once(
         &mut self,
         role: Role,
-        since: Option<u64>,
+        since: Option<PullSince>,
+        timeout: std::time::Duration,
     ) -> Option<Result<ProjectionBatch, AuthorityError>> {
         #[cfg(test)]
         self.pull_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut pull = self.sales_authority().pull(role, since);
+        let mut pull = match &self.rest {
+            Some(rest) => rest.pull_within(role, since, timeout),
+            None => self.authority.pull(role, since),
+        };
         if matches!(pull, Err(AuthorityError::SignedOut)) {
             if let Err(error) = self.renew_session_token() {
                 self.message = error;
@@ -629,9 +1188,50 @@ impl Trial {
             #[cfg(test)]
             self.pull_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            pull = self.sales_authority().pull(role, since);
+            pull = match &self.rest {
+                Some(rest) => rest.pull_within(role, since, timeout),
+                None => self.authority.pull(role, since),
+            };
         }
         Some(pull)
+    }
+
+    /// Pulls a full snapshot for backup restore before any local settings or data are changed.
+    /// Uses the full-pull timeout (180 s), as a large shop's full copy takes longer than a press.
+    pub(crate) fn pull_full_for_restore(&mut self, role: Role) -> Result<ProjectionBatch, String> {
+        let Some(answer) = self.pull_once(role, None, std::time::Duration::from_secs(180)) else {
+            return Err(self.message.clone());
+        };
+        match answer {
+            Ok(batch) if batch.role != role => {
+                self.downgrade(batch.role)?;
+                Err(self.message.clone())
+            }
+            Ok(batch) => Ok(batch),
+            Err(AuthorityError::Denied) => {
+                self.revoke()?;
+                Err(self.message.clone())
+            }
+            Err(AuthorityError::NotSent | AuthorityError::Unavailable) => {
+                self.mark_offline();
+                Err(NOT_SENT_MSG.into())
+            }
+            Err(error) => {
+                self.mark_sync_problem();
+                Err(refused(&error))
+            }
+        }
+    }
+
+    /// Stores a full snapshot pulled for backup restore and rebuilds the view.
+    pub(crate) fn replace_with_pulled_snapshot(
+        &mut self,
+        fresh: &ProjectionBatch,
+    ) -> Result<(), String> {
+        self.apply_fresh_snapshot(fresh, None, fresh.checkpoint)?;
+        self.rebuild_posted()?;
+        self.mark_synced(fresh.as_of_ms);
+        Ok(())
     }
 
     /// Ensures the in-memory view matches whatever checkpoint is stored on disk, so screens show
@@ -773,7 +1373,7 @@ impl Trial {
                     })
                 }
             },
-            Err(AuthorityError::Unavailable) => {
+            Err(AuthorityError::Unavailable | AuthorityError::NotSent) => {
                 self.mark_offline();
                 match self.ensure_posted_loaded(role) {
                     Ok(true) => InitialPull::Done(PullDone::Changed),
@@ -880,7 +1480,7 @@ impl Trial {
                     }
                 }
             },
-            Err(AuthorityError::Unavailable) => {
+            Err(AuthorityError::Unavailable | AuthorityError::NotSent) => {
                 self.mark_offline();
                 match self.ensure_posted_loaded(role) {
                     Ok(true) => PullDone::Changed,
@@ -916,6 +1516,10 @@ impl Trial {
     /// Pulls from the stored checkpoint and applies it; opens the projection of the current
     /// role first if the role changed.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
+        self.refresh_within(self.sync.press_pull_timeout)
+    }
+
+    pub(crate) fn refresh_within(&mut self, timeout: std::time::Duration) -> Result<(), String> {
         // Signed out of the REST authority: nothing to pull until someone signs in.
         if self.signed_out() || self.revoked {
             return Ok(());
@@ -926,23 +1530,25 @@ impl Trial {
                 .map_err(text)?;
             self.posted = Posted::empty()?;
         }
-        if let Err(error) = self.session_token() {
-            self.message = error;
+        if self.session_token().is_err() {
+            // Do not leave a command-save refusal on the next page during a background check.
             let _ = self.ensure_posted_loaded(role);
             return Ok(());
         }
-        let since = self.projection.checkpoint().map_err(text)?.map(|(c, _)| c);
+        let held_cp = self.projection.checkpoint().map_err(text)?;
+        let since = held_cp.map(|(c, _)| c);
+        let pull_since = held_cp.map(|(c, as_of)| PullSince::new(c, as_of));
         if since.is_none() && self.posted.built.is_some() {
             self.posted = Posted::empty()?;
         }
-        let Some(pull) = self.pull_once(role, since) else {
+        let Some(pull) = self.pull_once(role, pull_since, timeout) else {
             let _ = self.ensure_posted_loaded(role);
             return Ok(());
         };
         let done = match self.apply_pull_answer(role, since, pull, None) {
             InitialPull::Done(done) => done,
             InitialPull::NeedsFresh { prior_checkpoint } => {
-                let Some(second) = self.pull_once(role, None) else {
+                let Some(second) = self.pull_once(role, None, timeout) else {
                     let _ = self.ensure_posted_loaded(role);
                     return Ok(());
                 };

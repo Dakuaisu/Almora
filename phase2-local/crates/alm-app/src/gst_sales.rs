@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use crate::ipc::State;
 use alm_core::confirmation::{
-    GstBillError, GstBillFields, GstBillId, GstBillInvoice, GstBillNumber, GstCustomerContact,
-    GstLineFields,
+    GstBill, GstBillError, GstBillFields, GstBillId, GstBillInvoice, GstBillNumber,
+    GstCustomerContact, GstLineFields,
 };
 
+use crate::device::still_unknown;
 use crate::views::{GstQuestion, GstTyped};
-use crate::{AppState, Trial, ipc::IpcId, refusal, with};
+use crate::{AppState, Trial, ipc::IpcId, refusal, text, with};
 
 fn warn(error: GstBillError) -> String {
     error
@@ -144,9 +145,15 @@ impl Trial {
         let role = self.require_owner()?;
         let pick = terms.get("pick").cloned().unwrap_or_default();
         let typed = GstTyped::read(&terms);
+        let prev_form = self.gst_form.clone();
+        let prev_save_now = self.gst_typed.save_now;
         let intent = self.gst_apply(terms)?;
         let form = self.gst_form.as_mut().ok_or("No GST invoice is open.")?;
+        let unchanged = prev_form.as_ref() == Some(form);
         self.gst_typed = typed;
+        self.gst_typed.save_now = (intent == "save" && unchanged)
+            .then_some(prev_save_now)
+            .flatten();
         match intent.as_str() {
             "add" => form.lines.push(GstLineFields::blank()),
             "pick" => {
@@ -164,6 +171,8 @@ impl Trial {
                 self.posted.fill_gst_line(role, form, index).map_err(warn)?;
             }
             "save" => {
+                let save_now = self.gst_typed.save_now.unwrap_or(now);
+                self.gst_typed.save_now = Some(save_now);
                 let lines = form
                     .lines
                     .iter()
@@ -172,7 +181,7 @@ impl Trial {
                     .map_err(warn)?;
                 let draft = self
                     .posted
-                    .gst_bill_draft(role, form, &lines, now)
+                    .gst_bill_draft(role, form, &lines, save_now)
                     .map_err(warn)?;
                 let id = draft.id;
                 let previous = form.reviewed_version;
@@ -182,12 +191,27 @@ impl Trial {
                     Some(_) => form.number,
                     // The authority numbers a new bill, as the hosted function will.
                     None => {
-                        self.session_token()?;
-                        GstBillNumber(crate::dev_authority::allocate_gst(
+                        // The bill gets its number before it can be compared with one waiting.
+                        let asked = self.gst_save_waits(id)?;
+                        self.session_token()
+                            .map_err(|error| still_unknown(asked, error))?;
+                        match crate::dev_authority::allocate_gst(
                             &mut self.rest,
                             &mut self.authority,
                             id.0,
-                        )?)
+                        ) {
+                            Ok(number) => GstBillNumber(number),
+                            Err(error) => {
+                                if matches!(
+                                    error,
+                                    alm_sync::AuthorityError::NotSent
+                                        | alm_sync::AuthorityError::Unavailable
+                                ) {
+                                    self.mark_offline();
+                                }
+                                return Err(still_unknown(asked, crate::device::refused(&error)));
+                            }
+                        }
                     }
                 };
                 let bill = record.to_record_text().map_err(refusal)?;
@@ -202,7 +226,7 @@ impl Trial {
                     ledger
                         .bills
                         .iter()
-                        .any(|bill| bill.id == id && bill.edit_version == saved)
+                        .any(|bill| bill.id == id && bill.edit_version >= saved)
                 });
                 if !held {
                     self.message
@@ -245,20 +269,34 @@ impl Trial {
         Ok(())
     }
 
+    /// Whether a save of new bill `id` waits in the outbox, its outcome unknown.
+    fn gst_save_waits(&self, id: GstBillId) -> Result<bool, String> {
+        let waiting = self.outbox.unresolved().map_err(text)?;
+        Ok(waiting.iter().any(|entry| {
+            matches!(
+                alm_sync::Intent::parse(&entry.intent),
+                Some(alm_sync::Intent::SaveReviewedGstBill { bill, previous: None })
+                    if GstBill::from_record_text(&bill).is_ok_and(|bill| bill.id == id)
+            )
+        }))
+    }
+
     pub(crate) fn gst_cancel_bill(&mut self, id: GstBillId) -> Result<(), String> {
-        self.require_owner()?;
-        self.session_token()?;
-        self.gst_question = None;
-        self.send(&alm_sync::Intent::CancelGstBill { id: id.0 })
-            .map(drop)
+        self.gst_answer(&alm_sync::Intent::CancelGstBill { id: id.0 })
     }
 
     pub(crate) fn gst_delete_bill(&mut self, id: GstBillId) -> Result<(), String> {
+        self.gst_answer(&alm_sync::Intent::DeleteGstBill { id: id.0 })
+    }
+
+    /// "Yes" to the open question. Without a token nothing is sent and the question stays.
+    fn gst_answer(&mut self, intent: &alm_sync::Intent) -> Result<(), String> {
         self.require_owner()?;
-        self.session_token()?;
+        let asked = self.unanswered(intent)?;
+        self.session_token()
+            .map_err(|error| still_unknown(asked, error))?;
         self.gst_question = None;
-        self.send(&alm_sync::Intent::DeleteGstBill { id: id.0 })
-            .map(drop)
+        self.send(intent).map(drop)
     }
 }
 

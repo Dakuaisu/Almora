@@ -5,7 +5,7 @@ use alm_core::permissions::{self, Capability};
 use alm_core::projection::ProjectionBatch;
 
 use super::{LocalAuthority, rejected};
-use crate::{AuthorityError, Intent, Lookup, Outcome, RequestId, SalesAuthority, wire};
+use crate::{AuthorityError, Intent, Lookup, Outcome, PullSince, RequestId, SalesAuthority, wire};
 
 impl LocalAuthority {
     /// The role the authority grants for a call claiming `role`: never more than either.
@@ -168,7 +168,11 @@ impl SalesAuthority for LocalAuthority {
         Ok(number)
     }
 
-    fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
+    fn pull(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
         use std::sync::atomic::Ordering;
         if self
             .offline_pulls
@@ -180,12 +184,20 @@ impl SalesAuthority for LocalAuthority {
             return Err(AuthorityError::Unavailable);
         }
         // The authority answers with the role it grants now, never more than asked for.
+        let asked = role;
         let role = self.gate(role, Capability::Pull)?;
-        let requested = role;
+        let same_role = role == asked;
         let as_of_ms = (self.clock)();
         let today =
             alm_core::projection::shop_today(as_of_ms).ok_or(AuthorityError::Unavailable)?;
-        let snapshot = if role == Role::Owner && checkpoint == Some(self.checkpoint) {
+        let same_day = since.is_some_and(|s| {
+            s.as_of_ms <= 8_640_000_000_000_000
+                && alm_core::projection::shop_today(s.as_of_ms) == Some(today)
+        });
+        let unchanged = same_role
+            && since.is_some_and(|s| s.checkpoint == self.checkpoint)
+            && (role == Role::Owner || (role == Role::Manager && same_day));
+        let snapshot = if unchanged {
             None
         } else {
             let mut snapshot = self
@@ -221,8 +233,9 @@ impl SalesAuthority for LocalAuthority {
             }
             changes.sync(claim, self.checkpoint, &value["rows"]);
             // Changes only for a device holding this role's rows at a retained checkpoint.
-            if let Some(base) =
-                checkpoint.filter(|base| role == requested && *base != self.checkpoint)
+            if let Some(base) = since
+                .map(|s| s.checkpoint)
+                .filter(|base| same_role && *base != self.checkpoint)
                 && let Some(delta) = changes.delta(claim, base, &value["rows"])
             {
                 value["full"] = false.into();

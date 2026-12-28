@@ -229,9 +229,12 @@ impl crate::Trial {
             return Ok(());
         }
         let contact = self.customer_request(&form)?;
-        self.save_check(role, &contact)?;
         let intent = alm_sync::Intent::SaveCustomer(contact.clone());
-        if let Err(error) = self.send(&intent) {
+        // The customer that has the name may be the one the first press saved.
+        if !self.unanswered(&intent)? {
+            self.save_check(role, &contact)?;
+        }
+        if let Err(error) = self.send_saying(&intent, |_| "Customer saved ✓".into()) {
             if !self.refused_last(&intent)? {
                 return Err(error);
             }
@@ -241,7 +244,6 @@ impl crate::Trial {
             return Err(self.save_check(role, &contact).err().unwrap_or(error));
         }
         self.customers.form = None;
-        self.message = "Customer saved ✓".into();
         Ok(())
     }
 
@@ -282,7 +284,7 @@ impl crate::Trial {
             .find(|entry| entry.intent == canonical)
             .is_some_and(|entry| {
                 entry.status == alm_store::OutboxStatus::Rejected
-                    && entry.outcome.as_deref() != Some(crate::device::TOKEN_NOT_RUN)
+                    && !crate::device::is_not_run(entry.outcome.as_deref())
             }))
     }
 

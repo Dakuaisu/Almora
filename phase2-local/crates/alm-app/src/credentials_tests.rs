@@ -119,7 +119,7 @@ fn gotrue(role: &'static str) -> (String, Arc<Mutex<Auth>>) {
 fn device(root: &std::path::Path, store: &MemoryStore) -> Trial {
     let mut trial = Trial::open(root, Some(day())).unwrap();
     trial.credentials = Box::new(store.clone());
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
     trial
 }
 
@@ -399,14 +399,21 @@ fn a_relaunch_signs_in_silently_with_the_stored_refresh_token_and_sign_out_delet
     );
     drop(trial);
 
-    // Relaunch: signed in without a password; the rotated refresh token replaces the old one.
-    let mut trial = device(&root.0, &store);
+    // Relaunch opens offline from stored metadata; the first background check rotates the token.
+    let trial = device(&root.0, &store);
     assert!(!trial.signed_out(), "{}", trial.message);
     assert_eq!(
         trial.signed_in().map(|(email, _)| email),
         Some("owner@alm.test")
     );
     assert_eq!(state.lock().unwrap().password_logins, 1);
+    let state_lock = Mutex::new(trial);
+    crate::commands::sync_pull(
+        crate::ipc::State::for_test(&state_lock, "sync_pull").unwrap(),
+        "settings".into(),
+    )
+    .unwrap();
+    let mut trial = state_lock.into_inner().unwrap();
     assert_eq!(store.entries()[USER], "refresh-2");
     assert!(
         !trial
@@ -436,7 +443,14 @@ fn a_revoked_refresh_token_leads_to_the_sign_in_screen_and_is_deleted() {
     drop(trial);
     // Signed out elsewhere: the service revoked every refresh token of the session.
     state.lock().unwrap().revoked = true;
-    let mut trial = device(&root.0, &store);
+    let trial = device(&root.0, &store);
+    let state_lock = Mutex::new(trial);
+    crate::commands::sync_pull(
+        crate::ipc::State::for_test(&state_lock, "sync_pull").unwrap(),
+        "bill".into(),
+    )
+    .unwrap();
+    let mut trial = state_lock.into_inner().unwrap();
     assert!(trial.signed_out());
     assert!(trial.message.contains("Your session ended"));
     assert!(store.entries().is_empty(), "the refused token is deleted");
@@ -518,7 +532,7 @@ fn a_credential_store_that_refuses_the_token_leaves_the_session_in_memory_only()
     let (auth, state) = gotrue("owner");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(crate::credentials::UnavailableStore);
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
     trial
         .settings_rest(&RestForm::new("http://127.0.0.1:9", &auth, ""))
         .unwrap();
@@ -535,6 +549,11 @@ fn a_credential_store_that_refuses_the_token_leaves_the_session_in_memory_only()
         "{}",
         trial.message
     );
+    // Nothing received from http://127.0.0.1:9 yet, so the screen shows the offline lock.
+    assert!(trial.offline_locked());
+    let seed = trial.authority.pull(Role::Owner, None).unwrap();
+    trial.store_batch(&seed).unwrap();
+    trial.reload_projection().unwrap();
     let settings = trial.render("settings").unwrap();
     assert!(settings.contains("will not be remembered"));
     assert!(!settings.contains(r#"data-action="rest_login""#));
@@ -553,14 +572,14 @@ fn a_credential_store_that_refuses_the_token_leaves_the_session_in_memory_only()
     // Relaunch: nothing to resume; the sign-in screen shows.
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(crate::credentials::UnavailableStore);
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
     assert!(trial.signed_out());
     assert_eq!(state.lock().unwrap().password_logins, 1);
     // A marker left by an earlier build with a store that now cannot be read is dropped.
     std::fs::write(root.0.join("signed-in-account.txt"), USER).unwrap();
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(crate::credentials::UnavailableStore);
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
     assert!(trial.signed_out());
     assert!(!root.0.join("signed-in-account.txt").exists());
 }
@@ -595,7 +614,7 @@ fn sign_in_with_the_platform_store_is_remembered_or_says_it_is_not() {
             drop(trial);
             let mut trial = Trial::open(&root.0, Some(day())).unwrap();
             trial.credentials = Box::new(store());
-            trial.resume_session().unwrap();
+            trial.open_saved_session().unwrap();
             assert!(!trial.signed_out(), "{}", trial.message);
             trial.rest_logout().unwrap();
             assert_eq!(

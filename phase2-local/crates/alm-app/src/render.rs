@@ -5,6 +5,22 @@ use alm_core::{DraftId, Money, Role};
 use crate::{SELLER, Trial, backup, gst_print, refusal, views};
 
 impl Trial {
+    fn theme_template(&self) -> String {
+        format!(
+            r#"<template id="screen-theme" data-theme="{}" data-privacy="{}"></template>"#,
+            self.prefs.theme().data_theme(),
+            if self
+                .prefs
+                .present_money(Money::from_minor_units(0))
+                .is_none()
+            {
+                "on"
+            } else {
+                "off"
+            }
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn render(&mut self, tab: &str) -> Result<String, String> {
         self.refresh()?;
@@ -14,6 +30,7 @@ impl Trial {
     pub(crate) fn draw(&mut self, tab: &str) -> Result<String, String> {
         let tab = if tab == "draft" { "bill" } else { tab };
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
+            self.sync.drawn_locked = false;
             return Ok(views::tabs(tab, self.role())
                 + &views::session_header(
                     None,
@@ -22,8 +39,41 @@ impl Trial {
                     self.utc_offset_minutes,
                     false,
                 )
+                + &self.theme_template()
                 + &crate::dev_authority::login_screen(config, &self.message));
         }
+        if let Some(lock) = self.offline_lock() {
+            self.sync.drawn_locked = true;
+            if let Ok(day) = self.today() {
+                self.drawn_today = Some(day);
+            }
+            let account = self
+                .session
+                .as_ref()
+                .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
+            let rest_url = self
+                .rest
+                .as_ref()
+                .map(alm_sync::RestAuthority::base)
+                .or_else(|| self.rest_config.as_ref().map(|c| c.url.as_str()));
+            return Ok(views::tabs_titled(
+                tab,
+                self.role(),
+                Some(&views::Header {
+                    title: "Connection needed".into(),
+                    subtitle: String::new(),
+                    actions: "",
+                }),
+            ) + &views::session_header(
+                Some((account, self.role())),
+                rest_url,
+                self.sync.status,
+                self.utc_offset_minutes,
+                true,
+            ) + &self.theme_template()
+                + &crate::dev_authority::locked_screen(lock, self.utc_offset_minutes));
+        }
+        self.sync.drawn_locked = false;
         // DEC-034: a screen the role may not open is refused before anything is read for it.
         let blocked = crate::session_policy::screen(tab).filter(|capability| {
             tab != "review" && !alm_core::permissions::allows(self.role(), *capability)
@@ -407,26 +457,17 @@ impl Trial {
             .as_ref()
             .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
         Ok(format!(
-            r#"{}{}{}<template id="screen-theme" data-theme="{}" data-privacy="{}"></template>{body}"#,
+            r#"{}{}{}{}{body}"#,
             views::tabs_titled(tab, self.role(), header.as_ref()),
             views::session_header(
                 Some((account, self.role())),
                 self.rest.as_ref().map(alm_sync::RestAuthority::base),
-                self.sync_status,
+                self.sync.status,
                 self.utc_offset_minutes,
                 !self.revoked && !self.signed_out(),
             ),
             views::notice(&message),
-            self.prefs.theme().data_theme(),
-            if self
-                .prefs
-                .present_money(Money::from_minor_units(0))
-                .is_none()
-            {
-                "on"
-            } else {
-                "off"
-            }
+            self.theme_template(),
         ))
     }
 }

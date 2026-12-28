@@ -90,8 +90,11 @@ impl Trial {
                 .id
                 .parse::<u64>()
                 .map_err(|_| "Unknown entry.".to_owned())?;
-            self.posted.cashbook().find(role, id).map_err(refusal)?;
-            self.send(&alm_sync::Intent::DeleteCashDay { id })?;
+            let intent = alm_sync::Intent::DeleteCashDay { id };
+            if !self.unanswered(&intent)? {
+                self.posted.cashbook().find(role, id).map_err(refusal)?;
+            }
+            self.send(&intent)?;
             self.cash_form = None;
             return Ok(());
         }
@@ -123,13 +126,13 @@ impl Trial {
                     return Err("Pick the date".into());
                 }
                 let date = draft.date.ok_or("Pick the date")?;
-                self.send(&alm_sync::Intent::SaveCashDay {
+                let intent = alm_sync::Intent::SaveCashDay {
                     id: editing,
                     date,
                     amounts: draft.amounts,
                     notes: Some(self.cash_notes.trimmed()),
-                })?;
-                self.message = "Cash book updated ✓".into();
+                };
+                self.send_saying(&intent, |_| "Cash book updated ✓".into())?;
                 self.cash_form = None;
                 return Ok(());
             }

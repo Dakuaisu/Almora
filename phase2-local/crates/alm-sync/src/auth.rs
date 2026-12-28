@@ -29,6 +29,8 @@ pub struct GoTrueSession {
     expires_at: u64,
     user: String,
     email: String,
+    /// The role last confirmed by the server, used before a fresh access token is fetched.
+    confirmed_role: Option<Role>,
     agent: ureq::Agent,
 }
 
@@ -97,12 +99,7 @@ impl Refreshed {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into()
+    crate::http::agent(Duration::from_secs(20))
 }
 
 fn now() -> u64 {
@@ -131,6 +128,7 @@ impl GoTrueSession {
             expires_at: 0,
             user: String::new(),
             email: String::new(),
+            confirmed_role: None,
             agent: agent(),
         };
         let answer = post_json(
@@ -146,24 +144,28 @@ impl GoTrueSession {
         Ok(session)
     }
 
-    /// Resumes a session from a refresh token kept on the device (no password): a refresh
-    /// exchanges it for a new access token and a new refresh token.
-    ///
-    /// # Errors
-    /// [`AuthError`]; `Refused` when the refresh token was revoked or used up.
-    pub fn resume(base: &str, apikey: &str, refresh_token: &str) -> Result<Self, AuthError> {
-        let mut session = Self {
+    /// Rebuilds a stored session for offline startup with no access token yet, so it counts as
+    /// expired until the background refresh succeeds. `role` is the role the server last
+    /// confirmed.
+    pub fn from_stored(
+        base: &str,
+        apikey: &str,
+        refresh_token: &str,
+        user: &str,
+        email: &str,
+        role: Role,
+    ) -> Self {
+        Self {
             base: base.trim_end_matches('/').to_owned(),
             apikey: apikey.to_owned(),
             access: String::new(),
             refresh: refresh_token.to_owned(),
             expires_at: 0,
-            user: String::new(),
-            email: String::new(),
+            user: user.to_owned(),
+            email: email.to_owned(),
+            confirmed_role: Some(role),
             agent: agent(),
-        };
-        session.refresh()?;
-        Ok(session)
+        }
     }
 
     /// The current access token without triggering a network refresh.
@@ -218,6 +220,7 @@ impl GoTrueSession {
         self.expires_at = refreshed.expires_at;
         self.user = refreshed.user;
         self.email = refreshed.email;
+        self.confirmed_role = token_role(&self.access);
         Ok(&self.access)
     }
 
@@ -274,9 +277,14 @@ impl GoTrueSession {
         .map(|_| ())
     }
 
-    /// The role the token grants (`app_metadata.role`), if any.
+    /// The role the token grants (`app_metadata.role`), or the last confirmed role while no
+    /// access token has been fetched yet.
     pub fn role(&self) -> Option<Role> {
-        token_role(&self.access)
+        if self.access.is_empty() {
+            self.confirmed_role
+        } else {
+            token_role(&self.access)
+        }
     }
 
     /// The signed-in user's ID (the token's subject).

@@ -93,7 +93,11 @@ impl SalesAuthority for PgAuthority {
         u64::try_from(number).map_err(|_| AuthorityError::Invalid)
     }
 
-    fn pull(&self, _: Role, _: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
+    fn pull(
+        &self,
+        _: Role,
+        _: Option<alm_sync::PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
         Err(AuthorityError::Unavailable)
     }
 }

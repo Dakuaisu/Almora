@@ -65,9 +65,6 @@ impl Trial {
 
     pub(crate) fn settings_profile(&mut self, form: &Profile, now: u64) -> Result<(), String> {
         let role = self.require_owner()?;
-        if self.rest.is_some() {
-            self.session_token()?;
-        }
         let reorder = parse_reorder_default(&form.reorder)
             .ok_or("Default Reorder Level must be a whole number.")?;
         let profile = self
@@ -95,15 +92,32 @@ impl Trial {
             .loading_was
             .as_deref()
             .is_none_or(|was| was.trim() != form.loading.trim());
+        let loading = alm_sync::Intent::SetLoadingDefault {
+            rate: profile.loading_charge(),
+        };
+        if self.rest.is_some() {
+            let level = alm_sync::Intent::SetReorderDefault { level: reorder };
+            let asked = (reorder_changed && self.unanswered(&level)?)
+                || (loading_changed && self.unanswered(&loading)?);
+            self.session_token()
+                .map_err(|error| crate::device::still_unknown(asked, error))?;
+        }
         // Send shared defaults before storing locally so a refused send never leaves the form
         // believing the authority accepted the new value.
+        let mut saved_reorder = false;
         if reorder_changed {
+            let before = self.held_reorder_default();
             self.send_reorder_default(reorder)?;
+            saved_reorder = before != reorder;
         }
-        if loading_changed {
-            self.send(&alm_sync::Intent::SetLoadingDefault {
-                rate: profile.loading_charge(),
-            })?;
+        if loading_changed && let Err(error) = self.send(&loading) {
+            if saved_reorder && error == crate::device::NOT_SENT_MSG {
+                return Err(
+                    "Default Reorder Level was saved, but there was no connection to save Default Loading. Press again when it is back."
+                        .into(),
+                );
+            }
+            return Err(error);
         }
         self.shop
             .save_business_profile(role, &profile, now, DEVICE)

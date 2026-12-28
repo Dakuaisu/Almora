@@ -98,7 +98,7 @@ impl Trial {
                 .crate_template_id(role, value)
                 .map_err(refusal)?;
         }
-        self.send(&alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+        let intent = alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
             id: form.id,
             name: form.name.trim().to_owned(),
             price,
@@ -112,8 +112,8 @@ impl Trial {
                     )
                 })
                 .collect(),
-        }))?;
-        self.message = "Crate template saved ✓".into();
+        });
+        self.send_saying(&intent, |_| "Crate template saved ✓".into())?;
         Ok(())
     }
 }
@@ -183,12 +183,11 @@ pub fn crate_close(state: State<'_, AppState>) -> Result<String, String> {
 pub fn crate_delete(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
     with(&state, "crates", |trial| {
         let role = trial.require(alm_core::permissions::Capability::DeleteCrate)?;
-        let id = trial
-            .posted
-            .crate_template_id(role, id.value())
-            .map_err(refusal)?;
-        trial
-            .send(&alm_sync::Intent::DeleteCrate { id: id.value() })
-            .map(drop)
+        let id = id.value();
+        let intent = alm_sync::Intent::DeleteCrate { id };
+        if !trial.unanswered(&intent)? {
+            trial.posted.crate_template_id(role, id).map_err(refusal)?;
+        }
+        trial.send(&intent).map(drop)
     })
 }

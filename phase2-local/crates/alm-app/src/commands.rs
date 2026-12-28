@@ -194,14 +194,13 @@ pub fn start(
             trial.today = Some(today);
             trial.utc_offset_minutes = offset;
         }
-        let mut pulled = false;
-        if std::mem::take(&mut trial.resume_pending) {
-            match trial.resume_session() {
-                Ok(()) => pulled = trial.session.is_some(),
-                Err(error) => trial.message = error,
+        if trial.rest_config.is_some() {
+            if std::mem::take(&mut trial.sync.open_saved_pending)
+                && let Err(error) = trial.open_saved_session()
+            {
+                trial.message = error;
             }
-        }
-        if !pulled && trial.refresh().is_err() {
+        } else if trial.refresh().is_err() {
             trial.mark_sync_problem();
         }
         Ok(())

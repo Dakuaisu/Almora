@@ -163,8 +163,9 @@ impl Trial {
             online: matches!(terms.mode, Mode::Online),
             note: note.trim().to_owned(),
         };
-        self.send(&intent)?;
-        self.message = format!("Payment of {} recorded ✓", crate::views::money_r(amount));
+        self.send_saying(&intent, |_| {
+            format!("Payment of {} recorded ✓", crate::views::money_r(amount))
+        })?;
         Ok(())
     }
 

@@ -10,7 +10,8 @@ use std::cell::RefCell;
 use alm_core::Role;
 use alm_core::projection::ProjectionBatch;
 use alm_sync::{
-    AuthorityError, Intent, LocalAuthority, Lookup, Outcome, RequestId, SalesAuthority, wire,
+    AuthorityError, Intent, LocalAuthority, Lookup, Outcome, PullSince, RequestId, SalesAuthority,
+    wire,
 };
 use postgres::types::ToSql;
 use postgres::{Client, NoTls};
@@ -386,16 +387,19 @@ impl SalesAuthority for PgAuthority {
         value.as_u64().ok_or(AuthorityError::Invalid)
     }
 
-    fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError> {
-        let since = checkpoint.map(|c| i64::try_from(c).unwrap_or(i64::MAX));
+    fn pull(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
+        let checkpoint = since.map(|s| i64::try_from(s.checkpoint).unwrap_or(i64::MAX));
+        let as_of_ms = since.map(|s| i64::try_from(s.as_of_ms).unwrap_or(i64::MAX));
         let claim = wire::role_claim(role);
         let value = self.as_role(
             role,
-            "SELECT public.pull_changes($1, $2)",
-            &[&since, &claim],
+            "SELECT public.pull_changes($1, $2, $3)",
+            &[&checkpoint, &claim, &as_of_ms],
         )?;
-        let mut batch = wire::decode_batch(&value, role)?;
-        batch.as_of_ms = 0;
-        Ok(batch)
+        wire::decode_batch(&value, role)
     }
 }

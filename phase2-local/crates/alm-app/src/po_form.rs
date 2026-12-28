@@ -296,27 +296,37 @@ impl Trial {
             note: form.note,
             lines,
         };
-        let index = match form.order {
-            None => match self.send(&Intent::SavePurchaseOrder(terms))? {
-                Outcome::Created(index) => index,
-                other => return Err(refusal(other)),
-            },
+        let said = |index: u64| {
+            format!(
+                "Purchase Order PO-{:03} saved ✓ (stock unchanged)",
+                index + 1
+            )
+        };
+        match form.order {
+            None => {
+                let sent = self.send_saying(&Intent::SavePurchaseOrder(terms), |outcome| {
+                    if let Outcome::Created(index) = outcome {
+                        said(*index)
+                    } else {
+                        String::new()
+                    }
+                })?;
+                if !matches!(sent, Outcome::Created(_)) {
+                    return Err(refusal(sent));
+                }
+            }
             Some((id, edits)) => {
                 let po = u64::try_from(id.index()).map_err(refusal)?;
                 self.send_order_change(id, edits, &Intent::EditPurchaseOrder { po, edits, terms })?;
-                po
+                self.message = said(po);
             }
-        };
+        }
         if form.cart
             && let Some(planner) = self.order.planner.as_mut()
         {
             planner.remove_items(&saved);
         }
         self.po_form = None;
-        self.message = format!(
-            "Purchase Order PO-{:03} saved ✓ (stock unchanged)",
-            index + 1
-        );
         Ok("purchases")
     }
 

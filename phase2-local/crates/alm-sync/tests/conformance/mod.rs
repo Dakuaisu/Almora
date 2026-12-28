@@ -3906,8 +3906,24 @@ pub fn manager_pull<A: SalesAuthority>(a: &mut A) {
     assert!(s.sales.is_empty() && s.stock.is_empty());
     assert!(s.products.is_empty() && s.suppliers.is_empty() && s.receipts.is_empty());
     assert!(!s.catalog.is_empty());
-    let current = a.pull(Role::Owner, None).unwrap().checkpoint;
-    assert_eq!(a.pull(Role::Owner, Some(current)).unwrap().snapshot, None);
+    let current = a.pull(Role::Owner, None).unwrap();
+    let owner_since = alm_sync::PullSince::new(current.checkpoint, current.as_of_ms);
+    assert_eq!(
+        a.pull(Role::Owner, Some(owner_since)).unwrap().snapshot,
+        None
+    );
+    let mgr_since = alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms);
+    let same_day = a.pull(Role::Manager, Some(mgr_since)).unwrap();
+    assert_eq!(same_day.snapshot, None);
+    assert_eq!(same_day.rows, None);
+    let yesterday =
+        alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms.saturating_sub(86_400_000));
+    assert!(
+        a.pull(Role::Manager, Some(yesterday))
+            .unwrap()
+            .snapshot
+            .is_some()
+    );
 }
 
 /// Two devices of one account each mint their first request ID: both post, with no conflict.

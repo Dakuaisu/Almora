@@ -212,6 +212,9 @@ pub(crate) fn authorize(trial: &Trial, access: Access) -> Result<(), String> {
     }
 }
 
+pub(crate) const OFFLINE_LOCKED: &str =
+    "This device is locked until it connects to the server again.";
+
 impl Trial {
     /// Signed in and not revoked.
     pub(crate) fn require_session(&self) -> Result<(), String> {
@@ -228,6 +231,9 @@ impl Trial {
     /// lesser of the account's role and the role the device shows.
     pub(crate) fn require(&self, capability: C) -> Result<alm_core::Role, String> {
         self.require_session()?;
+        if self.offline_locked() {
+            return Err(OFFLINE_LOCKED.into());
+        }
         let role = match &self.session {
             Some(session) if session.role() != Some(self.role()) => alm_core::Role::Manager,
             _ => self.role(),

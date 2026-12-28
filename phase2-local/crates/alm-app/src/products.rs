@@ -158,9 +158,15 @@ impl Trial {
         };
         let (mut id, new) = entry.target();
         if new {
-            // Take the new product ID at Save time so another product added while the form was
-            // open does not block Save.
-            id = self.posted.next_product_id(role).map_err(refusal)?;
+            // Take the new product ID on the first Save press and reuse it if retried.
+            id = match self.products.pending_new_id {
+                Some(pending) => pending,
+                None => {
+                    let chosen = self.posted.next_product_id(role).map_err(refusal)?;
+                    self.products.pending_new_id = Some(chosen);
+                    chosen
+                }
+            };
         }
         let costs = if !new {
             match &self.products.opened_costs {
@@ -213,7 +219,7 @@ impl Trial {
             })
         };
         let pricing = entry.pricing();
-        let make_intent = |id: ProductId| {
+        let make_intent = |id: ProductId, reviewed| {
             alm_sync::Intent::SaveProduct(alm_sync::ProductTerms {
                 id: id.value(),
                 new,
@@ -229,8 +235,9 @@ impl Trial {
                 costs,
             })
         };
-        let intent = make_intent(id);
-        if let Err(error) = self.send(&intent) {
+        let intent = make_intent(id, reviewed);
+        let said = |_: &alm_sync::Outcome| format!("{} saved ✓", entry.item);
+        if let Err(error) = self.send_saying(&intent, said) {
             if !new
                 && error == crate::device::refused(&alm_sync::AuthorityError::StaleReview)
                 && self.refused_last(&intent)?
@@ -238,9 +245,17 @@ impl Trial {
                 if self.refresh().is_err() {
                     self.mark_sync_problem();
                 }
-                return Err("This product changed on another device — open it again.".into());
-            }
-            if new
+                // The prices held now may be the ones asked for, saved by the first press.
+                let held = self
+                    .posted
+                    .open_product_entry(role, id)
+                    .ok()
+                    .map(|held| (held.pricing().buy(), held.pricing().sell()));
+                if held != Some((pricing.buy(), pricing.sell())) {
+                    return Err("This product changed on another device — open it again.".into());
+                }
+                self.send_saying(&make_intent(id, held), said)?;
+            } else if new
                 && error
                     == crate::refusal(alm_core::confirmation::ProductEntryError::ProductIdInUse)
                 && self.refused_last(&intent)?
@@ -251,7 +266,8 @@ impl Trial {
                 }
                 let next_id = self.posted.next_product_id(role).map_err(refusal)?;
                 if next_id != id {
-                    self.send(&make_intent(next_id))?;
+                    self.products.pending_new_id = Some(next_id);
+                    self.send_saying(&make_intent(next_id, reviewed), said)?;
                 } else {
                     return Err(error);
                 }
@@ -264,7 +280,7 @@ impl Trial {
         self.products.mrp = None;
         self.products.opened_reviewed = None;
         self.products.opened_costs = None;
-        self.message = format!("{} saved ✓", entry.item);
+        self.products.pending_new_id = None;
         Ok(())
     }
 }
@@ -345,6 +361,7 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
         trial.products.mrp = None;
         trial.products.opened_reviewed = None;
         trial.products.opened_costs = None;
+        trial.products.pending_new_id = None;
         Ok(())
     })
 }
@@ -362,6 +379,7 @@ pub fn product_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
         trial.products.form = Some(entry);
         trial.products.pack = None;
         trial.products.mrp = None;
+        trial.products.pending_new_id = None;
         Ok(())
     })
 }
@@ -424,6 +442,7 @@ pub fn product_close(state: State<'_, AppState>) -> Result<String, String> {
         trial.products.pack = None;
         trial.products.opened_reviewed = None;
         trial.products.opened_costs = None;
+        trial.products.pending_new_id = None;
         Ok(())
     })
 }

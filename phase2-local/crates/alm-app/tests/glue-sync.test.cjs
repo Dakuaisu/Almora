@@ -176,13 +176,19 @@ test("opening a screen draws at once, then sync_pull updates footer and redraws 
     return "";
   }, { tab: "bill" });
   await flush();
+  await flush();
   assert.equal(h.view.innerHTML, '<div data-tab="bill">start</div>');
-  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 0);
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 1);
+  // Finish the startup check before clicking Sales.
+  pull.resolve({ authority: "REST · 127.0.0.1:3000 · Synced 28 Dec, 02:59 am", dot: "syncdot ok", changed: false, force: false, html: null });
+  await flush();
+  await flush();
+  pull = deferred();
 
   // Opening a screen draws immediately even while sync_pull stays unresolved.
   await h.clickScreen("sales");
   assert.match(h.view.innerHTML, /^<div data-tab="sales">screen:sales:/);
-  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 1);
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 2);
   assert.equal(h.calls.filter((c) => c.command === "screen").length, 1);
   const drawnAfterClick = h.drawn;
 
@@ -218,32 +224,33 @@ test("60s poll, 3s visibilitychange, and online triggers respect hidden state an
     return "";
   }, { tab: "sales" });
   await flush();
+  await flush();
   const pulls = () => h.calls.filter((c) => c.command === "sync_pull").length;
-  assert.equal(pulls(), 0);
+  assert.equal(pulls(), 1);
 
   // 60s cadence while visible.
   t.mock.timers.tick(59999);
   await flush();
-  assert.equal(pulls(), 0);
+  assert.equal(pulls(), 1);
   t.mock.timers.tick(1);
   await flush();
-  assert.equal(pulls(), 1);
+  assert.equal(pulls(), 2);
 
   // Hidden tab skips the 60s poll.
   h.document.hidden = true;
   t.mock.timers.tick(60000);
   await flush();
-  assert.equal(pulls(), 1);
+  assert.equal(pulls(), 2);
 
   // Becoming visible fires after 3s, not before.
   h.document.hidden = false;
   h.document.listeners.visibilitychange?.();
   t.mock.timers.tick(2999);
   await flush();
-  assert.equal(pulls(), 1);
+  assert.equal(pulls(), 2);
   t.mock.timers.tick(1);
   await flush();
-  assert.equal(pulls(), 2);
+  assert.equal(pulls(), 3);
 
   // Hiding again before 3s cancels the pending visibility pull.
   h.document.hidden = true;
@@ -255,14 +262,14 @@ test("60s poll, 3s visibilitychange, and online triggers respect hidden state an
   h.document.listeners.visibilitychange?.();
   t.mock.timers.tick(2000);
   await flush();
-  assert.equal(pulls(), 2);
+  assert.equal(pulls(), 3);
 
   // Online fires immediately.
   h.document.hidden = false;
   assert.equal(typeof h.windowListeners.online, "function", "online listener must be registered");
   h.windowListeners.online();
   await flush();
-  assert.equal(pulls(), 3);
+  assert.equal(pulls(), 4);
 });
 
 test("single-flight never queues a second sync_pull and never blocks typing or screens via inTurn", async (t) => {
@@ -381,4 +388,130 @@ test("changed sync_pull does not redraw over work in progress, keeps scroll when
   await flush();
   assert.equal(h.drawn, beforeForce + 1, "force: true must draw even over work in progress");
   assert.equal(h.view.innerHTML, '<div data-tab="review">Sign in</div>');
+});
+
+test("first screen starts sync_pull immediately, reply.toast shows as a toast, and Check again calls sync_pull", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reply = {
+    authority: "REST · 127.0.0.1:3000 · No connection since 28 Dec, 03:00 am",
+    dot: "syncdot off",
+    changed: false,
+    force: false,
+    html: null,
+    toast: "Sync problem: will retry (no connection)",
+  };
+  const h = harness((command) => {
+    if (command === "start") return '<div data-tab="bill">locked <button data-action="sync_now">Check again</button></div>';
+    if (command === "sync_pull") return reply;
+    return "";
+  }, { tab: "bill" });
+  await flush();
+  await flush();
+  assert.equal(
+    h.calls.filter((c) => c.command === "sync_pull").length,
+    1,
+    "page must ask for changes right after drawing the first screen",
+  );
+  const toasts = h.ids.toasts.children;
+  assert.ok(
+    toasts.some((node) => node.textContent === "Sync problem: will retry (no connection)"),
+    `toast must show reply.toast, got ${JSON.stringify(toasts.map((n) => n.textContent))}`,
+  );
+  // Locked page continues to ask when "Check again" is pressed.
+  reply = {
+    authority: "REST · 127.0.0.1:3000 · Synced 28 Dec, 03:01 am",
+    dot: "syncdot ok",
+    changed: true,
+    force: false,
+    html: null,
+    toast: null,
+  };
+  const btn = { tagName: "BUTTON", dataset: { action: "sync_now" } };
+  await h.ids.app.listeners.click({
+    target: { closest: (s) => (s.includes("data-action") ? btn : null) },
+  });
+  await flush();
+  await flush();
+  assert.equal(
+    h.calls.filter((c) => c.command === "sync_pull").length,
+    2,
+    "Check again must call sync_pull",
+  );
+});
+
+test("a toast with toast_good looks like good news, any other one like a warning", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cases = [
+    { toast: "Saved on the server: the payment ✓", toast_good: true, look: ["toast good", "status"] },
+    { toast: "Sync problem: will retry (no connection)", toast_good: false, look: ["toast warn", "alert"] },
+  ];
+  for (const { look, ...said } of cases) {
+    const h = harness((command) => {
+      if (command === "start") return '<div data-tab="sales">start</div>';
+      if (command === "sync_pull") return { authority: "REST · Synced", dot: "syncdot ok", changed: false, force: false, html: null, ...said };
+      return "";
+    }, { tab: "sales" });
+    await flush();
+    await flush();
+    const [shown] = h.ids.toasts.children;
+    assert.equal(shown.textContent, said.toast);
+    assert.deepEqual([shown.className, shown.attributes.role], look);
+  }
+});
+
+test("Check again shows status_note when still offline, including when pressed while a check is running", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let first = deferred();
+  const h = harness((command) => {
+    if (command === "start") return '<div data-tab="bill"><button data-action="sync_now">Check again</button></div>';
+    if (command === "sync_pull") return first.promise;
+    return "";
+  }, { tab: "bill" });
+  await flush();
+  await flush();
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 1);
+
+  // Press Check again while the first check is still running: stays single-flight, shows note when done.
+  const btn = { tagName: "BUTTON", dataset: { action: "sync_now" } };
+  await h.ids.app.listeners.click({
+    target: { closest: (s) => (s.includes("data-action") ? btn : null) },
+  });
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 1);
+  first.resolve({
+    authority: "REST · 127.0.0.1:3000 · No connection since 28 Dec, 03:00 am",
+    dot: "syncdot off",
+    changed: false,
+    force: false,
+    html: null,
+    toast: null,
+    status_note: "Still no connection. Try again once connected.",
+  });
+  await flush();
+  await flush();
+  assert.ok(
+    h.ids.toasts.children.some((n) => n.textContent === "Still no connection. Try again once connected."),
+    "manual Check again must report when still offline",
+  );
+
+  // Pressing Check again when idle also shows status_note.
+  h.ids.toasts.children = [];
+  first = deferred();
+  await h.ids.app.listeners.click({
+    target: { closest: (s) => (s.includes("data-action") ? btn : null) },
+  });
+  first.resolve({
+    authority: "REST · 127.0.0.1:3000 · No connection since 28 Dec, 03:00 am",
+    dot: "syncdot off",
+    changed: false,
+    force: false,
+    html: null,
+    toast: null,
+    status_note: "Still no connection. Try again once connected.",
+  });
+  await flush();
+  await flush();
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 2);
+  assert.ok(
+    h.ids.toasts.children.some((n) => n.textContent === "Still no connection. Try again once connected."),
+  );
 });

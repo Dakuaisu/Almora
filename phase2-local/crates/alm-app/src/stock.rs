@@ -90,11 +90,8 @@ impl crate::Trial {
                 Some(whole(text).map_err(|_| early_error(crate::refusals::INVALID_LOOSE))?)
             }
         };
-        if stale {
-            return Err(early_error(""));
-        }
         if shown_pack > 1 && counted != on_hand && loose.is_none() {
-            return Err(crate::refusals::ENTER_LOOSE.into());
+            return Err(early_error(crate::refusals::ENTER_LOOSE));
         }
         let fridge = if count.fridge.trim().is_empty() {
             None
@@ -107,7 +104,7 @@ impl crate::Trial {
         let reason = (!count.reason.is_empty()).then(|| count.reason.clone());
         let note = (!count.note.trim().is_empty()).then(|| count.note.trim().to_owned());
         let date = self.today()?;
-        self.send(&alm_sync::Intent::CountStock {
+        let intent = alm_sync::Intent::CountStock {
             product,
             counted,
             fridge,
@@ -118,7 +115,12 @@ impl crate::Trial {
             loose,
             on_hand_pieces,
             pack,
-        })?;
+        };
+        // The stock may have moved by this very count, saved by the first press.
+        if stale && !self.unanswered(&intent)? {
+            return Err(early_error(""));
+        }
+        self.send(&intent)?;
         self.stock.adjust = None;
         self.message = "Stock adjusted ✓".into();
         Ok(())

@@ -48,7 +48,7 @@ fn outbox_resolves_lost_responses_and_restarts_without_ever_posting_by_itself() 
     // Lost response: the authority commits, the device records "unknown".
     trial.authority.lose_next_response();
     let error = trial.sale_confirm(serial).unwrap_err();
-    assert!(error.contains("outcome is unknown"), "{error}");
+    assert!(error.contains("may or may not have been saved"), "{error}");
     let lost = trial.outbox.entries().unwrap().remove(0);
     assert_eq!(lost.status, OutboxStatus::Unknown);
     assert!(trial.render("review").unwrap().contains("Outcome unknown"));
@@ -106,7 +106,8 @@ fn outbox_resolves_lost_responses_and_restarts_without_ever_posting_by_itself() 
             .is_err(),
         "a saved draft is never posted automatically"
     );
-    let Some(Outcome::Sale(original)) = entries[0].outcome.as_deref().and_then(Outcome::parse)
+    let Some(Outcome::Sale(original)) =
+        crate::device::confirmed_outcome(entries[0].outcome.as_deref()).and_then(Outcome::parse)
     else {
         panic!("confirmed sale outcome")
     };
@@ -229,24 +230,23 @@ fn an_unknown_outcome_is_never_sent_under_a_new_request() {
     saved_draft(&mut trial, 1);
     let serial = review(&mut trial);
     trial.authority.lose_next_response();
-    assert!(trial.sale_confirm(serial).is_err());
-    // Confirming the same reviewed bill again is refused before any new request is minted.
-    let again = trial.sale_confirm(serial).unwrap_err();
-    assert!(
-        again.contains("check status / retry with the same request"),
-        "{again}"
+    let first_err = trial.sale_confirm(serial).unwrap_err();
+    assert_eq!(
+        first_err,
+        "No answer from the server: it may or may not have been saved. Press again: it will not be saved twice."
     );
     let entries = trial.outbox.entries().unwrap();
-    assert_eq!(entries.len(), 1, "no second request ID");
+    assert_eq!(entries.len(), 1, "one request ID before retrying");
     let page = trial.render("review").unwrap();
     assert!(page.contains("Outcome unknown: check status / retry with the same request"));
     assert!(page.contains(&format!(r#"data-q="{}""#, entries[0].request_id)));
-    // The status lookup resolves it from the stored intent; nothing is re-sent.
-    trial.reconnect().unwrap();
-    assert_eq!(
-        trial.outbox.entries().unwrap()[0].status,
-        OutboxStatus::Confirmed
-    );
+    // Confirming again retries the same stored request ID (never minting a second one) and
+    // resolves cleanly without recording a second bill.
+    let again = trial.sale_confirm(serial).unwrap();
+    assert_eq!(again, 1);
+    let entries = trial.outbox.entries().unwrap();
+    assert_eq!(entries.len(), 1, "no second request ID");
+    assert_eq!(entries[0].status, OutboxStatus::Confirmed);
     assert_eq!(trial.authority.posted_count(), 1);
     assert!(!trial.render("review").unwrap().contains("Outcome unknown"));
 }

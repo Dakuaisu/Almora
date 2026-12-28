@@ -234,7 +234,10 @@ fn journal_replay_restores_state_requests_and_gst_numbers() {
     );
     assert_eq!(
         reopened
-            .pull(Role::Owner, Some(after.checkpoint))
+            .pull(
+                Role::Owner,
+                Some(alm_sync::PullSince::new(after.checkpoint, after.as_of_ms))
+            )
             .unwrap()
             .snapshot,
         None
@@ -824,8 +827,9 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
         .unwrap()
         .unwrap()
         .1;
-    let mut since = first.checkpoint;
-    let mut manager_since = manager_first.checkpoint;
+    let mut since = alm_sync::PullSince::new(first.checkpoint, first.as_of_ms);
+    let mut manager_since =
+        alm_sync::PullSince::new(manager_first.checkpoint, manager_first.as_of_ms);
     for (n, tag) in [(11, "trial-11"), (12, "trial-12")] {
         let intent = sale(&authority, n, 1);
         authority
@@ -850,7 +854,7 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
         held.lists.extend(rows.lists);
         let fresh = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
         assert_eq!(snapshot, fresh);
-        since = batch.checkpoint;
+        since = alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms);
         let manager = authority.pull(Role::Manager, Some(manager_since)).unwrap();
         if let Some(PulledRows::Changes(delta)) = &manager.rows {
             let text = delta.to_string();
@@ -865,7 +869,7 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
             manager_held.lists.extend(rows.lists);
             assert!(snapshot.owner.is_none());
         }
-        manager_since = manager.checkpoint;
+        manager_since = alm_sync::PullSince::new(manager.checkpoint, manager.as_of_ms);
     }
     // Nothing new: no rows at all.
     assert_eq!(authority.pull(Role::Owner, Some(since)).unwrap().rows, None);
@@ -884,10 +888,16 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
         Some(PulledRows::Full { .. })
     ));
     // Rows held for the Owner role while the authority now grants a Manager: everything.
-    let latest = authority.pull(Role::Owner, None).unwrap().checkpoint;
+    let latest = authority.pull(Role::Owner, None).unwrap();
     authority.set_granted(Some(Role::Manager));
     let batch = authority
-        .pull(Role::Owner, Some(latest.saturating_sub(1)))
+        .pull(
+            Role::Owner,
+            Some(alm_sync::PullSince::new(
+                latest.checkpoint.saturating_sub(1),
+                latest.as_of_ms,
+            )),
+        )
         .unwrap();
     assert_eq!(batch.role, Role::Manager);
     assert!(matches!(batch.rows, Some(PulledRows::Full { .. })));

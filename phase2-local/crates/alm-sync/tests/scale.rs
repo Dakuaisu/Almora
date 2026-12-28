@@ -211,7 +211,12 @@ fn twenty_thousand_bills_post_and_pull_through_rest_within_their_recorded_times(
     )
     .unwrap();
     let started = Instant::now();
-    let changes = rest.pull(Role::Owner, Some(full.checkpoint)).unwrap();
+    let changes = rest
+        .pull(
+            Role::Owner,
+            Some(alm_sync::PullSince::new(full.checkpoint, full.as_of_ms)),
+        )
+        .unwrap();
     check("pull changes after one bill rest", started, &mut times);
     let Some(PulledRows::Changes(delta)) = &changes.rows else {
         panic!("changes only: {:?}", changes.rows.is_some())
@@ -236,7 +241,13 @@ fn twenty_thousand_bills_post_and_pull_through_rest_within_their_recorded_times(
     assert_eq!(merged, fresh, "the device's rows equal a full pull");
     // A Manager's pull from its checkpoint carries no costs.
     let manager_changes = manager
-        .pull(Role::Manager, Some(manager_full.checkpoint))
+        .pull(
+            Role::Manager,
+            Some(alm_sync::PullSince::new(
+                manager_full.checkpoint,
+                manager_full.as_of_ms,
+            )),
+        )
         .unwrap();
     if let Some(PulledRows::Changes(delta)) = &manager_changes.rows {
         let text = delta.to_string();

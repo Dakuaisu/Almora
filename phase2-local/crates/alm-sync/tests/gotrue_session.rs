@@ -269,7 +269,8 @@ fn a_session_resumes_from_its_refresh_token_until_it_is_signed_out() {
     let signed_in = GoTrueSession::sign_in(&stack.auth, "", &email, &password).unwrap();
     let kept = signed_in.refresh_token().to_owned();
     drop(signed_in);
-    let mut resumed = GoTrueSession::resume(&stack.auth, "", &kept).unwrap();
+    let mut resumed = GoTrueSession::from_stored(&stack.auth, "", &kept, &id, &email, Role::Owner);
+    resumed.refresh().unwrap();
     assert_eq!(
         (resumed.role(), resumed.user_id()),
         (Some(Role::Owner), id.as_str())
@@ -284,8 +285,6 @@ fn a_session_resumes_from_its_refresh_token_until_it_is_signed_out() {
     );
     let latest = resumed.refresh_token().to_owned();
     resumed.sign_out().unwrap();
-    assert!(matches!(
-        GoTrueSession::resume(&stack.auth, "", &latest),
-        Err(AuthError::Refused(_))
-    ));
+    let mut after = GoTrueSession::from_stored(&stack.auth, "", &latest, &id, &email, Role::Owner);
+    assert!(matches!(after.refresh(), Err(AuthError::Refused(_))));
 }

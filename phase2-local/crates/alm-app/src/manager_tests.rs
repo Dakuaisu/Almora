@@ -116,7 +116,7 @@ fn a_managers_offline_draft_is_never_posted_by_reconnecting() {
     saved_bill(&mut trial, 1);
     trial.authority.lose_next_response();
     let error = trial.bill_post("0").unwrap_err();
-    assert!(error.contains("outcome is unknown"), "{error}");
+    assert!(error.contains("may or may not have been saved"), "{error}");
     let entries = trial.outbox.entries().unwrap();
     let request = entries.last().unwrap().request_id.clone();
     // A second saved draft waits; reconnecting resolves the unknown one and posts nothing new.

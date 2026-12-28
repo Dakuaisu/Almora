@@ -5,6 +5,7 @@
 
 mod auth;
 pub mod delta;
+mod http;
 mod intent;
 #[cfg(feature = "local-authority")]
 mod local;
@@ -100,6 +101,9 @@ pub enum AuthorityError {
     /// No response: the command may or may not have committed. Resolve by status lookup
     /// or an explicit retry with the same request ID.
     Unavailable,
+    /// DNS lookup, connect or TLS handshake failed before any byte of the request left the
+    /// device; nothing was sent.
+    NotSent,
     /// A gateway refused the connection without issuing an authority denial.
     GatewayAuth,
     /// The session token was missing or PostgREST rejected it before running the command.
@@ -111,8 +115,24 @@ impl AuthorityError {
     pub const fn is_definite(&self) -> bool {
         !matches!(
             self,
-            Self::Unavailable | Self::GatewayAuth | Self::SignedOut
+            Self::Unavailable | Self::NotSent | Self::GatewayAuth | Self::SignedOut
         )
+    }
+}
+
+/// What the device already holds when asking for changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PullSince {
+    pub checkpoint: u64,
+    pub as_of_ms: u64,
+}
+
+impl PullSince {
+    pub const fn new(checkpoint: u64, as_of_ms: u64) -> Self {
+        Self {
+            checkpoint,
+            as_of_ms,
+        }
     }
 }
 
@@ -154,11 +174,12 @@ pub trait SalesAuthority {
     /// Denies Managers; `Unavailable` without a response.
     fn allocate_gst_number(&mut self, role: Role, bill_id: &str) -> Result<u64, AuthorityError>;
 
-    /// The role-filtered projection since `checkpoint`: no snapshot when nothing changed.
+    /// The role-filtered projection since `since`: no snapshot when nothing changed.
     ///
     /// # Errors
-    /// `Unavailable` without a response.
-    fn pull(&self, role: Role, checkpoint: Option<u64>) -> Result<ProjectionBatch, AuthorityError>;
+    /// `Unavailable` or `NotSent` without a response.
+    fn pull(&self, role: Role, since: Option<PullSince>)
+    -> Result<ProjectionBatch, AuthorityError>;
 
     /// Posts a reviewed sale.
     ///

@@ -139,12 +139,16 @@ const triggerSync = async (js, until, wantSyncs) => {
 
 test("background redraw skips dirty controls, open details, #printable, and data-busy, but redraws untouched and data-flush", { skip: !browser && "Chrome/Chromium is not installed", timeout: 120000 }, async () => {
   await inChrome(stubBase(pages), async (_call, js, until) => {
+    // Wait for the immediate post-start check so step 1 measures its own online trigger.
+    await until("window.__syncs >= 1", "startup sync_pull completed");
+    await sleep(150);
     // 1. Untouched page (including a select with no selected attribute) redraws.
     let s = await js("window.__syncs");
+    const screensBefore = await js("window.__screens");
     await js('window.__mark = document.createElement("i"); window.__mark.id = "zz-mark"; document.getElementById("view").append(window.__mark);');
     await triggerSync(js, until, s + 1);
     assert.equal(await js('Boolean(document.getElementById("zz-mark"))'), false, "untouched page should redraw");
-    assert.equal(await js("window.__screens"), 1);
+    assert.equal(await js("window.__screens"), screensBefore + 1);
 
     // 2. Touched text box without an id, blurred.
     s = await js("window.__syncs");

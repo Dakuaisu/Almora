@@ -123,6 +123,7 @@ async function run(command, args, source, submitter) {
 // Runs outside inTurn so typing, dialogs and screen switches never wait for the network.
 let syncCmd = null;
 let syncing = false;
+let manualCheck = false;
 let pollTimer = null;
 let visTimer = null;
 
@@ -188,7 +189,8 @@ function schedulePoll() {
   }, 60000);
 }
 
-async function syncNow() {
+async function syncNow(manual = false) {
+  if (manual) manualCheck = true;
   if (!syncCmd || syncing) return;
   if (visTimer != null) clearTimeout(visTimer);
   visTimer = null;
@@ -199,7 +201,10 @@ async function syncNow() {
   try {
     const reply = await invoke(cmd, { tab: current || "" });
     if (!reply || typeof reply !== "object") return;
+    const wasManual = manualCheck;
+    manualCheck = false;
     applyFooter(reply.authority, reply.dot);
+    if (reply.toast) note(reply.toast, !reply.toast_good);
     if (reply.force && reply.html) {
       await show(Promise.resolve(reply.html), typing, null, { force: true });
     } else if (reply.changed && !busy()) {
@@ -212,8 +217,14 @@ async function syncNow() {
           { background: true, tab },
         );
       }
+    } else if (wasManual && !reply.toast && reply.status_note) {
+      note(reply.status_note, true);
     }
   } catch {
+    if (manualCheck) {
+      manualCheck = false;
+      note("Still no connection. Try again once connected.", true);
+    }
     // Background sync errors leave the screen and footer alone until the next check.
   } finally {
     syncing = false;
@@ -413,6 +424,10 @@ async function act(element, submitter) {
   if (data.copy) return copy(data.copy, data.copied);
   if (action === "screen") {
     return run("screen", { tab: data.tab }, element);
+  }
+  if (action === "sync_now") {
+    if (syncCmd) syncNow(true);
+    return;
   }
   if (action === "print") {
     // Neither WKWebView nor Android's WebView implements window.print(): desktop asks Rust to
@@ -1132,4 +1147,6 @@ show(
     },
     120,
   ),
-);
+).then((shown) => {
+  if (shown && syncCmd) syncNow();
+});

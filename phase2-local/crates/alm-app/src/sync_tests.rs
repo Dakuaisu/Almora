@@ -504,7 +504,7 @@ fn hung_renewal_expires_by_lease_and_late_refusal_is_dropped() {
     let auth = StubAuth::start("owner");
     let rest = StubRest::start();
     let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
-    trial.renewal_lease = Duration::from_millis(60);
+    trial.sync.renewal_lease = Duration::from_millis(60);
     let cp = trial.projection.checkpoint().unwrap().unwrap().0;
     // Rotate to a token inside the refresh margin so the next sync_pull refreshes immediately.
     auth.queue_reply(
@@ -815,11 +815,11 @@ fn footer_reports_synced_offline_since_and_recovery() {
         "{}",
         off1.authority
     );
-    let since_first = state.lock().unwrap().sync_status;
+    let since_first = state.lock().unwrap().sync.status;
     rest.queue_reply("503 Service Unavailable", String::new());
     let off2 = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
     assert_eq!(off2.authority, off1.authority);
-    assert_eq!(state.lock().unwrap().sync_status, since_first);
+    assert_eq!(state.lock().unwrap().sync.status, since_first);
 
     // Recovery returns to Synced + ok dot.
     rest.queue_reply(
@@ -1381,11 +1381,11 @@ fn expired_token_failure_allows_pressing_again_without_unknown_outcome() {
     trial.rest = Some(RestAuthority::new(&rest.url, "synthetic"));
 
     // Mark a renewal active so token renewal returns RENEWAL_IN_PROGRESS when server returns 401.
-    trial.renewing = Some(crate::device::RenewInFlight {
+    trial.sync.renewing = Some(crate::device::RenewInFlight {
         id: 1,
         started: std::time::Instant::now(),
     });
-    trial.next_renew_id = 1;
+    trial.sync.next_renew_id = 1;
     let intent = Intent::SaveCustomer(CustomerContact {
         name: "Press Again Cust".into(),
         ..Default::default()
@@ -1411,19 +1411,31 @@ fn expired_token_failure_allows_pressing_again_without_unknown_outcome() {
     );
     trial.send(&intent).expect("pressing again must succeed");
 
-    // Contrast: 503 Unavailable may have executed, so it stays unknown and blocks resend.
+    // Contrast: 503 Unavailable may have executed, so pressing again retries under the same ID
+    // (never minting a second entry) and resolves once the server answers.
     let intent2 = Intent::SaveCustomer(CustomerContact {
         name: "Unknown Cust".into(),
         ..Default::default()
     });
+    let before = trial.outbox.entries().unwrap().len();
     rest.queue_reply("503 Service Unavailable", String::new());
-    let _ = trial.send(&intent2).unwrap_err();
-    assert_eq!(trial.outbox.unresolved().unwrap().len(), 1);
-    let blocked = trial.send(&intent2).unwrap_err();
+    let lost = trial.send(&intent2).unwrap_err();
     assert!(
-        blocked.starts_with("Outcome unknown for request "),
-        "{blocked}"
+        lost.contains("Press again: it will not be saved twice"),
+        "{lost}"
     );
+    assert_eq!(trial.outbox.unresolved().unwrap().len(), 1);
+    rest.queue_reply(ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.into());
+    rest.queue_reply("200 OK", r#"{"done":true}"#.into());
+    rest.queue_reply(
+        "200 OK",
+        format!(r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":1700000060000,"rows":null}}"#),
+    );
+    trial
+        .send(&intent2)
+        .expect("pressing again retries same ID");
+    assert_eq!(trial.outbox.entries().unwrap().len(), before + 1);
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
 }
 
 #[test]
@@ -1438,18 +1450,25 @@ fn backup_restore_checks_token_before_changing_settings_or_projection() {
     let reorder_before = trial.shop.records(Role::Owner).unwrap().reorder_default;
 
     // Expire the session and mark a renewal active so session_token() fails immediately.
-    trial.session =
-        Some(alm_sync::GoTrueSession::resume(&auth.url, "synthetic", "seed-refresh-0").unwrap());
+    let mut stored = alm_sync::GoTrueSession::from_stored(
+        &auth.url,
+        "synthetic",
+        "seed-refresh-0",
+        USER,
+        EMAIL,
+        Role::Owner,
+    );
     auth.queue_reply(
         "200 OK",
         token_json("owner", "expired-ref", now_secs().saturating_sub(120)),
     );
-    let _ = trial.session.as_mut().unwrap().renew_access_token();
-    trial.renewing = Some(crate::device::RenewInFlight {
+    let _ = stored.renew_access_token();
+    trial.session = Some(stored);
+    trial.sync.renewing = Some(crate::device::RenewInFlight {
         id: 7,
         started: std::time::Instant::now(),
     });
-    trial.next_renew_id = 7;
+    trial.sync.next_renew_id = 7;
 
     let err = trial.backup_restore(&backup_name).unwrap_err();
     assert_eq!(err, RENEWAL_IN_PROGRESS);
@@ -1478,6 +1497,7 @@ fn midnight_rollover_updates_today_cashbook_triggers_offline_redraw_and_empty_bi
     let clock_ms = Arc::new(AtomicU64::new(base_ms));
     let c = clock_ms.clone();
     trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base_ms);
     trial.utc_offset_minutes = 330;
 
     let d1 = alm_core::BillDate::new(2025, 4, 30).unwrap();
@@ -1563,7 +1583,7 @@ fn payment() -> Intent {
 const EXPIRED: &str = r#"{"code":"PGRST303","message":"JWT expired"}"#;
 
 fn renewal_running(trial: &mut Trial) {
-    trial.renewing = Some(crate::device::RenewInFlight {
+    trial.sync.renewing = Some(crate::device::RenewInFlight {
         id: 1,
         started: std::time::Instant::now(),
     });
@@ -1590,11 +1610,16 @@ fn retry_whose_token_expired_stays_unknown() {
         "it may have been recorded: it stays unknown"
     );
     trial.clear_renewal(1);
+    rest.queue_reply(ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.into());
     rest.queue_reply("200 OK", r#"{"done":true}"#.into());
     assert!(
-        trial.send(&payment()).is_err(),
-        "pressing again must not record the payment a second time"
+        trial.send(&payment()).is_ok(),
+        "pressing again retries the same request instead of refusing"
     );
+    let entries = trial.outbox.entries().unwrap();
+    assert_eq!(entries.len(), 1, "must not record a second request");
+    assert_eq!(entries[0].request_id, request);
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
 }
 
 #[test]
@@ -1653,7 +1678,10 @@ fn opening_with_a_failed_pull_shows_what_the_device_holds() {
     // The sign-in service answers, the pull does not (the stub answers 503).
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(store.clone());
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
     assert!(trial.session.is_some() && trial.projection.checkpoint().unwrap().is_some());
     let html = trial.draw("customers").unwrap();
     assert!(
@@ -1679,7 +1707,11 @@ fn stored_copy_the_view_was_not_built_from_is_shown_after_the_next_check() {
             }),
         )
         .unwrap();
-    let since = trial.projection.checkpoint().unwrap().map(|c| c.0);
+    let since = trial
+        .projection
+        .checkpoint()
+        .unwrap()
+        .map(|(c, t)| alm_sync::PullSince::new(c, t));
     let batch = trial.authority.pull(Role::Owner, since).unwrap();
     trial.store_batch(&batch).unwrap();
     let state = Mutex::new(trial);
@@ -2100,7 +2132,10 @@ fn opening_with_an_answer_that_cannot_be_used_keeps_the_stored_sign_in() {
     );
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(store.clone());
-    trial.resume_session().unwrap();
+    trial.open_saved_session().unwrap();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let trial = state.into_inner().unwrap();
     assert!(trial.session.is_some());
     assert_eq!(
         store.entries().len(),
@@ -2147,8 +2182,11 @@ fn new_sign_in_is_stored_before_the_first_pull() {
     let (entered, release) = rest.hold_next();
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(store.clone());
+    trial.open_saved_session().unwrap();
+    let state = Arc::new(Mutex::new(trial));
+    let s = state.clone();
     let opening =
-        std::thread::spawn(move || trial.resume_session().map(|()| trial.session.is_some()));
+        std::thread::spawn(move || commands::sync_pull(cmd(&s, "sync_pull"), "customers".into()));
     entered
         .recv_timeout(WAIT)
         .expect("the pull reached the stub");
@@ -2187,4 +2225,2307 @@ fn deleting_a_product_as_the_session_ends_takes_the_page_away() {
     let state = Mutex::new(trial);
     let answer = crate::products::product_delete(cmd(&state, "product_delete"), "confirm".into());
     assert!(answer.unwrap().contains(r#"data-action="rest_login""#));
+}
+
+#[test]
+fn start_does_not_wait_for_sign_in_service_and_shows_device_copy() {
+    let root = Root::new("sync-start-offline");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    drop(trial);
+
+    let (entered, release) = auth.hold_next_refresh();
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.sync.open_saved_pending = true;
+    let state = Arc::new(Mutex::new(trial));
+    let s = state.clone();
+    let (done_tx, done_rx) = channel();
+    let handle = std::thread::spawn(move || {
+        let out = commands::start(cmd(&s, "start"), "2025-04-30".into(), Some(0));
+        let _ = done_tx.send(out);
+    });
+    let start_result = done_rx.recv_timeout(Duration::from_secs(2));
+    let _ = release.send((
+        "200 OK",
+        token_json("owner", "refresh-after-hold", now_secs() + 3600),
+    ));
+    let _ = entered.try_recv();
+    assert!(
+        start_result.is_ok(),
+        "start must return while sign-in service is still waiting"
+    );
+    let _ = start_result.unwrap().unwrap();
+    let customers = commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
+    assert!(
+        customers.contains("Synthetic Customer"),
+        "device customers must be shown offline: {customers}"
+    );
+    let dashboard = commands::screen(cmd(&state, "screen"), "dashboard".into()).unwrap();
+    assert!(
+        dashboard.contains("Top debtors"),
+        "Owner must open Dashboard offline: {dashboard}"
+    );
+    handle.join().unwrap();
+
+    // Manager opens offline too, and must NOT be allowed into Dashboard.
+    let mroot = Root::new("sync-start-offline-mgr");
+    let mauth = StubAuth::start("manager");
+    let mrest = StubRest::start();
+    let store = MemoryStore::default();
+    let mut trial = Trial::open(&mroot.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store.clone());
+    trial
+        .settings_rest(&RestForm::new(&mrest.url, &mauth.url, "synthetic"))
+        .unwrap();
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap();
+    let seed = trial.authority.pull(Role::Manager, None).unwrap();
+    trial.store_batch(&seed).unwrap();
+    trial.reload_projection().unwrap();
+    drop(trial);
+
+    let mut trial = Trial::open(&mroot.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.sync.open_saved_pending = true;
+    let mstate = Mutex::new(trial);
+    commands::start(cmd(&mstate, "start"), "2025-04-30".into(), Some(0)).unwrap();
+    let mdash = commands::screen(cmd(&mstate, "screen"), "dashboard".into()).unwrap();
+    assert!(
+        mdash.contains("Dashboard is the owner's"),
+        "Manager must NOT open Owner Dashboard offline: {mdash}"
+    );
+}
+
+#[test]
+fn backup_restore_without_connection_leaves_device_unchanged() {
+    let root = Root::new("sync-backup-offline");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let backup_name = trial.backup_create().unwrap();
+    let cp_before = trial.projection.checkpoint().unwrap().unwrap().0;
+    let reorder_before = trial.shop.records(Role::Owner).unwrap().reorder_default;
+    let restored_dir = root.0.join("restored");
+    let restored_before = restored_dir.exists();
+    // Point at a closed loopback port so nothing is reachable.
+    let closed = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        drop(l);
+        format!("http://{addr}")
+    };
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest = Some(RestAuthority::new(&closed, "synthetic").with_token(Role::Owner, &token));
+
+    let err = trial.backup_restore(&backup_name).unwrap_err();
+    assert!(
+        err.contains("No connection"),
+        "expected plain no-connection refusal, got: {err}"
+    );
+    assert_eq!(
+        trial.projection.checkpoint().unwrap().map(|c| c.0),
+        Some(cp_before),
+        "projection must stay intact without a connection"
+    );
+    assert_eq!(
+        trial.shop.records(Role::Owner).unwrap().reorder_default,
+        reorder_before,
+        "settings must stay intact without a connection"
+    );
+    assert_eq!(
+        restored_dir.exists(),
+        restored_before,
+        "restored copies must not be created without a connection"
+    );
+}
+
+#[test]
+fn role_change_to_owner_does_not_say_no_longer_owner() {
+    let root = Root::new("sync-role-to-owner");
+    let auth = StubAuth::start("manager");
+    let rest = StubRest::start();
+    let store = MemoryStore::default();
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial
+        .settings_rest(&RestForm::new(&rest.url, &auth.url, "synthetic"))
+        .unwrap();
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap();
+    let seed = trial.authority.pull(Role::Manager, None).unwrap();
+    trial.store_batch(&seed).unwrap();
+    trial.reload_projection().unwrap();
+    std::fs::create_dir_all(root.0.join("backups")).unwrap();
+    std::fs::write(root.0.join("backups/stale.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.0.join("restored")).unwrap();
+    std::fs::write(root.0.join("restored/copy.json"), "{}").unwrap();
+    // Now the server says the account became an Owner.
+    trial.downgrade(Role::Owner).unwrap();
+    assert!(
+        !trial.message.contains("no longer an Owner"),
+        "message for Manager->Owner must not say 'no longer an Owner': {}",
+        trial.message
+    );
+    assert!(!root.0.join("backups").exists());
+    assert!(!root.0.join("restored").exists());
+    assert!(trial.projection.checkpoint().unwrap().is_none());
+}
+
+fn closed_url() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    format!("http://{addr}")
+}
+
+#[test]
+fn offline_lock_71h_73h_clock_back_empty_and_open_app_crossing_limit() {
+    use std::sync::atomic::AtomicU64;
+    let root = Root::new("sync-offline-lock");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let base_ms = 1_746_000_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(base_ms));
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let c = clock.clone();
+    trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base_ms);
+    let cp = trial.projection.checkpoint().unwrap().unwrap().0;
+    trial
+        .outbox
+        .record("wait-1", &payment().canonical())
+        .unwrap();
+    trial
+        .outbox
+        .mark("wait-1", alm_store::OutboxStatus::Unknown, None)
+        .unwrap();
+    // Save a draft with customer and item so we verify it is hidden while locked and kept after unlock.
+    trial.draw("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), std::num::NonZeroU32::new(2).unwrap())
+        .unwrap();
+    trial
+        .bill_header(crate::bill_entry::Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            crate::bill_entry::HeaderIntent::Save,
+        ))
+        .unwrap();
+    let saved_id = trial.current.as_ref().unwrap().0.id();
+
+    // 71 hours: still open.
+    clock.store(base_ms + 71 * 3_600_000, Ordering::Relaxed);
+    assert!(!trial.offline_locked());
+    let open_html = trial.draw("customers").unwrap();
+    assert!(open_html.contains("Synthetic Customer"));
+
+    // 73 hours: open app crossing the limit reports changed=true on sync_pull without locking mid-typing.
+    clock.store(base_ms + 73 * 3_600_000, Ordering::Relaxed);
+    assert!(trial.offline_locked());
+    let state = Mutex::new(trial);
+    rest.queue_reply("503 Service Unavailable", String::new());
+    let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert!(
+        reply.changed,
+        "crossing 72h must report changed=true so an idle page draws the locked screen"
+    );
+    let locked_html = commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
+    let locked_bill = commands::screen(cmd(&state, "screen"), "bill".into()).unwrap();
+    assert!(locked_html.contains("Connection needed"));
+    assert!(locked_html.contains(r#"data-action="sync_now""#));
+    assert!(locked_html.contains(r#"data-action="rest_logout""#));
+    assert!(!locked_html.contains(r#"data-action="rest_login""#));
+    assert!(!locked_html.contains("Synthetic Customer"));
+    assert!(!locked_bill.contains("Synthetic Lime"));
+    assert!(!locked_bill.contains("Synthetic Customer"));
+    assert!(!locked_html.contains(r#"id="screen-actions""#));
+    let locked_body = locked_html
+        .split(r#"</template><div class="card""#)
+        .nth(1)
+        .unwrap_or(&locked_html);
+    for forbidden in ["authority", "token", "projection"] {
+        assert!(
+            !locked_body.to_lowercase().contains(forbidden),
+            "locked page must not expose '{forbidden}': {locked_body}"
+        );
+    }
+    let blocked =
+        crate::customers::customer_edit(cmd(&state, "customer_edit"), "new".into()).unwrap_err();
+    assert_eq!(blocked, crate::session_policy::OFFLINE_LOCKED);
+    for forbidden in ["authority", "token", "projection"] {
+        assert!(!blocked.to_lowercase().contains(forbidden));
+    }
+
+    // Background check still runs while locked and unlocks on the first good answer, keeping drafts and waiting requests.
+    rest.queue_reply(
+        "200 OK",
+        format!(
+            r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{},"rows":null}}"#,
+            base_ms + 73 * 3_600_000
+        ),
+    );
+    let unlocked_reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert!(unlocked_reply.changed, "unlocking must trigger redraw");
+    let unlocked_html = commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
+    assert!(unlocked_html.contains("Synthetic Customer"));
+    assert_eq!(state.lock().unwrap().outbox.unresolved().unwrap().len(), 1);
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .saved_ids()
+            .unwrap()
+            .contains(&saved_id),
+        "saved draft must survive locking and unlocking"
+    );
+
+    // Clock set back by 1 hour: locked.
+    let mut trial = state.into_inner().unwrap();
+    trial.sync.last_answered_ms = Some(base_ms + 73 * 3_600_000);
+    clock.store(base_ms + 72 * 3_600_000, Ordering::Relaxed);
+    assert!(trial.offline_locked());
+
+    // Empty projection: locked even when clock matches.
+    clock.store(base_ms + 73 * 3_600_000, Ordering::Relaxed);
+    trial.projection.clear().unwrap();
+    assert!(trial.offline_locked());
+}
+
+#[test]
+fn save_without_connection_records_not_run_and_retries_cleanly() {
+    let root = Root::new("sync-save-not-sent");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    let closed = closed_url();
+    trial.rest = Some(RestAuthority::new(&closed, "synthetic").with_token(Role::Owner, &token));
+
+    // Valid token, closed port: NotSent -> plain sentence, nothing unresolved, pressing again saves once.
+    let intent = Intent::SaveCustomer(CustomerContact {
+        name: "Offline Retry Buyer".into(),
+        ..Default::default()
+    });
+    let err = trial.send(&intent).unwrap_err();
+    assert_eq!(err, crate::device::NOT_SENT_MSG);
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
+    let entry = trial.outbox.entries().unwrap().pop().unwrap();
+    assert_eq!(entry.status, alm_store::OutboxStatus::Rejected);
+    assert_eq!(
+        entry.outcome.as_deref(),
+        Some(crate::device::OFFLINE_NOT_RUN)
+    );
+
+    // Now the server is reachable: pressing again saves exactly once.
+    trial.rest = Some(RestAuthority::new(&rest.url, "synthetic").with_token(Role::Owner, &token));
+    let cp = trial.projection.checkpoint().unwrap().unwrap().0;
+    rest.queue_reply("200 OK", r#"{"done":true}"#.into());
+    rest.queue_reply(
+        "200 OK",
+        format!(r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":1746000000000,"rows":null}}"#),
+    );
+    trial.send(&intent).unwrap();
+    assert_eq!(
+        trial
+            .outbox
+            .entries()
+            .unwrap()
+            .iter()
+            .filter(|e| e.status == alm_store::OutboxStatus::Confirmed)
+            .count(),
+        1
+    );
+
+    // Expired access token with no auth answer: refused BEFORE writing to the outbox.
+    let before_entries = trial.outbox.entries().unwrap().len();
+    let offline_session = alm_sync::GoTrueSession::from_stored(
+        &closed,
+        "synthetic",
+        "ref-exp",
+        USER,
+        EMAIL,
+        Role::Owner,
+    );
+    assert!(offline_session.is_expired());
+    trial.session = Some(offline_session);
+    let err2 = trial
+        .send(&Intent::SaveCustomer(CustomerContact {
+            name: "Never Queued Buyer".into(),
+            ..Default::default()
+        }))
+        .unwrap_err();
+    assert_eq!(err2, crate::device::NOT_SENT_MSG);
+    assert_eq!(
+        trial.outbox.entries().unwrap().len(),
+        before_entries,
+        "expired unrenewable token must refuse before writing to the outbox"
+    );
+
+    // Server accepts the request and drops the connection: stays Unknown.
+    let drop_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let drop_addr = drop_listener.local_addr().unwrap();
+    let drop_thread = std::thread::spawn(move || {
+        let (mut stream, _) = drop_listener.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf);
+        drop(stream);
+    });
+    trial.session = Some(
+        alm_sync::GoTrueSession::sign_in(&auth.url, "synthetic", EMAIL, "synthetic-password")
+            .unwrap(),
+    );
+    let fresh_token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest = Some(
+        RestAuthority::new(&format!("http://{drop_addr}"), "synthetic")
+            .with_token(Role::Owner, &fresh_token),
+    );
+    trial.send(&payment()).unwrap_err();
+    drop_thread.join().unwrap();
+    let unknown_req = trial.outbox.unresolved().unwrap()[0].request_id.clone();
+
+    // Retrying an unknown request when nothing is listening returns RETRY_NOT_SENT_MSG and keeps it Unknown.
+    trial.rest =
+        Some(RestAuthority::new(&closed, "synthetic").with_token(Role::Owner, &fresh_token));
+    let retry_err = trial.retry(&unknown_req).unwrap_err();
+    assert_eq!(retry_err, crate::device::RETRY_NOT_SENT_MSG);
+    assert_eq!(
+        trial.outbox.get(&unknown_req).unwrap().unwrap().status,
+        alm_store::OutboxStatus::Unknown,
+        "retry that failed before sending must stay Unknown"
+    );
+}
+
+#[test]
+fn reconnect_background_stores_token_resolves_unknown_and_keeps_retry_confirmed() {
+    let root = Root::new("sync-bg-lookup");
+    let auth = StubAuth::start("owner");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let rest_url = format!("http://{}", listener.local_addr().unwrap());
+    let (lookup_entered_tx, lookup_entered_rx) = channel();
+    let (lookup_release_tx, lookup_release_rx) = channel();
+    let lookup_entered = Arc::new(Mutex::new(Some(lookup_entered_tx)));
+    let lookup_release = Arc::new(Mutex::new(Some(lookup_release_rx)));
+    let saw_pull_after_refresh = Arc::new(AtomicUsize::new(0));
+    let cp_shared = Arc::new(Mutex::new(1u64));
+    let cp_srv = cp_shared.clone();
+    let pull_seen = saw_pull_after_refresh.clone();
+    let le = lookup_entered.clone();
+    let lr = lookup_release.clone();
+    let rest_url_clone = rest_url.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let cp_srv = cp_srv.clone();
+            let pull_seen = pull_seen.clone();
+            let le = le.clone();
+            let lr = lr.clone();
+            std::thread::spawn(move || {
+                let (line, body) = read_http(&mut stream);
+                if line.contains("/rpc/pull_changes") {
+                    pull_seen.fetch_add(1, Ordering::Relaxed);
+                    let cp = *cp_srv.lock().unwrap();
+                    write_http(
+                        &mut stream,
+                        "200 OK",
+                        &format!(
+                            r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":1746000000000,"rows":null}}"#
+                        ),
+                    );
+                } else if line.contains("/rpc/request_lookup") {
+                    if body.contains("unk-committed") {
+                        write_http(
+                            &mut stream,
+                            "200 OK",
+                            r#"{"state":"committed","outcome":{"done":true}}"#,
+                        );
+                    } else if body.contains("unk-missing") {
+                        write_http(&mut stream, "200 OK", r#"{"state":"absent"}"#);
+                    } else if body.contains("unk-race") {
+                        if let Some(tx) = le.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        if let Some(rx) = lr.lock().unwrap().take() {
+                            let _ = rx.recv();
+                        }
+                        write_http(&mut stream, "200 OK", r#"{"state":"absent"}"#);
+                    } else {
+                        write_http(&mut stream, "200 OK", r#"{"state":"absent"}"#);
+                    }
+                } else {
+                    write_http(&mut stream, "404 Not Found", "{}");
+                }
+            });
+        }
+    });
+
+    let store = MemoryStore::default();
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store.clone());
+    trial
+        .settings_rest(&RestForm::new(&rest_url_clone, &auth.url, "synthetic"))
+        .unwrap();
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap();
+    trial.projection.clear().unwrap();
+    let seed = trial.authority.pull(Role::Owner, None).unwrap();
+    trial.store_batch(&seed).unwrap();
+    trial.reload_projection().unwrap();
+    *cp_shared.lock().unwrap() = trial.projection.checkpoint().unwrap().unwrap().0;
+    let old_refresh = store.entries()[USER].clone();
+    saw_pull_after_refresh.store(0, Ordering::Relaxed);
+    let intent = Intent::SaveCustomer(CustomerContact {
+        name: "Lookup Buyer".into(),
+        ..Default::default()
+    });
+    for id in ["unk-committed", "unk-missing", "unk-race"] {
+        trial.outbox.record(id, &intent.canonical()).unwrap();
+        trial
+            .outbox
+            .mark(id, alm_store::OutboxStatus::Unknown, None)
+            .unwrap();
+    }
+    drop(trial);
+
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store.clone());
+    trial.open_saved_session().unwrap();
+    let state = Arc::new(Mutex::new(trial));
+    let s = state.clone();
+    let handle = std::thread::spawn(move || {
+        commands::sync_pull(cmd(&s, "sync_pull"), "customers".into()).unwrap()
+    });
+    lookup_entered_rx.recv_timeout(WAIT).unwrap();
+    // By the time lookup runs after pull, the new refresh token is already stored.
+    assert_ne!(store.entries().get(USER).cloned(), Some(old_refresh));
+    assert_eq!(saw_pull_after_refresh.load(Ordering::Relaxed), 1);
+    // Foreground retry confirms `unk-race` while the background lookup for it is held.
+    state
+        .lock()
+        .unwrap()
+        .outbox
+        .mark(
+            "unk-race",
+            alm_store::OutboxStatus::Confirmed,
+            Some("outcome:done"),
+        )
+        .unwrap();
+    lookup_release_tx.send(()).unwrap();
+    let reply = handle.join().unwrap();
+    assert!(reply.changed);
+    let t = state.lock().unwrap();
+    assert_eq!(
+        t.outbox.get("unk-committed").unwrap().unwrap().status,
+        alm_store::OutboxStatus::Confirmed
+    );
+    assert_eq!(
+        t.outbox.get("unk-missing").unwrap().unwrap().status,
+        alm_store::OutboxStatus::Unknown
+    );
+    assert_eq!(
+        t.outbox.get("unk-race").unwrap().unwrap().status,
+        alm_store::OutboxStatus::Confirmed,
+        "background lookup must not overwrite a retry confirmed meanwhile"
+    );
+}
+
+#[test]
+fn first_check_after_opening_cleans_up_on_refused_token_and_role_change() {
+    for mode in ["refused", "owner-to-manager", "manager-to-owner"] {
+        let root = Root::new(&format!("sync-first-check-{mode}"));
+        let initial_role = if mode == "manager-to-owner" {
+            "manager"
+        } else {
+            "owner"
+        };
+        let auth = StubAuth::start(initial_role);
+        let rest = StubRest::start();
+        let store = MemoryStore::default();
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        trial.credentials = Box::new(store.clone());
+        trial
+            .settings_rest(&RestForm::new(&rest.url, &auth.url, "synthetic"))
+            .unwrap();
+        trial
+            .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+            .unwrap();
+        let seed_role = if mode == "manager-to-owner" {
+            Role::Manager
+        } else {
+            Role::Owner
+        };
+        let seed = trial.authority.pull(seed_role, None).unwrap();
+        trial.store_batch(&seed).unwrap();
+        trial.reload_projection().unwrap();
+        std::fs::create_dir_all(root.0.join("backups")).unwrap();
+        std::fs::write(root.0.join("backups/b.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.0.join("restored")).unwrap();
+        std::fs::write(root.0.join("restored/r.json"), "{}").unwrap();
+        let old_role_file = {
+            let mut key = String::with_capacity(USER.len() * 2);
+            for b in USER.bytes() {
+                key.push_str(&format!("{b:02x}"));
+            }
+            let suffix = match seed_role {
+                Role::Owner => "owner",
+                Role::Manager => "manager",
+            };
+            root.0
+                .join("projections")
+                .join(format!("account-{key}-{suffix}.sqlite3"))
+        };
+        assert!(
+            old_role_file.exists(),
+            "old role projection must exist before check: {}",
+            old_role_file.display()
+        );
+        drop(trial);
+
+        match mode {
+            "refused" => auth.queue_reply(
+                "400 Bad Request",
+                r#"{"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token"}"#.into(),
+            ),
+            "owner-to-manager" => auth.queue_reply(
+                "200 OK",
+                token_json("manager", "ref-mgr", now_secs() + 3600),
+            ),
+            "manager-to-owner" => {
+                auth.queue_reply("200 OK", token_json("owner", "ref-own", now_secs() + 3600))
+            }
+            _ => unreachable!(),
+        }
+
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        trial.credentials = Box::new(store.clone());
+        trial.open_saved_session().unwrap();
+        let state = Mutex::new(trial);
+        let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+        assert!(reply.force, "{mode}");
+        assert!(reply.html.unwrap().contains(r#"data-action="rest_login""#));
+        let t = state.lock().unwrap();
+        assert!(t.signed_out(), "{mode}");
+        assert!(t.projection.checkpoint().unwrap().is_none(), "{mode}");
+        if mode != "refused" {
+            assert!(
+                !old_role_file.exists(),
+                "old role projection file must be deleted on role change ({mode}): {}",
+                old_role_file.display()
+            );
+        }
+        assert!(!root.0.join("backups").exists(), "{mode}");
+        assert!(!root.0.join("restored").exists(), "{mode}");
+        assert!(store.entries().is_empty(), "{mode}");
+        if mode == "manager-to-owner" {
+            assert!(!t.message.contains("no longer an Owner"), "{}", t.message);
+        }
+    }
+}
+
+#[test]
+fn press_pull_timeout_keeps_save_confirmed() {
+    let root = Root::new("sync-press-timeout");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    trial.sync.press_pull_timeout = Duration::from_millis(120);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest = Some(RestAuthority::new(&rest.url, "synthetic").with_token(Role::Owner, &token));
+    rest.queue_reply("200 OK", r#"{"done":true}"#.into());
+    let (entered, release) = rest.hold_next();
+    let intent = Intent::SaveCustomer(CustomerContact {
+        name: "Timed Out Pull Buyer".into(),
+        ..Default::default()
+    });
+    let outcome = trial.send(&intent);
+    assert!(
+        outcome.is_ok(),
+        "save must still count as confirmed: {outcome:?}"
+    );
+    assert!(entered.try_recv().is_ok());
+    let _ = release.send(("503 Service Unavailable", String::new()));
+    let entry = trial.outbox.entries().unwrap().pop().unwrap();
+    assert_eq!(entry.status, alm_store::OutboxStatus::Confirmed);
+}
+
+#[test]
+fn three_failed_checks_emit_one_toast_and_reset_after_success() {
+    let root = Root::new("sync-three-failures");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let cp = trial.projection.checkpoint().unwrap().unwrap().0;
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest = Some(RestAuthority::new(&rest.url, "synthetic").with_token(Role::Owner, &token));
+    let state = Mutex::new(trial);
+
+    for i in 1..=4 {
+        rest.queue_reply("503 Service Unavailable", String::new());
+        let reply = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+        let expected = (i == 3).then_some("Sync problem: will retry (no connection)");
+        assert_eq!(reply.toast.as_deref(), expected, "failure {i}");
+    }
+
+    rest.queue_reply(
+        "200 OK",
+        format!(r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":1746000000000,"rows":null}}"#),
+    );
+    let ok = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+    assert_eq!(ok.toast, None);
+
+    for i in 1..=3 {
+        rest.queue_reply(
+            "404 Not Found",
+            r#"{"code":"PGRST202","message":"no such function"}"#.into(),
+        );
+        let reply = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+        let expected =
+            (i == 3).then_some("Sync problem: will retry (the server's answer could not be used)");
+        assert_eq!(reply.toast.as_deref(), expected, "unusable {i}");
+    }
+}
+
+#[test]
+fn manager_unchanged_pull_sends_as_of_ms_and_does_not_rewrite_or_redraw() {
+    let root = Root::new("sync-mgr-as-of");
+    let auth = StubAuth::start("manager");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let rest_url = format!("http://{}", listener.local_addr().unwrap());
+    let seen_body = Arc::new(Mutex::new(String::new()));
+    let sb = seen_body.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (_, body) = read_http(&mut stream);
+            *sb.lock().unwrap() = body;
+            write_http(
+                &mut stream,
+                "200 OK",
+                r#"{"role":"manager","checkpoint":2,"as_of_ms":1746000060000,"rows":null}"#,
+            );
+        }
+    });
+    let store = MemoryStore::default();
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial
+        .settings_rest(&RestForm::new(&rest_url, &auth.url, "synthetic"))
+        .unwrap();
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap();
+    trial.projection.clear().unwrap();
+    let mut seed = trial.authority.pull(Role::Manager, None).unwrap();
+    seed.checkpoint = 2;
+    seed.as_of_ms = 1_746_000_000_000;
+    trial.store_batch(&seed).unwrap();
+    trial.reload_projection().unwrap();
+    trial.reset_counts();
+    let state = Mutex::new(trial);
+    let reply = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+    assert!(!reply.changed);
+    assert_eq!(state.lock().unwrap().rebuilds(), 0);
+    let sent: serde_json::Value = serde_json::from_str(&seen_body.lock().unwrap()).unwrap();
+    assert_eq!(sent["p_as_of_ms"], 1_746_000_000_000_u64);
+}
+
+#[test]
+fn marker_file_atomic_and_throttled_and_legacy_file_asks_for_password() {
+    use std::sync::atomic::AtomicU64;
+    let root = Root::new("sync-marker-throttle");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let base_ms = 1_746_000_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(base_ms));
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let c = clock.clone();
+    trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base_ms);
+    trial.sync.marker_written_at_ms = None;
+    trial.write_signed_in_record(true).unwrap();
+    let path = root.0.join(crate::dev_authority::SIGNED_IN);
+    assert!(!root.0.join("signed-in-account.txt.tmp").exists());
+    // Within 10 minutes: skipped.
+    clock.store(base_ms + 5 * 60_000, Ordering::Relaxed);
+    trial.mark_synced(base_ms + 5 * 60_000);
+    let last_line = |p: &std::path::Path| -> u64 {
+        std::fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .nth(3)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(last_line(&path), base_ms);
+    // Past 10 minutes: updated atomically.
+    clock.store(base_ms + 11 * 60_000, Ordering::Relaxed);
+    trial.mark_synced(base_ms + 11 * 60_000);
+    assert_eq!(last_line(&path), base_ms + 11 * 60_000);
+
+    // Earlier-build plain account ID asks for the password once.
+    drop(trial);
+    std::fs::write(&path, USER).unwrap();
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store.clone());
+    trial.open_saved_session().unwrap();
+    assert!(trial.signed_out());
+    assert!(!path.exists());
+    assert!(store.entries().is_empty());
+}
+
+#[test]
+fn gst_number_without_connection_returns_not_sent_msg() {
+    let closed = closed_url();
+    let mut rest = Some(RestAuthority::new(&closed, "synthetic").with_token(Role::Owner, "tok"));
+    let mut local = alm_sync::LocalAuthority::new(
+        alm_core::confirmation::demo_fixture::fixture().unwrap(),
+        alm_core::confirmation::demo_fixture::directory(),
+    );
+    let err = crate::dev_authority::allocate_gst(&mut rest, &mut local, 42).unwrap_err();
+    assert_eq!(err, alm_sync::AuthorityError::NotSent);
+}
+
+/// A server that answers by what is asked, each request on its own thread.
+fn shop_server(
+    answer: impl Fn(&str, &str) -> (&'static str, String) + Send + Sync + 'static,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let (line, body) = read_http(&mut stream);
+                let (status, text) = answer(&line, &body);
+                write_http(&mut stream, status, &text);
+            });
+        }
+    });
+    url
+}
+
+/// The shop's rows as a first pull gives them to the Owner.
+fn owner_seed_json(tag: &str) -> String {
+    let root = Root::new(tag);
+    let trial = Trial::open(&root.0, Some(day())).unwrap();
+    let batch = trial.authority.pull(Role::Owner, None).unwrap();
+    encoded_batch(
+        Role::Owner,
+        batch.checkpoint,
+        now_secs() * 1000,
+        batch.snapshot.unwrap(),
+    )
+}
+
+/// A shop's server: everything on a first pull (after `slow`), nothing new later, `lookup` for a
+/// waiting request, and every command done.
+fn shop_stub(seed: String, slow: Duration, lookup: (&'static str, &'static str)) -> String {
+    shop_server(move |line, body| {
+        if line.contains("request_lookup") {
+            return (lookup.0, lookup.1.to_owned());
+        }
+        if line.contains("pull_changes") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            return if let Some(cp) = asked["p_checkpoint"].as_u64() {
+                let at = now_secs() * 1000;
+                (
+                    "200 OK",
+                    format!(
+                        r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{at},"full":false,"rows":null}}"#
+                    ),
+                )
+            } else {
+                std::thread::sleep(slow);
+                ("200 OK", seed.clone())
+            };
+        }
+        ("200 OK", r#"{"done":true}"#.to_owned())
+    })
+}
+
+const COMMITTED_LOOKUP: (&str, &str) =
+    ("200 OK", r#"{"state":"committed","outcome":{"done":true}}"#);
+const ABSENT_LOOKUP: (&str, &str) = ("200 OK", r#"{"state":"absent"}"#);
+
+fn record_unknown(trial: &mut Trial, id: &str) {
+    trial.outbox.record(id, &payment().canonical()).unwrap();
+    trial
+        .outbox
+        .mark(id, alm_store::OutboxStatus::Unknown, None)
+        .unwrap();
+}
+
+fn outbox_status(trial: &Trial, id: &str) -> Option<alm_store::OutboxStatus> {
+    trial.outbox.get(id).unwrap().map(|entry| entry.status)
+}
+
+#[test]
+fn signing_in_again_looks_up_a_request_left_unknown() {
+    let root = Root::new("proof-signin-lookup");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("proof-seed-1"),
+        Duration::ZERO,
+        COMMITTED_LOOKUP,
+    );
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "left-unknown");
+    trial.rest_logout().unwrap();
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert_eq!(
+        outbox_status(&state.lock().unwrap(), "left-unknown"),
+        Some(alm_store::OutboxStatus::Confirmed),
+        "the server has it: neither the sign-in nor the next check asked"
+    );
+}
+
+#[test]
+fn check_status_right_after_opening_asks_the_server() {
+    let root = Root::new("proof-check-status");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("proof-seed-2"),
+        Duration::ZERO,
+        COMMITTED_LOOKUP,
+    );
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "waiting");
+    drop(trial);
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.open_saved_session().unwrap();
+    let state = Mutex::new(trial);
+    let page = crate::device::account::outbox_check(cmd(&state, "outbox_check")).unwrap();
+    assert!(
+        !page.contains("Status checked")
+            || outbox_status(&state.lock().unwrap(), "waiting")
+                == Some(alm_store::OutboxStatus::Confirmed),
+        "the page says the status was checked, and the request the server has is still unknown"
+    );
+}
+
+#[test]
+fn check_status_without_a_connection_does_not_say_it_was_checked() {
+    let root = Root::new("proof-check-offline");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    record_unknown(&mut trial, "waiting");
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, &token));
+    let state = Mutex::new(trial);
+    let said = match crate::device::account::outbox_check(cmd(&state, "outbox_check")) {
+        Ok(page) => page,
+        Err(error) => error,
+    };
+    assert!(!said.contains("Status checked"), "nothing could be checked");
+}
+
+#[test]
+fn a_refused_lookup_does_not_end_the_session_or_drop_the_request() {
+    let root = Root::new("proof-lookup-denied");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("proof-seed-4"),
+        Duration::ZERO,
+        ("400 Bad Request", r#"{"code":"ALM06","message":"denied"}"#),
+    );
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "refused-lookup");
+    trial.sync.need_outbox_lookup = true;
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let trial = state.lock().unwrap();
+    assert!(
+        trial.session.is_some() && !trial.revoked,
+        "the pull just before had said the account has access"
+    );
+    assert_eq!(
+        outbox_status(&trial, "refused-lookup"),
+        Some(alm_store::OutboxStatus::Unknown)
+    );
+}
+
+#[test]
+fn a_retry_without_a_connection_does_not_say_nothing_was_saved() {
+    let root = Root::new("proof-retry-words");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    record_unknown(&mut trial, "maybe-saved");
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, &token));
+    let error = trial.retry("maybe-saved").unwrap_err();
+    assert!(
+        !error.contains("nothing was saved"),
+        "the first attempt may have been saved: {error}"
+    );
+}
+
+#[test]
+fn the_locked_page_is_drawn_once_and_not_every_minute() {
+    use std::sync::atomic::AtomicU64;
+    let root = Root::new("proof-locked-redraw");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let base = 1_746_000_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(base));
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let c = clock.clone();
+    trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base);
+    trial.draw("customers").unwrap();
+    clock.store(base + 73 * 3_600_000, Ordering::Relaxed);
+    let state = Mutex::new(trial);
+    let ask = || commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert!(ask().changed);
+    let page = commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
+    assert!(page.contains("Connection needed"));
+    assert!(
+        !ask().changed,
+        "nothing changed since the locked page was drawn"
+    );
+}
+
+#[test]
+fn a_clock_set_back_is_named_on_the_locked_page() {
+    use std::sync::atomic::AtomicU64;
+    let root = Root::new("proof-locked-clock");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let base = 1_746_000_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(base - 48 * 3_600_000));
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let c = clock.clone();
+    trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base);
+    let page = trial.draw("bill").unwrap();
+    let words = page.rsplit("Connection needed").next().unwrap();
+    assert!(
+        words.contains("clock") || words.contains("date"),
+        "'no answer since' a day still to come does not tell anyone to put the clock right: {words}"
+    );
+}
+
+#[test]
+fn a_restore_waits_longer_for_the_full_copy_than_a_save() {
+    let root = Root::new("proof-restore-slow");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("proof-seed-8"),
+        Duration::from_millis(900),
+        COMMITTED_LOOKUP,
+    );
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    let name = trial.backup_create().unwrap();
+    trial.sync.press_pull_timeout = Duration::from_millis(300);
+    let restored = trial.backup_restore(&name);
+    assert!(
+        restored.is_ok(),
+        "everything of a big shop takes longer than the changes after a save: {restored:?}"
+    );
+}
+
+#[test]
+fn a_failed_check_leaves_no_words_about_saving_on_the_next_page() {
+    let root = Root::new("proof-refresh-words");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let closed = closed_url();
+    trial.session = Some(alm_sync::GoTrueSession::from_stored(
+        &closed,
+        "synthetic",
+        "refresh-1",
+        USER,
+        EMAIL,
+        Role::Owner,
+    ));
+    trial.rest = Some(RestAuthority::new(&closed, "synthetic"));
+    trial.refresh().unwrap();
+    let page = trial.draw("customers").unwrap();
+    assert!(!page.contains("nothing was saved"), "nobody pressed Save");
+}
+
+/// Records the first command it gets and is gone afterwards, as when the connection drops
+/// between two requests of one press.
+fn gone_after_one_command() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (line, _) = read_http(&mut stream);
+        kept.lock().unwrap().push(line);
+        drop(listener);
+        write_http(&mut stream, "200 OK", r#"{"done":true}"#);
+    });
+    (url, seen)
+}
+
+#[test]
+fn half_a_press_that_was_saved_is_not_called_nothing() {
+    let root = Root::new("proof-half-saved");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    let (url, seen) = gone_after_one_command();
+    trial.rest = Some(RestAuthority::new(&url, "synthetic").with_token(Role::Owner, &token));
+    let form: crate::settings::Profile = serde_json::from_value(json!({
+        "name": "Shop", "tagline": "", "owner": "", "mobile": "", "address": "",
+        "loading": "2", "loading_was": "0", "gstin": "", "fssai": "",
+        "reorder": "9", "reorder_was": "5"
+    }))
+    .unwrap();
+    let error = trial.settings_profile(&form, 100).unwrap_err();
+    assert_eq!(seen.lock().unwrap().len(), 1, "the reorder level was saved");
+    assert!(
+        !error.contains("nothing was saved"),
+        "one of the two was: {error}"
+    );
+}
+
+#[test]
+fn a_payment_found_saved_later_is_not_recorded_twice_by_pressing_again() {
+    let root = Root::new("proof-pay-twice");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    // The server records every payment; the answer to the first one is lost.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let paid = Arc::new(AtomicUsize::new(0));
+    let count = paid.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (line, body) = read_http(&mut stream);
+            if line.contains("/rpc/record_receipt") {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    continue;
+                }
+                write_http(&mut stream, "200 OK", r#"{"done":true}"#);
+            } else if line.contains("/rpc/request_lookup") {
+                write_http(
+                    &mut stream,
+                    "200 OK",
+                    r#"{"state":"committed","outcome":{"done":true}}"#,
+                );
+            } else {
+                let asked: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let (cp, at) = (&asked["p_checkpoint"], now_secs() * 1000);
+                write_http(
+                    &mut stream,
+                    "200 OK",
+                    &format!(
+                        r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{at},"full":false,"rows":null}}"#
+                    ),
+                );
+            }
+        }
+    });
+    trial.rest = Some(RestAuthority::new(&url, "synthetic").with_token(Role::Owner, &token));
+    trial.send(&payment()).unwrap_err();
+    assert_eq!(paid.load(Ordering::Relaxed), 1);
+    // The connection is back and the check finds the payment saved. The dialog is still open.
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
+    trial
+        .send_saying(&payment(), |_| "Recorded".into())
+        .unwrap();
+    assert_eq!(
+        paid.load(Ordering::Relaxed),
+        1,
+        "the press after 'the outcome is unknown' recorded it a second time"
+    );
+    // It says so, and a payment that really is a second one can still be recorded.
+    let said = "The payment was saved the first time ✓ Nothing new was recorded.";
+    assert!(trial.message.starts_with(said), "{}", trial.message);
+    trial
+        .send_saying(&payment(), |_| "Recorded".into())
+        .unwrap();
+    assert_eq!(paid.load(Ordering::Relaxed), 2);
+    assert_eq!(trial.message, "Recorded");
+}
+
+/// Makes this account's own database unreadable.
+fn break_account_file(root: &std::path::Path) {
+    let key: String = USER.bytes().map(|b| format!("{b:02x}")).collect();
+    let file = root
+        .join("manager-accounts")
+        .join(format!("account-{key}.sqlite3"));
+    assert!(file.exists());
+    for suffix in ["-wal", "-shm"] {
+        let mut name = file.clone().into_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+    std::fs::write(&file, vec![b'x'; 4096]).unwrap();
+}
+
+#[test]
+fn opening_with_an_unreadable_account_file_does_not_sign_in_over_another_accounts_files() {
+    let root = Root::new("proof-half-open");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    drop(trial);
+    break_account_file(&root.0);
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store.clone());
+    trial.open_saved_session().unwrap_err();
+    assert!(
+        trial.signed_out(),
+        "signed in, but the drafts, the outbox and the shop's copy are those of '{}'",
+        trial.account
+    );
+    assert_eq!(store.entries().len(), 1, "it may open the next time");
+}
+
+#[test]
+fn signing_in_with_an_unreadable_account_file_does_not_either() {
+    let root = Root::new("proof-half-login");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    trial.rest_logout().unwrap();
+    drop(trial);
+    break_account_file(&root.0);
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(MemoryStore::default());
+    trial
+        .rest_login(&LoginForm::new(EMAIL, "synthetic-password"))
+        .unwrap_err();
+    assert!(
+        trial.signed_out(),
+        "signed in, but the drafts, the outbox and the shop's copy are those of '{}'",
+        trial.account
+    );
+}
+
+#[test]
+fn opened_without_a_connection_the_footer_names_the_last_answer() {
+    use std::sync::atomic::AtomicU64;
+    let root = Root::new("proof-footer-since");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let base = 1_746_000_000_000_u64;
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let clock = Arc::new(AtomicU64::new(base));
+    let c = clock.clone();
+    trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
+    trial.sync.last_answered_ms = Some(base);
+    trial.write_signed_in_record(true).unwrap();
+    drop(trial);
+    // Opened 20 hours later; neither service answers.
+    auth.queue_reply("503 Service Unavailable", String::new());
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.clock = Some(Arc::new(move || base + 20 * 3_600_000));
+    trial.open_saved_session().unwrap();
+    let state = Mutex::new(trial);
+    let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let last = alm_core::projection::activity_time(base, 0);
+    assert!(
+        reply
+            .authority
+            .contains(&format!("No connection since {last}")),
+        "the figures are from {last}, and the footer says: {}",
+        reply.authority
+    );
+}
+
+#[test]
+fn the_locked_page_has_the_devices_theme() {
+    let root = Root::new("proof-locked-theme");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    trial.projection.clear().unwrap();
+    let page = trial.draw("bill").unwrap();
+    assert!(page.contains("Connection needed"));
+    assert!(
+        page.contains(r#"id="screen-theme""#),
+        "a device set to dark opens on a white page"
+    );
+}
+
+#[test]
+fn pressing_again_after_a_lost_answer_sends_the_same_request() {
+    let root = Root::new("proof-press-again");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    let before = trial.outbox.entries().unwrap().len();
+    // The answer to the first payment request is lost.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let kept = ids.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let (line, body) = read_http(&mut stream);
+            if line.contains("/rpc/record_receipt") {
+                let asked: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let mut ids = kept.lock().unwrap();
+                ids.push(asked["p_request_id"].as_str().unwrap().to_owned());
+                if ids.len() == 1 {
+                    continue;
+                }
+                write_http(&mut stream, "200 OK", r#"{"done":true}"#);
+            } else if line.contains("/rpc/request_lookup") {
+                write_http(&mut stream, ABSENT_LOOKUP.0, ABSENT_LOOKUP.1);
+            } else {
+                write_http(&mut stream, "503 Service Unavailable", "");
+            }
+        }
+    });
+    trial.rest = Some(RestAuthority::new(&url, "synthetic").with_token(Role::Owner, &token));
+    trial.send(&payment()).unwrap_err();
+    trial
+        .send(&payment())
+        .expect("the same request again can do no harm: the server answers what it did");
+    let ids = ids.lock().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1], "a new number could record it twice");
+    assert_eq!(trial.outbox.entries().unwrap().len(), before + 1);
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
+}
+
+#[test]
+fn unseen_confirmed_survives_restart_and_background_check_emits_toast() {
+    let root = Root::new("sync-unseen-restart");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("sync-unseen-seed"),
+        Duration::ZERO,
+        COMMITTED_LOOKUP,
+    );
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "waiting-restart");
+    trial.sync.need_outbox_lookup = true;
+    let state = Mutex::new(trial);
+    let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert_eq!(
+        reply.toast.as_deref(),
+        Some("Saved on the server: the payment ✓")
+    );
+    assert!(reply.toast_good, "it is good news, not a warning");
+    let before = state.lock().unwrap().outbox.entries().unwrap().len();
+    drop(state);
+
+    // Reopen the app: the unseen confirmed guard must persist in SQLite.
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.open_saved_session().unwrap();
+    trial
+        .send_saying(&payment(), |_| "Recorded".into())
+        .unwrap();
+    let said = "The payment was saved the first time ✓ Nothing new was recorded.";
+    assert!(trial.message.starts_with(said), "{}", trial.message);
+    assert_eq!(
+        trial.outbox.entries().unwrap().len(),
+        before,
+        "nothing new was sent"
+    );
+}
+
+#[test]
+fn new_product_found_saved_by_background_check_is_not_created_twice() {
+    let root = Root::new("sync-product-retry");
+    let auth = StubAuth::start("owner");
+    let saved = Arc::new(AtomicUsize::new(0));
+    let count = saved.clone();
+    let seed = owner_seed_json("sync-product-seed");
+    let url = shop_server(move |line, body| {
+        if line.contains("/rpc/save_product") {
+            count.fetch_add(1, Ordering::Relaxed);
+            return ("503 Service Unavailable", String::new());
+        }
+        if line.contains("request_lookup") {
+            return (COMMITTED_LOOKUP.0, COMMITTED_LOOKUP.1.to_owned());
+        }
+        if line.contains("pull_changes") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            return if let Some(cp) = asked["p_checkpoint"].as_u64() {
+                (
+                    "200 OK",
+                    format!(
+                        r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{},"full":false,"rows":null}}"#,
+                        now_secs() * 1000
+                    ),
+                )
+            } else {
+                ("200 OK", seed.clone())
+            };
+        }
+        ("200 OK", r#"{"done":true}"#.to_owned())
+    });
+    let (trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    let state = Mutex::new(trial);
+    crate::products::product_new(cmd(&state, "product_new")).unwrap();
+    let form: crate::products::Form = serde_json::from_value(json!({
+        "item": "Retry Juice", "brand": "Syn", "buy": "50", "sell": "80", "reorder": "5"
+    }))
+    .unwrap();
+    assert!(state.lock().unwrap().product_save(&form).is_err());
+    assert_eq!(saved.load(Ordering::Relaxed), 1);
+    let first_id = state.lock().unwrap().products.pending_new_id;
+    assert!(first_id.is_some());
+    commands::sync_pull(cmd(&state, "sync_pull"), "products".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
+    trial.product_save(&form).unwrap();
+    assert_eq!(saved.load(Ordering::Relaxed), 1);
+    let said = "The product was saved the first time ✓ Nothing new was recorded.";
+    assert!(trial.message.starts_with(said), "{}", trial.message);
+    assert!(
+        trial.products.pending_new_id.is_none(),
+        "the form closed: what is typed next is a new product"
+    );
+}
+
+#[test]
+fn gst_bill_lost_answer_retries_same_request_and_does_not_duplicate() {
+    let root = Root::new("sync-gst-retry");
+    let auth = StubAuth::start("owner");
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let kept = ids.clone();
+    let seed = owner_seed_json("sync-gst-seed");
+    let url = shop_server(move |line, body| {
+        if line.contains("/rpc/allocate_gst_bill_number") {
+            return ("200 OK", "10".to_owned());
+        }
+        if line.contains("/rpc/save_gst_bill") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            let mut list = kept.lock().unwrap();
+            list.push(asked["p_request_id"].as_str().unwrap().to_owned());
+            if list.len() == 1 {
+                return ("503 Service Unavailable", String::new());
+            }
+            return ("200 OK", r#"{"done":true}"#.to_owned());
+        }
+        if line.contains("/rpc/request_lookup") {
+            return (ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.to_owned());
+        }
+        if line.contains("pull_changes") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            return if let Some(cp) = asked["p_checkpoint"].as_u64() {
+                (
+                    "200 OK",
+                    format!(
+                        r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{},"full":false,"rows":null}}"#,
+                        now_secs() * 1000
+                    ),
+                )
+            } else {
+                ("200 OK", seed.clone())
+            };
+        }
+        ("200 OK", r#"{"done":true}"#.to_owned())
+    });
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    trial.gst_new_form().unwrap();
+    assert!(trial.gst_submit(gst_terms(), 1000).is_err());
+    assert!(trial.gst_submit(gst_terms(), 2000).is_ok());
+    let list = ids.lock().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0], list[1], "GST retry must reuse the same request ID");
+}
+
+/// A GST invoice of one line, as the form's Save sends it.
+fn gst_terms() -> std::collections::HashMap<String, String> {
+    [
+        ("customer", "Synthetic Buyer"),
+        ("date", "2025-04-30"),
+        ("item_0", "Synthetic Lime"),
+        ("hsn_0", "22029090"),
+        ("unit_0", "Pkt"),
+        ("qty_0", "1"),
+        ("rate_0", "120"),
+        ("gst_0", "12"),
+        ("pack_0", "1"),
+        ("intent", "save"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+#[test]
+fn backup_restore_partial_save_does_not_say_nothing_was_saved() {
+    let root = Root::new("sync-backup-partial");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let backup_name = trial.backup_create().unwrap();
+    let seed = owner_seed_json("sync-backup-partial-seed");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = read_http(&mut stream);
+        drop(listener);
+        write_http(&mut stream, "200 OK", &seed);
+    });
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest = Some(RestAuthority::new(&url, "synthetic").with_token(Role::Owner, &token));
+    let err = trial.backup_restore(&backup_name).unwrap_err();
+    assert!(
+        !err.contains("nothing was saved"),
+        "backup data was already restored on device: {err}"
+    );
+}
+
+/// A bill of one packet, saved in New Bill and not posted.
+fn saved_bill(trial: &mut Trial) -> alm_core::DraftId {
+    trial.draw("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), std::num::NonZeroU32::MIN)
+        .unwrap();
+    trial
+        .bill_header(
+            serde_json::from_value(json!({
+                "customer": "batch1-customer", "date": "2025-04-30", "intent": "save"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    trial.current.as_ref().unwrap().0.id()
+}
+
+/// Bill 1, posted by the Owner in the built-in simulation.
+fn posted_bill(trial: &mut Trial) -> alm_core::DraftId {
+    saved_bill(trial);
+    let terms: crate::billing::Terms =
+        serde_json::from_value(json!({"date": "2025-04-30", "paid": "0"})).unwrap();
+    trial.sale_prepare(&terms).unwrap();
+    let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+    trial.sale_confirm(serial).unwrap();
+    trial.local_draft(1)
+}
+
+/// What the server holds, asked again.
+fn bill_is_cancelled(trial: &mut Trial, id: alm_core::DraftId) -> bool {
+    let stored = trial.projected().unwrap();
+    let sale = stored.snapshot.sales.iter().find(|s| s.draft_id == id);
+    sale.unwrap().cancelled
+}
+
+fn cancel_bill(trial: &mut Trial, id: alm_core::DraftId) -> Result<(), String> {
+    trial.sale_cancel(&std::collections::HashMap::from([(
+        "id".to_owned(),
+        id.to_string(),
+    )]))
+}
+
+#[test]
+fn cancelling_again_after_undo_cancels_the_bill() {
+    let root = Root::new("again-cancel-undo-cancel");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = posted_bill(&mut trial);
+    trial.authority.lose_next_response();
+    cancel_bill(&mut trial, id).unwrap_err();
+    assert!(
+        bill_is_cancelled(&mut trial, id),
+        "the server has the cancel"
+    );
+    trial.sale_restore(id).unwrap();
+    assert!(!bill_is_cancelled(&mut trial, id));
+    cancel_bill(&mut trial, id).unwrap();
+    let said = trial.message.clone();
+    assert!(
+        bill_is_cancelled(&mut trial, id),
+        "the page says '{said}' and the bill still counts as sold"
+    );
+}
+
+#[test]
+fn a_value_set_back_after_a_lost_answer_is_saved() {
+    let root = Root::new("again-godown-back");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let save = |trial: &mut Trial, cases: &str| {
+        crate::godown::save(
+            trial,
+            &crate::godown::Row {
+                item: "Synthetic Lime".into(),
+                cases: cases.into(),
+                note: String::new(),
+            },
+        )
+    };
+    trial.authority.lose_next_response();
+    save(&mut trial, "5").unwrap_err();
+    save(&mut trial, "7").unwrap();
+    save(&mut trial, "5").unwrap();
+    let said = trial.message.clone();
+    let rows = trial.projected().unwrap().snapshot.godown;
+    assert_eq!(rows[0].cases, 5, "the page says '{said}'");
+}
+
+#[test]
+fn a_cancel_found_saved_and_then_undone_can_be_made_again() {
+    let root = Root::new("again-cancel-found");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = posted_bill(&mut trial);
+    trial.authority.lose_next_response();
+    cancel_bill(&mut trial, id).unwrap_err();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
+    trial.sale_restore(id).unwrap();
+    let again = cancel_bill(&mut trial, id);
+    assert!(
+        bill_is_cancelled(&mut trial, id),
+        "the bill counts as sold, and the press answers {again:?}"
+    );
+}
+
+#[test]
+fn a_bill_found_saved_opens_on_the_next_press() {
+    use alm_core::confirmation::PaymentMode::Cash;
+    let root = Root::new("again-bill-found");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.set_owner(false).unwrap();
+    saved_bill(&mut trial);
+    trial.draw("bill").unwrap();
+    trial.authority.lose_next_response();
+    trial.bill_post_in("0", Cash).unwrap_err();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "bill".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
+    let again = trial.bill_post_in("0", Cash);
+    assert_eq!(trial.authority.posted_count(), 1);
+    assert!(
+        matches!(again, Ok(Some(_))),
+        "there can be no second bill from this draft; the press answers {again:?}"
+    );
+}
+
+#[test]
+fn a_double_tap_does_not_record_a_second_payment() {
+    let root = Root::new("again-double-tap");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial
+        .receipt_open("customers", Some("batch1-customer"))
+        .unwrap();
+    let customer_q = trial.payment_dialog.as_ref().unwrap().customer_q.clone();
+    let save = |trial: &mut Trial| {
+        let terms: crate::receipts::DialogTerms = serde_json::from_value(json!({
+            "customer": "batch1-customer", "customer_q": customer_q, "amount": "500",
+            "mode": "Cash", "date": "2025-04-30", "note": ""
+        }))
+        .unwrap();
+        trial.receipt_dialog_save(terms)
+    };
+    trial.authority.lose_next_response();
+    save(&mut trial).unwrap_err();
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    let mut trial = state.into_inner().unwrap();
+    // The page sends both taps, one right after the other.
+    let taps = [save(&mut trial), save(&mut trial)];
+    let paid = trial.projected().unwrap().snapshot.receipts.len();
+    assert_eq!(paid, 1, "nobody has read the first answer yet: {taps:?}");
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_is_told_in_plain_words() {
+    let root = Root::new("again-file-words");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    drop(trial);
+    break_account_file(&root.0);
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    let said = trial.open_saved_session().unwrap_err();
+    assert!(!said.contains("SQLite"), "the sign-in page says: {said}");
+}
+
+/// The next background check, which looks up what waits since the lost answer.
+fn checked(trial: Trial) -> Trial {
+    let state = Mutex::new(trial);
+    commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
+    state.into_inner().unwrap()
+}
+
+/// The app closed and opened again. Opening the simulation looks up what waits as well.
+fn reopened(root: &Root, trial: Trial) -> Trial {
+    drop(trial);
+    Trial::open(&root.0, Some(day())).unwrap()
+}
+
+#[test]
+fn a_bill_saved_before_the_app_was_opened_again_opens_on_the_next_press() {
+    use alm_core::confirmation::PaymentMode::Cash;
+    for review in [false, true] {
+        let root = Root::new(&format!("again-once-reopened-{review}"));
+        let post = |trial: &mut Trial| {
+            if !review {
+                trial.draw("bill")?;
+                return trial.bill_post_in("0", Cash);
+            }
+            let terms = json!({"date": "2025-04-30", "paid": "0"});
+            trial.sale_prepare(&serde_json::from_value(terms).unwrap())?;
+            let serial = trial.posting.pending(Role::Owner).unwrap().serial();
+            trial.sale_confirm_in(serial)
+        };
+        let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+        let id = saved_bill(&mut trial);
+        trial.authority.lose_next_response();
+        post(&mut trial).unwrap_err();
+
+        let mut trial = reopened(&root, trial);
+        trial.bill_open(id).unwrap();
+        assert_eq!(post(&mut trial), Ok(Some(1)), "from the review: {review}");
+        assert!(trial.message.starts_with("Bill #1 "), "{}", trial.message);
+        assert_eq!(trial.print_view, Some(id.to_string()), "the bill opens");
+        assert_eq!(trial.authority.posted_count(), 1);
+    }
+}
+
+#[test]
+fn a_state_set_before_the_app_was_opened_again_is_set_anew() {
+    let root = Root::new("again-state-reopened");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = posted_bill(&mut trial);
+    trial.authority.lose_next_response();
+    cancel_bill(&mut trial, id).unwrap_err();
+
+    let mut trial = reopened(&root, trial);
+    assert!(bill_is_cancelled(&mut trial, id));
+    trial.sale_restore(id).unwrap();
+    let mut trial = reopened(&root, trial);
+    cancel_bill(&mut trial, id).unwrap();
+    assert!(bill_is_cancelled(&mut trial, id));
+}
+
+#[test]
+fn a_payment_saved_before_the_app_was_opened_again_is_told_once_and_not_repeated() {
+    let root = Root::new("again-another-reopened");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let pay = |trial: &mut Trial| {
+        trial
+            .receipt_open("customers", Some("batch1-customer"))
+            .unwrap();
+        let customer_q = trial.payment_dialog.as_ref().unwrap().customer_q.clone();
+        let terms = json!({
+            "customer": "batch1-customer", "customer_q": customer_q, "amount": "500",
+            "mode": "Cash", "date": "2025-04-30", "note": ""
+        });
+        trial.receipt_dialog_save(serde_json::from_value(terms).unwrap())
+    };
+    let paid = |trial: &mut Trial| trial.projected().unwrap().snapshot.receipts.len();
+    trial.authority.lose_next_response();
+    pay(&mut trial).unwrap_err();
+
+    let mut trial = reopened(&root, trial);
+    pay(&mut trial).unwrap();
+    assert_eq!(paid(&mut trial), 1);
+    assert_eq!(
+        trial.message,
+        "The payment was saved the first time ✓ Nothing new was recorded. To add a second one, enter it again."
+    );
+    assert!(trial.payment_dialog.is_none(), "it closes as after a save");
+    // Entered afresh it is a second one, also after the app was closed.
+    let mut trial = reopened(&root, trial);
+    pay(&mut trial).unwrap();
+    assert_eq!(paid(&mut trial), 2);
+    assert!(!trial.message.contains("first time"), "{}", trial.message);
+}
+
+/// A new purchase order of one line, five cases.
+fn order() -> Intent {
+    Intent::SavePurchaseOrder(alm_sync::PurchaseOrderTerms {
+        supplier: Some((None, "Synthetic Supplier".into())),
+        date: Some(day()),
+        note: String::new(),
+        lines: vec![alm_sync::PurchaseLineTerms {
+            item: "Synthetic Lime".into(),
+            product: Some(1),
+            ordered: 5,
+            rate: alm_core::Money::from_minor_units(10_000),
+        }],
+    })
+}
+
+#[test]
+fn goods_received_and_an_order_deleted_by_the_first_press_are_done_on_the_next_one() {
+    let root = Root::new("again-order-buttons");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let alm_sync::Outcome::Created(po) = trial.send(&order()).unwrap() else {
+        panic!("expected a new order");
+    };
+    let receive = |trial: &mut Trial| {
+        trial.po_receive_save(std::collections::HashMap::from([(
+            "po".to_owned(),
+            po.to_string(),
+        )]))
+    };
+    trial.po_receive_open(po).unwrap();
+    trial.authority.lose_next_response();
+    receive(&mut trial).unwrap_err();
+    let received = trial.authority.checkpoint();
+    let mut trial = checked(trial);
+    receive(&mut trial).unwrap();
+    assert_eq!(trial.authority.checkpoint(), received, "received once");
+    assert!(
+        trial.message.starts_with("Goods received ✓"),
+        "{}",
+        trial.message
+    );
+    assert!(trial.receiving.is_none(), "the dialog closed");
+
+    trial.po_delete_open(po).unwrap();
+    trial.authority.lose_next_response();
+    trial.po_delete().unwrap_err();
+    let deleted = trial.authority.checkpoint();
+    let mut trial = checked(trial);
+    trial.po_delete().unwrap();
+    assert_eq!(trial.authority.checkpoint(), deleted);
+    assert!(trial.po_delete.is_none(), "the question closed");
+}
+
+#[test]
+fn a_default_that_may_be_saved_is_not_called_unsaved_when_the_connection_goes() {
+    let root = Root::new("again-settings-offline");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let mut form: crate::settings::Profile = serde_json::from_value(json!({
+        "name": "Shop", "loading": "2", "loading_was": "0", "gstin": "", "fssai": "",
+        "reorder": "5", "reorder_was": "5"
+    }))
+    .unwrap();
+    // The stub answers 503: the default may have been saved.
+    trial.settings_profile(&form, 100).unwrap_err();
+    // Pressed again once the token has run out, with nothing listening.
+    let closed = closed_url();
+    trial.session = Some(alm_sync::GoTrueSession::from_stored(
+        &closed,
+        "synthetic",
+        "refresh-1",
+        USER,
+        EMAIL,
+        Role::Owner,
+    ));
+    trial.rest = Some(RestAuthority::new(&closed, "synthetic"));
+    assert_eq!(
+        trial.settings_profile(&form, 200),
+        Err(crate::device::RETRY_NOT_SENT_MSG.into())
+    );
+    form.loading = "3".into();
+    assert_eq!(
+        trial.settings_profile(&form, 300),
+        Err(crate::device::NOT_SENT_MSG.into()),
+        "₹3 was never sent"
+    );
+}
+
+#[test]
+fn what_adds_one_more_each_time_is_added_once_after_a_lost_answer() {
+    let root = Root::new("again-another-kinds");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let adds = [
+        (
+            "Cash Book day",
+            Intent::SaveCashDay {
+                id: None,
+                date: day(),
+                amounts: alm_core::confirmation::manual_cashbook::CashBookAmounts::ZERO,
+                notes: None,
+            },
+        ),
+        ("purchase order", order()),
+        (
+            "crate template",
+            Intent::SaveCrate(alm_sync::CrateTerms {
+                id: None,
+                name: "Twice Crate".into(),
+                price: alm_core::Money::from_minor_units(10_000),
+                components: vec![(1, 1, false)],
+            }),
+        ),
+    ];
+    for (name, intent) in adds {
+        let press = |trial: &mut Trial| trial.send_saying(&intent, |_| "Saved".into());
+        trial.authority.lose_next_response();
+        press(&mut trial).unwrap_err();
+        let sent = trial.authority.checkpoint();
+        // Nothing has asked since: the press itself finds it saved.
+        press(&mut trial).unwrap();
+        assert_eq!(trial.authority.checkpoint(), sent, "{name}");
+        let said = format!("The {name} was saved the first time ✓");
+        assert!(trial.message.starts_with(&said), "{}", trial.message);
+        press(&mut trial).unwrap();
+        assert!(trial.authority.checkpoint() > sent, "{name}");
+        assert_eq!(trial.message, "Saved");
+    }
+}
+
+#[test]
+fn pressing_again_sends_nothing_while_the_server_does_not_say_what_it_holds() {
+    use crate::device::NOT_CHECKED_MSG;
+    let auth = StubAuth::start("owner");
+    let answers = [
+        (
+            "refused",
+            ("400 Bad Request", r#"{"code":"ALM06","message":"denied"}"#),
+            NOT_CHECKED_MSG,
+        ),
+        ("unusable", ("200 OK", r#"{"state":"?"}"#), NOT_CHECKED_MSG),
+        (
+            "none",
+            ("503 Service Unavailable", ""),
+            "No answer from the server: it may or may not have been saved. Press again: it will not be saved twice.",
+        ),
+    ];
+    for (name, lookup, words) in answers {
+        let root = Root::new(&format!("again-lookup-{name}"));
+        let sent = Arc::new(AtomicUsize::new(0));
+        let count = sent.clone();
+        let url = shop_server(move |line, _| {
+            if line.contains("/rpc/request_lookup") {
+                return (lookup.0, lookup.1.to_owned());
+            }
+            if line.contains("/rpc/record_receipt") {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+            ("503 Service Unavailable", String::new())
+        });
+        let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+        record_unknown(&mut trial, "waiting");
+        assert_eq!(trial.send(&payment()), Err(words.into()));
+        assert_eq!(sent.load(Ordering::Relaxed), 0, "{name}");
+        assert_eq!(
+            outbox_status(&trial, "waiting"),
+            Some(alm_store::OutboxStatus::Unknown)
+        );
+        assert_eq!(trial.outbox.entries().unwrap().len(), 1);
+        assert!(trial.session.is_some() && !trial.revoked, "{name}");
+    }
+}
+
+#[test]
+fn pressing_again_without_a_connection_leaves_the_request_unknown() {
+    let root = Root::new("again-lookup-offline");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    record_unknown(&mut trial, "waiting");
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, &token));
+    assert_eq!(
+        trial.send(&payment()),
+        Err(crate::device::RETRY_NOT_SENT_MSG.into())
+    );
+    assert_eq!(
+        outbox_status(&trial, "waiting"),
+        Some(alm_store::OutboxStatus::Unknown)
+    );
+    assert_eq!(trial.outbox.entries().unwrap().len(), 1);
+}
+
+#[test]
+fn a_request_the_server_does_not_hold_goes_out_under_its_own_id_after_opening_again() {
+    let root = Root::new("again-absent-reopened");
+    let auth = StubAuth::start("owner");
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let kept = ids.clone();
+    let url = shop_server(move |line, body| {
+        if line.contains("/rpc/request_lookup") {
+            return (ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.to_owned());
+        }
+        if line.contains("/rpc/record_receipt") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            let id = asked["p_request_id"].as_str().unwrap().to_owned();
+            kept.lock().unwrap().push(id);
+            return ("200 OK", r#"{"done":true}"#.to_owned());
+        }
+        ("503 Service Unavailable", String::new())
+    });
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "left-waiting");
+    drop(trial);
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.credentials = Box::new(store);
+    trial.open_saved_session().unwrap();
+    trial
+        .send_saying(&payment(), |_| "Recorded".into())
+        .unwrap();
+    assert_eq!(*ids.lock().unwrap(), ["left-waiting"]);
+    assert_eq!(trial.message, "Recorded", "this press recorded it");
+    assert_eq!(
+        outbox_status(&trial, "left-waiting"),
+        Some(alm_store::OutboxStatus::Confirmed)
+    );
+}
+
+#[test]
+fn an_id_the_server_holds_for_something_else_is_refused_and_the_next_press_is_new() {
+    let root = Root::new("again-lookup-conflict");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("again-conflict-seed"),
+        Duration::ZERO,
+        ("200 OK", r#"{"state":"conflict"}"#),
+    );
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "taken");
+    let said = crate::device::refused(&alm_sync::AuthorityError::Conflict);
+    assert_eq!(trial.send(&payment()), Err(said));
+    assert_eq!(
+        outbox_status(&trial, "taken"),
+        Some(alm_store::OutboxStatus::Rejected)
+    );
+    trial.send(&payment()).unwrap();
+    assert_eq!(trial.outbox.entries().unwrap().len(), 2);
+}
+
+#[test]
+fn a_lookup_whose_token_expired_renews_it_and_goes_on() {
+    let root = Root::new("again-lookup-token");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    record_unknown(&mut trial, "waiting");
+    // While another renewal runs the press cannot ask, and says so.
+    renewal_running(&mut trial);
+    rest.queue_reply("401 Unauthorized", EXPIRED.into());
+    assert_eq!(trial.send(&payment()), Err(RENEWAL_IN_PROGRESS.into()));
+    assert_eq!(
+        outbox_status(&trial, "waiting"),
+        Some(alm_store::OutboxStatus::Unknown)
+    );
+    trial.clear_renewal(1);
+    rest.queue_reply("401 Unauthorized", EXPIRED.into());
+    rest.queue_reply(COMMITTED_LOOKUP.0, COMMITTED_LOOKUP.1.into());
+    trial
+        .send_saying(&payment(), |_| "Recorded".into())
+        .unwrap();
+    assert!(
+        trial.message.contains("saved the first time"),
+        "{}",
+        trial.message
+    );
+    assert!(trial.session.is_some() && !trial.revoked);
+}
+
+#[test]
+fn a_name_the_first_press_saved_is_not_refused_as_taken() {
+    let root = Root::new("again-own-name");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let supplier = |trial: &mut Trial| {
+        let form = json!({"id": "new", "name": "Retry Traders", "mobile": "", "note": ""});
+        trial.supplier_save(serde_json::from_value(form).unwrap())
+    };
+    trial.supplier_edit("new").unwrap();
+    trial.authority.lose_next_response();
+    supplier(&mut trial).unwrap_err();
+    let mut trial = checked(trial);
+    supplier(&mut trial).unwrap();
+    let said = "The supplier was saved the first time ✓";
+    assert!(trial.message.starts_with(said), "{}", trial.message);
+    assert!(trial.suppliers.form.is_none());
+
+    let customer = |trial: &mut Trial| {
+        trial.customer_save(crate::customers::Contact {
+            name: "Retry Stores".into(),
+            intent: "save".into(),
+            ..Default::default()
+        })
+    };
+    trial.customer_edit("new").unwrap();
+    trial.authority.lose_next_response();
+    customer(&mut trial).unwrap_err();
+    let mut trial = checked(trial);
+    customer(&mut trial).unwrap();
+    let said = "The customer was saved the first time ✓";
+    assert!(trial.message.starts_with(said), "{}", trial.message);
+    assert!(trial.customers.form.is_none());
+    let named = |trial: &Trial| {
+        let customers = trial.directory.customers(&trial.posted);
+        customers.filter(|c| c.name == "Retry Stores").count()
+    };
+    assert_eq!(named(&trial), 1);
+}
+
+#[test]
+fn a_delete_the_first_press_made_is_done_on_the_next_one() {
+    let root = Root::new("again-deleted");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let lime = ProductId::new(1);
+    let entry = trial.posted.open_product_entry(Role::Owner, lime).unwrap();
+    trial.products.form = Some(entry);
+    trial.authority.lose_next_response();
+    trial.product_delete("confirm").unwrap_err();
+    let mut trial = checked(trial);
+    trial.product_delete("confirm").unwrap();
+    assert_eq!(trial.message, "Synthetic Lime deleted ✓");
+    assert!(trial.products.form.is_none());
+
+    trial.supplier_delete_open("0").unwrap();
+    trial.authority.lose_next_response();
+    trial.supplier_delete("0").unwrap_err();
+    let mut trial = checked(trial);
+    trial.supplier_delete("0").unwrap();
+    assert!(trial.suppliers.delete.is_none(), "the question closed");
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
+}
+
+#[test]
+fn a_product_that_took_the_id_of_a_deleted_one_can_be_deleted_too() {
+    let root = Root::new("again-id-back");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let add = |trial: Trial, item: &str| {
+        let state = Mutex::new(trial);
+        crate::products::product_new(cmd(&state, "product_new")).unwrap();
+        let mut trial = state.into_inner().unwrap();
+        let form = json!({"item": item, "brand": "Syn", "buy": "50", "sell": "80", "reorder": "5"});
+        trial
+            .product_save(&serde_json::from_value(form).unwrap())
+            .unwrap();
+        trial
+    };
+    let id = trial.posted.next_product_id(Role::Owner).unwrap();
+    trial = add(trial, "Short Lived");
+    let delete = Intent::DeleteProduct { id: id.value() };
+    trial.authority.lose_next_response();
+    trial.send(&delete).unwrap_err();
+    trial = add(checked(trial), "Second One");
+    let held = trial.posted.open_product_entry(Role::Owner, id).unwrap();
+    assert_eq!(held.item, "Second One", "the ID was free again");
+    trial.send(&delete).unwrap();
+    assert!(trial.posted.open_product_entry(Role::Owner, id).is_err());
+}
+
+#[test]
+fn prices_the_first_press_saved_are_not_called_another_devices_change() {
+    let root = Root::new("again-own-price");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let lime = ProductId::new(1);
+    let entry = trial.posted.open_product_entry(Role::Owner, lime).unwrap();
+    trial.products.opened_reviewed = Some((entry.pricing().buy(), entry.pricing().sell()));
+    trial.products.form = Some(entry.clone());
+    let form = crate::products::Form {
+        item: entry.item.clone(),
+        brand: entry.brand.clone(),
+        buy: entry.pricing().buy().to_rupee_text(),
+        sell: "130".into(),
+        reorder: "5".into(),
+        pack: entry.packet_quantity.map_or(1, |p| p.get()).to_string(),
+        ..Default::default()
+    };
+    trial.authority.lose_next_response();
+    trial.product_save(&form).unwrap_err();
+    let mut trial = checked(trial);
+    trial.product_save(&form).unwrap();
+    assert_eq!(trial.message, "Synthetic Lime saved ✓");
+    assert!(trial.products.form.is_none());
+    let held = trial.posted.open_product_entry(Role::Owner, lime).unwrap();
+    assert_eq!(held.pricing().sell().minor_units(), 13_000);
+}
+
+#[test]
+fn a_count_the_first_press_saved_is_not_called_stale() {
+    let root = Root::new("again-own-count");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let soda = ProductId::new(2);
+    let shown = trial.posted.open_physical_count(Role::Owner, soda).unwrap();
+    let counted = shown.on_hand - 1;
+    let count = crate::stock::Count {
+        product: "2".into(),
+        on_hand: shown.on_hand.to_string(),
+        on_hand_pieces: shown.on_hand_pieces.to_string(),
+        pack: shown.pack.to_string(),
+        counted: counted.to_string(),
+        loose: "0".into(),
+        fridge: String::new(),
+        reason: "damage".into(),
+        note: String::new(),
+    };
+    trial.authority.lose_next_response();
+    trial.stock_count(&count).unwrap_err();
+    let mut trial = checked(trial);
+    trial.stock_count(&count).unwrap();
+    assert_eq!(trial.message, "Stock adjusted ✓");
+    let held = trial.posted.open_physical_count(Role::Owner, soda).unwrap();
+    assert_eq!(held.on_hand, counted);
+    // A count from a page drawn before that is still refused.
+    assert_eq!(
+        trial.stock_count(&count),
+        Err(crate::device::refused(
+            &alm_sync::AuthorityError::StaleReview
+        ))
+    );
+}
+
+#[test]
+fn the_retry_button_says_what_was_saved_and_that_a_later_change_stays() {
+    let root = Root::new("again-retry-words");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let godown = |cases: &str| Intent::SaveGodown {
+        item: "Synthetic Lime".into(),
+        cases: cases.into(),
+        note: String::new(),
+    };
+    trial.authority.lose_next_response();
+    trial.send(&godown("5")).unwrap_err();
+    trial.send(&godown("7")).unwrap();
+    let request = trial.outbox.unresolved().unwrap()[0].request_id.clone();
+    let state = Mutex::new(trial);
+    let page =
+        crate::device::account::outbox_retry(cmd(&state, "outbox_retry"), request.clone()).unwrap();
+    let said = "Confirmed: the godown row was saved. A change made after it stays.";
+    assert!(page.contains(said), "{page}");
+    let mut trial = state.into_inner().unwrap();
+    assert_eq!(trial.projected().unwrap().snapshot.godown[0].cases, 7);
+    assert_eq!(
+        outbox_status(&trial, &request),
+        Some(alm_store::OutboxStatus::Confirmed)
+    );
+}
+
+#[test]
+fn a_gst_invoice_that_may_be_saved_is_not_called_unsaved_when_the_connection_goes() {
+    let root = Root::new("again-gst-offline");
+    let auth = StubAuth::start("owner");
+    let url = shop_server(move |line, _| {
+        if line.contains("/rpc/allocate_gst_bill_number") {
+            return ("200 OK", "10".to_owned());
+        }
+        ("503 Service Unavailable", String::new())
+    });
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    let token = trial
+        .session
+        .as_ref()
+        .unwrap()
+        .current_access_token()
+        .to_owned();
+    trial.gst_new_form().unwrap();
+    trial.gst_submit(gst_terms(), 1000).unwrap_err();
+    trial.rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, &token));
+    assert_eq!(
+        trial.gst_submit(gst_terms(), 2000),
+        Err(crate::device::RETRY_NOT_SENT_MSG.into())
+    );
+    assert!(trial.gst_form.is_some(), "the form stays open");
+    // Nothing of another invoice was ever sent.
+    trial.gst_new_form().unwrap();
+    assert_eq!(
+        trial.gst_submit(gst_terms(), 3000),
+        Err(crate::device::NOT_SENT_MSG.into())
+    );
+}
+
+#[test]
+fn the_toast_names_each_request_found_saved() {
+    let root = Root::new("again-toast-names");
+    let auth = StubAuth::start("owner");
+    let url = shop_stub(
+        owner_seed_json("again-toast-seed"),
+        Duration::ZERO,
+        COMMITTED_LOOKUP,
+    );
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    record_unknown(&mut trial, "waiting-1");
+    let cancel = Intent::CancelSale {
+        draft: alm_core::DraftId::new(1),
+        reason: None,
+    };
+    trial
+        .outbox
+        .record("waiting-2", &cancel.canonical())
+        .unwrap();
+    trial.sync.need_outbox_lookup = true;
+    let state = Mutex::new(trial);
+    let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert_eq!(
+        reply.toast.as_deref(),
+        Some("Saved on the server: the payment, the cancellation of the bill ✓")
+    );
+    assert!(reply.toast_good);
 }

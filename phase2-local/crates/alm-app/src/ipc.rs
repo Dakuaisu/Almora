@@ -33,16 +33,13 @@ impl State<'_, crate::AppState> {
             Ok(trial) => trial,
             Err(poisoned) => {
                 let mut trial = poisoned.into_inner();
-                trial.session_gen = trial.session_gen.wrapping_add(1);
-                trial.sync_status = crate::device::SyncStatus::Idle;
-                trial.renewing = None;
+                trial.sync.reset_session();
                 trial.reset_screen_state();
                 trial.posted = crate::device::Posted::empty()?;
                 self.inner.clear_poison();
                 if trial.rest_config.is_some() || trial.rest.is_some() {
                     trial.session = None;
                     trial.rest = None;
-                    trial.resume_pending = false;
                     trial.directory.customers.clear();
                     trial.message =
                         "A command stopped unexpectedly. Sign in again to continue.".into();
