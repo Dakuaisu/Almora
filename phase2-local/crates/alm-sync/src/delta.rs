@@ -1,16 +1,26 @@
-//! Incremental pulls over the projection rows both authorities send. Every array of rows at
-//! the top of the rows object, of `owner`, of `owner.book` and of `manager.book` is a tracked
-//! list; its rows are named by a hash of their content. An authority remembers, per role, when
-//! each (list, row) was first seen and when it went, and when each list last changed, for a
-//! retained window of revisions. A delta for a device's checkpoint carries the rows object with
-//! each tracked list replaced by `{"$same": true}` (unchanged since the checkpoint) or
+//! Incremental pulls over the projection rows both authorities send. An authority names each row
+//! of a list by a hash of its content and remembers, per role and format, when each (list, row)
+//! was first seen and when it went, and when each list last changed, for a retained window of
+//! revisions. Older checkpoints, a first sync or another role get the full rows.
+//!
+//! In [`NAMED_LISTS`], the format of a request that names none, the lists are the arrays at the
+//! top of the rows object, of `owner`, of `owner.book` and of `manager.book`. A delta carries the
+//! rows object with each list replaced by `{"$same": true}` (unchanged since the checkpoint) or
 //! `{"$rows": [hash, ...]}` (its rows in order), the rows first seen after the checkpoint
-//! (`added`, by hash) and the rows that went (`removed`, tombstones by list). Older
-//! checkpoints, a first sync or another role get the full rows.
+//! (`added`, by hash) and the rows that went (`removed`, tombstones by list).
+//!
+//! In [`LIST_EDITS`] every array is a list, at any depth, except the Sales list and the bills'
+//! costs, which a device computes from the book. A delta carries the rows object without its
+//! lists (`rest`) and for each list the number of its rows and a checksum of their names (`n`,
+//! `sum`), with the names that went (`gone`) and `[index, name, row]` of each that came (`put`),
+//! so its size follows what changed and not what the shop holds.
 use std::collections::{BTreeMap, BTreeSet};
 
-use alm_core::projection::StoredRows;
+use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS, RowEdits, list_sum, take_lists};
+use alm_core::projection::{ProjectionBatch, PulledRows, StoredRows};
 use serde_json::{Map, Value, json};
+
+pub use alm_core::projection::stored::DeltaMismatch;
 
 /// Revisions of change history an authority keeps by default.
 pub const DEFAULT_KEEP: u64 = 10_000;
@@ -23,7 +33,28 @@ pub fn row_hash(row: &Value) -> String {
     hex
 }
 
-/// The tracked lists of `rows` with their rows in order: `(path, rows)`.
+/// The names of a list's rows. In [`LIST_EDITS`] a row that repeats is numbered (`<hash>.2`),
+/// so that each name stands for one row.
+fn names(items: &[Value], format: u64) -> Vec<String> {
+    let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+    items
+        .iter()
+        .map(|item| {
+            let hash = row_hash(item);
+            if format == NAMED_LISTS {
+                return hash;
+            }
+            let count = seen.entry(hash.clone()).or_default();
+            *count += 1;
+            match count {
+                1 => hash,
+                _ => format!("{hash}.{count}"),
+            }
+        })
+        .collect()
+}
+
+/// The lists [`NAMED_LISTS`] tracks in `rows`, with their rows in order: `(path, rows)`.
 pub fn lists(rows: &Value) -> Vec<(String, &Vec<Value>)> {
     fn level<'a>(out: &mut Vec<(String, &'a Vec<Value>)>, object: &'a Value, prefix: &str) {
         if let Value::Object(map) = object {
@@ -52,10 +83,6 @@ fn place<'a>(rows: &'a mut Value, path: &str) -> Option<&'a mut Value> {
     node.get_mut(last)
 }
 
-fn list_hash(hashes: &[String]) -> String {
-    alm_core::legacy::sha256_hex(hashes.join(",").as_bytes())
-}
-
 #[derive(Clone, Debug, Default)]
 struct RoleLog {
     floor: u64,
@@ -64,11 +91,18 @@ struct RoleLog {
     lists: BTreeMap<String, (String, u64)>,
 }
 
-/// An authority's change history, per role (`"owner"`, `"manager"`).
+impl RoleLog {
+    /// Whether changes since `base` can be told from this history.
+    fn reaches(&self, base: u64) -> bool {
+        base >= self.floor && self.synced.is_some_and(|synced| base <= synced)
+    }
+}
+
+/// An authority's change history, per role (`"owner"`, `"manager"`) and format.
 #[derive(Clone, Debug)]
 pub struct Tracker {
     keep: u64,
-    roles: BTreeMap<String, RoleLog>,
+    roles: BTreeMap<(String, u64), RoleLog>,
     manager_day: Option<alm_core::BillDate>,
 }
 
@@ -89,17 +123,17 @@ impl Tracker {
 
     pub(crate) fn manager_day(&mut self, today: alm_core::BillDate) {
         if self.manager_day != Some(today) {
-            self.roles.remove("manager");
+            self.roles.retain(|(role, _), _| role != "manager");
             self.manager_day = Some(today);
         }
     }
 
-    /// Records `rows` as `role`'s projection at `revision`.
-    pub fn sync(&mut self, role: &str, revision: u64, rows: &Value) {
+    /// Records `rows` as `role`'s projection at `revision`, as `format` names them.
+    pub fn sync(&mut self, format: u64, role: &str, revision: u64, rows: &Value) {
         let keep = self.keep;
         let log = self
             .roles
-            .entry(role.to_owned())
+            .entry((role.to_owned(), format))
             .or_insert_with(|| RoleLog {
                 floor: revision,
                 ..RoleLog::default()
@@ -109,9 +143,9 @@ impl Tracker {
         }
         let mut present = BTreeSet::new();
         let mut paths = BTreeSet::new();
-        for (path, items) in lists(rows) {
-            let hashes: Vec<String> = items.iter().map(row_hash).collect();
-            let whole = list_hash(&hashes);
+        for (path, items) in take_lists(rows.clone(), format).1 {
+            let hashes = names(&items, format);
+            let whole = list_sum(hashes.iter().map(String::as_str));
             match log.lists.get_mut(&path) {
                 Some((stored, _)) if *stored == whole => {}
                 Some(entry) => *entry = (whole, revision),
@@ -145,266 +179,282 @@ impl Tracker {
 
     /// The delta from `base` to `rows` (already synced), or `None` when `base` is older than the
     /// retained history.
-    pub fn delta(&self, role: &str, base: u64, rows: &Value) -> Option<Value> {
-        let log = self.roles.get(role)?;
-        if base < log.floor || log.synced.is_none_or(|synced| base > synced) {
+    pub fn delta(&self, format: u64, role: &str, base: u64, rows: &Value) -> Option<Value> {
+        let log = self.roles.get(&(role.to_owned(), format))?;
+        if !log.reaches(base) {
             return None;
         }
-        let mut skeleton = rows.clone();
-        let mut added = Map::new();
-        for (path, items) in lists(rows) {
-            let changed = log.lists.get(&path).is_none_or(|(_, at)| *at > base);
-            let replacement = if changed {
-                let mut hashes = Vec::with_capacity(items.len());
-                for item in items {
-                    let hash = row_hash(item);
-                    let first = log.rows.get(&(path.clone(), hash.clone())).map(|s| s.0);
-                    if first.is_none_or(|first| first > base) {
-                        added.entry(hash.clone()).or_insert_with(|| item.clone());
-                    }
-                    hashes.push(Value::String(hash));
-                }
-                json!({"$rows": hashes})
-            } else {
-                json!({"$same": true})
-            };
-            if let Some(slot) = place(&mut skeleton, &path) {
-                *slot = replacement;
-            }
-        }
-        let mut removed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for ((path, hash), (first, gone)) in &log.rows {
-            if gone.is_some_and(|gone| gone > base) && *first <= base {
-                removed.entry(path.clone()).or_default().push(hash.clone());
-            }
-        }
-        Some(json!({"base": base, "rows": skeleton, "added": added, "removed": removed}))
+        Some(if format == NAMED_LISTS {
+            named_delta(log, base, rows)
+        } else {
+            edits_delta(log, base, rows)
+        })
     }
 }
 
-/// Each list's row names in order, as an authority sends them with full rows.
+fn named_delta(log: &RoleLog, base: u64, rows: &Value) -> Value {
+    let mut skeleton = rows.clone();
+    let mut added = Map::new();
+    for (path, items) in lists(rows) {
+        let changed = log.lists.get(&path).is_none_or(|(_, at)| *at > base);
+        let replacement = if changed {
+            let mut hashes = Vec::with_capacity(items.len());
+            for item in items {
+                let hash = row_hash(item);
+                let first = log.rows.get(&(path.clone(), hash.clone())).map(|s| s.0);
+                if first.is_none_or(|first| first > base) {
+                    added.entry(hash.clone()).or_insert_with(|| item.clone());
+                }
+                hashes.push(Value::String(hash));
+            }
+            json!({"$rows": hashes})
+        } else {
+            json!({"$same": true})
+        };
+        if let Some(slot) = place(&mut skeleton, &path) {
+            *slot = replacement;
+        }
+    }
+    let mut removed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for ((path, hash), (first, gone)) in &log.rows {
+        if gone.is_some_and(|gone| gone > base) && *first <= base {
+            removed.entry(path.clone()).or_default().push(hash.clone());
+        }
+    }
+    json!({"base": base, "rows": skeleton, "added": added, "removed": removed})
+}
+
+fn edits_delta(log: &RoleLog, base: u64, rows: &Value) -> Value {
+    let (rest, lists) = take_lists(rows.clone(), LIST_EDITS);
+    // First seen after the checkpoint too: a row may have gone, come back and gone again.
+    let mut gone: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for ((path, name), (_, went)) in &log.rows {
+        if went.is_some_and(|went| went > base) {
+            gone.entry(path).or_default().push(name);
+        }
+    }
+    let edits: Map<String, Value> = lists
+        .into_iter()
+        .map(|(path, items)| {
+            let names = names(&items, LIST_EDITS);
+            let mut edit =
+                json!({"n": items.len(), "sum": list_sum(names.iter().map(String::as_str))});
+            if let Some(gone) = gone.get(path.as_str()) {
+                edit["gone"] = json!(gone);
+            }
+            let put: Vec<Value> = names
+                .into_iter()
+                .zip(items)
+                .enumerate()
+                .filter_map(|(at, (name, item))| {
+                    let key = (path.clone(), name);
+                    let held = log.rows.get(&key).is_some_and(|(first, _)| *first <= base);
+                    (!held).then(|| json!([at, key.1, item]))
+                })
+                .collect();
+            if !put.is_empty() {
+                edit["put"] = Value::Array(put);
+            }
+            (path, edit)
+        })
+        .collect();
+    json!({"format": LIST_EDITS, "base": base, "rest": rest, "lists": edits})
+}
+
+/// Each list's row names in order, as an authority sends them with full rows to a device that
+/// named no format.
 pub fn hashes(rows: &Value) -> Value {
+    hashes_in(NAMED_LISTS, rows)
+}
+
+/// Each list's row names in order, as an authority sends them with full rows in `format`.
+pub fn hashes_in(format: u64, rows: &Value) -> Value {
     Value::Object(
-        lists(rows)
+        take_lists(rows.clone(), format)
+            .1
             .into_iter()
-            .map(|(path, items)| {
-                let names = items.iter().map(|i| Value::String(row_hash(i))).collect();
-                (path, Value::Array(names))
-            })
+            .map(|(path, items)| (path, json!(names(&items, format))))
             .collect(),
     )
 }
 
-/// [`split`] under the authority's row names (`hashes`: list path → names in order; an empty
-/// list may be absent).
-///
-/// # Errors
-/// [`DeltaMismatch`] when the names do not match the rows.
-pub fn split_named(rows: &Value, hashes: &Value) -> Result<StoredRows, DeltaMismatch> {
-    let mut skeleton = rows.clone();
-    let mut stored = BTreeMap::new();
-    for (path, items) in lists(rows) {
-        let names: Vec<Value> = match hashes.get(&path) {
-            Some(Value::Array(names)) => names.clone(),
-            None if items.is_empty() => Vec::new(),
-            _ => return Err(DeltaMismatch),
-        };
-        if names.len() != items.len() {
-            return Err(DeltaMismatch);
-        }
-        let pairs = names
-            .iter()
-            .zip(items)
-            .map(|(name, item)| {
-                Ok((
-                    name.as_str().ok_or(DeltaMismatch)?.to_owned(),
-                    item.to_string(),
-                ))
-            })
-            .collect::<Result<Vec<_>, DeltaMismatch>>()?;
-        if let Some(slot) = place(&mut skeleton, &path) {
-            *slot = json!({"$rows": names});
-        }
-        stored.insert(path, pairs);
-    }
-    Ok(StoredRows {
-        skeleton: skeleton.to_string(),
-        lists: stored,
-    })
-}
-
-/// Splits full `rows` into what a device stores, naming rows with [`row_hash`].
-pub fn split(rows: &Value) -> StoredRows {
-    let mut skeleton = rows.clone();
-    let mut stored = BTreeMap::new();
-    for (path, items) in lists(rows) {
-        let pairs: Vec<(String, String)> = items
-            .iter()
-            .map(|item| (row_hash(item), item.to_string()))
-            .collect();
-        let hashes: Vec<Value> = pairs
-            .iter()
-            .map(|(h, _)| Value::String(h.clone()))
-            .collect();
-        if let Some(slot) = place(&mut skeleton, &path) {
-            *slot = json!({"$rows": hashes});
-        }
-        stored.insert(path, pairs);
-    }
-    StoredRows {
-        skeleton: skeleton.to_string(),
-        lists: stored,
-    }
-}
-
-/// A delta the device cannot apply to what it holds (a row it never received): it rebuilds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DeltaMismatch;
-
-/// Applies `delta` to `stored`: the full rows, and what to store now (the new skeleton and
-/// only the lists that changed).
+/// Applies a delta in [`NAMED_LISTS`] to the rows `held`.
 ///
 /// # Errors
 /// [`DeltaMismatch`] when a listed row is neither added nor held, or the delta is malformed.
-pub fn merge(stored: &StoredRows, delta: &Value) -> Result<(Value, StoredRows), DeltaMismatch> {
-    let mut rows = delta["rows"].clone();
-    let mut skeleton = rows.clone();
-    let held_skeleton: Value = serde_json::from_str(&stored.skeleton).map_err(|_| DeltaMismatch)?;
-    let added = delta["added"].as_object().ok_or(DeltaMismatch)?;
-    let mut changed = BTreeMap::new();
-    let paths: Vec<String> = {
-        let mut found = Vec::new();
-        let mut level = |object: &Value, prefix: &str| {
-            if let Value::Object(map) = object {
-                for (key, value) in map {
-                    if value.get("$rows").is_some() || value.get("$same").is_some() {
-                        found.push(format!("{prefix}{key}"));
-                    }
-                }
-            }
-        };
-        level(&rows, "");
-        level(&rows["owner"], "owner.");
-        level(&rows["owner"]["book"], "owner.book.");
-        level(&rows["manager"]["book"], "manager.book.");
-        found
-    };
-    for path in paths {
-        let slot = place(&mut rows, &path).ok_or(DeltaMismatch)?;
-        let list: Vec<(String, String)> = if slot.get("$same").is_some() {
-            let expected = path
-                .split('.')
-                .try_fold(&held_skeleton, |node, part| node.get(part))
-                .and_then(|list| list["$rows"].as_array().map(Vec::len))
-                .ok_or(DeltaMismatch)?;
-            let list = stored.lists.get(&path).cloned().unwrap_or_default();
-            if list.len() != expected {
-                return Err(DeltaMismatch);
-            }
-            list
-        } else {
-            let held: BTreeMap<&str, &str> = stored
-                .lists
-                .get(&path)
-                .map(|l| l.iter().map(|(h, b)| (h.as_str(), b.as_str())).collect())
-                .unwrap_or_default();
-            let hashes = slot["$rows"].as_array().ok_or(DeltaMismatch)?;
-            let mut list = Vec::with_capacity(hashes.len());
-            for hash in hashes {
-                let hash = hash.as_str().ok_or(DeltaMismatch)?;
-                let body = match added.get(hash) {
-                    Some(row) => row.to_string(),
-                    None => (*held.get(hash).ok_or(DeltaMismatch)?).to_owned(),
-                };
-                list.push((hash.to_owned(), body));
-            }
-            changed.insert(path.clone(), list.clone());
-            list
-        };
-        let hashes: Vec<Value> = list.iter().map(|(h, _)| Value::String(h.clone())).collect();
-        if let Some(entry) = place(&mut skeleton, &path) {
-            *entry = json!({"$rows": hashes});
-        }
-        let items = list
-            .iter()
-            .map(|(_, body)| serde_json::from_str(body).map_err(|_| DeltaMismatch))
-            .collect::<Result<Vec<Value>, _>>()?;
-        *slot = Value::Array(items);
+pub fn merge(held: &StoredRows, delta: &Value) -> Result<StoredRows, DeltaMismatch> {
+    if held.format != NAMED_LISTS {
+        return Err(DeltaMismatch);
     }
-    Ok((
-        rows,
-        StoredRows {
-            skeleton: skeleton.to_string(),
-            lists: changed,
-        },
-    ))
+    let mut rest = delta["rows"].clone();
+    let added = delta["added"].as_object().ok_or(DeltaMismatch)?;
+    let mut lists = BTreeMap::new();
+    for prefix in ["", "owner.", "owner.book.", "manager.book."] {
+        let mut node = Some(&mut rest);
+        for part in prefix.split('.').filter(|part| !part.is_empty()) {
+            node = node.and_then(|node| node.get_mut(part));
+        }
+        let Some(Value::Object(object)) = node else {
+            continue;
+        };
+        let keys: Vec<String> = object.keys().cloned().collect();
+        for key in keys {
+            let slot = &object[&key];
+            let path = format!("{prefix}{key}");
+            let list = if slot.get("$same").is_some() {
+                held.lists.get(&path).ok_or(DeltaMismatch)?.clone()
+            } else if let Some(hashes) = slot.get("$rows") {
+                let held: BTreeMap<&str, &str> = held
+                    .lists
+                    .get(&path)
+                    .map(|l| l.iter().map(|(h, b)| (h.as_str(), b.as_str())).collect())
+                    .unwrap_or_default();
+                hashes
+                    .as_array()
+                    .ok_or(DeltaMismatch)?
+                    .iter()
+                    .map(|hash| {
+                        let hash = hash.as_str().ok_or(DeltaMismatch)?;
+                        let body = match added.get(hash) {
+                            Some(row) => row.to_string(),
+                            None => (*held.get(hash).ok_or(DeltaMismatch)?).to_owned(),
+                        };
+                        Ok((hash.to_owned(), body))
+                    })
+                    .collect::<Result<_, DeltaMismatch>>()?
+            } else {
+                continue;
+            };
+            object.remove(&key);
+            lists.insert(path, list);
+        }
+    }
+    Ok(StoredRows {
+        format: NAMED_LISTS,
+        rest: rest.to_string(),
+        lists,
+    })
 }
 
-/// What a device holds after `batch`: the snapshot, the rows to store, and whether they replace
-/// everything (`None` when nothing changed).
+/// The changes of a batch a device's store applies itself, without reading the rows that stay;
+/// `None` for any other batch, which [`device_rows`] turns into rows.
+///
+/// # Errors
+/// [`DeltaMismatch`] for changes in a format this app does not know.
+pub fn edits(batch: &ProjectionBatch) -> Result<Option<RowEdits>, DeltaMismatch> {
+    match &batch.rows {
+        Some(PulledRows::Changes(delta)) if !delta["format"].is_null() => {
+            RowEdits::read(delta).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The rows a device holds after `batch` (`None` when nothing changed).
 ///
 /// # Errors
 /// [`DeltaMismatch`] for changes that do not fit `held` (the device rebuilds from a full pull).
-pub fn device_view(
+pub fn device_rows(
     held: Option<&StoredRows>,
-    batch: &alm_core::projection::ProjectionBatch,
-) -> Result<Option<(alm_core::projection::ProjectionSnapshot, StoredRows, bool)>, DeltaMismatch> {
-    use alm_core::projection::PulledRows;
-    match (&batch.rows, &batch.snapshot) {
-        (Some(PulledRows::Full { rows, hashes }), Some(snapshot)) => {
-            let next = split_named(rows, hashes)?;
-            if held.is_some_and(|h| h.skeleton == next.skeleton) {
-                return Ok(None);
-            }
-            Ok(Some((snapshot.clone(), next, true)))
-        }
-        (Some(PulledRows::Changes(delta)), None) => {
+    batch: &ProjectionBatch,
+) -> Result<Option<StoredRows>, DeltaMismatch> {
+    let next = match &batch.rows {
+        Some(PulledRows::Full {
+            format,
+            rows,
+            hashes,
+        }) => StoredRows::named(rows.clone(), hashes, *format)?,
+        Some(PulledRows::Changes(delta)) => {
             let held = held.ok_or(DeltaMismatch)?;
-            let (rows, keep) = merge(held, delta)?;
-            if held.skeleton == keep.skeleton {
-                return Ok(None);
+            match edits(batch)? {
+                Some(edits) => edits.apply(held)?,
+                None => merge(held, delta)?,
             }
-            let snapshot =
-                crate::wire::decode_rows(&rows, batch.role).map_err(|_| DeltaMismatch)?;
-            Ok(Some((snapshot, keep, false)))
         }
-        (None, None) => Ok(None),
-        _ => Err(DeltaMismatch),
-    }
+        None => return Ok(None),
+    };
+    Ok((held != Some(&next)).then_some(next))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Tracker, merge, split};
-    use serde_json::json;
+    use super::{Tracker, hashes, hashes_in, merge};
+    use alm_core::projection::StoredRows;
+    use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS, RowEdits};
+    use serde_json::{Value, json};
+
+    fn split(rows: &Value) -> StoredRows {
+        StoredRows::named(rows.clone(), &hashes(rows), NAMED_LISTS).unwrap()
+    }
 
     #[test]
     fn deltas_rebuild_the_full_rows_and_name_what_went() {
         let mut t = Tracker::new(5);
         let v1 = json!({"sales": [{"id": 1}, {"id": 2}], "catalog": [{"id": 9}], "note": null,
             "owner": {"stock_value": 3, "book": {"sales": [{"d": 1}]}}});
-        t.sync("owner", 1, &v1);
+        t.sync(NAMED_LISTS, "owner", 1, &v1);
         let held = split(&v1);
         let v2 = json!({"sales": [{"id": 3}, {"id": 1}], "catalog": [{"id": 9}], "note": 7,
             "owner": {"stock_value": 4, "book": {"sales": [{"d": 1}, {"d": 2}]}}});
-        t.sync("owner", 2, &v2);
-        let delta = t.delta("owner", 1, &v2).unwrap();
+        t.sync(NAMED_LISTS, "owner", 2, &v2);
+        let delta = t.delta(NAMED_LISTS, "owner", 1, &v2).unwrap();
         assert_eq!(delta["rows"]["catalog"], json!({"$same": true}));
         assert_eq!(delta["added"].as_object().unwrap().len(), 2);
         assert_eq!(delta["removed"]["sales"].as_array().unwrap().len(), 1);
-        let (rows, changed) = merge(&held, &delta).unwrap();
-        assert_eq!(rows, v2);
-        assert!(changed.lists.contains_key("sales") && !changed.lists.contains_key("catalog"));
-        assert_eq!(changed.skeleton, split(&v2).skeleton);
+        let next = merge(&held, &delta).unwrap();
+        assert_eq!(next.rows().unwrap(), v2);
+        assert_eq!(next, split(&v2));
         // Unknown history, a checkpoint past the window, or a row the device lacks.
-        assert!(t.delta("manager", 1, &v2).is_none());
+        assert!(t.delta(NAMED_LISTS, "manager", 1, &v2).is_none());
         for rev in 3..10 {
-            t.sync("owner", rev, &json!({"sales": [{"id": rev}]}));
+            t.sync(NAMED_LISTS, "owner", rev, &json!({"sales": [{"id": rev}]}));
         }
         assert!(
-            t.delta("owner", 2, &json!({"sales": [{"id": 9}]}))
+            t.delta(NAMED_LISTS, "owner", 2, &json!({"sales": [{"id": 9}]}))
                 .is_none()
         );
         assert!(merge(&split(&json!({"sales": []})), &delta).is_err());
+    }
+
+    #[test]
+    fn edits_from_any_retained_checkpoint_rebuild_the_full_rows() {
+        // Rows that repeat, move with others, go, come back and go again, and lists in objects.
+        let states = [
+            json!({"a": [1, 1, 2], "n": 0, "owner": {"book": {"crates": {"templates": [5]}}}}),
+            json!({"a": [1, 2], "n": 1, "owner": {"book": {"crates": {"templates": []}}}}),
+            json!({"a": [1, 3, 2, 1], "n": 1, "owner": {"book": {"crates": {"templates": [6, 5]}}}}),
+            json!({"a": [], "n": 2, "owner": {"book": {"crates": {"templates": [6]}}}}),
+            json!({"a": [1, 3, 1, 1], "n": 2, "owner": {"book": {"crates": {"templates": [5, 6]}}}}),
+        ];
+        let split = |rows: &Value| {
+            StoredRows::named(rows.clone(), &hashes_in(LIST_EDITS, rows), LIST_EDITS).unwrap()
+        };
+        let mut t = Tracker::new(100);
+        for (now, rows) in states.iter().enumerate() {
+            t.sync(LIST_EDITS, "owner", now as u64, rows);
+            for (base, before) in states[..now].iter().enumerate() {
+                let delta = t.delta(LIST_EDITS, "owner", base as u64, rows).unwrap();
+                let next = RowEdits::read(&delta).unwrap().apply(&split(before));
+                assert_eq!(next, Ok(split(rows)), "{base} to {now}: {delta}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unchanged_row_out_of_its_order_is_not_shown() {
+        let split = |rows: &Value| {
+            StoredRows::named(rows.clone(), &hashes_in(LIST_EDITS, rows), LIST_EDITS).unwrap()
+        };
+        let (before, after) = (json!({"a": [1, 2, 3]}), json!({"a": [2, 1, 3]}));
+        let mut t = Tracker::new(100);
+        t.sync(LIST_EDITS, "owner", 1, &before);
+        t.sync(LIST_EDITS, "owner", 2, &after);
+        let delta = t.delta(LIST_EDITS, "owner", 1, &after).unwrap();
+        assert!(
+            RowEdits::read(&delta)
+                .unwrap()
+                .apply(&split(&before))
+                .is_err()
+        );
     }
 }

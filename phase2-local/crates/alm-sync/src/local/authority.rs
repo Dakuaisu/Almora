@@ -3,6 +3,7 @@
 use alm_core::Role;
 use alm_core::permissions::{self, Capability};
 use alm_core::projection::ProjectionBatch;
+use alm_core::projection::stored::LIST_EDITS;
 
 use super::{LocalAuthority, rejected};
 use crate::{AuthorityError, Intent, Lookup, Outcome, PullSince, RequestId, SalesAuthority, wire};
@@ -231,18 +232,24 @@ impl SalesAuthority for LocalAuthority {
             if role == Role::Manager {
                 changes.manager_day(today);
             }
-            changes.sync(claim, self.checkpoint, &value["rows"]);
+            if self.format == LIST_EDITS {
+                alm_core::projection::rows::drop_computed(&mut value["rows"]);
+            }
+            changes.sync(self.format, claim, self.checkpoint, &value["rows"]);
             // Changes only for a device holding this role's rows at a retained checkpoint.
             if let Some(base) = since
                 .map(|s| s.checkpoint)
                 .filter(|base| same_role && *base != self.checkpoint)
-                && let Some(delta) = changes.delta(claim, base, &value["rows"])
+                && let Some(delta) = changes.delta(self.format, claim, base, &value["rows"])
             {
                 value["full"] = false.into();
                 value["rows"] = serde_json::Value::Null;
                 value["delta"] = delta;
             } else {
-                value["row_hashes"] = crate::delta::hashes(&value["rows"]);
+                value["row_hashes"] = crate::delta::hashes_in(self.format, &value["rows"]);
+                if self.format == LIST_EDITS {
+                    value["format"] = LIST_EDITS.into();
+                }
             }
         }
         wire::decode_batch(&value, role)

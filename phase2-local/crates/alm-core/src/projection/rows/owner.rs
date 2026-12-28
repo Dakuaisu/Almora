@@ -1,24 +1,23 @@
 //! The Owner-only values of a projection batch.
-use alm_core::Money;
-use alm_core::projection::{OwnerValues, ProjectedPurchaseLine, ProjectedPurchaseOrder};
 use serde_json::Value;
 
-use super::{date, list, money, small, text};
-use crate::AuthorityError;
-use crate::wire::number;
+use super::super::book::{self, BookFormatError};
+use super::super::{OwnerValues, ProjectedPurchaseLine, ProjectedPurchaseOrder};
+use super::{date, list, money, number, small, text};
+use crate::Money;
 
-pub(super) fn decode_owner(o: &Value) -> Result<OwnerValues, AuthorityError> {
+pub(super) fn decode_owner(o: &Value) -> Result<OwnerValues, BookFormatError> {
     Ok(OwnerValues {
         sale_costs: list(&o["sale_costs"])
             .iter()
             .map(|r| {
                 Ok((
-                    alm_core::DraftId::from_json(&r[0]).ok_or(AuthorityError::Invalid)?,
+                    crate::DraftId::from_json(&r[0]).ok_or(BookFormatError)?,
                     money(&r[1]),
                     r[2].as_i64().map(Money::from_minor_units),
                 ))
             })
-            .collect::<Result<_, AuthorityError>>()?,
+            .collect::<Result<_, BookFormatError>>()?,
         stock_value: o["stock_value"].as_i64().map(Money::from_minor_units),
         buy_rates: list(&o["buy_rates"])
             .iter()
@@ -48,15 +47,14 @@ pub(super) fn decode_owner(o: &Value) -> Result<OwnerValues, AuthorityError> {
                                 rate: money(&l["rate"]),
                             })
                         })
-                        .collect::<Result<_, AuthorityError>>()?,
+                        .collect::<Result<_, BookFormatError>>()?,
                 })
             })
-            .collect::<Result<_, AuthorityError>>()?,
+            .collect::<Result<_, BookFormatError>>()?,
         book: if o["book"].is_object() {
-            alm_core::projection::book::from_json(&o["book"])
-                .map_err(|_| AuthorityError::Invalid)?
+            book::from_json(&o["book"])?
         } else {
-            alm_core::projection::book::OwnerBook::default()
+            book::OwnerBook::default()
         },
     })
 }

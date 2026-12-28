@@ -191,15 +191,12 @@ fn twenty_thousand_bills_post_and_pull_through_rest_within_their_recorded_times(
     // One more bill, then the device's pull from its checkpoint: changes only.
     use alm_core::projection::PulledRows;
     let full_bytes = match &full.rows {
-        Some(PulledRows::Full { rows, hashes }) => {
+        Some(PulledRows::Full { rows, hashes, .. }) => {
             rows.to_string().len() + hashes.to_string().len()
         }
         other => panic!("a full pull: {other:?}"),
     };
-    let held = alm_sync::delta::device_view(None, &full)
-        .unwrap()
-        .unwrap()
-        .1;
+    let held = alm_sync::delta::device_rows(None, &full).unwrap().unwrap();
     let manager = alm_sync::RestAuthority::new(&rest_url, "")
         .with_token(Role::Manager, &jwt::mint(&secret, "manager"));
     let manager_full = manager.pull(Role::Manager, None).unwrap();
@@ -223,20 +220,24 @@ fn twenty_thousand_bills_post_and_pull_through_rest_within_their_recorded_times(
     };
     let delta_bytes = delta.to_string().len();
     let started = Instant::now();
-    let (merged, _, all) = alm_sync::delta::device_view(Some(&held), &changes)
+    let merged = alm_sync::delta::device_rows(Some(&held), &changes)
         .unwrap()
+        .unwrap()
+        .snapshot(Role::Owner)
         .unwrap();
     check("apply changes on the device", started, &mut times);
-    assert!(!all);
+    let added: usize = delta["lists"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|list| list["put"].as_array().map(Vec::len))
+        .sum();
     eprintln!(
         "scale: full pull {full_bytes} bytes, changes after one bill {delta_bytes} bytes \
-         ({} rows added)",
-        delta["added"].as_object().map_or(0, serde_json::Map::len)
+         ({added} rows added)"
     );
-    assert!(
-        delta_bytes * 10 < full_bytes,
-        "{delta_bytes} vs {full_bytes}"
-    );
+    assert!(added > 0);
+    assert!(delta_bytes < 16_384, "{delta_bytes} of {full_bytes}");
     let fresh = rest.pull(Role::Owner, None).unwrap().snapshot.unwrap();
     assert_eq!(merged, fresh, "the device's rows equal a full pull");
     // A Manager's pull from its checkpoint carries no costs.

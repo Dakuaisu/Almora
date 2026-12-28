@@ -273,36 +273,44 @@ fn each_manager_projection_table_holds_no_cost_buy_rate_fifo_margin_or_profit_da
     assert!(costs.len() >= 8, "{costs:?}");
 
     let owner_cells = cells(&file(&root.0, "owner"));
-    let sections: BTreeSet<&str> = owner_cells
-        .iter()
-        .filter(|(t, c, _)| t == "owner_state_sections" && c == "section")
-        .map(|(_, _, v)| v.as_str())
-        .collect();
+    let lists = |cells: &[(String, String, String)], table: &str| -> BTreeSet<String> {
+        cells
+            .iter()
+            .filter(|(t, c, _)| t == table && c == "path")
+            .map(|(_, _, v)| v.clone())
+            .collect()
+    };
+    let sections = lists(&owner_cells, "projection_rows");
     for section in [
         "products",
         "sales",
-        "purchasing",
-        "crates",
+        "purchasing.orders",
+        "crates.templates",
         "godown",
         "customers",
     ] {
         assert!(
-            sections.contains(section),
+            sections.contains(&format!("owner.book.{section}")),
             "the Owner file holds book {section}"
         );
     }
     assert!(
-        owner_cells
-            .iter()
-            .any(|(t, _, v)| t == "owner_buy_rates" || v.contains("unit_cost")),
+        sections.contains("owner.buy_rates")
+            && ["\"cost\":", "\"lots\":", "\"margin\":"]
+                .iter()
+                .all(|key| owner_cells.iter().any(|(_, _, v)| v.contains(key))),
         "the Owner file holds costs, so the Manager check is meaningful"
     );
 
     let manager = cells(&file(&root.0, "manager"));
     let tables: BTreeSet<&str> = manager.iter().map(|(t, _, _)| t.as_str()).collect();
-    assert!(tables.contains("projected_catalog") && tables.contains("projected_products"));
+    assert!(tables.contains("projection_rows") && tables.contains("projection_rest"));
     for (table, column, value) in &manager {
         assert!(!table.starts_with("owner_"), "{table} in a Manager file");
+        assert!(
+            column != "path" || !value.split('.').any(|part| part == "owner"),
+            "list {value} in a Manager file"
+        );
         let lower = format!("{column} {value}").to_lowercase();
         for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
             assert!(
@@ -346,21 +354,43 @@ fn each_manager_projection_table_holds_no_cost_buy_rate_fifo_margin_or_profit_da
     assert_eq!(
         filled,
         [
-            "projected_catalog",
-            // DEC-039: the catalog's Pack Size, Unit, MRP and Pcs/Packet (no cost).
-            "projected_catalog_labels",
-            "projected_customer_contacts",
-            "projected_customer_names",
-            "projected_customers",
-            "projected_manager_book",
-            "projected_manager_loading",
             "projection_checkpoint",
+            "projection_lists",
+            "projection_rest",
+            "projection_rows",
             "projection_scope",
-            "projected_notes"
         ]
-        .into_iter()
-        .filter(|t| tables.contains(t))
-        .collect(),
+        .into(),
         "{filled:?}"
+    );
+    let filled = lists(&manager, "projection_rows");
+    assert_eq!(
+        filled.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            // DEC-039: with each product's Pack Size, Unit, MRP and Pcs/Packet (no cost).
+            "catalog",
+            "customer_names",
+            "customers",
+            "manager.book.crates.templates",
+            "manager.book.customers",
+            "manager.book.godown",
+            "manager.book.products",
+            "manager.book.purchasing.orders",
+            "manager.book.sales",
+        ]
+    );
+    let rest = manager
+        .iter()
+        .find(|(table, column, _)| table == "projection_rest" && column == "body")
+        .map(|(_, _, body)| serde_json::from_str::<serde_json::Value>(body).unwrap())
+        .unwrap();
+    let keys = |value: &serde_json::Value| -> Vec<String> {
+        value.as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(keys(&rest), ["manager", "sales_unsupported"]);
+    assert_eq!(keys(&rest["manager"]), ["book", "loading"]);
+    assert_eq!(
+        keys(&rest["manager"]["book"]),
+        ["crates", "purchasing", "settings"]
     );
 }

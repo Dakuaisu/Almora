@@ -1,14 +1,15 @@
 //! Proof that requests failing in DNS lookup, connect or TLS handshake return `NotSent`,
-//! while a connection that accepted the request and closed returns `Unavailable`, and that a
-//! Manager holding today's rows at the current checkpoint receives "nothing new".
-use std::io::{Read, Write};
+//! while a connection that accepted the request and closed returns `Unavailable`, that a server
+//! without the format of changes is asked without it, and that a Manager holding today's rows
+//! at the current checkpoint receives "nothing new".
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use alm_core::Role;
 use alm_core::confirmation::demo_fixture::{directory, fixture};
 use alm_sync::{AuthorityError, LocalAuthority, PullSince, RestAuthority, SalesAuthority};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn resolver_connect_and_tls_failures_are_not_sent_while_mid_request_drop_is_unavailable() {
@@ -74,6 +75,88 @@ fn resolver_connect_and_tls_failures_are_not_sent_while_mid_request_drop_is_unav
         "dropped connection after request bytes left must be Unavailable"
     );
     drop_thread.join().unwrap();
+}
+
+/// Answers `replies` in turn, one connection each, and returns the bodies that were asked.
+fn answer(
+    listener: TcpListener,
+    replies: Vec<(&'static str, String)>,
+) -> std::thread::JoinHandle<Vec<Value>> {
+    std::thread::spawn(move || {
+        replies
+            .into_iter()
+            .map(|(status, body)| {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                let mut asked = vec![0; length];
+                reader.read_exact(&mut asked).unwrap();
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                serde_json::from_slice(&asked).unwrap()
+            })
+            .collect()
+    })
+}
+
+/// A server from before the format has no function for a request that names it. It is asked
+/// again without, and from then on only without; one that has it is asked once each time.
+#[test]
+fn a_server_that_knows_no_format_is_asked_without_one() {
+    let missing = (
+        "404 Not Found",
+        r#"{"code":"PGRST202","message":"Could not find the function"}"#.to_owned(),
+    );
+    let nothing_new = json!({"role": "owner", "checkpoint": 7, "as_of_ms": 9, "full": false,
+        "rows": null, "removed": []});
+    let done = ("200 OK", nothing_new.to_string());
+    for (replies, formats) in [
+        (
+            vec![missing, done.clone(), done.clone()],
+            vec![json!(2), json!(null), json!(null)],
+        ),
+        (vec![done.clone(), done], vec![json!(2), json!(2)]),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = answer(listener, replies);
+        let authority = RestAuthority::new(&url, "synthetic").with_token(Role::Owner, "tok");
+        // A copy made for a pull in the background learns for the others too.
+        for authority in [authority.clone(), authority] {
+            let batch = authority
+                .pull(Role::Owner, Some(PullSince::new(7, 8)))
+                .unwrap();
+            assert_eq!((batch.checkpoint, batch.as_of_ms, batch.rows), (7, 9, None));
+        }
+        let asked = server.join().unwrap();
+        let named: Vec<Value> = asked.iter().map(|body| body["p_format"].clone()).collect();
+        assert_eq!(named, formats);
+        for body in asked {
+            assert_eq!(
+                body.get("p_format").is_some(),
+                body["p_format"] == 2,
+                "{body}"
+            );
+            assert_eq!(body["p_checkpoint"], 7);
+            assert_eq!(body["p_role"], "owner");
+            assert_eq!(body["p_as_of_ms"], 8);
+        }
+    }
 }
 
 #[test]

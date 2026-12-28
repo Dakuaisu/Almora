@@ -1,30 +1,27 @@
 //! Per-account, per-role read-only projection of posted data received from the authority.
 //! A batch is applied with its checkpoint in one transaction; the file can be dropped and
-//! rebuilt from the authority at any time. Owner-only tables exist only in an Owner file, and a
-//! Manager file refuses owner values, so costs and FIFO values never reach a Manager device.
+//! rebuilt from the authority at any time. A Manager file refuses owner values, so costs and
+//! FIFO values never reach a Manager device.
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde_json::Value;
 
 use alm_core::Role;
+use alm_core::projection::stored::RowEdits;
 use alm_core::projection::{ProjectionBatch, ProjectionSnapshot, StoredRows};
 
 use super::{DraftStorageError, connect, scoped::account_key};
 
-mod books;
 mod purge;
 mod read;
 mod schema;
 mod write;
-use read::{date, id, money, read_snapshot};
-use schema::{
-    BOOK_TABLES, CASH_NOTE_TABLES, CUSTOMER_GSTIN_TABLES, DRAFT_TEXT_TABLES, LABEL_TABLES,
-    MODE_TABLES, OWNER_BOOK_TABLES, OWNER_TABLES, RAW_TABLES, REASON_TABLES, SHARED_TABLES,
-    SUPPLIER_TABLES, clear_rows, clear_snapshot_rows, has_numeric_draft_ids,
-};
-use write::write_snapshot;
+use read::{read_rows, read_snapshot};
+use schema::{ROW_TABLES, SCOPE_TABLES, clear_rows, is_older, replace_older};
+use write::{write_all, write_edits};
 
 const DIRECTORY: &str = "projections";
 
@@ -38,8 +35,8 @@ const fn role_text(role: Role) -> &'static str {
 #[derive(Debug)]
 pub enum ProjectionError {
     Storage(DraftStorageError),
-    /// The batch is for another role, older than the stored checkpoint, or carries data this
-    /// role's projection must not hold.
+    /// The batch is for another role, older than the stored checkpoint, carries data this
+    /// role's projection must not hold, or has changes that do not fit the stored rows.
     Rejected,
 }
 
@@ -69,7 +66,8 @@ pub struct ProjectionStore {
 }
 
 impl ProjectionStore {
-    /// Opens (or creates) the projection file of `account` for `role` under `device_root`.
+    /// Opens (or creates) the projection file of `account` for `role` under `device_root`. An
+    /// older file loses its rows and checkpoint, so the next pull brings everything.
     ///
     /// # Errors
     /// Rejects invalid IDs, unsafe locations and a file bound to another account or role.
@@ -103,13 +101,8 @@ impl ProjectionStore {
         let mut conn = connect(&path)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if super::scoped::uninitialized(&tx)? {
-            tx.execute_batch(SHARED_TABLES)?;
-            tx.execute_batch(BOOK_TABLES)?;
-            tx.execute_batch(LABEL_TABLES)?;
-            if role == Role::Owner {
-                tx.execute_batch(OWNER_TABLES)?;
-                tx.execute_batch(OWNER_BOOK_TABLES)?;
-            }
+            tx.execute_batch(SCOPE_TABLES)?;
+            tx.execute_batch(ROW_TABLES)?;
             tx.execute(
                 "INSERT INTO projection_scope VALUES (?1, ?2)",
                 (&key, role_text(role)),
@@ -126,62 +119,11 @@ impl ProjectionStore {
             if bound != Some((key, role_text(role).to_owned())) {
                 return Err(DraftStorageError::AccountStoreMismatch);
             }
+            if is_older(&tx)? {
+                replace_older(&tx)?;
+            }
         }
         tx.commit()?;
-        // The newest table: a file without it predates the book rows (its Owner sections are
-        // the simulation's old state) or the customer contacts.
-        let current: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'projected_customer_contacts'",
-            [],
-            |row| row.get(0),
-        )?;
-        if current == 0 {
-            // An older file: add the new tables and rebuild from the authority on next pull.
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(BOOK_TABLES)?;
-            if role == Role::Owner {
-                tx.execute_batch(OWNER_BOOK_TABLES)?;
-            }
-            clear_rows(&tx, role)?;
-            tx.execute("DELETE FROM projection_checkpoint", [])?;
-            tx.commit()?;
-        }
-        if has_numeric_draft_ids(&conn)? {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for table in DRAFT_TEXT_TABLES {
-                tx.execute(&format!("DROP TABLE IF EXISTS {table}"), [])?;
-            }
-            tx.execute_batch(&schema::tables_named(SHARED_TABLES, &DRAFT_TEXT_TABLES))?;
-            if role == Role::Owner {
-                tx.execute_batch(&schema::tables_named(OWNER_TABLES, &DRAFT_TEXT_TABLES))?;
-            }
-            clear_rows(&tx, role)?;
-            tx.execute("DELETE FROM projection_checkpoint", [])?;
-            tx.commit()?;
-        }
-        // DEC-039: a file from before Pack Size, Unit and MRP gets their tables and is rebuilt
-        // from the authority on the next pull, so its rows carry them.
-        let labelled: i64 = conn.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'projected_product_labels'",
-            [],
-            |row| row.get(0),
-        )?;
-        if labelled == 0 {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(LABEL_TABLES)?;
-            tx.execute_batch(RAW_TABLES)?;
-            clear_rows(&tx, role)?;
-            tx.execute("DELETE FROM projection_checkpoint", [])?;
-            tx.commit()?;
-        }
-        conn.execute_batch(RAW_TABLES)?;
-        conn.execute_batch(MODE_TABLES)?;
-        conn.execute_batch(REASON_TABLES)?;
-        conn.execute_batch(CASH_NOTE_TABLES)?;
-        if role == Role::Owner {
-            conn.execute_batch(SUPPLIER_TABLES)?;
-            conn.execute_batch(CUSTOMER_GSTIN_TABLES)?;
-        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self { conn, role })
     }
@@ -207,136 +149,148 @@ impl ProjectionStore {
             .transpose()
     }
 
-    /// Applies a batch and its checkpoint in one transaction: a snapshot replaces every row;
-    /// without one only the checkpoint time moves.
+    /// Applies a batch and its checkpoint in one transaction: a snapshot replaces every row, and
+    /// no later changes fit it; without one only the checkpoint time moves.
     ///
     /// # Errors
     /// `Rejected` for another role, an older checkpoint or owner values on a Manager file;
     /// nothing changes on any error.
     pub fn apply(&mut self, batch: &ProjectionBatch) -> Result<(), ProjectionError> {
-        if batch.role != self.role {
-            return Err(ProjectionError::Rejected);
+        if let Some(snapshot) = &batch.snapshot {
+            return self.apply_with_rows(batch, &StoredRows::unnamed(snapshot));
         }
-        if let Some((stored, _)) = self.checkpoint()?
-            && batch.checkpoint < stored
-        {
-            return Err(ProjectionError::Rejected);
-        }
-        if self.role != Role::Owner && batch.snapshot.as_ref().is_some_and(|s| s.owner.is_some()) {
-            return Err(ProjectionError::Rejected);
-        }
-        let checkpoint = signed(batch.checkpoint)?;
-        let as_of = signed(batch.as_of_ms)?;
+        self.accept(batch)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(snapshot) = &batch.snapshot {
-            write_snapshot(&tx, self.role, snapshot)?;
-            // Rows that no longer match the snapshot: the next pull is a full one.
-            tx.execute("DELETE FROM projection_raw_rows", [])?;
-            tx.execute("DELETE FROM projection_raw_skeleton", [])?;
-        }
-        tx.execute(
-            "INSERT INTO projection_checkpoint (id, checkpoint, as_of_ms) VALUES (1, ?1, ?2)
-             ON CONFLICT(id) DO UPDATE SET checkpoint = ?1, as_of_ms = ?2",
-            (checkpoint, as_of),
-        )?;
+        write_checkpoint(&tx, batch)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Applies a batch with the rows it came as, in one transaction: the snapshot replaces every
-    /// typed row, `rows` replaces the stored skeleton and the lists it holds (every list when
-    /// `full`, else only those), and the checkpoint moves.
+    /// Applies a batch as the rows it came as, in one transaction: they replace every stored
+    /// row, and the checkpoint moves.
     ///
     /// # Errors
-    /// As [`Self::apply`]; also `Rejected` without a snapshot, or for owner rows on a Manager
-    /// file.
+    /// As [`Self::apply`]; also `Rejected` for owner rows on a Manager file.
     pub fn apply_with_rows(
         &mut self,
         batch: &ProjectionBatch,
         rows: &StoredRows,
-        full: bool,
     ) -> Result<(), ProjectionError> {
-        if batch.role != self.role || batch.snapshot.is_none() {
-            return Err(ProjectionError::Rejected);
+        self.accept(batch)?;
+        self.write(batch, rows)
+    }
+
+    /// As [`Self::apply_with_rows`], whatever checkpoint is stored: an answer to a request for
+    /// everything, from an authority whose history may have restarted behind this device.
+    /// Without rows it is the snapshot that is stored, and without either nothing is.
+    ///
+    /// # Errors
+    /// `Rejected` for another role or owner values on a Manager file; nothing changes on any
+    /// error.
+    pub fn replace(
+        &mut self,
+        batch: &ProjectionBatch,
+        rows: Option<&StoredRows>,
+    ) -> Result<(), ProjectionError> {
+        self.check_role(batch)?;
+        match (rows, &batch.snapshot) {
+            (Some(rows), _) => self.write(batch, rows),
+            (None, Some(snapshot)) => self.write(batch, &StoredRows::unnamed(snapshot)),
+            (None, None) => Err(ProjectionError::Rejected),
         }
-        if let Some((stored, _)) = self.checkpoint()?
-            && batch.checkpoint < stored
+    }
+
+    fn write(&mut self, batch: &ProjectionBatch, rows: &StoredRows) -> Result<(), ProjectionError> {
+        let bodies = rows.lists.values().flatten().map(|(_, body)| body);
+        if self.role != Role::Owner && !manager_rows_allowed(&rows.rest, rows.lists.keys(), bodies)
         {
             return Err(ProjectionError::Rejected);
         }
-        if self.role != Role::Owner
-            && (batch.snapshot.as_ref().is_some_and(|s| s.owner.is_some())
-                || !manager_raw_rows_allowed(rows))
-        {
-            return Err(ProjectionError::Rejected);
-        }
-        let checkpoint = signed(batch.checkpoint)?;
-        let as_of = signed(batch.as_of_ms)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(snapshot) = &batch.snapshot {
-            write_snapshot(&tx, self.role, snapshot)?;
-        }
-        if full {
-            tx.execute("DELETE FROM projection_raw_rows", [])?;
-        }
-        {
-            let mut delete = tx.prepare("DELETE FROM projection_raw_rows WHERE path = ?1")?;
-            let mut insert =
-                tx.prepare("INSERT INTO projection_raw_rows VALUES (?1, ?2, ?3, ?4)")?;
-            for (path, list) in &rows.lists {
-                if !full {
-                    delete.execute([path])?;
-                }
-                for (position, (hash, body)) in list.iter().enumerate() {
-                    insert.execute((path, signed(position as u64)?, hash, body))?;
-                }
-            }
-        }
-        tx.execute(
-            "INSERT INTO projection_raw_skeleton VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET skeleton = ?1",
-            [&rows.skeleton],
-        )?;
-        tx.execute(
-            "INSERT INTO projection_checkpoint (id, checkpoint, as_of_ms) VALUES (1, ?1, ?2)
-             ON CONFLICT(id) DO UPDATE SET checkpoint = ?1, as_of_ms = ?2",
-            (checkpoint, as_of),
-        )?;
+        write_all(&tx, rows)?;
+        write_checkpoint(&tx, batch)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// The rows the stored projection came as, if the last full batch carried them.
+    /// Applies the changes since the stored checkpoint in one transaction, writing only the
+    /// rows that went and came, and reads the result back before it is kept: `None` when only
+    /// the checkpoint moved.
     ///
     /// # Errors
-    /// Fails on storage errors.
-    pub fn stored_rows(&self) -> Result<Option<StoredRows>, DraftStorageError> {
-        let skeleton: Option<String> = self
-            .conn
-            .query_row("SELECT skeleton FROM projection_raw_skeleton", [], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        let Some(skeleton) = skeleton else {
-            return Ok(None);
-        };
-        let mut lists: std::collections::BTreeMap<String, Vec<(String, String)>> =
-            std::collections::BTreeMap::new();
-        let mut query = self
-            .conn
-            .prepare("SELECT path, hash, body FROM projection_raw_rows ORDER BY path, position")?;
-        let mut cursor = query.query([])?;
-        while let Some(row) = cursor.next()? {
-            lists
-                .entry(row.get(0)?)
-                .or_default()
-                .push((row.get(1)?, row.get(2)?));
+    /// As [`Self::apply_with_rows`]; also `Rejected` for changes from another checkpoint, for a
+    /// list they do not prove and for rows no authority sends.
+    pub fn apply_edits(
+        &mut self,
+        batch: &ProjectionBatch,
+        edits: &RowEdits,
+    ) -> Result<Option<StoredProjection>, ProjectionError> {
+        self.accept(batch)?;
+        let bodies = edits.lists.values().flat_map(|edit| &edit.put);
+        if self.checkpoint()?.map(|(stored, _)| stored) != Some(edits.base)
+            || self.role != Role::Owner
+                && !manager_rows_allowed(
+                    &edits.rest,
+                    edits.lists.keys(),
+                    bodies.map(|(_, _, body)| body),
+                )
+        {
+            return Err(ProjectionError::Rejected);
         }
-        Ok(Some(StoredRows { skeleton, lists }))
+        let role = self.role;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let snapshot = if write_edits(&tx, edits)? {
+            Some(read_snapshot(&tx, role).map_err(|error| match error {
+                DraftStorageError::InvalidOutput => ProjectionError::Rejected,
+                error => error.into(),
+            })?)
+        } else {
+            None
+        };
+        write_checkpoint(&tx, batch)?;
+        tx.commit()?;
+        Ok(snapshot.map(|snapshot| StoredProjection {
+            checkpoint: batch.checkpoint,
+            as_of_ms: batch.as_of_ms,
+            snapshot,
+        }))
+    }
+
+    /// A batch is not older than the stored checkpoint, and as [`Self::check_role`] says.
+    fn accept(&self, batch: &ProjectionBatch) -> Result<(), ProjectionError> {
+        self.check_role(batch)?;
+        match self.checkpoint()? {
+            Some((stored, _)) if batch.checkpoint < stored => Err(ProjectionError::Rejected),
+            _ => Ok(()),
+        }
+    }
+
+    /// A batch is for this file's role, and free of owner values on a Manager file.
+    fn check_role(&self, batch: &ProjectionBatch) -> Result<(), ProjectionError> {
+        let snapshot = batch.snapshot.as_ref();
+        if batch.role != self.role
+            || match self.role {
+                Role::Owner => snapshot.is_some_and(|s| s.manager.is_some()),
+                Role::Manager => snapshot.is_some_and(|s| s.owner.is_some()),
+            }
+        {
+            return Err(ProjectionError::Rejected);
+        }
+        Ok(())
+    }
+
+    /// The rows the stored projection came as, if any batch with rows was applied.
+    ///
+    /// # Errors
+    /// Fails on storage errors, or with `InvalidOutput` for a list that cannot be proved.
+    pub fn stored_rows(&self) -> Result<Option<StoredRows>, DraftStorageError> {
+        read_rows(&self.conn)
     }
 
     /// Drops every projected row and the checkpoint, so the next pull rebuilds from scratch.
@@ -347,7 +301,7 @@ impl ProjectionStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        clear_rows(&tx, self.role)?;
+        clear_rows(&tx)?;
         tx.execute("DELETE FROM projection_checkpoint", [])?;
         tx.commit()?;
         Ok(())
@@ -356,7 +310,8 @@ impl ProjectionStore {
     /// The stored projection, if any batch was applied.
     ///
     /// # Errors
-    /// Fails on storage errors or corrupt rows.
+    /// Fails on storage errors, or with `InvalidOutput` for corrupt rows and for a list that
+    /// cannot be proved.
     pub fn load(&self) -> Result<Option<StoredProjection>, DraftStorageError> {
         let Some((checkpoint, as_of_ms)) = self.checkpoint()? else {
             return Ok(None);
@@ -369,10 +324,22 @@ impl ProjectionStore {
     }
 }
 
-/// Raw delta state must obey the same role boundary as the typed tables. Inspect keys rather
-/// than display strings (which can legitimately contain e.g. "buy" in a name).
-fn manager_raw_rows_allowed(rows: &StoredRows) -> bool {
-    use serde_json::Value;
+fn write_checkpoint(tx: &Transaction<'_>, batch: &ProjectionBatch) -> Result<(), ProjectionError> {
+    tx.execute(
+        "INSERT INTO projection_checkpoint (id, checkpoint, as_of_ms) VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET checkpoint = ?1, as_of_ms = ?2",
+        (signed(batch.checkpoint)?, signed(batch.as_of_ms)?),
+    )?;
+    Ok(())
+}
+
+/// What a Manager file may hold: no owner value, in any row. Inspect keys rather than display
+/// strings (which can legitimately contain e.g. "buy" in a name).
+fn manager_rows_allowed<'a>(
+    rest: &'a str,
+    paths: impl IntoIterator<Item = &'a String>,
+    bodies: impl IntoIterator<Item = &'a String>,
+) -> bool {
     fn restricted(key: &str) -> bool {
         matches!(
             key,
@@ -406,16 +373,14 @@ fn manager_raw_rows_allowed(rows: &StoredRows) -> bool {
             _ => true,
         }
     }
-    let Ok(skeleton) = serde_json::from_str::<Value>(&rows.skeleton) else {
-        return false;
-    };
-    allowed(&skeleton)
-        && rows.lists.iter().all(|(path, rows)| {
-            !path.split('.').any(restricted)
-                && rows.iter().all(|(_, body)| {
-                    serde_json::from_str::<Value>(body).is_ok_and(|value| allowed(&value))
-                })
-        })
+    !paths
+        .into_iter()
+        .any(|path| path.split('.').any(restricted))
+        && bodies
+            .into_iter()
+            .map(String::as_str)
+            .chain([rest])
+            .all(|text| serde_json::from_str::<Value>(text).is_ok_and(|value| allowed(&value)))
 }
 
 fn signed(value: u64) -> Result<i64, ProjectionError> {

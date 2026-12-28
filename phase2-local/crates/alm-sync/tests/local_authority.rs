@@ -805,8 +805,27 @@ fn legacy_imports_reconcile_against_the_authority_rows() {
 /// another role, get everything again; a Manager's changes carry no Owner rows.
 #[test]
 fn pulls_from_a_checkpoint_carry_only_the_changes() {
+    use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS};
+    for format in [LIST_EDITS, NAMED_LISTS] {
+        pulls_carry_only_the_changes_in(format);
+    }
+}
+
+fn pulls_carry_only_the_changes_in(format: u64) {
     use alm_core::projection::PulledRows;
+    use alm_core::projection::stored::NAMED_LISTS;
+    use alm_sync::delta::device_rows;
+    let added = |delta: &serde_json::Value| -> usize {
+        if format == NAMED_LISTS {
+            return delta["added"].as_object().unwrap().len();
+        }
+        let lists = delta["lists"].as_object().unwrap().values();
+        lists
+            .filter_map(|list| list["put"].as_array().map(Vec::len))
+            .sum()
+    };
     let mut authority = seeded();
+    authority.answer_in(format);
     for n in 1..=10 {
         let intent = sale(&authority, n, 1);
         authority
@@ -814,19 +833,13 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
             .unwrap();
     }
     let first = authority.pull(Role::Owner, None).unwrap();
-    let mut held = alm_sync::delta::device_view(None, &first)
-        .unwrap()
-        .unwrap()
-        .1;
+    let mut held = device_rows(None, &first).unwrap().unwrap();
     let full_size = match &first.rows {
         Some(PulledRows::Full { rows, .. }) => rows.to_string().len(),
         other => panic!("a full first pull: {other:?}"),
     };
     let manager_first = authority.pull(Role::Manager, None).unwrap();
-    let mut manager_held = alm_sync::delta::device_view(None, &manager_first)
-        .unwrap()
-        .unwrap()
-        .1;
+    let mut manager_held = device_rows(None, &manager_first).unwrap().unwrap();
     let mut since = alm_sync::PullSince::new(first.checkpoint, first.as_of_ms);
     let mut manager_since =
         alm_sync::PullSince::new(manager_first.checkpoint, manager_first.as_of_ms);
@@ -840,20 +853,17 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
             panic!("changes only: {:?}", batch.rows)
         };
         let rows_held: usize = held.lists.values().map(Vec::len).sum();
-        let added = delta["added"].as_object().unwrap().len();
+        let added = added(delta);
         assert!(
             added > 0 && added < rows_held,
             "{added} of {rows_held} rows"
         );
         assert!(full_size > 0);
-        let (snapshot, rows, full) = alm_sync::delta::device_view(Some(&held), &batch)
-            .unwrap()
-            .unwrap();
-        assert!(!full);
-        held.skeleton = rows.skeleton;
-        held.lists.extend(rows.lists);
-        let fresh = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
-        assert_eq!(snapshot, fresh);
+        held = device_rows(Some(&held), &batch).unwrap().unwrap();
+        let fresh = authority.pull(Role::Owner, None).unwrap();
+        assert_eq!(Some(&held), device_rows(None, &fresh).unwrap().as_ref());
+        let fresh = fresh.snapshot.unwrap();
+        assert_eq!(held.snapshot(Role::Owner).unwrap(), fresh);
         since = alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms);
         let manager = authority.pull(Role::Manager, Some(manager_since)).unwrap();
         if let Some(PulledRows::Changes(delta)) = &manager.rows {
@@ -862,11 +872,8 @@ fn pulls_from_a_checkpoint_carry_only_the_changes() {
                 !text.contains("\"owner\"") && !text.contains("cost"),
                 "{text}"
             );
-            let (snapshot, rows, _) = alm_sync::delta::device_view(Some(&manager_held), &manager)
-                .unwrap()
-                .unwrap();
-            manager_held.skeleton = rows.skeleton;
-            manager_held.lists.extend(rows.lists);
+            manager_held = device_rows(Some(&manager_held), &manager).unwrap().unwrap();
+            let snapshot = manager_held.snapshot(Role::Manager).unwrap();
             assert!(snapshot.owner.is_none());
         }
         manager_since = alm_sync::PullSince::new(manager.checkpoint, manager.as_of_ms);

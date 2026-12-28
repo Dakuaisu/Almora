@@ -9,10 +9,7 @@ use crate::confirmation::{GstBill, StockCountMovement};
 use crate::{BillDate, Money};
 
 mod json;
-pub use json::{
-    BookFormatError, from_json, from_sections, manager_json, manager_sections, reason_code,
-    reason_from_code, to_json, to_sections,
-};
+pub use json::{BookFormatError, from_json, manager_json, reason_code, reason_from_code, to_json};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BookSettings {

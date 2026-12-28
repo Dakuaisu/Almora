@@ -105,3 +105,89 @@ fn a_shop_of_twenty_thousand_bills_posts_pulls_and_renders_within_its_recorded_t
     check("manager customer search", started);
     assert!(options.contains("data-fill"), "manager customer search");
 }
+
+/// Prints the device's part of a pull (read, apply, write, rebuild the view) after one more bill
+/// and after one payment, for both roles, with the size of each answer: the lowest and the
+/// middle of five rounds.
+fn time_the_device(bills: u64) {
+    use alm_core::projection::PulledRows;
+    const ROUNDS: u64 = 5;
+    let (shop, book) = shop::shop();
+    let mut authority = LocalAuthority::new(shop, book.clone()).with_clock(|| 1_700_000_000_000);
+    let snapshot = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
+    for bill in 1..=bills {
+        let request = RequestId::new(&format!("scale-{bill}")).unwrap();
+        authority
+            .submit(Role::Owner, &request, &shop::bill(bill, &book, &snapshot))
+            .unwrap();
+    }
+    let root = Root::new(&format!("scale-device-{bills}"));
+    let mut trial = crate::Trial::open(&root.0, Some(super::billing_tests::day())).unwrap();
+    trial.authority = authority;
+    trial.directory = book.clone();
+    trial.projection.clear().unwrap();
+    let mut next = bills;
+    for role in [Role::Owner, Role::Manager] {
+        trial.set_owner(role == Role::Owner).unwrap();
+        trial.refresh().unwrap();
+        for step in ["bill", "payment"] {
+            let (mut times, mut sizes) = (Vec::new(), Vec::new());
+            for _ in 0..ROUNDS {
+                next += 1;
+                let intent = if step == "bill" {
+                    shop::bill(next, &book, &snapshot)
+                } else {
+                    alm_sync::Intent::RecordReceipt {
+                        customer: format!("scale-customer-{}", 10 + next % 900),
+                        date: super::billing_tests::day(),
+                        amount: alm_core::Money::from_minor_units(100),
+                        online: false,
+                        note: String::new(),
+                    }
+                };
+                let request = RequestId::new(&format!("scale-{next}")).unwrap();
+                trial
+                    .authority
+                    .submit(Role::Owner, &request, &intent)
+                    .unwrap();
+                let (since, as_of) = trial.projection.checkpoint().unwrap().unwrap();
+                let batch = trial
+                    .authority
+                    .pull(role, Some(alm_sync::PullSince::new(since, as_of)))
+                    .unwrap();
+                let Some(PulledRows::Changes(delta)) = &batch.rows else {
+                    panic!("changes only")
+                };
+                sizes.push(delta.to_string().len());
+                let started = Instant::now();
+                let done = trial.apply_pull_answer(role, Some(since), Ok(batch), None);
+                times.push(started.elapsed().as_micros());
+                assert!(matches!(
+                    done,
+                    crate::device::InitialPull::Done(crate::device::PullDone::Changed)
+                ));
+            }
+            times.sort_unstable();
+            sizes.sort_unstable();
+            let middle = usize::try_from(ROUNDS).unwrap() / 2;
+            eprintln!(
+                "device: {bills} bills, {role:?}, one more {step}: {} ms (lowest {}), answer {} bytes",
+                times[middle] / 1000,
+                times[0] / 1000,
+                sizes[middle]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "timing, for a release build"]
+fn the_device_s_part_of_a_pull_at_3000_bills() {
+    time_the_device(3_000);
+}
+
+#[test]
+#[ignore = "timing, for a release build"]
+fn the_device_s_part_of_a_pull_at_10000_bills() {
+    time_the_device(10_000);
+}

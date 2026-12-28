@@ -2,10 +2,13 @@
 //! Supabase serves it under `/rest/v1`), with the account's JWT as the Bearer token and the
 //! project's public API key. The functions check the role claim themselves; refusals arrive as
 //! the SQLSTATE codes of the migrations and map to typed errors. No credentials live here.
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use alm_core::Role;
 use alm_core::projection::ProjectionBatch;
+use alm_core::projection::stored::LIST_EDITS;
 use serde_json::{Value, json};
 
 use crate::{AuthorityError, Intent, Lookup, Outcome, PullSince, RequestId, SalesAuthority, wire};
@@ -25,6 +28,8 @@ pub struct RestAuthority {
     /// This device's identity, sent as `x-alm-device` for the authority's activity log.
     device: String,
     agent: ureq::Agent,
+    /// Set once the server has no `pull_changes` that takes a format; clones share it.
+    no_format: Arc<AtomicBool>,
 }
 
 impl RestAuthority {
@@ -38,6 +43,7 @@ impl RestAuthority {
             tokens: Vec::new(),
             device: String::new(),
             agent,
+            no_format: Arc::default(),
         }
     }
 
@@ -80,17 +86,19 @@ impl RestAuthority {
     /// # Errors
     /// The function's refusal as a typed error; `Unavailable` when no answer arrived.
     pub fn rpc(&self, role: Role, function: &str, args: &Value) -> Result<Value, AuthorityError> {
-        self.rpc_within(role, function, args, None)
+        let (status, value) = self.answer_within(role, function, args, None)?;
+        accepted(status, value)
     }
 
-    /// [`Self::rpc`] with its own overall time limit instead of the agent's 20 seconds.
-    fn rpc_within(
+    /// The status and body of one call, with its own overall time limit instead of the agent's
+    /// 20 seconds.
+    fn answer_within(
         &self,
         role: Role,
         function: &str,
         args: &Value,
         limit: Option<Duration>,
-    ) -> Result<Value, AuthorityError> {
+    ) -> Result<(u16, Value), AuthorityError> {
         let token = self
             .tokens
             .iter()
@@ -132,10 +140,7 @@ impl RestAuthority {
                 Err(_) => return Err(AuthorityError::Unavailable),
             }
         };
-        match status {
-            200..=299 => Ok(value),
-            _ => Err(refusal(status, &value)),
-        }
+        Ok((status, value))
     }
 
     /// Pulls changes with an explicit overall time limit.
@@ -148,17 +153,43 @@ impl RestAuthority {
         since: Option<PullSince>,
         limit: Duration,
     ) -> Result<ProjectionBatch, AuthorityError> {
-        let value = self.rpc_within(
-            role,
-            "pull_changes",
-            &json!({
-                "p_checkpoint": since.map(|s| s.checkpoint),
-                "p_role": wire::role_claim(role),
-                "p_as_of_ms": since.map(|s| s.as_of_ms),
-            }),
-            Some(limit),
-        )?;
-        wire::decode_batch(&value, role)
+        let started = Instant::now();
+        let mut args = json!({
+            "p_checkpoint": since.map(|s| s.checkpoint),
+            "p_role": wire::role_claim(role),
+            "p_as_of_ms": since.map(|s| s.as_of_ms),
+        });
+        if !self.no_format.load(Ordering::Relaxed) {
+            args["p_format"] = json!(LIST_EDITS);
+        }
+        let (mut status, mut value) =
+            self.answer_within(role, "pull_changes", &args, Some(limit))?;
+        // PostgREST finds a function by its argument names: a server from before the format has
+        // none for these, and answers the request that names no format.
+        if status == 404
+            && value["code"] == "PGRST202"
+            && args
+                .as_object_mut()
+                .is_some_and(|args| args.remove("p_format").is_some())
+        {
+            let left = limit
+                .checked_sub(started.elapsed())
+                .filter(|left| !left.is_zero())
+                .ok_or(AuthorityError::Unavailable)?;
+            (status, value) = self.answer_within(role, "pull_changes", &args, Some(left))?;
+            if (200..=299).contains(&status) {
+                self.no_format.store(true, Ordering::Relaxed);
+            }
+        }
+        wire::decode_batch(&accepted(status, value)?, role)
+    }
+}
+
+/// The body of an accepted call, or its refusal.
+fn accepted(status: u16, value: Value) -> Result<Value, AuthorityError> {
+    match status {
+        200..=299 => Ok(value),
+        _ => Err(refusal(status, &value)),
     }
 }
 

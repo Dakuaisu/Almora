@@ -286,6 +286,9 @@ pub(crate) struct Posted {
     balances: std::collections::BTreeMap<String, Money>,
     /// The role and checkpoint this view was built for.
     built: Option<(Role, u64, Option<alm_core::BillDate>)>,
+    /// The device's file holds rows that cannot be proved: none are shown, and the next answer
+    /// is followed by a full pull.
+    unproved: bool,
 }
 
 impl Posted {
@@ -298,6 +301,7 @@ impl Posted {
             stored: None,
             balances: std::collections::BTreeMap::new(),
             built: None,
+            unproved: false,
         })
     }
 
@@ -409,12 +413,24 @@ impl Trial {
 
     /// Rebuilds the screens' view when the stored projection moved on.
     fn rebuild_posted(&mut self) -> Result<(), String> {
+        match self.projection.load() {
+            Err(alm_store::DraftStorageError::InvalidOutput) => {
+                self.posted = Posted::empty()?;
+                self.posted.unproved = true;
+                Ok(())
+            }
+            stored => self.build_posted(stored.map_err(text)?),
+        }
+    }
+
+    /// Rebuilds the screens' view from what the file holds now.
+    fn build_posted(&mut self, stored: Option<StoredProjection>) -> Result<(), String> {
         let role = self.role();
         #[cfg(test)]
         self.load_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let Some(stored) = self.projection.load().map_err(text)? else {
-            if self.posted.built.is_some() || self.posted.stored.is_some() {
+        let Some(stored) = stored else {
+            if self.posted.built.is_some() || self.posted.stored.is_some() || self.posted.unproved {
                 self.posted = Posted::empty()?;
             }
             return Ok(());
@@ -469,6 +485,7 @@ impl Trial {
                     stored: Some(stored),
                     balances,
                     built: None,
+                    unproved: false,
                 }
             }
             (_, Some(manager), Role::Manager) => {
@@ -485,6 +502,7 @@ impl Trial {
                     stored: Some(stored),
                     balances,
                     built: None,
+                    unproved: false,
                 }
             }
             (None, None, Role::Manager) => {
@@ -1124,32 +1142,12 @@ impl Trial {
         since: Option<u64>,
         prior_checkpoint: u64,
     ) -> Result<(), String> {
-        let prepared = if fresh.rows.is_some() {
-            let decoded = alm_sync::delta::device_view(None, fresh)
-                .map_err(|_| refusal(alm_store::ProjectionError::Rejected))?;
-            Some(decoded)
-        } else {
-            None
-        };
-        self.projection.clear().map_err(text)?;
+        let rows = alm_sync::delta::device_rows(None, fresh)
+            .map_err(|_| refusal(alm_store::ProjectionError::Rejected))?;
         self.posted = Posted::empty()?;
-        match prepared {
-            Some(Some((snapshot, rows, full))) => {
-                let merged = ProjectionBatch {
-                    role: fresh.role,
-                    checkpoint: fresh.checkpoint,
-                    as_of_ms: fresh.as_of_ms,
-                    snapshot: Some(snapshot),
-                    rows: None,
-                };
-                self.projection
-                    .apply_with_rows(&merged, &rows, full)
-                    .map_err(refusal)?;
-            }
-            Some(None) | None => {
-                self.projection.apply(fresh).map_err(refusal)?;
-            }
-        }
+        self.projection
+            .replace(fresh, rows.as_ref())
+            .map_err(refusal)?;
         // The HTML's "Rebuilt from cloud snapshot": logged when the authority's history restarted
         // behind this device, not for changes that only did not fit (those rebuild quietly).
         if since.is_some_and(|since| prior_checkpoint < since) {
@@ -1246,7 +1244,7 @@ impl Trial {
                 .is_some_and(|(r, cp, _)| r == role && Some(cp) == disk_cp)
         {
             self.rebuild_posted()?;
-            return Ok(true);
+            return Ok(!self.posted.unproved);
         }
         Ok(false)
     }
@@ -1335,13 +1333,16 @@ impl Trial {
         }
         match answer {
             Ok(batch) => match self.store_batch(&batch) {
-                Ok(wrote) => {
-                    let result = if wrote {
-                        self.rebuild_posted().map(|()| true)
+                Ok(stored) => {
+                    let result = if stored.is_some() {
+                        self.build_posted(stored).map(|()| true)
                     } else {
                         self.keep_built_at(role, since, batch.checkpoint, batch.as_of_ms)
                     };
                     match result {
+                        Ok(_) if self.posted.unproved => InitialPull::NeedsFresh {
+                            prior_checkpoint: batch.checkpoint,
+                        },
                         Ok(rebuilt) => {
                             self.mark_synced(batch.as_of_ms);
                             InitialPull::Done(if rebuilt {
@@ -1572,21 +1573,29 @@ impl Trial {
     }
 
     /// Applies a pulled batch with its checkpoint in one transaction: full rows replace what the
-    /// device holds; changes are merged into the rows it holds first. Returns `true` when rows
-    /// or a snapshot were written (`false` when only the checkpoint or its time moved on).
+    /// device holds; of changes only the rows that went and came are written. Returns what the
+    /// file holds then (`None` when only the checkpoint or its time moved on).
     pub(crate) fn store_batch(
         &mut self,
         batch: &ProjectionBatch,
-    ) -> Result<bool, alm_store::ProjectionError> {
+    ) -> Result<Option<StoredProjection>, alm_store::ProjectionError> {
         use alm_store::ProjectionError::Rejected;
-        if batch.rows.is_none() {
-            let wrote = batch.snapshot.is_some();
-            self.projection.apply(batch)?;
-            return Ok(wrote);
+        if let Some(edits) = alm_sync::delta::edits(batch).map_err(|_| Rejected)? {
+            return self.projection.apply_edits(batch, &edits);
         }
-        let held = self.projection.stored_rows()?;
-        let Some((snapshot, rows, full)) =
-            alm_sync::delta::device_view(held.as_ref(), batch).map_err(|_| Rejected)?
+        if batch.rows.is_none() {
+            self.projection.apply(batch)?;
+            if batch.snapshot.is_none() {
+                return Ok(None);
+            }
+            return Ok(self.projection.load()?);
+        }
+        let held = match self.projection.stored_rows() {
+            Err(alm_store::DraftStorageError::InvalidOutput) => None,
+            held => held?,
+        };
+        let Some(rows) =
+            alm_sync::delta::device_rows(held.as_ref(), batch).map_err(|_| Rejected)?
         else {
             // Identical rows: advance only the checkpoint and timestamp, never rewrite rows.
             let meta = ProjectionBatch {
@@ -1597,17 +1606,13 @@ impl Trial {
                 rows: None,
             };
             self.projection.apply(&meta)?;
-            return Ok(false);
+            return Ok(None);
         };
-        let merged = ProjectionBatch {
-            role: batch.role,
-            checkpoint: batch.checkpoint,
-            as_of_ms: batch.as_of_ms,
-            snapshot: Some(snapshot),
-            rows: None,
-        };
-        self.projection.apply_with_rows(&merged, &rows, full)?;
-        Ok(true)
+        if batch.snapshot.is_none() {
+            rows.snapshot(batch.role).map_err(|_| Rejected)?;
+        }
+        self.projection.apply_with_rows(batch, &rows)?;
+        Ok(self.projection.load()?)
     }
 
     /// The stored projection for the current role (refreshed first).

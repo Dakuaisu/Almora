@@ -10,10 +10,13 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use alm_core::confirmation::demo_fixture::{directory, fixture, seed_purchasing};
-use alm_core::projection::ProjectionSnapshot;
 use alm_core::projection::book::OwnerBook;
+use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS};
+use alm_core::projection::{ProjectionBatch, ProjectionSnapshot};
 use alm_core::{ProductId, Role};
-use alm_sync::{AuthorityError, Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
+use alm_sync::{
+    AuthorityError, Intent, LocalAuthority, Outcome, PullSince, RequestId, SalesAuthority,
+};
 
 use crate::pg_authority::{Lot, PgAuthority};
 
@@ -253,10 +256,16 @@ struct Device {
     changes: usize,
 }
 
-/// Pulls from `device`'s checkpoint, rebuilds what it holds, and compares it with a full pull.
-fn follow<A: SalesAuthority>(a: &A, role: Role, device: &mut Device) -> Result<(), String> {
+/// Applies what `device` pulled from its checkpoint to what it holds, and compares the result
+/// with a full pull.
+fn follow(
+    batch: Result<ProjectionBatch, AuthorityError>,
+    role: Role,
+    device: &mut Device,
+    full: &ProjectionSnapshot,
+) -> Result<(), String> {
     use alm_core::projection::PulledRows;
-    let batch = a.pull(role, device.since).map_err(|e| format!("{e:?}"))?;
+    let batch = batch.map_err(|e| format!("{e:?}"))?;
     if let (Role::Manager, Some(PulledRows::Changes(delta))) = (role, &batch.rows) {
         let text = delta.to_string();
         for word in ["\"owner\"", "cost", "buy", "margin", "fifo", "lots"] {
@@ -265,26 +274,18 @@ fn follow<A: SalesAuthority>(a: &A, role: Role, device: &mut Device) -> Result<(
             }
         }
     }
-    let view = alm_sync::delta::device_view(device.rows.as_ref(), &batch)
+    let rows = alm_sync::delta::device_rows(device.rows.as_ref(), &batch)
         .map_err(|_| "changes do not fit what the device holds".to_owned())?;
-    if let Some((snapshot, rows, full)) = view {
-        if full {
-            device.rows = Some(rows);
-        } else {
+    if let Some(rows) = rows {
+        if matches!(batch.rows, Some(PulledRows::Changes(_))) {
             device.changes += 1;
-            let held = device.rows.as_mut().ok_or("no rows held")?;
-            held.skeleton = rows.skeleton;
-            held.lists.extend(rows.lists);
         }
+        let snapshot = rows.snapshot(role).map_err(|e| format!("{e:?}"))?;
         device.snapshot = Some(snapshot);
+        device.rows = Some(rows);
     }
     device.since = Some(alm_sync::PullSince::new(batch.checkpoint, batch.as_of_ms));
-    let full = a
-        .pull(role, None)
-        .map_err(|e| format!("{e:?}"))?
-        .snapshot
-        .ok_or("a full pull")?;
-    if device.snapshot.as_ref() != Some(&full) {
+    if device.snapshot.as_ref() != Some(full) {
         return Err("the incremental view differs from a full pull".into());
     }
     Ok(())
@@ -297,8 +298,9 @@ pub struct Pair {
     scenario: &'static str,
     steps: usize,
     report: Vec<String>,
-    /// Owner and Manager devices of the core, then of SQL.
-    devices: [Device; 4],
+    /// For the core, then for SQL: the Owner's and the Manager's device, each as this app and
+    /// as one from before formats.
+    devices: [Device; 8],
 }
 
 impl Pair {
@@ -337,21 +339,33 @@ impl Pair {
             out.push(format!("  outcome:\n    core {core}\n    sql  {sql}"));
         }
         out.extend(compare(&local_effects(&self.local), &pg_effects(&self.pg)));
-        for (i, role) in [Role::Owner, Role::Manager, Role::Owner, Role::Manager]
-            .into_iter()
-            .enumerate()
-        {
-            let device = &mut self.devices[i];
-            let result = if i < 2 {
-                follow(&self.local, role, device)
-            } else {
-                follow(&self.pg, role, device)
+        for (i, devices) in self.devices.chunks_mut(2).enumerate() {
+            let role = [Role::Owner, Role::Manager][i % 2];
+            let side = ["core", "sql"][i / 2];
+            let mut pull = |format: u64, since: Option<PullSince>| {
+                if side == "core" {
+                    self.local.answer_in(format);
+                    self.local.pull(role, since)
+                } else {
+                    self.pg.pull_in(format, role, since)
+                }
             };
-            if let Err(error) = result {
-                let side = if i < 2 { "core" } else { "sql" };
-                out.push(format!("  incremental pull ({side}, {role:?}): {error}"));
+            // Asked for no format, the authority sends the Sales list itself, not only the
+            // bills a device computes it from.
+            let full = pull(NAMED_LISTS, None)
+                .expect("pull")
+                .snapshot
+                .expect("a full snapshot");
+            for (device, format) in devices.iter_mut().zip([LIST_EDITS, NAMED_LISTS]) {
+                let batch = pull(format, device.since);
+                if let Err(error) = follow(batch, role, device, &full) {
+                    out.push(format!(
+                        "  incremental pull ({side}, {role:?}, format {format}): {error}"
+                    ));
+                }
             }
         }
+        self.local.answer_in(LIST_EDITS);
         if !out.is_empty() {
             self.report.push(format!(
                 "[{}] step {} {step}\n{}",
@@ -423,7 +437,7 @@ impl Pair {
     /// Fails with every difference seen.
     pub fn finish(self) {
         if self.steps > 1 {
-            for (i, device) in self.devices.iter().enumerate().filter(|(i, _)| i % 2 == 0) {
+            for (i, device) in self.devices.iter().enumerate().filter(|(i, _)| i % 4 < 2) {
                 assert!(device.changes > 0, "device {i} never took changes only");
             }
         }

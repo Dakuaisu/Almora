@@ -9,6 +9,9 @@ use crate::confirmation::{
 use crate::{BillDate, DraftCustomer, Money, Role};
 
 pub mod book;
+pub mod rows;
+pub mod stored;
+pub use stored::StoredRows;
 
 /// A posted bill as the Sales screen lists it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -239,22 +242,16 @@ pub struct ProjectionBatch {
     pub rows: Option<PulledRows>,
 }
 
-/// The rows a device keeps so later pulls can carry changes only: the rows object with every
-/// tracked list replaced by `{"$rows": [hash, ...]}`, and each list's `(hash, row JSON)` in
-/// order, by path (`sales`, `owner.book.sales`, ...).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct StoredRows {
-    pub skeleton: String,
-    pub lists: std::collections::BTreeMap<String, Vec<(String, String)>>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PulledRows {
     /// The rows, and the authority's name (hash) for each row by list, which later changes use.
     Full {
+        /// [`stored::NAMED_LISTS`] or [`stored::LIST_EDITS`].
+        format: u64,
         rows: serde_json::Value,
         hashes: serde_json::Value,
     },
+    /// The changes since the device's checkpoint; `format` in them names theirs.
     Changes(serde_json::Value),
 }
 

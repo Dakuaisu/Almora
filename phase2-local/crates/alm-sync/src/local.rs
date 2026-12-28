@@ -79,6 +79,8 @@ pub struct LocalAuthority {
     callers: [(String, String); 2],
     /// The change history pulls are answered from (rebuilt from scratch after a restart).
     changes: std::sync::Mutex<crate::delta::Tracker>,
+    /// The format it answers pulls in.
+    format: u64,
 }
 
 impl LocalAuthority {
@@ -86,6 +88,12 @@ impl LocalAuthority {
     #[doc(hidden)]
     pub fn keep_changes(&mut self, revisions: u64) {
         self.changes = std::sync::Mutex::new(crate::delta::Tracker::new(revisions));
+    }
+
+    /// Answers pulls in `format`: as a server from before the later one, or one after it.
+    #[doc(hidden)]
+    pub fn answer_in(&mut self, format: u64) {
+        self.format = format;
     }
 }
 
@@ -123,6 +131,7 @@ impl LocalAuthority {
             caller: (String::new(), String::new()),
             callers: Default::default(),
             changes: std::sync::Mutex::new(crate::delta::Tracker::default()),
+            format: alm_core::projection::stored::LIST_EDITS,
         }
     }
 

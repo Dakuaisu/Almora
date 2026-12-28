@@ -886,40 +886,6 @@ pub fn manager_json(owner: &Value) -> Value {
     })
 }
 
-/// The book as `(section, JSON body)` rows, as the device stores it.
-pub fn to_sections(book: &OwnerBook) -> Vec<(String, String)> {
-    match to_json(book) {
-        Value::Object(map) => map.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The Manager's book ([`manager_json`]) as `(section, JSON body)` rows.
-pub fn manager_sections(book: &OwnerBook) -> Vec<(String, String)> {
-    match manager_json(&to_json(book)) {
-        Value::Object(map) => map.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Reads [`to_sections`] back; no sections is the empty book.
-///
-/// # Errors
-/// [`BookFormatError`] for malformed sections.
-pub fn from_sections(sections: &[(String, String)]) -> R<OwnerBook> {
-    if sections.is_empty() {
-        return Ok(OwnerBook::default());
-    }
-    let mut map = serde_json::Map::new();
-    for (name, body) in sections {
-        map.insert(
-            name.clone(),
-            serde_json::from_str(body).map_err(|_| BookFormatError)?,
-        );
-    }
-    from_json(&Value::Object(map))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -235,6 +235,17 @@ impl StubRest {
             .push_back(RestStep::Reply(status, body));
     }
 
+    /// Answers one pull as a server without any `pull_changes`: the request that names a format
+    /// and the one after it that names none both find no function.
+    fn queue_no_pull_function(&self) {
+        for _ in 0..2 {
+            self.queue_reply(
+                "404 Not Found",
+                r#"{"code":"PGRST202","message":"no such function"}"#.into(),
+            );
+        }
+    }
+
     fn hold_next(&self) -> (Receiver<()>, Sender<(&'static str, String)>) {
         let (entered_tx, entered_rx) = channel();
         let (release_tx, release_rx) = channel();
@@ -1631,10 +1642,7 @@ fn saved_payment_whose_pull_fails_is_not_shown_as_failed() {
     trial.rest = Some(RestAuthority::new(&rest.url, "synthetic"));
     // The server records the payment; the pull after it gets an answer the device cannot use.
     rest.queue_reply("200 OK", r#"{"done":true}"#.into());
-    rest.queue_reply(
-        "404 Not Found",
-        r#"{"code":"PGRST202","message":"no such function"}"#.into(),
-    );
+    rest.queue_no_pull_function();
     let first = trial.send(&payment());
     assert!(
         first.is_ok(),
@@ -1734,10 +1742,7 @@ fn answer_that_cannot_be_used_is_not_called_synced() {
         format!(r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":1700000000000,"rows":null}}"#),
     );
     commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
-    rest.queue_reply(
-        "404 Not Found",
-        r#"{"code":"PGRST202","message":"no such function"}"#.into(),
-    );
+    rest.queue_no_pull_function();
     let reply = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
     assert!(
         reply.authority.contains("Sync problem since ") && reply.dot == "syncdot off",
@@ -2126,10 +2131,7 @@ fn opening_with_an_answer_that_cannot_be_used_keeps_the_stored_sign_in() {
     let rest = StubRest::start();
     let (trial, store) = seed_rest_session(&root.0, &auth.url, &rest.url);
     drop(trial);
-    rest.queue_reply(
-        "404 Not Found",
-        r#"{"code":"PGRST202","message":"no such function"}"#.into(),
-    );
+    rest.queue_no_pull_function();
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     trial.credentials = Box::new(store.clone());
     trial.open_saved_session().unwrap();
@@ -2154,10 +2156,7 @@ fn signing_in_with_an_answer_that_cannot_be_used_opens_the_app() {
     trial
         .settings_rest(&RestForm::new(&rest.url, &auth.url, "synthetic"))
         .unwrap();
-    rest.queue_reply(
-        "404 Not Found",
-        r#"{"code":"PGRST202","message":"no such function"}"#.into(),
-    );
+    rest.queue_no_pull_function();
     let state = Mutex::new(trial);
     let answer = crate::dev_authority::rest_login(
         cmd(&state, "rest_login"),
@@ -2904,10 +2903,7 @@ fn three_failed_checks_emit_one_toast_and_reset_after_success() {
     assert_eq!(ok.toast, None);
 
     for i in 1..=3 {
-        rest.queue_reply(
-            "404 Not Found",
-            r#"{"code":"PGRST202","message":"no such function"}"#.into(),
-        );
+        rest.queue_no_pull_function();
         let reply = commands::sync_pull(cmd(&state, "sync_pull"), "sales".into()).unwrap();
         let expected =
             (i == 3).then_some("Sync problem: will retry (the server's answer could not be used)");

@@ -5,7 +5,9 @@ use alm_core::projection::{
     OwnerValues, ProjectedCashDay, ProjectedCrate, ProjectedCustomer, ProjectedGodownRow,
     ProjectedGstBill, ProjectedProduct, ProjectedProductTerms, ProjectedPurchaseLine,
     ProjectedPurchaseOrder, ProjectedSale, ProjectedStock, ProjectedSupplier, ProjectionBatch,
-    ProjectionSnapshot,
+    ProjectionSnapshot, StoredRows,
+    rows::encode_rows,
+    stored::{LIST_EDITS, ListEdit, RowEdits, list_sum},
 };
 use alm_core::{BillDate, Money, Role};
 use alm_store::{Outbox, OutboxError, OutboxStatus, ProjectionError, ProjectionStore};
@@ -304,31 +306,124 @@ fn a_manager_projection_file_holds_no_costs_margins_or_fifo_values() {
     assert!(text.contains("synthetic lime"));
 }
 
+/// The tables and columns of a file, as SQLite lists them.
+fn schema(file: &std::path::Path) -> Vec<(String, String)> {
+    rusqlite::Connection::open(file)
+        .unwrap()
+        .prepare("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// Puts a file at checkpoint 3 under `root` as the app wrote it before the rows were kept once
+/// (`older_projection`), then changed by `change` into one from before that.
+fn older_file(root: &Root, role: Role, change: &str) -> std::path::PathBuf {
+    let (name, dump) = match role {
+        Role::Owner => ("owner", include_str!("older_projection/owner.sql")),
+        Role::Manager => ("manager", include_str!("older_projection/manager.sql")),
+    };
+    let directory = root.0.join("projections");
+    std::fs::create_dir(&directory).unwrap();
+    let file = directory.join(format!("account-747269616c-{name}.sqlite3"));
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch(dump).unwrap();
+    conn.execute_batch(change).unwrap();
+    file
+}
+
+/// Opens an older file: it shows nothing and asks for everything.
+fn open_older(root: &Root, role: Role) -> ProjectionStore {
+    let store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
+    assert_eq!(store.load().unwrap(), None, "{role:?}: rebuilt by a pull");
+    assert_eq!(store.checkpoint().unwrap(), None, "{role:?}");
+    assert_eq!(store.stored_rows().unwrap(), None, "{role:?}");
+    store
+}
+
+/// A file from before the rows were kept once becomes the same as a new one: none of its tables
+/// or rows stay, and the next full pull fills it. The drafts, the outbox and the settings
+/// beside it are not touched.
+#[test]
+fn a_projection_file_from_before_the_rows_were_kept_once_is_replaced_by_one_full_pull() {
+    use alm_core::{DraftId, DraftLine, LocalSales, ProductId, ProvisionalDraft};
+    use alm_store::SqliteSales as _;
+    use alm_store::preferences::Preferences;
+    let fresh = Root::new("fresh-file");
+    for role in [Role::Owner, Role::Manager] {
+        let root = Root::new(&format!("before-kept-once-{role:?}"));
+        let line = DraftLine::new(ProductId::new(1), std::num::NonZeroU32::MIN);
+        let draft = ProvisionalDraft::new(DraftId::new(1), vec![line]);
+        LocalSales::open_manager_account(&root.0, "trial")
+            .unwrap()
+            .save_draft(draft.clone())
+            .unwrap();
+        let settings = root.0.join("preferences");
+        std::fs::create_dir(&settings).unwrap();
+        Preferences::load(&settings).set(alm_core::preferences::Preference::Privacy(true));
+        let saved = files(&settings);
+        assert!(!saved.is_empty());
+        let mut outbox = Outbox::open_scoped(&root.0, "trial").unwrap();
+        let id = outbox.next_request_id("trial").unwrap();
+        outbox.record(&id, "cancel draft=1").unwrap();
+        outbox
+            .mark(&id, OutboxStatus::Confirmed, Some("done"))
+            .unwrap();
+        let waiting = outbox.entries().unwrap();
+        drop(outbox);
+        let file = older_file(&root, role, "");
+        let mut store = open_older(&root, role);
+        let snapshot = match role {
+            Role::Owner => owner_snapshot(),
+            Role::Manager => ProjectionSnapshot {
+                catalog: owner_snapshot().catalog,
+                ..ProjectionSnapshot::default()
+            },
+        };
+        // A lower checkpoint than the older file's: nothing of it is compared any more.
+        store
+            .replace(&batch(role, 1, Some(snapshot.clone())), None)
+            .unwrap();
+        drop(store);
+        let store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
+        let stored = store.load().unwrap().unwrap();
+        assert_eq!((stored.checkpoint, stored.snapshot), (1, snapshot));
+        drop(store);
+        drop(ProjectionStore::open_scoped(&fresh.0, "trial", role).unwrap());
+        let new = fresh.0.join("projections").join(file.file_name().unwrap());
+        assert_eq!(schema(&file), schema(&new), "{role:?}");
+        let outbox = Outbox::open_scoped(&root.0, "trial").unwrap();
+        assert_eq!(outbox.entries().unwrap(), waiting);
+        let drafts = LocalSales::open_manager_account(&root.0, "trial").unwrap();
+        assert_eq!(drafts.reopen_draft(DraftId::new(1)).unwrap(), Some(draft));
+        assert_eq!(files(&settings), saved);
+    }
+}
+
+/// The files of one directory with what they hold.
+fn files(directory: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| (path.clone(), std::fs::read(&path).unwrap()))
+        .collect()
+}
+
 /// A file written before the book rows and customer contacts (its Owner sections are the
 /// simulation's old state) opens, gains the new tables and is rebuilt on the next pull.
 #[test]
 fn an_older_projection_file_is_upgraded_and_rebuilt() {
     let root = Root::new("older-file");
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    store
-        .apply(&batch(Role::Owner, 3, Some(owner_snapshot())))
-        .unwrap();
-    drop(store);
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch(
+    older_file(
+        &root,
+        Role::Owner,
         "DROP TABLE projected_customer_contacts;
          DELETE FROM owner_state_sections;
          INSERT INTO owner_state_sections VALUES ('catalog', '{\"products\": {}}');",
-    )
-    .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    assert_eq!(store.load().unwrap(), None, "rebuilt from the authority");
+    );
+    let mut store = open_older(&root, Role::Owner);
     store
         .apply(&batch(Role::Owner, 4, Some(owner_snapshot())))
         .unwrap();
@@ -348,26 +443,11 @@ fn a_projection_file_from_before_product_labels_is_upgraded_and_rebuilt() {
                 ..ProjectionSnapshot::default()
             },
         };
-        let mut store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
-        store
-            .apply(&batch(role, 3, Some(snapshot.clone())))
-            .unwrap();
-        drop(store);
-        let suffix = match role {
-            Role::Owner => "-owner.sqlite3",
-            Role::Manager => "-manager.sqlite3",
-        };
-        let file = std::fs::read_dir(root.0.join("projections"))
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .find(|p| p.to_string_lossy().ends_with(suffix))
-            .unwrap();
-        let conn = rusqlite::Connection::open(&file).unwrap();
-        conn.execute_batch(
+        older_file(
+            &root,
+            role,
             "DROP TABLE projected_product_labels; DROP TABLE projected_catalog_labels;",
-        )
-        .unwrap();
-        drop(conn);
+        );
         let mut store = ProjectionStore::open_scoped(&root.0, "trial", role).unwrap();
         assert_eq!(
             store.load().unwrap(),
@@ -389,14 +469,9 @@ fn a_projection_file_from_before_product_labels_is_upgraded_and_rebuilt() {
 #[test]
 fn a_projection_file_with_numeric_draft_ids_is_rebuilt_with_device_draft_ids() {
     let root = Root::new("numeric-drafts");
-    drop(ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap());
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch(
+    older_file(
+        &root,
+        Role::Owner,
         "DROP TABLE projected_sales; DROP TABLE owner_sale_costs; DROP TABLE projected_notes;
          CREATE TABLE projected_notes (id INTEGER PRIMARY KEY CHECK (id = 1),
              sales_unsupported INTEGER) STRICT;
@@ -407,12 +482,9 @@ fn a_projection_file_with_numeric_draft_ids_is_rebuilt_with_device_draft_ids() {
              cancelled INTEGER NOT NULL, balance INTEGER NOT NULL) STRICT;
          CREATE TABLE owner_sale_costs (draft_id INTEGER PRIMARY KEY, revenue INTEGER NOT NULL,
              cost INTEGER) STRICT;
-         INSERT INTO projection_checkpoint VALUES (1, 5, 0);",
-    )
-    .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    assert_eq!(store.load().unwrap(), None, "rebuilt from the authority");
+         UPDATE projection_checkpoint SET checkpoint = 5, as_of_ms = 0;",
+    );
+    let mut store = open_older(&root, Role::Owner);
     let device = alm_core::DraftId::scoped("trial:dev-00000000000000aa", 1).unwrap();
     let mut snapshot = owner_snapshot();
     snapshot.sales[0].draft_id = device;
@@ -423,10 +495,10 @@ fn a_projection_file_with_numeric_draft_ids_is_rebuilt_with_device_draft_ids() {
     assert_eq!(store.load().unwrap().unwrap().snapshot, snapshot);
 }
 
-/// DEC-040: a file from before the Payment Mode has no Credit table; it keeps its Sales rows
-/// (all cash or online), gains the table, and then stores and reads Credit, Online and Cash.
+/// DEC-040: a file from before the Payment Mode has no Credit table; it is rebuilt on the next
+/// pull, and then stores and reads Credit, Online and Cash.
 #[test]
-fn a_projection_file_from_before_the_payment_mode_keeps_its_rows_and_then_stores_credit() {
+fn a_projection_file_from_before_the_payment_mode_is_rebuilt_and_then_stores_credit() {
     use alm_core::confirmation::PaymentMode;
     let root = Root::new("before-payment-mode");
     let mut earlier = owner_snapshot();
@@ -435,27 +507,14 @@ fn a_projection_file_from_before_the_payment_mode_keeps_its_rows_and_then_stores
     online.invoice = 2;
     online.mode = PaymentMode::Online;
     earlier.sales.push(online);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    older_file(&root, Role::Owner, "DROP TABLE projected_credit_sales;");
+    let mut store = open_older(&root, Role::Owner);
     store
         .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
         .unwrap();
-    drop(store);
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch("DROP TABLE projected_credit_sales;")
-        .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    let kept = store
-        .load()
-        .unwrap()
-        .expect("the rows are kept, not rebuilt");
-    assert_eq!(kept.snapshot, earlier);
-    let modes: Vec<_> = kept.snapshot.sales.iter().map(|s| s.mode).collect();
+    let held = store.load().unwrap().unwrap();
+    assert_eq!(held.snapshot, earlier);
+    let modes: Vec<_> = held.snapshot.sales.iter().map(|s| s.mode).collect();
     assert_eq!(modes, [PaymentMode::Cash, PaymentMode::Online]);
 
     let mut later = earlier.clone();
@@ -474,7 +533,7 @@ fn a_projection_file_from_before_the_payment_mode_keeps_its_rows_and_then_stores
 }
 
 #[test]
-fn a_projection_file_from_before_cancel_reasons_keeps_its_rows_and_then_stores_a_reason() {
+fn a_projection_file_from_before_cancel_reasons_is_rebuilt_and_then_stores_a_reason() {
     let root = Root::new("before-cancel-reasons");
     let mut earlier = owner_snapshot();
     let mut cancelled = earlier.sales[0].clone();
@@ -483,28 +542,15 @@ fn a_projection_file_from_before_cancel_reasons_keeps_its_rows_and_then_stores_a
     cancelled.cancelled = true;
     cancelled.balance = money(0);
     earlier.sales.push(cancelled);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    older_file(&root, Role::Owner, "DROP TABLE projected_cancel_reasons;");
+    let mut store = open_older(&root, Role::Owner);
     store
         .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
         .unwrap();
-    drop(store);
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch("DROP TABLE projected_cancel_reasons;")
-        .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    let kept = store
-        .load()
-        .unwrap()
-        .expect("the rows are kept, not rebuilt");
-    assert_eq!(kept.snapshot, earlier);
+    let held = store.load().unwrap().unwrap();
+    assert_eq!(held.snapshot, earlier);
     assert!(
-        kept.snapshot
+        held.snapshot
             .sales
             .iter()
             .all(|s| s.cancel_reason.is_none())
@@ -554,7 +600,8 @@ fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_
         rusqlite::Connection::open(file("owner"))
             .unwrap()
             .query_row(
-                "SELECT group_concat(body, ' ') FROM owner_state_sections",
+                "SELECT group_concat(body, ' ') FROM (SELECT body FROM projection_rest
+                     UNION ALL SELECT body FROM projection_rows)",
                 [],
                 |row| row.get(0),
             )
@@ -664,8 +711,9 @@ fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_
             .iter()
             .all(|s| s.shorts.is_empty() && s.cost.is_none())
     );
-    let rows = alm_core::projection::StoredRows {
-        skeleton: "{}".into(),
+    let rows = StoredRows {
+        format: LIST_EDITS,
+        rest: "{}".into(),
         lists: [(
             "manager.book.sales".into(),
             vec![("row-1".into(), r#"{"draft":1,"shorts":[]}"#.into())],
@@ -673,7 +721,7 @@ fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_
         .into(),
     };
     assert!(matches!(
-        store.apply_with_rows(&batch(Role::Manager, 3, Some(view)), &rows, true),
+        store.apply_with_rows(&batch(Role::Manager, 3, Some(view)), &rows),
         Err(ProjectionError::Rejected)
     ));
     drop(store);
@@ -682,29 +730,15 @@ fn a_projection_file_stores_stock_below_zero_and_files_from_before_load_as_they_
 }
 
 #[test]
-fn a_projection_file_from_before_supplier_contacts_keeps_its_rows_and_then_stores_them() {
+fn a_projection_file_from_before_supplier_contacts_is_rebuilt_and_then_stores_them() {
     let root = Root::new("before-supplier-contacts");
     let earlier = owner_snapshot();
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let file = older_file(&root, Role::Owner, "DROP TABLE owner_supplier_contacts;");
+    let mut store = open_older(&root, Role::Owner);
     store
         .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
         .unwrap();
-    drop(store);
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch("DROP TABLE owner_supplier_contacts;")
-        .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    let kept = store
-        .load()
-        .unwrap()
-        .expect("the rows are kept, not rebuilt");
-    assert_eq!(kept.snapshot, earlier);
+    assert_eq!(store.load().unwrap().unwrap().snapshot, earlier);
 
     let mut later = earlier.clone();
     later.suppliers.push(ProjectedSupplier {
@@ -728,38 +762,28 @@ fn a_projection_file_from_before_supplier_contacts_keeps_its_rows_and_then_store
     drop(store);
     let conn = rusqlite::Connection::open(&file).unwrap();
     let stored: i64 = conn
-        .query_row("SELECT count(*) FROM owner_supplier_contacts", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT count(*) FROM projection_rows WHERE path = 'suppliers'
+                 AND (body LIKE '%\"mobile\"%' OR body LIKE '%\"note\"%'
+                     OR body LIKE '%\"deleted\"%')",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(stored, 2, "only the suppliers with a contact or a deletion");
 }
 
 #[test]
-fn a_projection_file_from_before_cash_book_notes_keeps_its_rows_and_then_stores_them() {
+fn a_projection_file_from_before_cash_book_notes_is_rebuilt_and_then_stores_them() {
     let root = Root::new("before-cash-notes");
     let mut earlier = owner_snapshot();
     earlier.cash_days[0].notes = Default::default();
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    older_file(&root, Role::Owner, "DROP TABLE projected_cash_notes;");
+    let mut store = open_older(&root, Role::Owner);
     store
         .apply(&batch(Role::Owner, 3, Some(earlier.clone())))
         .unwrap();
-    drop(store);
-    let file = std::fs::read_dir(root.0.join("projections"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with("-owner.sqlite3"))
-        .unwrap();
-    let conn = rusqlite::Connection::open(&file).unwrap();
-    conn.execute_batch("DROP TABLE projected_cash_notes;")
-        .unwrap();
-    drop(conn);
-    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    let kept = store
-        .load()
-        .unwrap()
-        .expect("the rows are kept, not rebuilt");
-    assert_eq!(kept.snapshot, earlier);
+    assert_eq!(store.load().unwrap().unwrap().snapshot, earlier);
     let mut later = earlier.clone();
     later.cash_days[0].notes.misc = "Polythene".into();
     store
@@ -772,65 +796,392 @@ fn a_projection_file_from_before_cash_book_notes_keeps_its_rows_and_then_stores_
 fn incremental_updates_keep_unchanged_raw_lists() {
     let root = Root::new("incremental-raw-lists");
     let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
-    let snap = owner_snapshot();
+    // Counts each row written or deleted from here on, whoever does it.
+    let file = root.0.join("projections/account-747269616c-owner.sqlite3");
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE written (path TEXT NOT NULL, name TEXT NOT NULL);
+         CREATE TRIGGER came AFTER INSERT ON projection_rows
+             BEGIN INSERT INTO written VALUES (new.path, new.name); END;
+         CREATE TRIGGER went AFTER DELETE ON projection_rows
+             BEGIN INSERT INTO written VALUES (old.path, old.name); END;
+         CREATE TRIGGER moved AFTER UPDATE ON projection_rows
+             BEGIN INSERT INTO written VALUES (new.path, new.name); END;",
+    )
+    .unwrap();
+    let written = || -> Vec<String> {
+        let names = conn
+            .prepare("SELECT path || ' ' || name FROM written ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        conn.execute("DELETE FROM written", []).unwrap();
+        names
+    };
 
-    let row = |id: &str, body: &str| (id.to_owned(), body.to_owned());
-    let full_rows = alm_core::projection::StoredRows {
-        skeleton:
-            r#"{"sales":{"$rows":["s1"]},"customers":{"$rows":["c1"]},"stock":{"$rows":["k1"]}}"#
-                .into(),
+    let full_rows = small_rows(&[
+        ("godown", &[("g1", r#"{"item":"Soda","cases":1}"#)]),
+        ("customers", &[("c1", r#"{"id":"c1"}"#)]),
+        ("stock", &[("k1", r#"{"product":1}"#)]),
+    ]);
+    store
+        .apply_with_rows(&batch(Role::Owner, 1, None), &full_rows)
+        .unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(full_rows.clone()));
+    assert_eq!(written(), ["customers c1", "godown g1", "stock k1"]);
+
+    // Change 1: touches only "godown"; "customers" and "stock" must stay.
+    let change_1 = small_rows(&[
+        (
+            "godown",
+            &[
+                ("g1", r#"{"item":"Soda","cases":1}"#),
+                ("g2", r#"{"item":"Lime","cases":2}"#),
+            ],
+        ),
+        ("customers", &[("c1", r#"{"id":"c1"}"#)]),
+        ("stock", &[("k1", r#"{"product":1}"#)]),
+    ]);
+    let stored = store
+        .apply_edits(
+            &batch(Role::Owner, 2, None),
+            &edits(1, &full_rows, &change_1),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(change_1.clone()));
+    assert_eq!(store.load().unwrap().unwrap(), stored);
+    assert_eq!(stored.checkpoint, 2);
+    assert_eq!(stored.snapshot, change_1.snapshot(Role::Owner).unwrap());
+    assert_eq!(written(), ["godown g2"]);
+
+    // Change 2: touches only "customers"; "godown" (from change 1) and "stock" must stay.
+    let change_2 = small_rows(&[
+        (
+            "godown",
+            &[
+                ("g1", r#"{"item":"Soda","cases":1}"#),
+                ("g2", r#"{"item":"Lime","cases":2}"#),
+            ],
+        ),
+        (
+            "customers",
+            &[
+                ("c0", r#"{"id":"c0"}"#),
+                ("c1b", r#"{"id":"c1","balance":5}"#),
+                ("c2", r#"{"id":"c2"}"#),
+            ],
+        ),
+        ("stock", &[("k1", r#"{"product":1}"#)]),
+    ]);
+    store
+        .apply_edits(
+            &batch(Role::Owner, 3, None),
+            &edits(2, &change_1, &change_2),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(change_2.clone()));
+    assert_eq!(
+        written(),
+        [
+            "customers c1",
+            "customers c0",
+            "customers c1b",
+            "customers c2"
+        ]
+    );
+
+    // Nothing changed: only the checkpoint moves.
+    let none = store
+        .apply_edits(
+            &batch(Role::Owner, 4, None),
+            &edits(3, &change_2, &change_2),
+        )
+        .unwrap();
+    assert_eq!(none, None);
+    assert_eq!(store.checkpoint().unwrap().unwrap().0, 4);
+    assert_eq!(store.stored_rows().unwrap(), Some(change_2));
+    assert_eq!(written(), [""; 0]);
+}
+
+/// Rows of the Owner's with an empty book, each with a name.
+fn small_rows(lists: &[(&str, &[(&str, &str)])]) -> StoredRows {
+    StoredRows {
+        format: LIST_EDITS,
+        rest: r#"{"sales_unsupported":null}"#.into(),
+        lists: lists
+            .iter()
+            .map(|(path, rows)| {
+                let row = |(name, body): &(&str, &str)| ((*name).to_owned(), (*body).to_owned());
+                ((*path).to_owned(), rows.iter().map(row).collect())
+            })
+            .collect(),
+    }
+}
+
+/// What an authority sends a device that holds `before` since checkpoint `base`.
+fn edits(base: u64, before: &StoredRows, now: &StoredRows) -> RowEdits {
+    let lists = now.lists.iter().map(|(path, list)| {
+        let held = &before.lists[path];
+        let edit = ListEdit {
+            count: list.len(),
+            sum: list_sum(list.iter().map(|(name, _)| name.as_str())),
+            gone: held
+                .iter()
+                .filter(|row| !list.contains(row))
+                .map(|(name, _)| name.clone())
+                .collect(),
+            put: list
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !held.contains(row))
+                .map(|(at, (name, body))| (at, name.clone(), body.clone()))
+                .collect(),
+        };
+        (path.clone(), edit)
+    });
+    RowEdits {
+        base,
+        rest: now.rest.clone(),
+        lists: lists.collect(),
+    }
+}
+
+/// Changes that do not prove what they make, from another checkpoint, for rows in another
+/// format, or no authority's: refused, and the rows held stay whole.
+#[test]
+fn changes_that_cannot_be_proved_leave_the_file_as_it_was() {
+    let root = Root::new("unproved-changes");
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let customers = |rows: &[(&str, &str)]| small_rows(&[("customers", rows), ("stock", &[])]);
+    let held = customers(&[("a", r#"{"id":"a"}"#), ("b", r#"{"id":"b"}"#)]);
+    let now = customers(&[("a", r#"{"id":"a"}"#), ("c", r#"{"id":"c"}"#)]);
+    let good = edits(5, &held, &now);
+    store
+        .apply_with_rows(&batch(Role::Owner, 5, None), &held)
+        .unwrap();
+    let before = store.load().unwrap();
+    let refused = |store: &mut ProjectionStore, edits: &RowEdits, why: &str| {
+        let answer = store.apply_edits(&batch(Role::Owner, 6, None), edits);
+        assert!(
+            matches!(answer, Err(ProjectionError::Rejected)),
+            "{why}: {answer:?}"
+        );
+        assert_eq!(store.stored_rows().unwrap(), Some(held.clone()), "{why}");
+        assert_eq!(store.load().unwrap(), before, "{why}");
+    };
+    let with = |change: &dyn Fn(&mut RowEdits)| {
+        let mut edits = good.clone();
+        change(&mut edits);
+        edits
+    };
+    fn list(edits: &mut RowEdits) -> &mut ListEdit {
+        edits.lists.get_mut("customers").unwrap()
+    }
+    let cases: [(&str, RowEdits); 9] = [
+        ("wrong checksum", with(&|e| list(e).sum = "0".repeat(16))),
+        ("wrong count", with(&|e| list(e).count = 3)),
+        ("missing row", with(&|e| list(e).put.clear())),
+        (
+            "a row that went is not named",
+            with(&|e| list(e).gone.clear()),
+        ),
+        (
+            "an unchanged list with another checksum",
+            with(&|e| e.lists.get_mut("stock").unwrap().sum = "0".repeat(16)),
+        ),
+        ("another checkpoint", with(&|e| e.base = 4)),
+        (
+            "a list is not stated",
+            with(&|e| {
+                e.lists.remove("stock");
+            }),
+        ),
+        (
+            "a list the device does not hold",
+            with(&|e| {
+                e.lists.insert("godown".into(), ListEdit::default());
+            }),
+        ),
+        (
+            "a row no authority sends",
+            edits(
+                5,
+                &held,
+                &small_rows(&[
+                    (
+                        "customers",
+                        &[("a", r#"{"id":"a"}"#), ("b", r#"{"id":"b"}"#)],
+                    ),
+                    (
+                        "stock",
+                        &[("k", r#"{"product":1,"reorder_level":99999999999}"#)],
+                    ),
+                ]),
+            ),
+        ),
+    ];
+    for (why, edits) in &cases {
+        refused(&mut store, edits, why);
+    }
+    store
+        .apply_edits(&batch(Role::Owner, 6, None), &good)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(now.clone()));
+
+    // Rows that came in another format take none of these.
+    let other = StoredRows {
+        format: 1,
+        ..held.clone()
+    };
+    store
+        .replace(&batch(Role::Owner, 5, None), Some(&other))
+        .unwrap();
+    let answer = store.apply_edits(&batch(Role::Owner, 6, None), &good);
+    assert!(matches!(answer, Err(ProjectionError::Rejected)));
+    assert_eq!(store.stored_rows().unwrap(), Some(other));
+}
+
+/// The write stops at its last statement, as when the app is ended in the middle: the rows and
+/// the checkpoint from before are there, for changes and for everything.
+#[test]
+fn an_interrupted_write_leaves_the_old_rows_and_checkpoint() {
+    let root = Root::new("interrupted-write");
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let held = small_rows(&[("customers", &[("a", r#"{"id":"a"}"#)])]);
+    let now = small_rows(&[("customers", &[("b", r#"{"id":"b"}"#)])]);
+    store
+        .apply_with_rows(&batch(Role::Owner, 5, None), &held)
+        .unwrap();
+    let file = root.0.join("projections/account-747269616c-owner.sqlite3");
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER stop BEFORE INSERT ON projection_checkpoint
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+    )
+    .unwrap();
+    let next = batch(Role::Owner, 6, None);
+    assert!(store.apply_edits(&next, &edits(5, &held, &now)).is_err());
+    assert!(store.replace(&next, Some(&now)).is_err());
+    assert!(store.apply_with_rows(&next, &now).is_err());
+    drop(store);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(held.clone()));
+    assert_eq!(store.checkpoint().unwrap().unwrap().0, 5);
+    conn.execute_batch("DROP TRIGGER stop").unwrap();
+    store
+        .apply_edits(&next, &edits(5, &held, &now))
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.stored_rows().unwrap(), Some(now));
+}
+
+/// A row changed, lost or moved in the file itself: nothing is read of a list that is not the
+/// one the authority proved.
+#[test]
+fn a_file_that_lost_a_row_shows_nothing() {
+    for damage in [
+        "DELETE FROM projection_rows WHERE name = 'b'",
+        "UPDATE projection_rows SET name = 'x' WHERE name = 'b'",
+        "UPDATE projection_rows SET place = -1 WHERE name = 'b'",
+        "UPDATE projection_lists SET sum = '0000000000000000'",
+        "UPDATE projection_rows SET body = '{' WHERE name = 'b'",
+        "DELETE FROM projection_rest",
+    ] {
+        let root = Root::new("lost-row");
+        let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+        let held = small_rows(&[(
+            "customers",
+            &[("a", r#"{"id":"a"}"#), ("b", r#"{"id":"b"}"#)],
+        )]);
+        store
+            .apply_with_rows(&batch(Role::Owner, 5, None), &held)
+            .unwrap();
+        let file = root.0.join("projections/account-747269616c-owner.sqlite3");
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(damage)
+            .unwrap();
+        assert!(
+            matches!(
+                store.load(),
+                Err(alm_store::DraftStorageError::InvalidOutput)
+            ),
+            "{damage}"
+        );
+        store
+            .replace(&batch(Role::Owner, 1, None), Some(&held))
+            .unwrap();
+        assert_eq!(store.stored_rows().unwrap(), Some(held), "{damage}");
+    }
+}
+
+/// A Manager file refuses changes that name an Owner's value, in any part of them.
+#[test]
+fn a_manager_projection_file_refuses_changes_with_a_cost() {
+    let root = Root::new("manager-changes");
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Manager).unwrap();
+    let rows = |path: &str, rest: &str, body: &str| StoredRows {
+        format: LIST_EDITS,
+        rest: rest.to_owned(),
         lists: [
-            ("sales".into(), vec![row("s1", r#"{"id":1}"#)]),
-            ("customers".into(), vec![row("c1", r#"{"id":"c1"}"#)]),
-            ("stock".into(), vec![row("k1", r#"{"product":1}"#)]),
+            ("catalog".to_owned(), Vec::new()),
+            (
+                path.to_owned(),
+                vec![(format!("n{}", body.len()), body.to_owned())],
+            ),
         ]
         .into(),
     };
+    let held = rows("customers", "{}", r#"{"id":"a","name":"Buy more"}"#);
     store
-        .apply_with_rows(&batch(Role::Owner, 1, Some(snap.clone())), &full_rows, true)
+        .apply_with_rows(&batch(Role::Manager, 1, None), &held)
         .unwrap();
-    let stored = store.stored_rows().unwrap().unwrap();
-    assert_eq!(stored.lists, full_rows.lists);
+    let mut with_owner_list = edits(1, &held, &held);
+    with_owner_list
+        .lists
+        .insert("owner.buy_rates".into(), ListEdit::default());
+    for bad in [
+        edits(1, &held, &rows("customers", "{}", r#"{"id":"a","buy":1}"#)),
+        edits(
+            1,
+            &held,
+            &rows("customers", "{}", r#"{"id":"a","in":[{"lots":1}]}"#),
+        ),
+        edits(
+            1,
+            &held,
+            &rows("customers", r#"{"stock_value":1}"#, r#"{"id":"b"}"#),
+        ),
+        with_owner_list,
+    ] {
+        assert!(matches!(
+            store.apply_edits(&batch(Role::Manager, 2, None), &bad),
+            Err(ProjectionError::Rejected)
+        ));
+        assert_eq!(store.stored_rows().unwrap(), Some(held.clone()));
+    }
+    let good = rows("customers", "{}", r#"{"id":"a","name":"Cost cutter"}"#);
+    store
+        .apply_edits(&batch(Role::Manager, 2, None), &edits(1, &held, &good))
+        .unwrap()
+        .unwrap();
+}
 
-    // Change 1: touches only "sales"; "customers" and "stock" must stay.
-    let change_1 = alm_core::projection::StoredRows {
-        skeleton: r#"{"sales":{"$rows":["s1","s2"]},"customers":{"$rows":["c1"]},"stock":{"$rows":["k1"]}}"#.into(),
-        lists: [(
-            "sales".into(),
-            vec![row("s1", r#"{"id":1}"#), row("s2", r#"{"id":2}"#)],
-        )]
-        .into(),
-    };
+/// The rows of a snapshot are the ones an authority sends for it, so both read the same.
+#[test]
+fn a_snapshot_and_its_rows_are_stored_alike() {
+    let root = Root::new("snapshot-and-rows");
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    let snapshot = owner_snapshot();
     store
-        .apply_with_rows(&batch(Role::Owner, 2, Some(snap.clone())), &change_1, false)
+        .apply(&batch(Role::Owner, 1, Some(snapshot.clone())))
         .unwrap();
-    let stored = store.stored_rows().unwrap().unwrap();
-    assert_eq!(stored.skeleton, change_1.skeleton);
-    assert_eq!(stored.lists.get("sales"), change_1.lists.get("sales"));
-    assert_eq!(
-        stored.lists.get("customers"),
-        full_rows.lists.get("customers")
-    );
-    assert_eq!(stored.lists.get("stock"), full_rows.lists.get("stock"));
-
-    // Change 2: touches only "customers"; "sales" (from change 1) and "stock" (from full) must stay.
-    let change_2 = alm_core::projection::StoredRows {
-        skeleton: r#"{"sales":{"$rows":["s1","s2"]},"customers":{"$rows":["c1","c2"]},"stock":{"$rows":["k1"]}}"#.into(),
-        lists: [(
-            "customers".into(),
-            vec![row("c1", r#"{"id":"c1"}"#), row("c2", r#"{"id":"c2"}"#)],
-        )]
-        .into(),
-    };
-    store
-        .apply_with_rows(&batch(Role::Owner, 3, Some(snap)), &change_2, false)
-        .unwrap();
-    let stored = store.stored_rows().unwrap().unwrap();
-    assert_eq!(stored.skeleton, change_2.skeleton);
-    assert_eq!(stored.lists.get("sales"), change_1.lists.get("sales"));
-    assert_eq!(
-        stored.lists.get("customers"),
-        change_2.lists.get("customers")
-    );
-    assert_eq!(stored.lists.get("stock"), full_rows.lists.get("stock"));
+    let rows = store.stored_rows().unwrap().unwrap();
+    assert_eq!(rows.rows().unwrap(), encode_rows(&snapshot));
+    assert_eq!(rows.snapshot(Role::Owner).unwrap(), snapshot);
 }

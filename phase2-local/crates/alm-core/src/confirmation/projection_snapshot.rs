@@ -61,6 +61,22 @@ impl ConfirmationFixture {
                 ..ProjectionSnapshot::default()
             });
         }
+        let mut snapshot = self.screen_lists(directory, cashbook)?;
+        snapshot.catalog = catalog;
+        snapshot.customers = self.projected_customers(directory, Role::Owner)?;
+        if let Some(owner) = snapshot.owner.as_mut() {
+            owner.book = self.owner_book(role, cashbook)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// The Owner's lists that are computed from the books, with the owner values beside them.
+    fn screen_lists(
+        &self,
+        directory: &BillingDirectory,
+        cashbook: &ManualCashBook,
+    ) -> Result<ProjectionSnapshot, ConfirmationError> {
+        let role = Role::Owner;
         // The sales list's own period filter needs a date; `All` ignores it.
         let any_day = BillDate::new(2000, 1, 1).map_err(|_| ConfirmationError::InvalidDraft)?;
         let (history, sales_unsupported) =
@@ -140,7 +156,6 @@ impl ConfirmationFixture {
                 })
             })
             .collect::<Result<_, ConfirmationError>>()?;
-        let customers = self.projected_customers(directory, Role::Owner)?;
         let list = self
             .stock_list(role, "", false)
             .map_err(|_| ConfirmationError::InvalidDraft)?;
@@ -170,9 +185,7 @@ impl ConfirmationFixture {
             sales_unsupported,
             sales,
             receipts,
-            customers,
             stock,
-            catalog,
             cash_days,
             owner: Some(OwnerValues {
                 sale_costs,
@@ -182,9 +195,6 @@ impl ConfirmationFixture {
             ..ProjectionSnapshot::default()
         };
         self.project_books(&mut snapshot)?;
-        if let Some(owner) = snapshot.owner.as_mut() {
-            owner.book = self.owner_book(role, cashbook)?;
-        }
         Ok(snapshot)
     }
 
@@ -214,9 +224,9 @@ impl ConfirmationFixture {
             .collect())
     }
 
-    /// The screen lists (sales, receipts, customers, stock, products, crates, godown) of a view
-    /// rebuilt from a Manager's book (DEC-034), which holds no cost: computed as the authority
-    /// computes them, with no owner values.
+    /// The screen lists (sales, receipts, stock, products, crates, godown) of a view rebuilt from
+    /// a Manager's book (DEC-034), which holds no cost: computed as the authority computes them,
+    /// with no owner values. The customers are left out: they come with the book.
     ///
     /// # Errors
     /// Propagates read failures from the underlying screens.
@@ -225,12 +235,11 @@ impl ConfirmationFixture {
         directory: &BillingDirectory,
         cashbook: &ManualCashBook,
     ) -> Result<ProjectionSnapshot, ConfirmationError> {
-        let snapshot = self.projection_snapshot(Role::Owner, directory, cashbook, None)?;
+        let snapshot = self.screen_lists(directory, cashbook)?;
         Ok(ProjectionSnapshot {
             sales_unsupported: snapshot.sales_unsupported,
             sales: snapshot.sales,
             receipts: snapshot.receipts,
-            customers: snapshot.customers,
             stock: snapshot.stock,
             cash_days: snapshot.cash_days,
             products: snapshot.products,

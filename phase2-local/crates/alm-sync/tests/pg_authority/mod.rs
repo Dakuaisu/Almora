@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 use alm_core::Role;
 use alm_core::projection::ProjectionBatch;
+use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS};
 use alm_sync::{
     AuthorityError, Intent, LocalAuthority, Lookup, Outcome, PullSince, RequestId, SalesAuthority,
     wire,
@@ -392,14 +393,39 @@ impl SalesAuthority for PgAuthority {
         role: Role,
         since: Option<PullSince>,
     ) -> Result<ProjectionBatch, AuthorityError> {
+        self.pull_in(LIST_EDITS, role, since)
+    }
+}
+
+impl PgAuthority {
+    /// A pull in `format`; [`NAMED_LISTS`] as an app from before formats asks, naming none.
+    pub fn pull_in(
+        &self,
+        format: u64,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
         let checkpoint = since.map(|s| i64::try_from(s.checkpoint).unwrap_or(i64::MAX));
         let as_of_ms = since.map(|s| i64::try_from(s.as_of_ms).unwrap_or(i64::MAX));
         let claim = wire::role_claim(role);
-        let value = self.as_role(
-            role,
-            "SELECT public.pull_changes($1, $2, $3)",
-            &[&checkpoint, &claim, &as_of_ms],
-        )?;
+        let value = if format == NAMED_LISTS {
+            self.as_role(
+                role,
+                "SELECT public.pull_changes($1, $2, $3)",
+                &[&checkpoint, &claim, &as_of_ms],
+            )?
+        } else {
+            self.as_role(
+                role,
+                "SELECT public.pull_changes($1, $2, $3, $4)",
+                &[
+                    &checkpoint,
+                    &claim,
+                    &as_of_ms,
+                    &i32::try_from(format).unwrap(),
+                ],
+            )?
+        };
         wire::decode_batch(&value, role)
     }
 }

@@ -41,6 +41,8 @@ mod device_tests;
 #[cfg(test)]
 mod field_attribute_tests;
 mod file_pick;
+#[cfg(test)]
+mod follow_tests;
 mod godown;
 mod gst_migration;
 mod gst_print;

@@ -142,7 +142,7 @@ fn scrub_rejects_unrecognized_fields_without_rewriting() {
 
 #[test]
 fn raw_manager_projection_checks_owner_only_fields_before_writing() {
-    use alm_core::projection::{ProjectionBatch, StoredRows};
+    use alm_core::projection::{ProjectionBatch, StoredRows, stored::LIST_EDITS};
     let root = Root::new("manager-projection");
     let mut store = ProjectionStore::open_scoped(&root.0, "a", Role::Manager).unwrap();
     let batch = ProjectionBatch {
@@ -152,8 +152,9 @@ fn raw_manager_projection_checks_owner_only_fields_before_writing() {
         snapshot: Some(Default::default()),
         rows: None,
     };
-    let rows = |skeleton: &str, product: &str| StoredRows {
-        skeleton: skeleton.into(),
+    let rows = |rest: &str, product: &str| StoredRows {
+        format: LIST_EDITS,
+        rest: rest.into(),
         lists: [(
             "manager.book.products".into(),
             vec![("row-1".into(), product.into())],
@@ -164,7 +165,7 @@ fn raw_manager_projection_checks_owner_only_fields_before_writing() {
         r#"{"manager":{"loading":0}}"#,
         r#"{"item":"Buy more tea","sell":123}"#,
     );
-    store.apply_with_rows(&batch, &good, true).unwrap();
+    store.apply_with_rows(&batch, &good).unwrap();
     for raw in [
         rows(
             r#"{"manager":{"owner":{"setting":42}}}"#,
@@ -176,12 +177,9 @@ fn raw_manager_projection_checks_owner_only_fields_before_writing() {
         rows("{}", r#"{"item":"Tea","owner":true}"#),
     ] {
         assert!(matches!(
-            store.apply_with_rows(&batch, &raw, false),
+            store.apply_with_rows(&batch, &raw),
             Err(alm_store::ProjectionError::Rejected)
         ));
-        assert_eq!(
-            store.stored_rows().unwrap().unwrap().skeleton,
-            good.skeleton
-        );
+        assert_eq!(store.stored_rows().unwrap().unwrap(), good);
     }
 }
