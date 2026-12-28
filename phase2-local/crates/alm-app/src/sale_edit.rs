@@ -233,6 +233,7 @@ impl Trial {
             .split_whitespace()
             .collect();
         let ordinary = next.edit.lines.len();
+        let mut reprice_lines = Vec::new();
         for index in 0..ordinary {
             if skip == Some(SkipLine::Ordinary(index)) {
                 continue;
@@ -263,6 +264,7 @@ impl Trial {
                 next.edit.lines[index].keep = None;
                 next.edit.lines[index].line =
                     DraftLine::new(line.product_id(), line.quantity()).with_unit(new_unit);
+                reprice_lines.push(index);
             }
             let apply_rate = if changed.is_empty() {
                 !unit_changed
@@ -282,7 +284,10 @@ impl Trial {
             if text.trim().is_empty() {
                 match edited.keep.and_then(|keep| next.opened_price(keep)) {
                     Some(price) => next.edit.lines[index].price = price,
-                    None => next.edit.lines[index].line = edited.line.with_rate(None),
+                    None => {
+                        next.edit.lines[index].line = edited.line.with_rate(None);
+                        reprice_lines.push(index);
+                    }
                 }
                 continue;
             }
@@ -323,8 +328,31 @@ impl Trial {
             }
         }
         *self.sale_edit_copy()? = next;
-        self.sale_edit_reprice();
+        // On Save, keep untouched untyped rates as they were shown so the authority refuses a
+        // rate that moved meanwhile (STALE_EDIT) instead of silently saving the newer price.
+        if strict {
+            self.sale_edit_reprice_lines(&reprice_lines);
+        } else {
+            self.sale_edit_reprice();
+        }
         Ok(())
+    }
+
+    fn sale_edit_reprice_lines(&mut self, indices: &[usize]) {
+        let Some(copy) = self.bill_edit.as_mut() else {
+            return;
+        };
+        for &index in indices {
+            if let Some(edited) = copy.edit.lines.get_mut(index)
+                && edited.keep.is_none()
+                && edited.line.rate().is_none()
+            {
+                edited.price = self
+                    .posted
+                    .edit_line_rate(edited.line)
+                    .unwrap_or(Money::from_minor_units(0));
+            }
+        }
     }
 
     /// A new line at its unit's default rate follows the current price (DEC-039).
@@ -526,6 +554,7 @@ impl Trial {
             self.message = error;
             return Ok(String::new());
         }
+        self.sale_edit_reprice();
         let focus_line = self.sale_edit_copy()?.focus_line.take();
         let old = self.sale_edit_old_balance();
         let crates = self.bill_crates();
@@ -555,6 +584,7 @@ impl Trial {
     pub(crate) fn sale_edit_body(&mut self) -> Result<String, String> {
         let role = self.require(Capability::EditSale)?;
         self.sale_edit_copy()?;
+        self.sale_edit_reprice();
         let old = self.sale_edit_old_balance();
         let crates = self.bill_crates();
         let copy = self.sale_edit_copy()?.clone();

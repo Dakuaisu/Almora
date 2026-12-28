@@ -156,7 +156,45 @@ impl Trial {
         } else {
             None
         };
-        let costs = if form.avg.is_some() || form.opening.is_some() {
+        let (mut id, new) = entry.target();
+        if new {
+            // Take the new product ID at Save time so another product added while the form was
+            // open does not block Save.
+            id = self.posted.next_product_id(role).map_err(refusal)?;
+        }
+        let costs = if !new {
+            match &self.products.opened_costs {
+                Some((old_avg, old_open)) => {
+                    let avg_changed = form.avg.as_deref().unwrap_or("").trim() != old_avg.trim();
+                    let open_changed =
+                        form.opening.as_deref().unwrap_or("").trim() != old_open.trim();
+                    if !avg_changed && !open_changed {
+                        None
+                    } else {
+                        // Keep the book's current average when only Opening Stock Cost was edited,
+                        // and leave Opening Stock Cost out when only Avg Cost was edited.
+                        let average = if avg_changed {
+                            cost(form.avg.as_deref().unwrap_or(""))?
+                        } else {
+                            Some(self.posted.product_costs(role, id).map_err(refusal)?.0)
+                        };
+                        let opening = if open_changed {
+                            cost(form.opening.as_deref().unwrap_or(""))?
+                        } else {
+                            None
+                        };
+                        Some(alm_core::confirmation::ProductCosts { average, opening })
+                    }
+                }
+                None if form.avg.is_some() || form.opening.is_some() => {
+                    Some(alm_core::confirmation::ProductCosts {
+                        average: cost(form.avg.as_deref().unwrap_or(""))?,
+                        opening: cost(form.opening.as_deref().unwrap_or(""))?,
+                    })
+                }
+                None => None,
+            }
+        } else if form.avg.is_some() || form.opening.is_some() {
             Some(alm_core::confirmation::ProductCosts {
                 average: cost(form.avg.as_deref().unwrap_or(""))?,
                 opening: cost(form.opening.as_deref().unwrap_or(""))?,
@@ -164,35 +202,68 @@ impl Trial {
         } else {
             None
         };
-        let (id, new) = entry.target();
         let reviewed = if new {
             None
         } else {
-            let pricing = self
-                .posted
-                .open_product_entry(role, id)
-                .map_err(failed)?
-                .pricing();
-            Some((pricing.buy(), pricing.sell()))
+            self.products.opened_reviewed.or_else(|| {
+                self.posted
+                    .open_product_entry(role, id)
+                    .ok()
+                    .map(|e| (e.pricing().buy(), e.pricing().sell()))
+            })
         };
         let pricing = entry.pricing();
-        self.send(&alm_sync::Intent::SaveProduct(alm_sync::ProductTerms {
-            id: id.value(),
-            new,
-            item: entry.item.clone(),
-            brand: entry.brand.clone(),
-            buy: pricing.buy(),
-            sell: pricing.sell(),
-            reorder: entry.reorder_level,
-            reviewed,
-            pack: entry.packet_quantity,
-            label: entry.label.clone(),
-            tax,
-            costs,
-        }))?;
+        let make_intent = |id: ProductId| {
+            alm_sync::Intent::SaveProduct(alm_sync::ProductTerms {
+                id: id.value(),
+                new,
+                item: entry.item.clone(),
+                brand: entry.brand.clone(),
+                buy: pricing.buy(),
+                sell: pricing.sell(),
+                reorder: entry.reorder_level,
+                reviewed,
+                pack: entry.packet_quantity,
+                label: entry.label.clone(),
+                tax: tax.clone(),
+                costs,
+            })
+        };
+        let intent = make_intent(id);
+        if let Err(error) = self.send(&intent) {
+            if !new
+                && error == crate::device::refused(&alm_sync::AuthorityError::StaleReview)
+                && self.refused_last(&intent)?
+            {
+                if self.refresh().is_err() {
+                    self.mark_sync_problem();
+                }
+                return Err("This product changed on another device — open it again.".into());
+            }
+            if new
+                && error
+                    == crate::refusal(alm_core::confirmation::ProductEntryError::ProductIdInUse)
+                && self.refused_last(&intent)?
+            {
+                if self.refresh().is_err() {
+                    self.mark_sync_problem();
+                    return Err(error);
+                }
+                let next_id = self.posted.next_product_id(role).map_err(refusal)?;
+                if next_id != id {
+                    self.send(&make_intent(next_id))?;
+                } else {
+                    return Err(error);
+                }
+            } else {
+                return Err(error);
+            }
+        }
         self.products.form = None;
         self.products.pack = None;
         self.products.mrp = None;
+        self.products.opened_reviewed = None;
+        self.products.opened_costs = None;
         self.message = format!("{} saved ✓", entry.item);
         Ok(())
     }
@@ -272,6 +343,8 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
         trial.products.form = Some(entry);
         trial.products.pack = None;
         trial.products.mrp = None;
+        trial.products.opened_reviewed = None;
+        trial.products.opened_costs = None;
         Ok(())
     })
 }
@@ -282,7 +355,10 @@ pub fn product_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
     with(&state, "products", |trial| {
         let role = trial.require_owner()?;
         let entry = trial.posted.open_product_entry(role, id).map_err(refusal)?;
-        trial.products.extra = trial.product_extra(&entry)?;
+        let extra = trial.product_extra(&entry)?;
+        trial.products.opened_reviewed = Some((entry.pricing().buy(), entry.pricing().sell()));
+        trial.products.opened_costs = Some((extra.avg.clone(), extra.opening.clone()));
+        trial.products.extra = extra;
         trial.products.form = Some(entry);
         trial.products.pack = None;
         trial.products.mrp = None;
@@ -297,9 +373,19 @@ pub fn product_save(state: State<'_, AppState>, terms: Form) -> Result<String, S
 
 #[tauri::command(async)]
 pub fn product_delete(state: State<'_, AppState>, q: String) -> Result<String, String> {
-    crate::with_html(&state, |trial| match trial.product_delete(&q)? {
-        Some(html) => Ok(html),
-        None => trial.draw("products"),
+    crate::with_html(&state, |trial| {
+        let had_session = !trial.signed_out() && !trial.revoked;
+        match trial.product_delete(&q) {
+            Ok(Some(html)) => Ok(html),
+            Ok(None) => trial.draw("products"),
+            Err(error) if had_session && (trial.signed_out() || trial.revoked) => {
+                if trial.message.is_empty() {
+                    trial.message = error;
+                }
+                trial.draw("products")
+            }
+            Err(error) => Err(error),
+        }
     })
 }
 
@@ -324,6 +410,8 @@ impl Trial {
         self.send(&alm_sync::Intent::DeleteProduct { id: id.value() })?;
         self.products.form = None;
         self.products.pack = None;
+        self.products.opened_reviewed = None;
+        self.products.opened_costs = None;
         self.message = format!("{item} deleted ✓");
         Ok(None)
     }
@@ -334,6 +422,8 @@ pub fn product_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "products", |trial| {
         trial.products.form = None;
         trial.products.pack = None;
+        trial.products.opened_reviewed = None;
+        trial.products.opened_costs = None;
         Ok(())
     })
 }

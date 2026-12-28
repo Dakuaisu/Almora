@@ -52,7 +52,7 @@ pub(crate) use gst_sales::gst_parts;
 pub use gst_sales::{GstQuestion, GstTyped, gst_form_number, gst_sales_screen};
 pub use invoice::{InvoiceView, invoice_screen};
 pub use legacy::{LegacyStage, legacy_card};
-pub use nav::{Header, session_header, tabs, tabs_titled};
+pub use nav::{Header, footer_status, session_header, tabs, tabs_titled};
 pub use order::{OrderState, order_groups, order_groups_html, order_screen};
 pub use payment::{EnteredPayment, PAY_TOTALS, PaymentView, payment_fields, payment_totals};
 pub use po_form::po_form;

@@ -214,9 +214,53 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
     html
 }
 
+/// The truthful footer text and dot class for the sidebar: when the server last answered, or
+/// that there is no connection and since when.
+pub fn footer_status(
+    rest: Option<&str>,
+    status: crate::device::SyncStatus,
+    utc_offset_minutes: i32,
+) -> (String, &'static str) {
+    let base = rest.map_or_else(
+        || "Built-in simulation".to_owned(),
+        |url| format!("REST · {}", url_host(url)),
+    );
+    match status {
+        crate::device::SyncStatus::Idle => (base, "syncdot off"),
+        crate::device::SyncStatus::Synced { at_ms } => (
+            format!(
+                "{base} · Synced {}",
+                alm_core::projection::activity_time(at_ms, utc_offset_minutes)
+            ),
+            "syncdot ok",
+        ),
+        crate::device::SyncStatus::Offline { since_ms } => (
+            format!(
+                "{base} · No connection since {}",
+                alm_core::projection::activity_time(since_ms, utc_offset_minutes)
+            ),
+            "syncdot off",
+        ),
+        crate::device::SyncStatus::Problem { since_ms } => (
+            format!(
+                "{base} · Sync problem since {}",
+                alm_core::projection::activity_time(since_ms, utc_offset_minutes)
+            ),
+            "syncdot off",
+        ),
+    }
+}
+
 /// The sidebar's account line and authority line, from the session: the signed-in account and
-/// its role (or "Not signed in"), and the REST URL's host or the built-in simulation.
-pub fn session_header(signed_in: Option<(&str, alm_core::Role)>, rest: Option<&str>) -> String {
+/// its role (or "Not signed in"), and the REST URL's host or the built-in simulation with the
+/// latest sync status. When `sync_active` is true, the page runs background pulls via `sync_pull`.
+pub fn session_header(
+    signed_in: Option<(&str, alm_core::Role)>,
+    rest: Option<&str>,
+    status: crate::device::SyncStatus,
+    utc_offset_minutes: i32,
+    sync_active: bool,
+) -> String {
     let account = signed_in.map_or_else(
         || "Not signed in".to_owned(),
         |(account, role)| {
@@ -227,12 +271,14 @@ pub fn session_header(signed_in: Option<(&str, alm_core::Role)>, rest: Option<&s
             format!("{account} · {role}")
         },
     );
-    let (authority, dot) = rest.map_or_else(
-        || ("Built-in simulation".to_owned(), "syncdot off"),
-        |url| (format!("REST · {}", url_host(url)), "syncdot ok"),
-    );
+    let (authority, dot) = footer_status(rest, status, utc_offset_minutes);
+    let sync = if sync_active {
+        r#" data-sync="sync_pull""#
+    } else {
+        ""
+    };
     format!(
-        r#"<template id="screen-session" data-account="{}" data-authority="{}" data-dot="{dot}"></template>"#,
+        r#"<template id="screen-session" data-account="{}" data-authority="{}" data-dot="{dot}"{sync}></template>"#,
         esc(&account),
         esc(&authority)
     )

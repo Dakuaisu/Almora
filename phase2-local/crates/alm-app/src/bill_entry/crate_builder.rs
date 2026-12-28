@@ -179,7 +179,8 @@ impl Trial {
     }
 
     /// Reads the dialog's fields into the builder; `_changed` lists the boxes edited since Rust
-    /// last took them, last edited last.
+    /// last took them, last edited last. When the contents changed on an untouched builder, the
+    /// price follows the new contents even on Save.
     fn read_builder(&mut self, terms: &mut HashMap<String, String>) -> Result<(), String> {
         let role = self.require(self.builder_capability())?;
         let template = terms.remove("template").unwrap_or_default();
@@ -189,6 +190,7 @@ impl Trial {
         let price_pos = changed.iter().rposition(|&f| f == "price");
         let products = self.builder_products()?;
         let mut builder = self.crate_builder.clone().ok_or("No crate is open.")?;
+        let before_rows = builder.rows.clone();
         if let Some(name) = terms.remove("name") {
             builder.name = name;
         }
@@ -223,6 +225,7 @@ impl Trial {
                 row.unit = if unit == "Case" { "Case" } else { "Piece" }.into();
             }
         }
+        let contents_changed = builder.rows != before_rows;
         let price = terms.remove("price");
         builder.save_template = terms.remove("save_template").is_some();
         // "— Load a saved crate —" (`sel.onchange`): its name, contents and price.
@@ -247,7 +250,7 @@ impl Trial {
         }
         if let Some(price) = price {
             if changed.is_empty() {
-                // Plain submit with no _changed: a price that differs from what was shown was typed.
+                // Plain submit with no _changed: the price in the box is the price.
                 if price != builder.price {
                     builder.touched = true;
                 }
@@ -258,7 +261,7 @@ impl Trial {
                 builder.price = price;
             }
         }
-        if !builder.touched {
+        if !builder.touched && contents_changed {
             let suggested = self.suggested_price(&builder)?;
             builder.price = suggested.rounded_rupees().to_string();
         }
@@ -424,12 +427,17 @@ impl Trial {
     }
 
     /// The dialog over New Bill (`edit` false) or Edit Bill, when open there.
-    pub(crate) fn crate_builder_modal(&self, edit: bool) -> Result<String, String> {
+    pub(crate) fn crate_builder_modal(&mut self, edit: bool) -> Result<String, String> {
         let Some(builder) = self.crate_builder.as_ref().filter(|b| b.edit == edit) else {
             return Ok(String::new());
         };
-        let templates = self.bill_crates();
         let suggested = self.suggested_price(builder)?;
+        let untouched = !builder.touched;
+        if untouched && let Some(builder) = self.crate_builder.as_mut() {
+            builder.price = suggested.rounded_rupees().to_string();
+        }
+        let templates = self.bill_crates();
+        let builder = self.crate_builder.as_ref().ok_or("No crate is open.")?;
         Ok(crate::views::crate_builder(&BuilderView {
             builder,
             templates: &templates,

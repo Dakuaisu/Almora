@@ -561,8 +561,12 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
             }
         };
 
-    check_count("screen(sales)", 1, &mut || {
+    check_count("screen(sales)", 0, &mut || {
         crate::commands::screen(cmd(&state, "screen"), "sales".into())
+    });
+    check_count("sync_pull(sales)", 1, &mut || {
+        let reply = crate::commands::sync_pull(cmd(&state, "sync_pull"), "sales".into())?;
+        Ok(reply.authority)
     });
     check_count("start", 1, &mut || {
         crate::commands::start(cmd(&state, "start"), "2025-04-30".into(), Some(0))
@@ -1113,11 +1117,23 @@ fn second_device_change_shows_only_after_opening_a_screen() {
     .unwrap();
     assert_eq!(state.lock().unwrap().pulls(), 0);
 
-    // Opening a screen pulls once and shows the second device's change.
+    // Opening a screen draws immediately with 0 pulls (does not see the second device yet).
+    state.lock().unwrap().reset_counts();
+    let customers_before =
+        crate::commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
+    assert_eq!(state.lock().unwrap().pulls(), 0);
+    assert!(!customers_before.contains("Second Device Buyer"));
+
+    // The background sync command pulls once and reports changed; redrawing shows the buyer.
+    state.lock().unwrap().reset_counts();
+    let reply = crate::commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
+    assert_eq!(state.lock().unwrap().pulls(), 1);
+    assert!(reply.changed && !reply.force);
+
     state.lock().unwrap().reset_counts();
     let customers_after =
         crate::commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
-    assert_eq!(state.lock().unwrap().pulls(), 1);
+    assert_eq!(state.lock().unwrap().pulls(), 0);
     assert!(
         customers_after.contains("Second Device Buyer"),
         "{customers_after}"

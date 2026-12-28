@@ -1,13 +1,13 @@
 //! Small commands: screen switch, start, role switch, Dashboard period, Rate List, print, share.
 use crate::ipc::State;
 
-use crate::{AppState, gst_print, ipc, refusal, with, with_refresh};
+use crate::{AppState, gst_print, ipc, refusal, with};
 
 // Commands run off the UI thread (`async`): a SQLite fsync on a slow device disk
 // otherwise blocks Android's input thread and triggers an ANR.
 #[tauri::command(async)]
 pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String> {
-    with_refresh(&state, &tab, |trial| {
+    with(&state, &tab, |trial| {
         // Going to another screen closes a Dashboard list, as the HTML's `go` closes a modal, and
         // the dialogs over the screen left, so none opens again, emptied, when it is next drawn.
         trial.dash_detail = None;
@@ -24,6 +24,25 @@ pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String>
         }
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn sync_pull(
+    state: State<'_, AppState>,
+    tab: String,
+) -> Result<crate::device::SyncReply, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match state.lock() {
+        Ok(trial) => crate::device::background_pull(trial, &state, &tab),
+        Err(error) => {
+            let mut trial = state.relock()?;
+            if trial.signed_out() || trial.revoked {
+                let html = trial.draw(&tab)?;
+                return Ok(trial.sync_reply(true, true, Some(html)));
+            }
+            Err(error)
+        }
+    }))
+    .unwrap_or_else(|_| Err("The sync check stopped unexpectedly.".into()))
 }
 
 /// Opens the list a Dashboard card or age band shows.
@@ -169,6 +188,9 @@ pub fn start(
             if !(-14 * 60..=14 * 60).contains(&offset) {
                 return Err("The device time zone is not valid.".into());
             }
+            if trial.today.is_none() {
+                trial.live_date = true;
+            }
             trial.today = Some(today);
             trial.utc_offset_minutes = offset;
         }
@@ -179,8 +201,8 @@ pub fn start(
                 Err(error) => trial.message = error,
             }
         }
-        if !pulled {
-            trial.refresh()?;
+        if !pulled && trial.refresh().is_err() {
+            trial.mark_sync_problem();
         }
         Ok(())
     })

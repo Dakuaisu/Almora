@@ -51,6 +51,18 @@ pub(crate) struct Trial {
     pub(crate) directory: BillingDirectory,
     /// The device's local date, sent by the page at start; tests pass a fixed date.
     pub(crate) today: Option<BillDate>,
+    /// True once `start` ran without a fixed test date, so `today()` follows the device clock
+    /// across midnight.
+    pub(crate) live_date: bool,
+    /// Optional movable clock (ms since epoch) used in tests to cross midnight.
+    #[cfg(test)]
+    pub(crate) clock: Option<std::sync::Arc<dyn Fn() -> u64 + Send + Sync>>,
+    /// The local date used on the last `draw`, to notice midnight rollover without a connection.
+    pub(crate) drawn_today: Option<BillDate>,
+    /// The date given to the open empty New Bill automatically; cleared once a date is chosen.
+    pub(crate) bill_auto_date: Option<BillDate>,
+    /// The unit prices shown on New Bill for a Manager's saved bill ("Posts at today's rates").
+    pub(crate) shown_post_prices: Option<(DraftId, Vec<Money>)>,
     /// The device's offset from UTC in minutes (east positive), sent by the page at start.
     pub(crate) utc_offset_minutes: i32,
     /// DEVELOPMENT SIMULATION of the sales authority (journaled); screens not yet projected
@@ -89,6 +101,15 @@ pub(crate) struct Trial {
     pub(crate) resume_pending: bool,
     /// The authority revoked this account: every command is blocked.
     pub(crate) revoked: bool,
+    /// Bumped on every sign-in, sign-out, account switch, role switch, authority switch or panic
+    /// recovery so late background answers from an earlier session are dropped.
+    pub(crate) session_gen: u64,
+    /// Truthful footer status: when the server last answered, or offline and since when.
+    pub(crate) sync_status: crate::device::SyncStatus,
+    /// The single in-flight token renewal, with a lease so a hung one cannot block forever.
+    pub(crate) renewing: Option<crate::device::RenewInFlight>,
+    pub(crate) next_renew_id: u64,
+    pub(crate) renewal_lease: std::time::Duration,
     pub(crate) message: String,
     pub(crate) posting: OwnerPosting,
     pub(crate) sales_filter: views::Filter,
@@ -142,7 +163,6 @@ pub(crate) struct Trial {
     /// The shop archive holding shared settings (business profile, default reorder level).
     pub(crate) shop: alm_store::synthetic_read_model::Store,
     pub(crate) device_root: std::path::PathBuf,
-    pub(crate) backup_session_generation: u64,
     pub(crate) rehearsal: Option<crate::shop_day::Run>,
     /// This device's identity in the authority's activity log.
     pub(crate) device_id: String,
@@ -251,6 +271,12 @@ impl Trial {
             drafts,
             directory,
             today,
+            live_date: false,
+            #[cfg(test)]
+            clock: None,
+            drawn_today: None,
+            bill_auto_date: None,
+            shown_post_prices: None,
             utc_offset_minutes: if rehearsal.is_some() { 330 } else { 0 },
             authority,
             account: account.to_owned(),
@@ -262,6 +288,11 @@ impl Trial {
             bill_focus_line: None,
             owner: role == Role::Owner,
             revoked: false,
+            session_gen: 0,
+            sync_status: crate::device::SyncStatus::Idle,
+            renewing: None,
+            next_renew_id: 0,
+            renewal_lease: std::time::Duration::from_secs(25),
             rest: None,
             rest_config,
             session: None,
@@ -305,7 +336,6 @@ impl Trial {
             prefs: alm_store::preferences::Preferences::load(&prefs_dir),
             shop,
             device_root: device_root.to_path_buf(),
-            backup_session_generation: 0,
             rehearsal,
             device_id: crate::dev_authority::device_id(device_root)?,
             restored: None,
@@ -376,6 +406,19 @@ impl Trial {
     }
 
     pub(crate) fn today(&self) -> Result<BillDate, String> {
+        if self.rehearsal.is_some() {
+            return alm_sync::shop_day::day()
+                .ok_or_else(|| "The device date has not been received.".to_owned());
+        }
+        #[cfg(test)]
+        if self.clock.is_some() {
+            return alm_core::projection::local_date(self.now_ms(), self.utc_offset_minutes)
+                .ok_or_else(|| "The device date is not valid.".to_owned());
+        }
+        if self.live_date {
+            return alm_core::projection::local_date(self.now_ms(), self.utc_offset_minutes)
+                .ok_or_else(|| "The device date is not valid.".to_owned());
+        }
         self.today
             .ok_or_else(|| "The device date has not been received.".to_owned())
     }
@@ -391,7 +434,6 @@ impl Trial {
     /// Switches the reviewing role and opens that role's projection.
     pub(crate) fn set_owner(&mut self, owner: bool) -> Result<(), String> {
         if self.owner != owner {
-            self.backup_session_generation = self.backup_session_generation.wrapping_add(1);
             if self.rehearsal.is_some() {
                 let (account, role) = if owner {
                     (crate::shop_day::OWNER, Role::Owner)
@@ -401,6 +443,9 @@ impl Trial {
                 return self.switch_account_as(account, role);
             }
             self.owner = owner;
+            self.session_gen = self.session_gen.wrapping_add(1);
+            self.sync_status = crate::device::SyncStatus::Idle;
+            self.renewing = None;
             self.reset_screen_state();
             if self.rest_config.is_some() {
                 self.directory.customers.clear();
@@ -411,7 +456,10 @@ impl Trial {
             }
             self.posted = crate::device::Posted::empty()?;
         }
-        self.refresh()
+        if self.refresh().is_err() {
+            self.mark_sync_problem();
+        }
+        Ok(())
     }
 
     pub(crate) fn require_owner(&self) -> Result<Role, String> {

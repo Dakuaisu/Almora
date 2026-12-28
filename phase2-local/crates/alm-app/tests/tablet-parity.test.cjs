@@ -41,7 +41,10 @@ const fixture = `
 `;
 
 const measureControls = `
-          setTimeout(() => {
+          (function waitFocus(tries) {
+            if (!document.getElementById("nav-control")) return setTimeout(() => waitFocus(tries), 20);
+            window.focus();
+            if (!document.hasFocus() && tries < 40) return setTimeout(() => waitFocus(tries + 1), 20);
             const ids = ["nav-control", "small-button", "close-button", "link-button", "summary",
               "text-input", "select", "textarea", "checkbox", "radio", "option"];
             const controls = Object.fromEntries(ids.map((id) => {
@@ -62,7 +65,7 @@ const measureControls = `
               viewport: [innerWidth, innerHeight], controls, scroll,
               view: {client: view.clientWidth, content: view.scrollWidth}
             }));
-          }, 100);
+          })(0);
 `;
 
 function inspect(width, height, body = fixture, measure = measureControls) {

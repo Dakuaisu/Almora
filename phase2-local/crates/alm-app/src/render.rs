@@ -5,6 +5,7 @@ use alm_core::{DraftId, Money, Role};
 use crate::{SELLER, Trial, backup, gst_print, refusal, views};
 
 impl Trial {
+    #[cfg(test)]
     pub(crate) fn render(&mut self, tab: &str) -> Result<String, String> {
         self.refresh()?;
         self.draw(tab)
@@ -14,7 +15,13 @@ impl Trial {
         let tab = if tab == "draft" { "bill" } else { tab };
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
             return Ok(views::tabs(tab, self.role())
-                + &views::session_header(None, Some(&config.url))
+                + &views::session_header(
+                    None,
+                    Some(&config.url),
+                    crate::device::SyncStatus::Idle,
+                    self.utc_offset_minutes,
+                    false,
+                )
                 + &crate::dev_authority::login_screen(config, &self.message));
         }
         // DEC-034: a screen the role may not open is refused before anything is read for it.
@@ -391,6 +398,9 @@ impl Trial {
         } else {
             body
         };
+        if let Ok(day) = self.today() {
+            self.drawn_today = Some(day);
+        }
         let message = std::mem::take(&mut self.message);
         let account = self
             .session
@@ -401,7 +411,10 @@ impl Trial {
             views::tabs_titled(tab, self.role(), header.as_ref()),
             views::session_header(
                 Some((account, self.role())),
-                self.rest.as_ref().map(alm_sync::RestAuthority::base)
+                self.rest.as_ref().map(alm_sync::RestAuthority::base),
+                self.sync_status,
+                self.utc_offset_minutes,
+                !self.revoked && !self.signed_out(),
             ),
             views::notice(&message),
             self.prefs.theme().data_theme(),

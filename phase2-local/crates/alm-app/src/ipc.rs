@@ -28,11 +28,14 @@ impl State<'_, crate::AppState> {
         let access = crate::session_policy::classify(command).ok_or("Unknown command policy.")?;
         Ok(State { inner, access })
     }
-    pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
+    pub(crate) fn relock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
         let trial = match self.inner.lock() {
             Ok(trial) => trial,
             Err(poisoned) => {
                 let mut trial = poisoned.into_inner();
+                trial.session_gen = trial.session_gen.wrapping_add(1);
+                trial.sync_status = crate::device::SyncStatus::Idle;
+                trial.renewing = None;
                 trial.reset_screen_state();
                 trial.posted = crate::device::Posted::empty()?;
                 self.inner.clear_poison();
@@ -43,12 +46,17 @@ impl State<'_, crate::AppState> {
                     trial.directory.customers.clear();
                     trial.message =
                         "A command stopped unexpectedly. Sign in again to continue.".into();
-                } else {
-                    trial.refresh()?;
+                } else if trial.refresh().is_err() {
+                    trial.mark_sync_problem();
                 }
                 trial
             }
         };
+        Ok(trial)
+    }
+
+    pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
+        let trial = self.relock()?;
         crate::session_policy::authorize(&trial, self.access)?;
         Ok(trial)
     }

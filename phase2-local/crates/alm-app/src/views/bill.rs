@@ -114,7 +114,15 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     let pricing = view
         .directory
         .new_bill_pricing(view.authority, view.catalog, view.draft);
-    html += r#"<div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px">"#;
+    let busy = if crate::bill_entry::has_work(view.draft) {
+        " data-busy"
+    } else {
+        ""
+    };
+    let _ = write!(
+        html,
+        r#"<div class="card"{busy}><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px">"#
+    );
     html += r#"<div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     match &pricing {
         Ok(pricing) => {
@@ -232,7 +240,7 @@ fn crate_line(
 /// post form.
 fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     let mut html = String::from(
-        r#"<div id="bill-body"><div class="card"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
+        r#"<div id="bill-body"><div class="card" data-busy><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
     );
     let amounts = view.authority.crate_line_amounts(view.role, row);
     let priced = amounts.as_ref().ok().map(|a| NewBillCrate {

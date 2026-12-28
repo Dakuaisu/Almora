@@ -102,6 +102,8 @@ mod stock;
 mod supplier_tests;
 mod suppliers;
 #[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
 mod total_invariant_tests;
 mod trial;
 mod views;
@@ -142,24 +144,17 @@ fn with<T>(
 ) -> Result<String, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
-        change(&mut trial)?;
+        let had_session = !trial.signed_out() && !trial.revoked;
+        if let Err(error) = change(&mut trial) {
+            if had_session && (trial.signed_out() || trial.revoked) {
+                if trial.message.is_empty() {
+                    trial.message = error;
+                }
+                return trial.draw(tab);
+            }
+            return Err(error);
+        }
         trial.draw(tab)
-    }))
-    .unwrap_or_else(|_| {
-        Err("The command stopped unexpectedly. Check its status before retrying.".into())
-    })
-}
-
-/// As [`with`], for opening a screen: pulls from the authority before drawing.
-fn with_refresh<T>(
-    state: &State<'_, AppState>,
-    tab: &str,
-    change: impl FnOnce(&mut Trial) -> Result<T, String>,
-) -> Result<String, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut trial = state.lock()?;
-        change(&mut trial)?;
-        trial.render(tab)
     }))
     .unwrap_or_else(|_| {
         Err("The command stopped unexpectedly. Check its status before retrying.".into())
@@ -192,7 +187,19 @@ fn with_screen(
 ) -> Result<String, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
-        let tab = change(&mut trial)?;
+        let had_session = !trial.signed_out() && !trial.revoked;
+        let tab = match change(&mut trial) {
+            Ok(tab) => tab,
+            Err(error) => {
+                if had_session && (trial.signed_out() || trial.revoked) {
+                    if trial.message.is_empty() {
+                        trial.message = error;
+                    }
+                    return trial.draw("review");
+                }
+                return Err(error);
+            }
+        };
         trial.draw(tab)
     }))
     .unwrap_or_else(|_| {
@@ -209,7 +216,19 @@ fn with_post(
 ) -> Result<String, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut trial = state.lock()?;
-        let previous = change(&mut trial)?;
+        let had_session = !trial.signed_out() && !trial.revoked;
+        let previous = match change(&mut trial) {
+            Ok(previous) => previous,
+            Err(error) => {
+                if had_session && (trial.signed_out() || trial.revoked) {
+                    if trial.message.is_empty() {
+                        trial.message = error;
+                    }
+                    return trial.draw("review");
+                }
+                return Err(error);
+            }
+        };
         trial.after_post(previous)
     }))
     .unwrap_or_else(|_| {
@@ -272,6 +291,7 @@ pub fn run() {
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 commands::start,
                 commands::screen,
+                commands::sync_pull,
                 bill_entry::commands::bill_fresh,
                 bill_entry::commands::bill_header,
                 bill_entry::commands::bill_header_live,

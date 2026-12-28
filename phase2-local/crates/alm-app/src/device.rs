@@ -10,6 +10,46 @@ use alm_sync::{AuthorityError, Intent, Lookup, Outcome, RequestId};
 
 use crate::{Trial, refusal, text};
 
+/// Outcome marker stored for a brand-new `send` rejected by PostgREST due to a refused token
+/// before the RPC executed, distinguishing it from a refusal by the server's business rules.
+pub(crate) const TOKEN_NOT_RUN: &str = "not_run:token";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum SyncStatus {
+    #[default]
+    Idle,
+    Synced {
+        at_ms: u64,
+    },
+    Offline {
+        since_ms: u64,
+    },
+    Problem {
+        since_ms: u64,
+    },
+}
+
+pub(crate) struct RenewInFlight {
+    pub(crate) id: u64,
+    pub(crate) started: std::time::Instant,
+}
+
+/// Completed outcome of a pull answer after access checks and disk storage.
+pub(crate) enum PullDone {
+    AccessChanged,
+    Changed,
+    Unchanged,
+    Dropped,
+    Offline,
+    Problem { auth: bool, message: Option<String> },
+}
+
+/// Outcome of the first pull answer; a mismatch requests one fresh full snapshot.
+pub(crate) enum InitialPull {
+    Done(PullDone),
+    NeedsFresh { prior_checkpoint: u64 },
+}
+
 pub(crate) fn refused(error: &AuthorityError) -> String {
     match error {
         AuthorityError::Conflict => "This request was already used for a different action.".into(),
@@ -276,12 +316,13 @@ impl Trial {
                 entry.request_id
             ));
         }
+        self.session_token()?;
         let prefix = alm_sync::request_prefix(&self.account, &self.device_id);
         let request = self.outbox.next_request_id(&prefix).map_err(text)?;
         self.outbox
             .record(&request, &intent.canonical())
             .map_err(refusal)?;
-        self.deliver(role, &request, intent)
+        self.deliver_with(role, &request, intent, true)
     }
 
     pub(crate) fn deliver(
@@ -289,6 +330,37 @@ impl Trial {
         role: Role,
         request: &str,
         intent: &Intent,
+    ) -> Result<Outcome, String> {
+        self.deliver_with(role, request, intent, false)
+    }
+
+    /// Marks a brand-new request whose token was refused before execution. If the session ended
+    /// or was revoked, scrubs resolved outbox payloads immediately and reports any failure.
+    fn mark_token_not_run(&mut self, request: &str) -> Result<(), String> {
+        self.outbox
+            .mark(request, OutboxStatus::Rejected, Some(TOKEN_NOT_RUN))
+            .map_err(refusal)?;
+        if (self.signed_out() || self.revoked)
+            && let Err(error) = self.outbox.scrub_resolved()
+        {
+            let note = format!("scrub resolved requests: {error}");
+            if let Some(prefix) = self.message.strip_suffix('.')
+                && prefix.contains("Cleanup incomplete:")
+            {
+                self.message = format!("{prefix}; {note}.");
+            } else {
+                self.message += &format!(" Cleanup incomplete: {note}.");
+            }
+        }
+        Ok(())
+    }
+
+    fn deliver_with(
+        &mut self,
+        role: Role,
+        request: &str,
+        intent: &Intent,
+        fresh: bool,
     ) -> Result<Outcome, String> {
         let id = RequestId::new(request).map_err(refusal)?;
         self.session_token()?;
@@ -303,9 +375,17 @@ impl Trial {
         if result == Err(AuthorityError::SignedOut) {
             // PostgREST rejected the token before executing the RPC; reuse the same request ID.
             if let Err(error) = self.renew_session_token() {
-                self.outbox
-                    .mark(request, OutboxStatus::Unknown, None)
-                    .map_err(refusal)?;
+                if fresh {
+                    self.mark_token_not_run(request)?;
+                    if self.signed_out() || self.revoked {
+                        return Err(self.message.clone());
+                    }
+                } else {
+                    // Retries and fixed-ID moves stay unresolved until the authority answers.
+                    self.outbox
+                        .mark(request, OutboxStatus::Unknown, None)
+                        .map_err(refusal)?;
+                }
                 return Err(error);
             }
             result = self.sales_authority().submit(role, &id, intent);
@@ -315,17 +395,27 @@ impl Trial {
                 self.outbox
                     .mark(request, OutboxStatus::Confirmed, Some(&outcome.canonical()))
                     .map_err(refusal)?;
-                self.refresh()?;
+                // Once confirmed, the press must report success even if the follow-up pull fails.
+                if self.refresh().is_err() {
+                    self.mark_sync_problem();
+                }
                 Ok(outcome)
             }
-            Err(
-                error @ (AuthorityError::Unavailable
-                | AuthorityError::GatewayAuth
-                | AuthorityError::SignedOut),
-            ) => {
+            Err(error @ (AuthorityError::Unavailable | AuthorityError::GatewayAuth)) => {
                 self.outbox
                     .mark(request, OutboxStatus::Unknown, None)
                     .map_err(refusal)?;
+                Err(refused(&error))
+            }
+            Err(error @ AuthorityError::SignedOut) => {
+                if fresh {
+                    // PostgREST rejects an expired token before executing the RPC.
+                    self.mark_token_not_run(request)?;
+                } else {
+                    self.outbox
+                        .mark(request, OutboxStatus::Unknown, None)
+                        .map_err(refusal)?;
+                }
                 Err(refused(&error))
             }
             Err(error) => {
@@ -390,7 +480,134 @@ impl Trial {
                     .map_err(refusal)?;
             }
         }
-        self.refresh()
+        if self.refresh().is_err() {
+            self.mark_sync_problem();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn now_ms(&self) -> u64 {
+        if self.rehearsal.is_some() {
+            return alm_sync::shop_day::clock();
+        }
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return clock();
+        }
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    pub(crate) fn mark_synced(&mut self, as_of_ms: u64) {
+        let at_ms = if as_of_ms > 0 {
+            as_of_ms
+        } else {
+            self.now_ms()
+        };
+        self.sync_status = SyncStatus::Synced { at_ms };
+    }
+
+    pub(crate) fn mark_offline(&mut self) {
+        self.sync_status = match self.sync_status {
+            offline @ SyncStatus::Offline { .. } => offline,
+            SyncStatus::Synced { .. } | SyncStatus::Idle | SyncStatus::Problem { .. } => {
+                SyncStatus::Offline {
+                    since_ms: self.now_ms(),
+                }
+            }
+        };
+    }
+
+    pub(crate) fn mark_sync_problem(&mut self) {
+        self.sync_status = match self.sync_status {
+            problem @ SyncStatus::Problem { .. } => problem,
+            SyncStatus::Synced { .. } | SyncStatus::Idle | SyncStatus::Offline { .. } => {
+                SyncStatus::Problem {
+                    since_ms: self.now_ms(),
+                }
+            }
+        };
+    }
+
+    pub(crate) fn renewal_active(&self) -> bool {
+        self.renewing
+            .as_ref()
+            .is_some_and(|r| r.started.elapsed() < self.renewal_lease)
+    }
+
+    pub(crate) fn claim_renewal(&mut self) -> u64 {
+        self.next_renew_id = self.next_renew_id.wrapping_add(1).max(1);
+        let id = self.next_renew_id;
+        self.renewing = Some(RenewInFlight {
+            id,
+            started: std::time::Instant::now(),
+        });
+        id
+    }
+
+    pub(crate) fn clear_renewal(&mut self, id: u64) {
+        if self.renewing.as_ref().is_some_and(|r| r.id == id) {
+            self.renewing = None;
+        }
+    }
+
+    pub(crate) fn footer(&self) -> (String, String) {
+        let rest = self
+            .rest
+            .as_ref()
+            .map(alm_sync::RestAuthority::base)
+            .or_else(|| self.rest_config.as_ref().map(|c| c.url.as_str()));
+        let (authority, dot) =
+            crate::views::footer_status(rest, self.sync_status, self.utc_offset_minutes);
+        (authority, dot.to_owned())
+    }
+
+    fn apply_fresh_snapshot(
+        &mut self,
+        fresh: &ProjectionBatch,
+        since: Option<u64>,
+        prior_checkpoint: u64,
+    ) -> Result<(), String> {
+        let prepared = if fresh.rows.is_some() {
+            let decoded = alm_sync::delta::device_view(None, fresh)
+                .map_err(|_| refusal(alm_store::ProjectionError::Rejected))?;
+            Some(decoded)
+        } else {
+            None
+        };
+        self.projection.clear().map_err(text)?;
+        self.posted = Posted::empty()?;
+        match prepared {
+            Some(Some((snapshot, rows, full))) => {
+                let merged = ProjectionBatch {
+                    role: fresh.role,
+                    checkpoint: fresh.checkpoint,
+                    as_of_ms: fresh.as_of_ms,
+                    snapshot: Some(snapshot),
+                    rows: None,
+                };
+                self.projection
+                    .apply_with_rows(&merged, &rows, full)
+                    .map_err(refusal)?;
+            }
+            Some(None) | None => {
+                self.projection.apply(fresh).map_err(refusal)?;
+            }
+        }
+        // The HTML's "Rebuilt from cloud snapshot": logged when the authority's history restarted
+        // behind this device, not for changes that only did not fit (those rebuild quietly).
+        if since.is_some_and(|since| prior_checkpoint < since) {
+            crate::device_log::record(
+                &self.device_root,
+                "sync",
+                &format!(
+                    "Rebuilt from the authority snapshot (checkpoint {})",
+                    fresh.checkpoint
+                ),
+            );
+        }
+        Ok(())
     }
 
     /// Sends one pull request, renewing the session token once if the authority reports
@@ -417,15 +634,290 @@ impl Trial {
         Some(pull)
     }
 
+    /// Ensures the in-memory view matches whatever checkpoint is stored on disk, so screens show
+    /// the local copy even when a pull fails or a previous rebuild failed. Returns `true` when it
+    /// rebuilt from disk.
+    pub(crate) fn ensure_posted_loaded(&mut self, role: Role) -> Result<bool, String> {
+        let disk_cp = self.projection.checkpoint().map_err(text)?.map(|(c, _)| c);
+        if disk_cp.is_some()
+            && !self
+                .posted
+                .built
+                .is_some_and(|(r, cp, _)| r == role && Some(cp) == disk_cp)
+        {
+            self.rebuild_posted()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Keeps the in-memory view without rebuilding only when it was already built from
+    /// `prior_cp` (the checkpoint on disk before this pull). Returns `true` when a rebuild ran.
+    pub(crate) fn keep_built_at(
+        &mut self,
+        role: Role,
+        prior_cp: Option<u64>,
+        checkpoint: u64,
+        as_of_ms: u64,
+    ) -> Result<bool, String> {
+        if let Some((r, cp, cash_day)) = self.posted.built
+            && r == role
+            && Some(cp) == prior_cp
+        {
+            self.posted.built = Some((r, checkpoint.max(cp), cash_day));
+            if let Some(stored) = self.posted.stored.as_mut() {
+                stored.checkpoint = checkpoint.max(stored.checkpoint);
+                stored.as_of_ms = as_of_ms;
+            }
+            return Ok(false);
+        }
+        self.rebuild_posted()?;
+        Ok(true)
+    }
+
+    /// Single shared decision function for every pull answer (foreground refresh, simulation
+    /// background check, and REST background check). Losing access always wins over a stale
+    /// checkpoint check.
+    pub(crate) fn apply_pull_answer(
+        &mut self,
+        role: Role,
+        since: Option<u64>,
+        answer: Result<ProjectionBatch, AuthorityError>,
+        expected_cp: Option<Option<u64>>,
+    ) -> InitialPull {
+        match answer {
+            Ok(batch) if batch.role != role => {
+                if let Err(error) = self.downgrade(batch.role) {
+                    self.mark_sync_problem();
+                    return InitialPull::Done(PullDone::Problem {
+                        auth: false,
+                        message: Some(error),
+                    });
+                }
+                return InitialPull::Done(PullDone::AccessChanged);
+            }
+            Err(AuthorityError::Denied) => {
+                if let Err(error) = self.revoke() {
+                    self.mark_sync_problem();
+                    return InitialPull::Done(PullDone::Problem {
+                        auth: false,
+                        message: Some(error),
+                    });
+                }
+                return InitialPull::Done(PullDone::AccessChanged);
+            }
+            _ => {}
+        }
+        if let Some(want) = expected_cp {
+            let current = match self.projection.checkpoint() {
+                Ok(cp) => cp.map(|(c, _)| c),
+                Err(error) => {
+                    self.mark_sync_problem();
+                    return InitialPull::Done(PullDone::Problem {
+                        auth: false,
+                        message: Some(text(error)),
+                    });
+                }
+            };
+            if current != want {
+                return match self.ensure_posted_loaded(role) {
+                    Ok(true) => InitialPull::Done(PullDone::Changed),
+                    Ok(false) => InitialPull::Done(PullDone::Dropped),
+                    Err(error) => {
+                        self.mark_sync_problem();
+                        InitialPull::Done(PullDone::Problem {
+                            auth: false,
+                            message: Some(error),
+                        })
+                    }
+                };
+            }
+        }
+        match answer {
+            Ok(batch) => match self.store_batch(&batch) {
+                Ok(wrote) => {
+                    let result = if wrote {
+                        self.rebuild_posted().map(|()| true)
+                    } else {
+                        self.keep_built_at(role, since, batch.checkpoint, batch.as_of_ms)
+                    };
+                    match result {
+                        Ok(rebuilt) => {
+                            self.mark_synced(batch.as_of_ms);
+                            InitialPull::Done(if rebuilt {
+                                PullDone::Changed
+                            } else {
+                                PullDone::Unchanged
+                            })
+                        }
+                        Err(error) => {
+                            self.mark_sync_problem();
+                            InitialPull::Done(PullDone::Problem {
+                                auth: false,
+                                message: Some(error),
+                            })
+                        }
+                    }
+                }
+                Err(alm_store::ProjectionError::Rejected) if batch.role == role => {
+                    InitialPull::NeedsFresh {
+                        prior_checkpoint: batch.checkpoint,
+                    }
+                }
+                Err(error) => {
+                    self.mark_sync_problem();
+                    let _ = self.ensure_posted_loaded(role);
+                    InitialPull::Done(PullDone::Problem {
+                        auth: false,
+                        message: Some(refusal(error)),
+                    })
+                }
+            },
+            Err(AuthorityError::Unavailable) => {
+                self.mark_offline();
+                match self.ensure_posted_loaded(role) {
+                    Ok(true) => InitialPull::Done(PullDone::Changed),
+                    Ok(false) => InitialPull::Done(PullDone::Offline),
+                    Err(error) => {
+                        self.mark_sync_problem();
+                        InitialPull::Done(PullDone::Problem {
+                            auth: false,
+                            message: Some(error),
+                        })
+                    }
+                }
+            }
+            Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
+                self.mark_sync_problem();
+                let _ = self.ensure_posted_loaded(role);
+                InitialPull::Done(PullDone::Problem {
+                    auth: true,
+                    message: Some(refused(&error)),
+                })
+            }
+            Err(error) => {
+                self.mark_sync_problem();
+                let _ = self.ensure_posted_loaded(role);
+                InitialPull::Done(PullDone::Problem {
+                    auth: false,
+                    message: Some(refused(&error)),
+                })
+            }
+        }
+    }
+
+    /// Applies the full snapshot answer requested after a delta or checkpoint mismatch.
+    pub(crate) fn apply_fresh_answer(
+        &mut self,
+        role: Role,
+        answer: Result<ProjectionBatch, AuthorityError>,
+        since: Option<u64>,
+        prior_checkpoint: u64,
+        expected_cp: Option<Option<u64>>,
+    ) -> PullDone {
+        match answer {
+            Ok(fresh) if fresh.role != role => {
+                if let Err(error) = self.downgrade(fresh.role) {
+                    self.mark_sync_problem();
+                    return PullDone::Problem {
+                        auth: false,
+                        message: Some(error),
+                    };
+                }
+                return PullDone::AccessChanged;
+            }
+            Err(AuthorityError::Denied) => {
+                if let Err(error) = self.revoke() {
+                    self.mark_sync_problem();
+                    return PullDone::Problem {
+                        auth: false,
+                        message: Some(error),
+                    };
+                }
+                return PullDone::AccessChanged;
+            }
+            _ => {}
+        }
+        if let Some(want) = expected_cp {
+            let current = match self.projection.checkpoint() {
+                Ok(cp) => cp.map(|(c, _)| c),
+                Err(error) => {
+                    self.mark_sync_problem();
+                    return PullDone::Problem {
+                        auth: false,
+                        message: Some(text(error)),
+                    };
+                }
+            };
+            if current != want {
+                return match self.ensure_posted_loaded(role) {
+                    Ok(true) => PullDone::Changed,
+                    Ok(false) => PullDone::Dropped,
+                    Err(error) => {
+                        self.mark_sync_problem();
+                        PullDone::Problem {
+                            auth: false,
+                            message: Some(error),
+                        }
+                    }
+                };
+            }
+        }
+        match answer {
+            Ok(fresh) => match self
+                .apply_fresh_snapshot(&fresh, since, prior_checkpoint)
+                .and_then(|()| self.rebuild_posted())
+            {
+                Ok(()) => {
+                    self.mark_synced(fresh.as_of_ms);
+                    PullDone::Changed
+                }
+                Err(error) => {
+                    self.mark_sync_problem();
+                    PullDone::Problem {
+                        auth: false,
+                        message: Some(error),
+                    }
+                }
+            },
+            Err(AuthorityError::Unavailable) => {
+                self.mark_offline();
+                match self.ensure_posted_loaded(role) {
+                    Ok(true) => PullDone::Changed,
+                    Ok(false) => PullDone::Offline,
+                    Err(error) => {
+                        self.mark_sync_problem();
+                        PullDone::Problem {
+                            auth: false,
+                            message: Some(error),
+                        }
+                    }
+                }
+            }
+            Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
+                self.mark_sync_problem();
+                let _ = self.ensure_posted_loaded(role);
+                PullDone::Problem {
+                    auth: true,
+                    message: Some(refused(&error)),
+                }
+            }
+            Err(error) => {
+                self.mark_sync_problem();
+                let _ = self.ensure_posted_loaded(role);
+                PullDone::Problem {
+                    auth: false,
+                    message: Some(refused(&error)),
+                }
+            }
+        }
+    }
+
     /// Pulls from the stored checkpoint and applies it; opens the projection of the current
     /// role first if the role changed.
     pub(crate) fn refresh(&mut self) -> Result<(), String> {
         // Signed out of the REST authority: nothing to pull until someone signs in.
         if self.signed_out() || self.revoked {
-            return Ok(());
-        }
-        if let Err(error) = self.session_token() {
-            self.message = error;
             return Ok(());
         }
         let role = self.role();
@@ -434,115 +926,48 @@ impl Trial {
                 .map_err(text)?;
             self.posted = Posted::empty()?;
         }
+        if let Err(error) = self.session_token() {
+            self.message = error;
+            let _ = self.ensure_posted_loaded(role);
+            return Ok(());
+        }
         let since = self.projection.checkpoint().map_err(text)?.map(|(c, _)| c);
         if since.is_none() && self.posted.built.is_some() {
             self.posted = Posted::empty()?;
         }
         let Some(pull) = self.pull_once(role, since) else {
+            let _ = self.ensure_posted_loaded(role);
             return Ok(());
         };
-        let mut changed = false;
-        let mut as_of_only = None;
-        match pull {
-            // The authority grants less than this device holds: drop it before anything else.
-            Ok(batch) if batch.role != role => return self.downgrade(batch.role),
-            Err(AuthorityError::Denied) => return self.revoke(),
-            Ok(batch) => match self.store_batch(&batch) {
-                Ok(wrote) => {
-                    changed = wrote;
-                    if !wrote {
-                        as_of_only = Some((batch.checkpoint, batch.as_of_ms));
-                    }
-                }
-                // The authority's checkpoint is behind ours (its history was reset), or its
-                // changes do not fit what this device holds: ask for a full snapshot before
-                // replacing the held copy.
-                Err(alm_store::ProjectionError::Rejected) if batch.role == role => {
-                    let Some(second) = self.pull_once(role, None) else {
-                        return Ok(());
-                    };
-                    match second {
-                        Ok(fresh) if fresh.role != role => return self.downgrade(fresh.role),
-                        Err(AuthorityError::Denied) => return self.revoke(),
-                        Ok(fresh) => {
-                            let prepared = if fresh.rows.is_some() {
-                                let decoded = alm_sync::delta::device_view(None, &fresh)
-                                    .map_err(|_| refusal(alm_store::ProjectionError::Rejected))?;
-                                Some(decoded)
-                            } else {
-                                None
-                            };
-                            self.projection.clear().map_err(text)?;
-                            self.posted = Posted::empty()?;
-                            match prepared {
-                                Some(Some((snapshot, rows, full))) => {
-                                    let merged = ProjectionBatch {
-                                        role: fresh.role,
-                                        checkpoint: fresh.checkpoint,
-                                        as_of_ms: fresh.as_of_ms,
-                                        snapshot: Some(snapshot),
-                                        rows: None,
-                                    };
-                                    self.projection
-                                        .apply_with_rows(&merged, &rows, full)
-                                        .map_err(refusal)?;
-                                }
-                                Some(None) | None => {
-                                    self.projection.apply(&fresh).map_err(refusal)?;
-                                }
-                            }
-                            changed = true;
-                            // The HTML's "Rebuilt from cloud snapshot": logged when the authority's
-                            // history restarted behind this device, not for changes that only did not
-                            // fit (those rebuild quietly).
-                            if since.is_some_and(|since| batch.checkpoint < since) {
-                                crate::device_log::record(
-                                    &self.device_root,
-                                    "sync",
-                                    &format!(
-                                        "Rebuilt from the authority snapshot (checkpoint {})",
-                                        fresh.checkpoint
-                                    ),
-                                );
-                            }
-                        }
-                        Err(AuthorityError::Unavailable) => {}
-                        Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
-                            self.message = refused(&error);
-                        }
-                        Err(error) => return Err(refused(&error)),
-                    }
-                }
-                Err(error) => return Err(refusal(error)),
-            },
-            // Offline: keep showing the stored projection with its "as of" time.
-            Err(AuthorityError::Unavailable) => {}
-            Err(error @ (AuthorityError::SignedOut | AuthorityError::GatewayAuth)) => {
-                self.message = refused(&error);
+        let done = match self.apply_pull_answer(role, since, pull, None) {
+            InitialPull::Done(done) => done,
+            InitialPull::NeedsFresh { prior_checkpoint } => {
+                let Some(second) = self.pull_once(role, None) else {
+                    let _ = self.ensure_posted_loaded(role);
+                    return Ok(());
+                };
+                self.apply_fresh_answer(role, second, since, prior_checkpoint, None)
             }
-            Err(error) => return Err(refused(&error)),
+        };
+        match done {
+            PullDone::Problem {
+                auth: true,
+                message: Some(error),
+            } => {
+                self.message = error;
+                Ok(())
+            }
+            PullDone::Problem {
+                auth: false,
+                message: Some(error),
+            } => Err(error),
+            _ => Ok(()),
         }
-        if !changed {
-            if let Some((checkpoint, as_of_ms)) = as_of_only
-                && self
-                    .posted
-                    .built
-                    .is_some_and(|(r, c, _)| r == role && c == checkpoint)
-                && let Some(stored) = self.posted.stored.as_mut()
-            {
-                stored.as_of_ms = as_of_ms;
-                return Ok(());
-            }
-            if as_of_only.is_none() && self.posted.built.is_some_and(|(r, _, _)| r == role) {
-                return Ok(());
-            }
-        }
-        self.rebuild_posted()
     }
 
     /// Applies a pulled batch with its checkpoint in one transaction: full rows replace what the
     /// device holds; changes are merged into the rows it holds first. Returns `true` when rows
-    /// or a snapshot were written (`false` when only the checkpoint time moved on).
+    /// or a snapshot were written (`false` when only the checkpoint or its time moved on).
     pub(crate) fn store_batch(
         &mut self,
         batch: &ProjectionBatch,
@@ -557,9 +982,16 @@ impl Trial {
         let Some((snapshot, rows, full)) =
             alm_sync::delta::device_view(held.as_ref(), batch).map_err(|_| Rejected)?
         else {
-            let wrote = batch.snapshot.is_some();
-            self.projection.apply(batch)?;
-            return Ok(wrote);
+            // Identical rows: advance only the checkpoint and timestamp, never rewrite rows.
+            let meta = ProjectionBatch {
+                role: batch.role,
+                checkpoint: batch.checkpoint,
+                as_of_ms: batch.as_of_ms,
+                snapshot: None,
+                rows: None,
+            };
+            self.projection.apply(&meta)?;
+            return Ok(false);
         };
         let merged = ProjectionBatch {
             role: batch.role,
@@ -598,7 +1030,10 @@ impl Trial {
 }
 
 pub mod account;
+mod background;
 mod revoke;
+pub use background::SyncReply;
+pub(crate) use background::background_pull;
 
 /// Every Owner screen rendered from the book rows equals the same screen rendered from the
 /// simulation's own state.
@@ -634,12 +1069,19 @@ pub(crate) fn assert_book_view(trial: &mut Trial) {
     // Each render pulls first, and the "Posted data as of" time is the pull's: compare the
     // screens without that line (its minute can turn between the two renders).
     let unstamped = |page: Result<String, String>| {
-        page.map(|html| match html.find("data-freshness") {
-            Some(i) => {
-                let end = html[i..].find("</div>").map_or(html.len(), |e| i + e);
-                format!("{}{}", &html[..i], &html[end..])
-            }
-            None => html,
+        page.map(|html| {
+            let strip = |html: String, marker: &str, close: &str| match html.find(marker) {
+                Some(i) => {
+                    let end = html[i..].find(close).map_or(html.len(), |e| i + e);
+                    format!("{}{}", &html[..i], &html[end..])
+                }
+                None => html,
+            };
+            strip(
+                strip(html, "data-freshness", "</div>"),
+                r#"<template id="screen-session""#,
+                "</template>",
+            )
         })
     };
     for (screen, book) in SCREENS.iter().zip(from_book) {

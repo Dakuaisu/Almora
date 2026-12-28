@@ -181,11 +181,14 @@ impl Trial {
                 record.number = match previous {
                     Some(_) => form.number,
                     // The authority numbers a new bill, as the hosted function will.
-                    None => GstBillNumber(crate::dev_authority::allocate_gst(
-                        &mut self.rest,
-                        &mut self.authority,
-                        id.0,
-                    )?),
+                    None => {
+                        self.session_token()?;
+                        GstBillNumber(crate::dev_authority::allocate_gst(
+                            &mut self.rest,
+                            &mut self.authority,
+                            id.0,
+                        )?)
+                    }
                 };
                 let bill = record.to_record_text().map_err(refusal)?;
                 self.send(&alm_sync::Intent::SaveReviewedGstBill { bill, previous })?;
@@ -244,6 +247,7 @@ impl Trial {
 
     pub(crate) fn gst_cancel_bill(&mut self, id: GstBillId) -> Result<(), String> {
         self.require_owner()?;
+        self.session_token()?;
         self.gst_question = None;
         self.send(&alm_sync::Intent::CancelGstBill { id: id.0 })
             .map(drop)
@@ -251,6 +255,7 @@ impl Trial {
 
     pub(crate) fn gst_delete_bill(&mut self, id: GstBillId) -> Result<(), String> {
         self.require_owner()?;
+        self.session_token()?;
         self.gst_question = None;
         self.send(&alm_sync::Intent::DeleteGstBill { id: id.0 })
             .map(drop)

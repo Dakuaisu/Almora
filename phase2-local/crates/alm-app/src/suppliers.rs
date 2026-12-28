@@ -144,9 +144,16 @@ impl Trial {
             .to_vec();
         let mut rates = Vec::new();
         for supplier in suppliers {
-            let Some(text) = terms.remove(&format!("s{}", supplier.id.index())) else {
+            let key = format!("s{}", supplier.id.index());
+            let was = terms.remove(&format!("was_{key}"));
+            let Some(text) = terms.remove(&key) else {
                 continue;
             };
+            // Only send boxes that changed relative to how the row was drawn, so a quote updated
+            // on another device beside this box is not overwritten.
+            if was.as_deref().is_some_and(|w| w.trim() == text.trim()) {
+                continue;
+            }
             let rate = parse_quote(&text).map_err(|_| {
                 format!(
                     "{}: enter exact rupees, or leave blank to clear.",
@@ -155,10 +162,12 @@ impl Trial {
             })?;
             rates.push((u64::try_from(supplier.id.index()).map_err(refusal)?, rate));
         }
-        self.send(&alm_sync::Intent::SetSupplierPrices {
-            product: product.value(),
-            rates,
-        })?;
+        if !rates.is_empty() {
+            self.send(&alm_sync::Intent::SetSupplierPrices {
+                product: product.value(),
+                rates,
+            })?;
+        }
         self.message = "Supplier prices saved ✓".into();
         Ok(())
     }

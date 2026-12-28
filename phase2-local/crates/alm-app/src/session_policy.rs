@@ -8,6 +8,7 @@ use crate::Trial;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Access {
     Public,
+    Session,
     Simulation,
     Switch,
     /// Signed in, not revoked, and the account's role may use the capability.
@@ -19,6 +20,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "start" | "screen" | "rest_login" | "rest_logout" => {
             return Some(Access::Public);
         }
+        "sync_pull" => return Some(Access::Session),
         "account_switch" => return Some(Access::Switch),
         "review_role" => return Some(Access::Simulation),
         "bill_fresh"
@@ -199,6 +201,7 @@ pub(crate) fn screen_name(tab: &str) -> Option<&'static str> {
 pub(crate) fn authorize(trial: &Trial, access: Access) -> Result<(), String> {
     match access {
         Access::Public => Ok(()),
+        Access::Session => trial.require_session(),
         Access::Switch if trial.rest_config.is_none() && trial.session.is_none() => Ok(()),
         Access::Switch => Err("Sign out to switch accounts.".into()),
         Access::Simulation if trial.rest_config.is_some() || trial.session.is_some() => {

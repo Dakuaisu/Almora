@@ -22,6 +22,8 @@ pub struct Profile {
     pub address: String,
     #[serde(default)]
     pub loading: String,
+    #[serde(default)]
+    pub loading_was: Option<String>,
     pub gstin: String,
     pub fssai: String,
     #[serde(default)]
@@ -29,6 +31,8 @@ pub struct Profile {
     #[serde(default)]
     pub show_gstin: String,
     pub reorder: String,
+    #[serde(default)]
+    pub reorder_was: Option<String>,
 }
 
 impl Trial {
@@ -61,6 +65,9 @@ impl Trial {
 
     pub(crate) fn settings_profile(&mut self, form: &Profile, now: u64) -> Result<(), String> {
         let role = self.require_owner()?;
+        if self.rest.is_some() {
+            self.session_token()?;
+        }
         let reorder = parse_reorder_default(&form.reorder)
             .ok_or("Default Reorder Level must be a whole number.")?;
         let profile = self
@@ -80,17 +87,32 @@ impl Trial {
                 loading: &form.loading,
             })
             .map_err(|_| "Default Loading must be a non-negative amount.".to_owned())?;
+        let reorder_changed = form
+            .reorder_was
+            .as_deref()
+            .is_none_or(|was| was.trim() != form.reorder.trim());
+        let loading_changed = form
+            .loading_was
+            .as_deref()
+            .is_none_or(|was| was.trim() != form.loading.trim());
+        // Send shared defaults before storing locally so a refused send never leaves the form
+        // believing the authority accepted the new value.
+        if reorder_changed {
+            self.send_reorder_default(reorder)?;
+        }
+        if loading_changed {
+            self.send(&alm_sync::Intent::SetLoadingDefault {
+                rate: profile.loading_charge(),
+            })?;
+        }
         self.shop
             .save_business_profile(role, &profile, now, DEVICE)
             .map_err(refusal)?;
-        self.shop
-            .set_reorder_default(role, reorder)
-            .map_err(refusal)?;
-        self.send_reorder_default(reorder)?;
-        // DEC-034: a Manager's New Bill starts at the shop's loading charge.
-        self.send(&alm_sync::Intent::SetLoadingDefault {
-            rate: profile.loading_charge(),
-        })?;
+        if reorder_changed {
+            self.shop
+                .set_reorder_default(role, reorder)
+                .map_err(refusal)?;
+        }
         self.message = "Profile saved ✓".into();
         Ok(())
     }

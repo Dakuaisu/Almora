@@ -34,8 +34,8 @@ impl Trial {
     pub(crate) fn downgrade(&mut self, granted: Role) -> Result<(), String> {
         self.owner = granted == Role::Owner;
         self.leave_session("This account is no longer an Owner on the authority.", true);
-        if self.rest_config.is_none() {
-            self.refresh()?;
+        if self.rest_config.is_none() && self.refresh().is_err() {
+            self.mark_sync_problem();
         }
         Ok(())
     }
@@ -57,7 +57,9 @@ impl Trial {
     /// Drops authorization and screen data before any credential, file or network work.
     /// A normal sign-out keeps the account's outbox; a change of access purges it.
     pub(crate) fn leave_session(&mut self, message: &str, drop_queue: bool) {
-        self.backup_session_generation = self.backup_session_generation.wrapping_add(1);
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.sync_status = super::SyncStatus::Idle;
+        self.renewing = None;
         let session = self.session.take();
         self.rest = None;
         self.resume_pending = false;

@@ -113,19 +113,137 @@ async function run(command, args, source, submitter) {
       return note(refused.text, true);
     }
   }
-  return show(inTurn(() => invoke(command, args)), asked, source);
+  const shown = await show(inTurn(() => invoke(command, args)), asked, source);
+  // Opening a screen draws at once; background sync asks the authority without waiting.
+  if (command === "screen" && shown && syncCmd) syncNow();
+  return shown;
+}
+
+// Background sync (HTML L9566-9660, L9806-9811): enabled by #screen-session[data-sync].
+// Runs outside inTurn so typing, dialogs and screen switches never wait for the network.
+let syncCmd = null;
+let syncing = false;
+let pollTimer = null;
+let visTimer = null;
+
+function applyFooter(authority, dot) {
+  const txt = document.getElementById("synctxt");
+  const dotEl = document.getElementById("syncdot");
+  if (txt && authority != null) txt.textContent = authority;
+  if (dotEl && dot != null) dotEl.className = dot;
+}
+
+function dirtyField(el) {
+  if (!el || el.disabled || el.readOnly) return false;
+  if (el.closest?.("form[data-flush]")) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  const type = (el.type || "").toLowerCase();
+  if (type === "hidden" || type === "button" || type === "submit" || type === "reset") return false;
+  if (type === "checkbox" || type === "radio") return el.checked !== el.defaultChecked;
+  if (tag === "SELECT") {
+    const opts = [...(el.options ?? [])];
+    const hasDefault = opts.some((o) => o.defaultSelected);
+    // A select drawn without a chosen option lands on index 0; treat that as unchanged.
+    return hasDefault ? opts.some((o) => o.selected !== o.defaultSelected) : el.selectedIndex > 0;
+  }
+  return el.value !== el.defaultValue;
+}
+
+// Never draw over work in progress (HTML L9616-9620): open dialog, focused box, typing waiting,
+// IME composition, open suggestion list, un-flushed edited control, open <details>, printable
+// view, or markup Rust marks data-busy.
+function busy() {
+  if (overlay?.classList.contains("show")) return true;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName || "")) return true;
+  if (unsent.size > 0 || composing || openSearch) return true;
+  for (const edit of edits.values()) {
+    if (edit.changed.size || edit.inflight || edit.queued || edit.refused) return true;
+  }
+  if (view.querySelector("[data-busy]")) return true;
+  if (view.querySelector("#printable")) return true;
+  if (view.querySelector("details[open]")) return true;
+  for (const el of view.querySelectorAll?.("input, textarea, select") ?? []) {
+    if (dirtyField(el)) return true;
+  }
+  return false;
+}
+
+function stopSync() {
+  if (pollTimer != null) clearTimeout(pollTimer);
+  if (visTimer != null) clearTimeout(visTimer);
+  pollTimer = null;
+  visTimer = null;
+}
+
+function schedulePoll() {
+  if (pollTimer != null) clearTimeout(pollTimer);
+  pollTimer = null;
+  if (!syncCmd) return;
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    if (!syncCmd) return;
+    if (document.hidden) schedulePoll();
+    else syncNow();
+  }, 60000);
+}
+
+async function syncNow() {
+  if (!syncCmd || syncing) return;
+  if (visTimer != null) clearTimeout(visTimer);
+  visTimer = null;
+  if (pollTimer != null) clearTimeout(pollTimer);
+  pollTimer = null;
+  syncing = true;
+  const cmd = syncCmd;
+  try {
+    const reply = await invoke(cmd, { tab: current || "" });
+    if (!reply || typeof reply !== "object") return;
+    applyFooter(reply.authority, reply.dot);
+    if (reply.force && reply.html) {
+      await show(Promise.resolve(reply.html), typing, null, { force: true });
+    } else if (reply.changed && !busy()) {
+      const tab = current;
+      if (tab) {
+        await show(
+          inTurn(() => (current === tab && !busy() ? invoke("screen", { tab }) : null)),
+          typing,
+          null,
+          { background: true, tab },
+        );
+      }
+    }
+  } catch {
+    // Background sync errors leave the screen and footer alone until the next check.
+  } finally {
+    syncing = false;
+    if (syncCmd) schedulePoll();
+  }
 }
 
 // Shows a screen Rust rendered (or the error it refused with).
-async function show(pending, asked = typing, source) {
+async function show(pending, asked = typing, source, options = {}) {
   try {
     const html = await pending;
-    const late = typedSince(asked);
+    if (html == null) return false;
+    if (options.background && (busy() || current !== options.tab)) return false;
+    const late = options.force ? [] : typedSince(asked);
     const { id: focusId } = document.activeElement ?? {};
     const from = current;
+    const viewScroll = view.scrollTop;
+    const hadModal = Boolean(overlay?.classList.contains("show"));
+    const innerScroll = [...(view.querySelectorAll?.(".tbl-wrap, #rate-picker") ?? [])]
+      .map((el) => [el.scrollTop, el.scrollLeft]);
     const dialog = mount?.querySelector(".modal .body");
     const [title, scrolled] = [dialog?.parentNode?.ariaLabel, dialog?.scrollTop];
     collapseSearch();
+    if (options.force) {
+      for (const edit of edits.values()) clearTimeout(edit.timer);
+      edits.clear();
+      held.clear();
+      composing = null;
+      guarded = null;
+    }
     view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
     nav.replaceChildren(screen.content);
@@ -136,11 +254,14 @@ async function show(pending, asked = typing, source) {
     const actions = view.querySelector("#screen-actions");
     document.getElementById("top-actions").replaceChildren(...(actions ? [actions.content] : []));
     syncModal();
+    const hasModal = Boolean(overlay?.classList.contains("show"));
     const session = view.querySelector("#screen-session");
     if (session) {
       document.getElementById("bizline").textContent = session.dataset.account;
-      document.getElementById("synctxt").textContent = session.dataset.authority;
-      document.getElementById("syncdot").className = session.dataset.dot;
+      applyFooter(session.dataset.authority, session.dataset.dot);
+      syncCmd = session.dataset.sync || null;
+      if (!syncCmd) stopSync();
+      else if (!syncing && pollTimer == null) schedulePoll();
     }
     const theme = view.querySelector("#screen-theme");
     if (theme && document.documentElement) {
@@ -148,16 +269,27 @@ async function show(pending, asked = typing, source) {
     }
     if (theme) document.body?.classList?.toggle("privon", theme.dataset.privacy === "on");
     paper();
-    // Another screen starts at its top (go, L2169); the same dialog keeps its place.
+    // Another screen starts at its top (go, L2169); the same screen and dialog keep their place.
+    // Inner lists keep their place on background redraws and while opening or closing a dialog;
+    // filters and searches still start at the top.
     if (current !== from) view.scrollTop = 0;
+    else if (viewScroll) view.scrollTop = viewScroll;
+    if (current === from && (options.background || hadModal || hasModal)) {
+      const nextInner = view.querySelectorAll?.(".tbl-wrap, #rate-picker") ?? [];
+      for (let i = 0; i < nextInner.length && i < innerScroll.length; i++) {
+        nextInner[i].scrollTop = innerScroll[i][0];
+        nextInner[i].scrollLeft = innerScroll[i][1];
+      }
+    }
     const again = mount?.querySelector(".modal .body");
     if (scrolled && again?.parentNode?.ariaLabel === title) again.scrollTop = scrolled;
     refusal?.remove?.();
     refusal = null;
     unsent.clear();
     moveEdits();
-    enter(current === from && focusId);
+    if (!options.force) enter(current === from && focusId);
     for (const typed of late) putBack(typed);
+    return true;
   } catch (error) {
     const { id, text } = refusalOf(error);
     const edit = source && edits.get(source);
@@ -166,6 +298,7 @@ async function show(pending, asked = typing, source) {
       : (edit && (edit.refused || edit.changed.size) && edit.form.isConnected !== false ? edit.input : null);
     focusBox(box);
     note(text, true);
+    return false;
   }
 }
 
@@ -942,6 +1075,20 @@ document.addEventListener("compositionend", (event) => {
 // On document, as the HTML (L1599): opening a dialog removes the button that was pressed, and
 // the focus falls to the body.
 document.addEventListener("keydown", onKey);
+// Re-sync 3s after returning to the app and at once when the device comes online (HTML L9806-9811).
+document.addEventListener("visibilitychange", () => {
+  if (visTimer != null) clearTimeout(visTimer);
+  visTimer = null;
+  if (!document.hidden && syncCmd) {
+    visTimer = setTimeout(() => {
+      visTimer = null;
+      if (!document.hidden) syncNow();
+    }, 3000);
+  }
+});
+window.addEventListener?.("online", () => {
+  if (syncCmd) syncNow();
+});
 for (const root of [view, overlay]) {
   if (!root) continue;
   root.addEventListener("submit", onSubmit);

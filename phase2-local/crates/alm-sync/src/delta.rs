@@ -352,10 +352,18 @@ pub fn device_view(
     use alm_core::projection::PulledRows;
     match (&batch.rows, &batch.snapshot) {
         (Some(PulledRows::Full { rows, hashes }), Some(snapshot)) => {
-            Ok(Some((snapshot.clone(), split_named(rows, hashes)?, true)))
+            let next = split_named(rows, hashes)?;
+            if held.is_some_and(|h| h.skeleton == next.skeleton) {
+                return Ok(None);
+            }
+            Ok(Some((snapshot.clone(), next, true)))
         }
         (Some(PulledRows::Changes(delta)), None) => {
-            let (rows, keep) = merge(held.ok_or(DeltaMismatch)?, delta)?;
+            let held = held.ok_or(DeltaMismatch)?;
+            let (rows, keep) = merge(held, delta)?;
+            if held.skeleton == keep.skeleton {
+                return Ok(None);
+            }
             let snapshot =
                 crate::wire::decode_rows(&rows, batch.role).map_err(|_| DeltaMismatch)?;
             Ok(Some((snapshot, keep, false)))

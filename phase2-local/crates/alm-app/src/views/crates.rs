@@ -90,7 +90,7 @@ fn builder(
             .collect(),
     };
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:14px"><h3>📦 Crate template</h3><form data-action="crate_submit" data-payload="terms"><div class="f2"><div><label>Crate name <input class="inp" name="name" value="{}"></label></div><div><label>Crate price ₹ <input class="inp num" name="price" inputmode="decimal" value="{}"></label></div></div>"#,
+        r#"<div class="card" style="margin-bottom:14px" data-busy><h3>📦 Crate template</h3><form data-action="crate_submit" data-payload="terms"><div class="f2"><div><label>Crate name <input class="inp" name="name" value="{}"></label></div><div><label>Crate price ₹ <input class="inp num" name="price" inputmode="decimal" value="{}"></label></div></div>"#,
         esc(&form.name),
         esc(&form.price)
     );

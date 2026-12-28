@@ -16,6 +16,7 @@ const MAX_ANSWER_BYTES: u64 = 512 * 1024 * 1024;
 /// The overall time limit of a full projection pull.
 const FULL_PULL_LIMIT: Duration = Duration::from_secs(180);
 
+#[derive(Clone)]
 pub struct RestAuthority {
     base: String,
     apikey: String,
@@ -62,6 +63,14 @@ impl RestAuthority {
     pub fn set_token(&mut self, role: Role, jwt: &str) {
         self.tokens.retain(|(r, _)| *r != role);
         self.tokens.push((role, jwt.to_owned()));
+    }
+
+    /// The JWT currently presented as `role`, if any.
+    pub fn token(&self, role: Role) -> Option<&str> {
+        self.tokens
+            .iter()
+            .find(|(r, _)| *r == role)
+            .map(|(_, t)| t.as_str())
     }
 
     /// Names this device in every request (`x-alm-device`).

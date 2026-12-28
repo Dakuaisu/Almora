@@ -238,7 +238,8 @@ impl LoginForm {
     }
 }
 
-const SESSION_ENDED: &str = "Your session ended: sign in again.";
+pub(crate) const SESSION_ENDED: &str = "Your session ended: sign in again.";
+pub(crate) const RENEWAL_IN_PROGRESS: &str = "Renewing your sign-in — press again in a moment.";
 
 /// The account signed in last (its user ID; not a secret): whose refresh token to resume with.
 pub(crate) const SIGNED_IN: &str = "signed-in-account.txt";
@@ -287,6 +288,8 @@ impl Trial {
         if self.signed_out() {
             return Err("Sign in first.".into());
         }
+        let role = self.role();
+        let renewing = self.renewal_active();
         let Some(session) = self.session.as_mut() else {
             return if renew {
                 Err("Sign in first.".into())
@@ -294,11 +297,27 @@ impl Trial {
                 Ok(())
             };
         };
-        let answer = if renew {
-            session.renew_access_token()
-        } else {
-            session.access_token()
-        };
+        if renewing {
+            // While a background renewal runs early, foreground commands keep using the present
+            // access token until it expires; never start a second concurrent refresh.
+            return if !renew && !session.is_expired() {
+                let token = session.current_access_token().to_owned();
+                if let Some(rest) = self.rest.as_mut() {
+                    rest.set_token(role, &token);
+                }
+                Ok(())
+            } else {
+                Err(RENEWAL_IN_PROGRESS.into())
+            };
+        }
+        if !renew && !session.needs_refresh() {
+            let token = session.current_access_token().to_owned();
+            if let Some(rest) = self.rest.as_mut() {
+                rest.set_token(role, &token);
+            }
+            return Ok(());
+        }
+        let answer = session.renew_access_token();
         match answer {
             Ok(token) => {
                 let token = token.to_owned();
@@ -312,6 +331,7 @@ impl Trial {
             // on the proactive path. On a requested renewal it is already known not to work.
             Err(AuthError::Unavailable | AuthError::Invalid) if !renew => Ok(()),
             Err(AuthError::Unavailable | AuthError::Invalid) => {
+                self.mark_offline();
                 Err("No answer from the sign-in service. Try again when it answers.".into())
             }
             Err(AuthError::Refused(_)) => {
@@ -324,11 +344,17 @@ impl Trial {
     /// Switches authorities: the stored projection belongs to the previous one, so it is
     /// rebuilt from the new one.
     fn use_authority(&mut self, rest: Option<RestAuthority>, message: &str) -> Result<(), String> {
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.sync_status = crate::device::SyncStatus::Idle;
+        self.renewing = None;
         self.rest = rest;
         self.projection.clear().map_err(text)?;
         self.posted = crate::device::Posted::empty()?;
         self.message = message.into();
-        self.refresh()
+        if self.refresh().is_err() {
+            self.mark_sync_problem();
+        }
+        Ok(())
     }
 
     pub(crate) fn settings_rest(&mut self, form: &RestForm) -> Result<(), String> {
@@ -346,6 +372,9 @@ impl Trial {
         }
         std::fs::write(self.device_root.join(FILE), fields.join("\n") + "\n").map_err(text)?;
         self.end_session("This device now uses the REST authority (development): sign in.");
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.sync_status = crate::device::SyncStatus::Idle;
+        self.renewing = None;
         self.rest_config = read(&self.device_root)?;
         self.rest = None;
         self.projection.clear().map_err(text)?;
@@ -422,21 +451,28 @@ impl Trial {
         );
         self.owner = role == Role::Owner;
         self.session = Some(session);
-        self.switch_account(&account)?;
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.sync_status = crate::device::SyncStatus::Idle;
+        self.renewing = None;
+        // Persist the rotated refresh token and sign-in marker before the first pull so closing
+        // the app during a slow pull cannot leave a used-up token behind.
         self.saved_refresh = Some(String::new());
         self.not_remembered = false;
         self.keep_refresh_token()?;
         if self.saved_refresh.is_some() {
             std::fs::write(self.device_root.join(SIGNED_IN), &account).map_err(text)?;
         }
-        self.message = format!(
-            "Signed in as {} ({}).",
-            self.session.as_ref().map_or("", |s| s.email()),
-            role_name(role)
-        );
-        if self.not_remembered {
-            self.message.push(' ');
-            self.message.push_str(NOT_REMEMBERED);
+        self.switch_account(&account)?;
+        if !self.signed_out() && !self.revoked {
+            self.message = format!(
+                "Signed in as {} ({}).",
+                self.session.as_ref().map_or("", |s| s.email()),
+                role_name(role)
+            );
+            if self.not_remembered {
+                self.message.push(' ');
+                self.message.push_str(NOT_REMEMBERED);
+            }
         }
         Ok(())
     }
@@ -491,7 +527,7 @@ impl Trial {
     /// refuses it (no default keychain, a locked or missing credential service) does not end
     /// the session: it continues with its tokens in memory, nothing is written anywhere else,
     /// and the next launch asks for the password again.
-    fn keep_refresh_token(&mut self) -> Result<(), String> {
+    pub(crate) fn keep_refresh_token(&mut self) -> Result<(), String> {
         let (Some(session), Some(saved)) = (self.session.as_ref(), self.saved_refresh.as_mut())
         else {
             return Ok(());

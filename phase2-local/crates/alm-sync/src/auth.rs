@@ -42,6 +42,60 @@ impl std::fmt::Debug for GoTrueSession {
     }
 }
 
+#[derive(Clone)]
+pub struct RefreshCall {
+    base: String,
+    apikey: String,
+    refresh: String,
+    agent: ureq::Agent,
+}
+
+impl RefreshCall {
+    pub fn refresh_token(&self) -> &str {
+        &self.refresh
+    }
+
+    /// Sends the refresh grant without holding app state.
+    ///
+    /// # Errors
+    /// [`AuthError`]; `Refused` when the refresh token was revoked or used up.
+    pub fn send(&self) -> Result<Refreshed, AuthError> {
+        let answer = post_json(
+            &self.agent,
+            &self.base,
+            &self.apikey,
+            "/token?grant_type=refresh_token",
+            None,
+            &json!({"refresh_token": self.refresh}),
+        )?;
+        parse_session(&answer)
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct Refreshed {
+    access: String,
+    refresh: String,
+    expires_at: u64,
+    user: String,
+    email: String,
+}
+
+impl std::fmt::Debug for Refreshed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Refreshed")
+            .field("user", &self.user)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Refreshed {
+    pub fn role(&self) -> Option<Role> {
+        token_role(&self.access)
+    }
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -79,12 +133,16 @@ impl GoTrueSession {
             email: String::new(),
             agent: agent(),
         };
-        let answer = session.post(
+        let answer = post_json(
+            &session.agent,
+            &session.base,
+            &session.apikey,
             "/token?grant_type=password",
             None,
             &json!({"email": email, "password": password}),
         )?;
-        session.take(&answer)?;
+        let refreshed = parse_session(&answer)?;
+        session.apply_refresh(refreshed)?;
         Ok(session)
     }
 
@@ -108,10 +166,59 @@ impl GoTrueSession {
         Ok(session)
     }
 
+    /// The current access token without triggering a network refresh.
+    pub fn current_access_token(&self) -> &str {
+        &self.access
+    }
+
     /// The current refresh token, for the platform credential store (it changes on every
     /// refresh).
     pub fn refresh_token(&self) -> &str {
         &self.refresh
+    }
+
+    /// True once the access token is within the refresh margin of expiry at `now`.
+    pub const fn needs_refresh_at(&self, now: u64) -> bool {
+        now.saturating_add(REFRESH_MARGIN) >= self.expires_at
+    }
+
+    pub fn needs_refresh(&self) -> bool {
+        self.needs_refresh_at(now())
+    }
+
+    /// True once the access token has reached expiry at `now`.
+    pub const fn is_expired_at(&self, now: u64) -> bool {
+        now >= self.expires_at
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.is_expired_at(now())
+    }
+
+    /// Captures the refresh request so it can be sent without holding app state.
+    pub fn prepare_refresh(&self) -> RefreshCall {
+        RefreshCall {
+            base: self.base.clone(),
+            apikey: self.apikey.clone(),
+            refresh: self.refresh.clone(),
+            agent: self.agent.clone(),
+        }
+    }
+
+    /// Installs a completed refresh result on this session.
+    ///
+    /// # Errors
+    /// `Refused` if the refreshed token names a different user than this session.
+    pub fn apply_refresh(&mut self, refreshed: Refreshed) -> Result<&str, AuthError> {
+        if !self.user.is_empty() && refreshed.user != self.user {
+            return Err(AuthError::Refused("session user changed".into()));
+        }
+        self.access = refreshed.access;
+        self.refresh = refreshed.refresh;
+        self.expires_at = refreshed.expires_at;
+        self.user = refreshed.user;
+        self.email = refreshed.email;
+        Ok(&self.access)
     }
 
     /// Exchanges the refresh token for a new access token (and refresh token).
@@ -127,13 +234,8 @@ impl GoTrueSession {
     /// # Errors
     /// As [`Self::refresh`].
     pub fn renew_access_token(&mut self) -> Result<&str, AuthError> {
-        let answer = self.post(
-            "/token?grant_type=refresh_token",
-            None,
-            &json!({"refresh_token": self.refresh}),
-        )?;
-        self.take(&answer)?;
-        Ok(&self.access)
+        let refreshed = self.prepare_refresh().send()?;
+        self.apply_refresh(refreshed)
     }
 
     /// The access token, refreshed before expiry with room for a slow device clock.
@@ -141,7 +243,7 @@ impl GoTrueSession {
     /// # Errors
     /// As [`Self::refresh`].
     pub fn access_token_at(&mut self, now: u64) -> Result<&str, AuthError> {
-        if now.saturating_add(REFRESH_MARGIN) >= self.expires_at {
+        if self.needs_refresh_at(now) {
             self.refresh()?;
         }
         Ok(&self.access)
@@ -161,8 +263,15 @@ impl GoTrueSession {
     /// [`AuthError`]; the session is dropped either way.
     pub fn sign_out(mut self) -> Result<(), AuthError> {
         self.access_token()?;
-        self.post("/logout", Some(&self.access), &json!({}))
-            .map(|_| ())
+        post_json(
+            &self.agent,
+            &self.base,
+            &self.apikey,
+            "/logout",
+            Some(&self.access),
+            &json!({}),
+        )
+        .map(|_| ())
     }
 
     /// The role the token grants (`app_metadata.role`), if any.
@@ -183,69 +292,77 @@ impl GoTrueSession {
     pub const fn expires_at(&self) -> u64 {
         self.expires_at
     }
+}
 
-    fn post(&self, path: &str, bearer: Option<&str>, body: &Value) -> Result<Value, AuthError> {
-        let mut request = self
-            .agent
-            .post(&format!("{}{path}", self.base))
-            .header("apikey", &self.apikey)
-            .header("Content-Type", "application/json");
-        if let Some(token) = bearer {
-            request = request.header("Authorization", &format!("Bearer {token}"));
-        }
-        let mut response = request
-            .send(body.to_string())
-            .map_err(|_| AuthError::Unavailable)?;
-        let status = response.status().as_u16();
-        if matches!(status, 408 | 425 | 429 | 500..=599) {
-            return Err(AuthError::Unavailable);
-        }
-        let text = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|_| AuthError::Unavailable)?;
-        let value = if text.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text).map_err(|_| AuthError::Unavailable)?
-        };
-        match status {
-            200..=299 => Ok(value),
-            400..=499 => {
-                let reason = ["error_description", "msg", "message", "error"]
-                    .iter()
-                    .find_map(|k| value[*k].as_str());
-                if path.ends_with("grant_type=refresh_token") && !refresh_refused(&value, reason) {
-                    return Err(AuthError::Unavailable);
-                }
-                Err(reason.map_or(AuthError::Unavailable, |s| AuthError::Refused(s.to_owned())))
+fn post_json(
+    agent: &ureq::Agent,
+    base: &str,
+    apikey: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: &Value,
+) -> Result<Value, AuthError> {
+    let mut request = agent
+        .post(&format!("{base}{path}"))
+        .header("apikey", apikey)
+        .header("Content-Type", "application/json");
+    if let Some(token) = bearer {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request
+        .send(body.to_string())
+        .map_err(|_| AuthError::Unavailable)?;
+    let status = response.status().as_u16();
+    if matches!(status, 408 | 425 | 429 | 500..=599) {
+        return Err(AuthError::Unavailable);
+    }
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|_| AuthError::Unavailable)?;
+    let value = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).map_err(|_| AuthError::Unavailable)?
+    };
+    match status {
+        200..=299 => Ok(value),
+        400..=499 => {
+            let reason = ["error_description", "msg", "message", "error"]
+                .iter()
+                .find_map(|k| value[*k].as_str());
+            if path.ends_with("grant_type=refresh_token") && !refresh_refused(&value, reason) {
+                return Err(AuthError::Unavailable);
             }
-            _ => Err(AuthError::Unavailable),
+            Err(reason.map_or(AuthError::Unavailable, |s| AuthError::Refused(s.to_owned())))
         }
+        _ => Err(AuthError::Unavailable),
     }
+}
 
-    fn take(&mut self, answer: &Value) -> Result<(), AuthError> {
-        let (Some(access), Some(refresh)) = (
-            answer["access_token"].as_str().filter(|s| !s.is_empty()),
-            answer["refresh_token"].as_str().filter(|s| !s.is_empty()),
-        ) else {
-            return Err(AuthError::Invalid);
-        };
-        let claims = token_claims(access).ok_or(AuthError::Invalid)?;
-        let user = claims["sub"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or(AuthError::Invalid)?;
-        self.expires_at = answer["expires_at"]
-            .as_u64()
-            .or_else(|| claims["exp"].as_u64())
-            .ok_or(AuthError::Invalid)?;
-        access.clone_into(&mut self.access);
-        refresh.clone_into(&mut self.refresh);
-        user.clone_into(&mut self.user);
-        self.email = claims["email"].as_str().unwrap_or_default().to_owned();
-        Ok(())
-    }
+fn parse_session(answer: &Value) -> Result<Refreshed, AuthError> {
+    let (Some(access), Some(refresh)) = (
+        answer["access_token"].as_str().filter(|s| !s.is_empty()),
+        answer["refresh_token"].as_str().filter(|s| !s.is_empty()),
+    ) else {
+        return Err(AuthError::Invalid);
+    };
+    let claims = token_claims(access).ok_or(AuthError::Invalid)?;
+    let user = claims["sub"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(AuthError::Invalid)?;
+    let expires_at = answer["expires_at"]
+        .as_u64()
+        .or_else(|| claims["exp"].as_u64())
+        .ok_or(AuthError::Invalid)?;
+    Ok(Refreshed {
+        access: access.to_owned(),
+        refresh: refresh.to_owned(),
+        expires_at,
+        user: user.to_owned(),
+        email: claims["email"].as_str().unwrap_or_default().to_owned(),
+    })
 }
 
 fn refresh_refused(value: &Value, reason: Option<&str>) -> bool {

@@ -878,7 +878,7 @@ fn people_sign_in_with_their_own_accounts_and_the_role_comes_from_the_token() {
     let host = host.split('/').next().unwrap();
     let header = |account: &str| {
         format!(
-            r#"<template id="screen-session" data-account="{account}" data-authority="REST · {host}" data-dot="syncdot ok">"#
+            r#"<template id="screen-session" data-account="{account}" data-authority="REST · {host} · Synced "#
         )
     };
     assert!(

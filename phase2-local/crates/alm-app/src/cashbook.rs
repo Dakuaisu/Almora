@@ -105,7 +105,10 @@ impl Trial {
             if editing.is_some() {
                 self.require(alm_core::permissions::Capability::EditCashDay)?;
             }
-            if draft.date.is_some_and(|date| Some(date) != self.today) {
+            if draft
+                .date
+                .is_some_and(|date| Some(date) != self.today().ok())
+            {
                 return Err(crate::refusals::OWNER_ONLY.into());
             }
         }

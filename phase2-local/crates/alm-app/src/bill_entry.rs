@@ -249,6 +249,19 @@ impl Trial {
         if self.current.is_none() {
             self.fresh_bill(&saved_ids)?;
         }
+        // An empty bill that still holds the date the app gave it follows the new day after
+        // midnight; a date chosen by the user stays.
+        if let Ok(today) = self.today()
+            && let Some(auto) = self.bill_auto_date
+            && today != auto
+            && let Some((draft, saved)) = self.current.as_mut()
+            && !*saved
+            && !has_work(draft)
+            && draft.bill_date() == Some(auto)
+        {
+            *draft = draft.clone().with_bill_date(Some(today));
+            self.bill_auto_date = Some(today);
+        }
         self.follow_rename()?;
         // Saved drafts lists the drafts not posted yet (row 38).
         let saved_ids: Vec<_> = saved_ids
@@ -257,19 +270,30 @@ impl Trial {
             .collect();
         let crates = self.bill_crates();
         let focus_line = self.bill_focus_line.take();
+        let (posts_at, shown_prices) = {
+            let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
+            let priced = (self.role() == alm_core::Role::Manager && *saved)
+                .then(|| {
+                    alm_core::confirmation::owner_billing::priced_draft(
+                        &self.posted,
+                        alm_core::Role::Manager,
+                        draft,
+                    )
+                    .ok()
+                })
+                .flatten();
+            let posts_at = priced.as_ref().map(|p| p.total);
+            let shown_prices = priced.map(|p| {
+                (
+                    draft.id(),
+                    p.lines.iter().map(|line| line.unit_price).collect(),
+                )
+            });
+            (posts_at, shown_prices)
+        };
+        self.shown_post_prices = shown_prices;
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
-        let posts_at = (self.role() == alm_core::Role::Manager && *saved)
-            .then(|| {
-                alm_core::confirmation::owner_billing::priced_draft(
-                    &self.posted,
-                    alm_core::Role::Manager,
-                    draft,
-                )
-                .ok()
-            })
-            .flatten()
-            .map(|priced| priced.total);
         let customer_note = if self.manager_customers().is_none()
             && let alm_core::DraftCustomer::Selected { id, name } = draft.customer()
         {
@@ -349,6 +373,10 @@ impl Trial {
                     .unwrap_or_else(|| current.note().to_owned()),
             );
         if unread || &draft != current {
+            if date.is_some() && date != self.bill_auto_date {
+                self.bill_auto_date = None;
+            }
+            self.shown_post_prices = None;
             self.current = Some((draft, false));
             self.posting.invalidate();
         }
@@ -399,6 +427,8 @@ impl Trial {
             .with_bill_date(Some(date))
             .with_loading_rate(loading);
         self.current = Some((draft, false));
+        self.bill_auto_date = Some(date);
+        self.shown_post_prices = None;
         self.bill_focus_line = None;
         self.posting.invalidate();
         Ok(())
@@ -414,6 +444,7 @@ impl Trial {
         let (draft, saved) = self.current.as_mut().ok_or("No draft is open.")?;
         if edit(draft)? {
             *saved = false;
+            self.shown_post_prices = None;
             self.posting.invalidate();
         }
         Ok(())
@@ -475,6 +506,10 @@ impl Trial {
         };
         self.current = Some((draft, saved));
         if changed {
+            if Some(date) != self.bill_auto_date {
+                self.bill_auto_date = None;
+            }
+            self.shown_post_prices = None;
             self.posting.invalidate();
         }
         Ok(())
@@ -513,6 +548,8 @@ impl Trial {
             .map_err(text)?
             .ok_or("Draft not found.")?;
         self.current = Some((draft, true));
+        self.bill_auto_date = None;
+        self.shown_post_prices = None;
         self.bill_focus_line = None;
         self.posting.invalidate();
         self.follow_rename()?;

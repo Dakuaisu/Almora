@@ -92,8 +92,16 @@ pub fn suppliers_screen(
             esc(&row.item),
             money_r(row.our_buy)
         );
+        let mut drawn_quotes = String::new();
         for (column, (supplier, price)) in comparison.suppliers.iter().zip(&row.prices).enumerate()
         {
+            let drawn = price.map_or_else(String::new, |p| p.to_rupee_text());
+            let _ = write!(
+                drawn_quotes,
+                r#"<input type="hidden" name="was_s{}" value="{}">"#,
+                supplier.id.index(),
+                esc(&drawn)
+            );
             let style = if row.is_highlighted(column) {
                 r#" style="color:var(--good);font-weight:700""#
             } else {
@@ -105,7 +113,7 @@ pub fn suppliers_screen(
                 supplier.id.index(),
                 esc(&supplier.name),
                 esc(&row.item),
-                price.map_or_else(String::new, |p| p.to_rupee_text())
+                esc(&drawn)
             );
         }
         let best = row.best.and_then(|(id, rate)| {
@@ -118,7 +126,7 @@ pub fn suppliers_screen(
         });
         let _ = write!(
             html,
-            r#"<td>{}</td><td><form id="{form}" data-action="supplier_quotes" data-payload="terms"><input type="hidden" name="product" value="{}"><button class="btn sm" type="submit">Save</button></form></td></tr>"#,
+            r#"<td>{}</td><td><form id="{form}" data-action="supplier_quotes" data-payload="terms"><input type="hidden" name="product" value="{}">{drawn_quotes}<button class="btn sm" type="submit">Save</button></form></td></tr>"#,
             best.unwrap_or_else(|| "—".into()),
             row.product
         );

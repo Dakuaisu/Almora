@@ -235,7 +235,9 @@ impl crate::Trial {
             if !self.refused_last(&intent)? {
                 return Err(error);
             }
-            self.refresh()?;
+            if self.refresh().is_err() {
+                self.mark_sync_problem();
+            }
             return Err(self.save_check(role, &contact).err().unwrap_or(error));
         }
         self.customers.form = None;
@@ -254,7 +256,9 @@ impl crate::Trial {
             if !self.refused_last(&intent)? {
                 return Err(error);
             }
-            self.refresh()?;
+            if self.refresh().is_err() {
+                self.mark_sync_problem();
+            }
             return Err(self.delete_check(role, id).err().unwrap_or(error));
         }
         self.customers.delete = None;
@@ -267,13 +271,19 @@ impl crate::Trial {
     /// pulled: once pulled, the form says what. A lost answer may have saved it (its outcome is
     /// unknown), and a pull would then read the customer as a name already taken.
     pub(crate) fn refused_last(&self, intent: &alm_sync::Intent) -> Result<bool, String> {
+        if self.signed_out() || self.revoked {
+            return Ok(false);
+        }
         let canonical = intent.canonical();
         let entries = self.outbox.entries().map_err(text)?;
         Ok(entries
             .iter()
             .rev()
             .find(|entry| entry.intent == canonical)
-            .is_some_and(|entry| entry.status == alm_store::OutboxStatus::Rejected))
+            .is_some_and(|entry| {
+                entry.status == alm_store::OutboxStatus::Rejected
+                    && entry.outcome.as_deref() != Some(crate::device::TOKEN_NOT_RUN)
+            }))
     }
 
     /// The form's save checked on a copy of what this device holds, as the authority checks it.

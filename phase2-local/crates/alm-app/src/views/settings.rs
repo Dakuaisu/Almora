@@ -67,7 +67,7 @@ fn profile_card(view: &SettingsView<'_>) -> String {
         p.loading_charge().to_rupee_text()
     };
     format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🏢 Business Profile</div><form data-action="settings_profile" data-payload="terms"><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="field"><label>Address <textarea class="inp" name="address" rows="2">{}</textarea></label></div><div class="f2">{}{}</div><div class="row" style="gap:18px;margin-bottom:14px"><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_fssai" value="on"{}> Show FSSAI on bill</label><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_gstin" value="on"{}> Show GSTIN on bill</label></div><div class="f2">{}{}</div><div class="help">Profile version {} · saved by {}</div><button class="btn primary" type="submit">Save Profile</button><div class="help" style="margin-top:8px">{}</div></form></div>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🏢 Business Profile</div><form data-action="settings_profile" data-payload="terms"><input type="hidden" name="loading_was" value="{loading_was}"><input type="hidden" name="reorder_was" value="{reorder_was}"><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="field"><label>Address <textarea class="inp" name="address" rows="2">{}</textarea></label></div><div class="f2">{}{}</div><div class="row" style="gap:18px;margin-bottom:14px"><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_fssai" value="on"{}> Show FSSAI on bill</label><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_gstin" value="on"{}> Show GSTIN on bill</label></div><div class="f2">{}{}</div><div class="help">Profile version {} · saved by {}</div><button class="btn primary" type="submit">Save Profile</button><div class="help" style="margin-top:8px">{}</div></form></div>"#,
         field("Business Name", "name", &p.name, ""),
         field("Tagline", "tagline", &p.tagline, ""),
         field("Owner", "owner", &p.owner, ""),
@@ -103,7 +103,9 @@ fn profile_card(view: &SettingsView<'_>) -> String {
         } else {
             &p.device
         }),
-        scope_note(SettingScope::Shared)
+        scope_note(SettingScope::Shared),
+        loading_was = esc(&loading),
+        reorder_was = view.reorder_default
     )
 }
 

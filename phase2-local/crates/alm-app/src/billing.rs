@@ -150,7 +150,9 @@ impl crate::Trial {
         error: &str,
         entered: views::EnteredPayment,
     ) -> Result<(), String> {
-        self.refresh()?;
+        if self.refresh().is_err() {
+            self.mark_sync_problem();
+        }
         self.follow_rename()?;
         self.posting.invalidate();
         self.reviewed = None;
@@ -298,7 +300,7 @@ impl crate::Trial {
         if !saved {
             return Err("Save the bill as a draft first.".into());
         }
-        let prices = owner_billing::priced_draft(&self.posted, role, &draft)
+        let prices: Vec<Money> = owner_billing::priced_draft(&self.posted, role, &draft)
             .map_err(refusal)?
             .lines
             .iter()
@@ -311,6 +313,23 @@ impl crate::Trial {
         })
         .map_err(|_| "Enter the amount paid in rupees.")?;
         let id = draft.id();
+        // Refuse without posting when the rates moved since the page showed "Posts at today's rates".
+        if let Some((shown_id, shown)) = &self.shown_post_prices
+            && *shown_id == id
+            && *shown != prices
+        {
+            let entered = views::EnteredPayment {
+                draft: id,
+                date: None,
+                paid,
+                mode,
+            };
+            self.refused_stale(
+                &crate::device::refused(&alm_sync::AuthorityError::StaleReview),
+                entered,
+            )?;
+            return Ok(None);
+        }
         let sale = SaleIntent {
             date: draft.bill_date().ok_or("Enter a valid bill date.")?,
             paid,
@@ -321,6 +340,7 @@ impl crate::Trial {
         match self.send(&Intent::PostSale(sale)) {
             Ok(Outcome::Sale(receipt)) => {
                 self.current = None;
+                self.shown_post_prices = None;
                 self.entered = None;
                 self.open_saved_bill(id);
                 self.message = format!("Bill #{} posted ✓", receipt.invoice);

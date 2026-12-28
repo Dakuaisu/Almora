@@ -112,6 +112,9 @@ impl Trial {
     /// Validates a backup and opens it at a fresh path; an invalid archive changes nothing.
     pub(crate) fn backup_restore(&mut self, name: &str) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::Backup)?;
+        if self.rest.is_some() {
+            self.session_token()?;
+        }
         let bytes = fs::read(self.listed_backup(name)?).map_err(|e| e.to_string())?;
         let dir = self.device_root.join("restored");
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

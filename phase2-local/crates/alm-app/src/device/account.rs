@@ -29,9 +29,11 @@ impl Trial {
         self.outbox = outbox;
         self.projection = projection;
         self.account = account.to_owned();
-        self.backup_session_generation = self.backup_session_generation.wrapping_add(1);
         self.owner = role == Role::Owner;
         self.revoked = false;
+        self.session_gen = self.session_gen.wrapping_add(1);
+        self.sync_status = super::SyncStatus::Idle;
+        self.renewing = None;
         self.reset_screen_state();
         self.directory = if self.rehearsal.is_some() {
             self.authority.directory().clone()
@@ -51,6 +53,8 @@ impl Trial {
     pub(crate) fn reset_screen_state(&mut self) {
         self.current = None;
         self.bill_focus_line = None;
+        self.bill_auto_date = None;
+        self.shown_post_prices = None;
         self.reviewed = None;
         self.posting.invalidate();
         self.sale_edit = None;
