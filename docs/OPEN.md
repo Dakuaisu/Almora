@@ -256,7 +256,7 @@ When recorded at `71cf2ac`, the Rust app refused fractional crates pending the o
 - **Pack-size changes:** the HTML recomputes old bills when a product's pack size changes (on-hand 9.5 becomes 9.75); the Rust app freezes pack sizes per sale. Choose which applies.
 
 ## OPEN-015 Pull time grows with the number of bills
-- Status: OPEN. The server's part is solved in `e4d96ee`; the app's part is left. Found on 2026-12-27; on `main` before round 1 as well.
+- Status: FIXED for the sizes measured, in `79b6757`, `e4d96ee`, `8fbc208` and `282600e`. Not measured on a tablet. Found on 2026-12-27; on `main` before round 1 as well.
 
 Until `e4d96ee` a pull built every row again and compared it with what the device holds, so its time grew with the bills on file. Measured then on the hosted test project with synthetic one-line bills, everything rolled back, on migrations up to `20270103010000`:
 
@@ -278,9 +278,9 @@ Done:
 2. The server builds only the bills that changed (`e4d96ee`): after one more bill 0.5 s at 3,000 bills and 1.2 to 2.1 s at 10,000 ([times](RESULTS.md#the-server-builds-only-the-bills-that-changed)).
 3. A Manager's device sends the time of its last answer, so a check with nothing new is no full pull (`8fbc208`).
 
-Being worked on:
-4. The device's own work for one more bill, during which presses wait: about 0.17 s at 3,000 bills and 0.55 s at 10,000 on the development Mac (release build). A tablet will be slower; not measured.
-5. The size of an answer after one more bill: 184 KB at 3,000 bills and 574 KB at 10,000, nearly all of it a list of the unchanged rows.
+4. An answer carries only what changed, and the device writes only that (`282600e`): 4 KB after one more bill, was 184 KB at 3,000 bills and 574 KB at 10,000 ([sizes and times](RESULTS.md#an-answer-carries-only-what-changed)).
+
+Left, with no work planned: the server still names every bill on each pull, 1 to 2 s at 10,000 bills. The first pull after a migration that changes a private function builds every bill once, about 40 s at 10,000. A tablet and a paid project's computer were not measured.
 
 ## OPEN-016 Typing that is lost or saved wrong
 - Status: FIXED in `4fb6ac1` and `7d0bd41` on 2026-12-28 ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Not tried on a tablet yet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)). Found on 2026-12-27 by typing into the running app in Chrome; older builds have it.

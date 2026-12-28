@@ -154,6 +154,13 @@ In `8fbc208`. Use flight mode.
 71. Set the date four days ahead with flight mode on. The app shows "Connection needed" and no shop data. "Check again" says there is still no connection. With the right date and a connection it opens by itself.
 72. Do 68 as a Manager. No cost, buy rate or profit is shown.
 
+## After the update to compact answers
+
+In `282600e`.
+
+73. Install it over an older build that holds data and a saved draft. Open it with a connection: the shop's data comes once in full, and the draft is still there.
+74. Save a bill on another device. It appears here within a minute or on coming back to the app, and the app does not freeze while it arrives. Do it with a few thousand bills if there is a test shop of that size.
+
 ## Noticed on the device, not changed
 
 - **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards. Changed since: see checks 35 to 38.

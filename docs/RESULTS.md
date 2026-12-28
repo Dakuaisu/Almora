@@ -5420,3 +5420,45 @@ The last line counts only once the app sends the time of its last answer.
 - While the device is locked, saves are refused; what was typed stays.
 
 **Not tested:** a tablet, the macOS app and a Windows PC. The hosted test project was used only to show that a request that never left the device is recognised over HTTPS.
+
+## An answer carries only what changed
+
+The last part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills). Branch `verify/parity-2`, commit `282600e` (2026-12-29), migration `20270109000000`. Synthetic data only.
+
+**What changed**
+- For each list an answer gives the number of its rows, a checksum, the rows that went and the rows that came. Before, it named every row. A device that cannot prove a list keeps what it has and asks for everything.
+- Purchase orders, crate templates and legacy records are followed row by row; they were sent whole.
+- The Sales list and the bills' costs are not sent any more. The device computes them from the book, so a payment no longer changes every bill of its customer.
+- A device keeps each row once, was three times, and writes only the rows that changed.
+- `pull_changes` has a fourth argument that names the format. An app that does not send it gets the same answer as before, and the new app still follows a server without it.
+- An older device file is replaced by one full pull. Drafts, waiting requests and settings stay. Opened offline before that pull, the updated app has nothing to show.
+
+**The answer**, hosted test project, 3-line bills of 201 customers, rolled back
+
+| Pull | 3,000 bills, before | 3,000, now | 10,000 bills, before | 10,000, now |
+| --- | --- | --- | --- | --- |
+| Owner, after one more bill | 184 KB, 0.6 s | 4 KB, 0.3 s | 574 KB, 4.3 s | 4 KB, 1.1 to 1.7 s |
+| Manager, after one more bill | 66 KB, 0.2 s | 2 KB, 0.2 s | 196 KB, 1.0 s | 2 KB, 1.1 s |
+| Owner, after a payment | 132 KB, 0.5 s | 3 KB, 0.3 s | 405 KB, 1.4 s | 3 KB, 1.3 s |
+| Owner, everything | 4.7 MB | 3.5 MB | 15.5 MB | 11.4 MB |
+
+**The device's own work** after one more bill, during which presses wait: release build on the development Mac, measured by the builder
+
+| | 3,000 bills, before | 3,000, now | 10,000 bills, before | 10,000, now |
+| --- | --- | --- | --- | --- |
+| Owner | 234 ms | 31 ms | 555 ms | 89 ms |
+| Manager | 187 ms | 43 ms | 690 ms | 129 ms |
+
+**Tests:** pgTAP `compact_changes`, 64 checks. In Rust, a device follows random commands of 35 kinds as Owner and as Manager and is compared with a full pull each time; a wrong checksum, a missing row, an unknown format, a damaged file and an interrupted write each end in the old state or a full pull. The upgrade is tested on files written by the earlier code.
+
+**Changed expectations, with reasons:** tests of older device files expect one full pull where they expected an upgrade in place. The opt-in scale test wants changes under 16 KB, was a tenth of a full pull. Others only read the new tables.
+
+**Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,369 passed, 0 failed, 201 ignored. Page tests 100 passed; Chrome tests 18. All 14 browser walks passed.
+
+**Hosted, before the commit:** all 40 pgTAP files with the new migration, 1,249/1,249, each rolled back; the data was unchanged.
+
+**CI:** at `282600e` the builds passed. The server checks first could not download the database image, then failed in one test: its search for the figures of a cost in a Manager's file found "3610". The file now holds more checksums, 16 hex digits each, and those can hold any figures by chance. `31c1687` leaves out such checksums and nothing shorter. With it the server checks passed (run 52401719358): 67 migrations, every pgTAP file, and the core compared with SQL in both formats. The builds for Android and macOS passed too (52401719362).
+
+**Hosted (2026-12-29):** the migration is on the test project, 67 of 67 matched, data unchanged. Two temporary accounts, an Owner and a Manager, pulled over HTTPS in both formats and were deleted: everything, nothing new, and a Manager's next day came as expected, no cost was in a Manager's answer, and a call without signing in was refused.
+
+**Not tested:** a tablet, the macOS app and a Windows PC; several devices pulling at the same moment.
