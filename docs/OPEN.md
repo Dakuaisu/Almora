@@ -266,11 +266,16 @@ A pull builds every row again and compares it with what the device holds, so its
 | Owner, after one more bill | not measured | not measured | 12.7 s | not measured |
 | Manager, nothing changed | not measured | 4.4 s, 1.8 MB | not measured | not measured |
 
-- The Owner's pull with nothing changed takes 12 ms. A Manager's is a full pull every time, and the app pulls before it draws each screen.
+- The Owner's pull with nothing changed takes 12 ms. A Manager's is a full pull every time.
+- Since `e3eb9f7` only opening a screen and saving wait for a pull, not every press ([record](RESULTS.md#screens-draw-from-what-the-device-holds)).
+- Measured again on 2026-12-28 at 65 migrations, the Owner after one more bill: 4.8 s at 3,000 bills, 37 to 52 s at 10,000.
 - A signed-in user's statement is cancelled there after 8 seconds (`statement_timeout`), so a shop with some thousands of bills could no longer pull.
 - Not measured: a paid project's computer, bills of several lines, and tables after maintenance.
 
-Ways out, not decided: answer a Manager's unchanged pull early on the same shop day; build only the rows changed since the checkpoint, which rows already record (`rev`); a longer time limit on `pull_changes` alone, as a stopgap.
+Being worked on:
+1. No press waits for a pull: the page is drawn first and asks for changes in the background.
+2. The server keeps each bill's finished row and builds only the bills touched since the last pull. The same functions, given only the touched bill, took 0.04 s at 3,000 bills and 0.07 s at 10,000 (rolled back).
+3. A Manager's unchanged pull on the same shop day is answered early.
 
 ## OPEN-016 Typing that is lost or saved wrong
 - Status: FIXED in `4fb6ac1` and `7d0bd41` on 2026-12-28 ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Not tried on a tablet yet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)). Found on 2026-12-27 by typing into the running app in Chrome; older builds have it.

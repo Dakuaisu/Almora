@@ -5264,3 +5264,44 @@ Branch `verify/parity-1`, 33 commits from `6805793` to `fbbdaea` (2026-12-27). I
 **CI** at `7d0bd41`: all three workflows passed: server checks (run 52164314761), app builds (52164314647) and Windows (52164314618). The first two passed on their second attempt: the image registry answered "Data limit exceeded", and the macOS job got no runner. The server checks ran 65 migrations, pgTAP 1,108/1,108 in 38 files, conformance 63 and the differential 33.
 
 **Not run:** a tablet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)), the macOS app and a Windows PC. An input method on a real tablet keyboard.
+
+## Screens draw from what the device holds
+
+The first part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills). Branch `verify/parity-2`, commit `e3eb9f7` (2026-12-28). Synthetic development data only.
+
+**What changed**
+- A dialog, a filter, a search, a bill line or the order cart no longer asks the server before it draws. Before, each of them pulled once or twice.
+- A saved action pulls once, after the server has confirmed it, and shows the new state (Save Profile sends up to two requests, with a pull each). When that pull gets no answer, the screen says that the bill or invoice appears once the connection is back.
+- Still asking first: opening a screen, signing in, switching account or role, checking or retrying a request, a restore, an import, and a stock count, which compares with the stock as it is now.
+- The stored book is read once per change and kept in memory. Signing out, losing access, or changing account, role or connection empties it (DEC-034, DEC-037).
+
+**Also found on `main` and fixed here**
+1. Every second change downloaded everything again: storing a change threw away the rows the next change is compared with.
+2. When the device's copy no longer fitted the server's history, it was deleted before the new one had arrived. With the connection lost in between, the app was empty. The new copy now comes first.
+
+**Times** with 20,000 synthetic bills on the development Mac, a debug build and the built-in simulation, before and after:
+
+| Step | Before | After |
+| --- | --- | --- |
+| Customers drawn | 2,073 ms | 5 ms |
+| Stock drawn | 2,237 ms | 34 ms |
+| Sales drawn | 3,138 ms | 1,249 ms |
+| A Manager types a quantity on a bill | 2,942 ms | 11 ms |
+| A Manager searches a customer | 1,513 ms | 5 ms |
+| Owner searches a customer | 101 ms | 3 ms |
+| Dashboard drawn | 7,122 ms | 7,777 ms |
+
+The second column was measured on a busier Mac. How long the server takes for a pull has not changed.
+
+**Tests:** 9 Rust tests were added and none dropped. Seven were seen to fail on the old code. Two were not: `role_and_account_boundaries_clear_everything_kept_in_memory` and `rebuild_replaces_copy_and_logs_when_second_pull_answers`.
+
+**Changed expectations, with reasons:**
+1. A GST invoice saved with one lost pull shows the list and appears at the next pull, because saving now pulls once and not twice: `a_gst_invoice_saved_with_one_lost_pull_waits_for_the_next_screen_pull` (new name).
+2. Seven tests put data straight into the store or the simulation, and now load it once before they look: three in `device_tests`, three in `report_movement_tests` and one in `whatsapp_tests`.
+3. `every_registered_command_uses_the_guarded_state` knows the new helper that opens a screen.
+
+**Gates (offline cargo, from `phase2-local`)** at `e3eb9f7`: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,255 passed, 0 failed, 198 ignored. Page tests 93 passed. Chrome tests 15 of 16: the tablet test found no visible focus on a menu button. Run alone it passed 10 times out of 10. It probably measures before the page has the focus.
+
+**CI** at `e3eb9f7`: all three workflows passed: server checks (run 52173210559), app builds (52173210566) and Windows (52173210633).
+
+**Not run:** a tablet, the macOS app and a Windows PC.
