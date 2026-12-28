@@ -5348,3 +5348,43 @@ The second part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-o
 **Still open:** the time a pull takes on the server, a Manager's full pull every minute, and opening the app without a connection, which shows only the sign-in page. All three are in [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills) and [OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection).
 
 **Not run:** a tablet ([checks 63 to 67](ANDROID_PENDING.md#changes-from-other-devices)), the macOS app and a Windows PC.
+
+## The server builds only the bills that changed
+
+The third part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills). Branch `verify/parity-2`, commit `e4d96ee` (2026-12-28), migration `20270108000000`. Synthetic development data only.
+
+**What changed**
+- The server keeps each bill's finished rows. Changing a bill marks it, and a pull builds only the marked bills. `pull_projection` still builds everything; the tests compare every answer with it.
+- A bill saved while a pull is running is in that pull or in the next one, and saving never waits for a pull.
+- The answer is put together as text. As one `jsonb` value it took 34 s at 10,000 bills.
+- When a later migration changes any private function, every bill is built again at the next pull, 500 at a time.
+- A pull carries the last 200 entries of the activity log, not all of them. The app and the HTML (L9349) show 200. The server keeps every entry.
+- A Manager's device whose rows are current and from today can get "nothing new", as the Owner's does. The app does not ask for it yet.
+- `pull_changes` alone may take 120 seconds and wait 60 seconds for another pull. PostgREST on the test project applies such a setting: a function that sleeps 5 seconds was cancelled without it and answered with it.
+
+**Times** on the hosted test project, everything rolled back. "Before" had one-line bills of one customer; "now" has 3-line bills of 201 customers, half as many payments as bills, and a log, which is more work.
+
+| Pull | 3,000 bills, before | 3,000, now | 10,000 bills, before | 10,000, now |
+| --- | --- | --- | --- | --- |
+| Owner, after one more bill | 4.8 s | 0.5 to 0.6 s | 37 to 52 s | 1.2 to 2.1 s |
+| Owner, after a payment | not measured | 0.5 s | not measured | 1.4 s |
+| Owner, everything | 4.2 to 6.4 s | 0.7 s | 25 s at 8,000 | 8.3 s |
+| Owner, the first pull, which builds every bill once | none | 7 s | none | 41 s |
+| Manager, after one more bill | not measured | 0.2 s | not measured | 0.7 s |
+| Manager, nothing changed | 4.4 s, 1.8 MB | 1 ms, 0.1 KB | not measured | 1 ms, 0.1 KB |
+
+The last line counts only once the app sends the time of its last answer.
+
+**Tests:** pgTAP `kept_sale_rows`, 77 checks: after each of 18 kinds of change, for both roles, the full answer and the applied changes equal `pull_projection`. One Rust test for the 200 entries, and one with two connections, a bill saved during an open pull, which runs in the server checks. None was dropped.
+
+**Changed expectations, with reasons:** two checks in `boundary_integrity` cast the answer to `jsonb`, because the function returns `json` now. Nothing else.
+
+**Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,292 passed, 0 failed, 199 ignored. Page tests 97 passed; Chrome tests 18 passed.
+
+**CI** at `e4d96ee`: all three workflows passed: server checks (run 52245599712), app builds (52245599654) and Windows (52245599686). The server checks ran 66 migrations, pgTAP 1,185/1,185 in 39 files, conformance 63 and the differential 33.
+
+**Hosted (2026-12-28):** the migration was applied to the test project in one transaction with its ledger row. `hosted_check.sh` matched 66/66. pgTAP passed 1,185/1,185 across 39 files, each rolled back. Row counts, `authority_state` and the invoice counter were the same before and after, except for the migration's own one-row table. Then two temporary accounts, an Owner and a Manager, signed in and pulled through PostgREST: 13 checks passed, among them that today's app gets the answers it got before, that both roles' rows equal `pull_projection`, and that a Manager's answer has no cost field. No shop command was sent. Both accounts were deleted.
+
+**Seen once:** the test project's database restarted at 11:49 while a comparison built 10,000 bills with `pull_projection` as one value. The computer there is small (224 MB of shared memory), so it was probably short of memory; that was not looked into. The data was unchanged. The app never calls `pull_projection`.
+
+**Not measured:** a paid project's computer, several devices pulling at the same moment, and more than 10,000 bills.

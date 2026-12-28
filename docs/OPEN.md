@@ -256,9 +256,9 @@ When recorded at `71cf2ac`, the Rust app refused fractional crates pending the o
 - **Pack-size changes:** the HTML recomputes old bills when a product's pack size changes (on-hand 9.5 becomes 9.75); the Rust app freezes pack sizes per sale. Choose which applies.
 
 ## OPEN-015 Pull time grows with the number of bills
-- Status: OPEN. **It must be solved before real use.** Found on 2026-12-27; on `main` before round 1 as well.
+- Status: OPEN. The server's part is solved in `e4d96ee`; the app's part is left. Found on 2026-12-27; on `main` before round 1 as well.
 
-A pull builds every row again and compares it with what the device holds, so its time grows with the bills on file. Measured on the hosted test project with synthetic one-line bills, everything rolled back, on migrations up to `20270103010000`:
+Until `e4d96ee` a pull built every row again and compared it with what the device holds, so its time grew with the bills on file. Measured then on the hosted test project with synthetic one-line bills, everything rolled back, on migrations up to `20270103010000`:
 
 | Pull | 1,000 bills | 3,000 bills | 5,000 bills | 8,000 bills |
 | --- | --- | --- | --- | --- |
@@ -266,20 +266,21 @@ A pull builds every row again and compares it with what the device holds, so its
 | Owner, after one more bill | not measured | not measured | 12.7 s | not measured |
 | Manager, nothing changed | not measured | 4.4 s, 1.8 MB | not measured | not measured |
 
-- The Owner's pull with nothing changed takes 12 ms. A Manager's is a full pull every time.
+- The Owner's pull with nothing changed took 12 ms. A Manager's was a full pull every time.
 - Since `79b6757` only a saved action waits for a pull; opening a screen does not ([record](RESULTS.md#changes-arrive-in-the-background)).
 - Every open device now asks once a minute. For a Manager each of those is a full pull: 1.8 MB at 3,000 bills, 6 MB at 10,000.
 - Measured again on 2026-12-28 at 65 migrations, the Owner after one more bill: 4.8 s at 3,000 bills, 37 to 52 s at 10,000.
-- A signed-in user's statement is cancelled there after 8 seconds (`statement_timeout`), so a shop with some thousands of bills could no longer pull.
-- Not measured: a paid project's computer, bills of several lines, and tables after maintenance.
+- A signed-in user's statement is cancelled there after 8 seconds (`statement_timeout`), so a shop with some thousands of bills could no longer pull. Since `e4d96ee` a pull alone may take 120 seconds.
+- Not measured: a paid project's computer, and tables after maintenance.
 
 Done:
 1. No press waits for a pull except a saved action: the page is drawn first and asks for changes in the background (`79b6757`).
+2. The server builds only the bills that changed (`e4d96ee`): after one more bill 0.5 s at 3,000 bills and 1.2 to 2.1 s at 10,000 ([times](RESULTS.md#the-server-builds-only-the-bills-that-changed)).
 
 Being worked on:
-2. The server keeps each bill's finished row and builds only the bills touched since the last pull. A trial of the whole pull, rolled back, took 0.6 s after one more bill at 3,000 bills and 2.0 s at 10,000 (3-line bills, 201 customers, payments and a log). Building every row for the first time took 4.5 s and 19 s, once.
-3. A Manager's unchanged pull on the same shop day is answered early.
+3. A Manager's device asks for "nothing new". The server can answer it since `e4d96ee`; the app does not send the time of its last answer yet, so each check is still a full pull.
 4. The device's own work for one more bill, during which presses wait: about 0.17 s at 3,000 bills and 0.55 s at 10,000 on the development Mac (release build). A tablet will be slower; not measured.
+5. The size of an answer after one more bill: 184 KB at 3,000 bills and 574 KB at 10,000, nearly all of it a list of the unchanged rows.
 
 ## OPEN-016 Typing that is lost or saved wrong
 - Status: FIXED in `4fb6ac1` and `7d0bd41` on 2026-12-28 ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Not tried on a tablet yet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)). Found on 2026-12-27 by typing into the running app in Chrome; older builds have it.
