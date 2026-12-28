@@ -194,7 +194,8 @@ impl SalesAuthority for LocalAuthority {
                 .projection_on(role, &self.directory, &self.state.cashbook, today)
                 .map_err(rejected)?;
             if let Some(owner) = snapshot.owner.as_mut() {
-                owner.book.activity.clone_from(&self.state.activity);
+                let start = self.state.activity.len().saturating_sub(200);
+                owner.book.activity = self.state.activity[start..].to_vec();
                 owner.book.legacy.clone_from(&self.state.legacy);
             }
             Some(snapshot)

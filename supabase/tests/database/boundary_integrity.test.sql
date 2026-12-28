@@ -59,9 +59,9 @@ select set_config('alm.test_shop_day', '2025-05-01', true);
 select is((select public.pull_changes((body ->> 'checkpoint')::bigint, 'manager') #>> '{rows,manager,book,cash_days,0,date}' from held),
     '2025-05-01', 'equal checkpoint after midnight contains the new permitted day');
 select set_config('alm.test_shop_day', '2025-05-02', true);
-select is((select public.pull_changes((body ->> 'checkpoint')::bigint, 'manager') #> '{rows,manager,book,cash_days}' from held),
+select is((select public.pull_changes((body ->> 'checkpoint')::bigint, 'manager')::jsonb #> '{rows,manager,book,cash_days}' from held),
     '[]'::jsonb, 'an open day retains no stale cash figures');
 select set_config('request.jwt.claims', '{"sub":"boundary-owner","app_metadata":{"role":"owner"}}', true);
-select is(jsonb_array_length(public.pull_changes(null, 'owner') #> '{rows,owner,book,cash_days}'), 2, 'Owner history is unchanged');
+select is(jsonb_array_length(public.pull_changes(null, 'owner')::jsonb #> '{rows,owner,book,cash_days}'), 2, 'Owner history is unchanged');
 select * from finish();
 rollback;

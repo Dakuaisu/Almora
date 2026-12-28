@@ -452,3 +452,89 @@ fn customer_changes_and_bills_for_the_customer_queue_on_the_checkpoint() {
         }
     }
 }
+
+/// A bill posted and committed while a pull transaction is still open neither waits for
+/// the pull nor is lost when the pull commits; it appears in the next pull from that checkpoint.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn bill_committed_during_an_open_pull_is_in_the_next_pull() {
+    let Some(mut setup) = client() else { return };
+    setup
+        .batch_execute(
+            "insert into public.products(id, item, sell_minor, stock)
+                values (912345800, 'Synthetic overlap pull product', 125, 10);
+            insert into public.product_lots(product_id, remaining) values (912345800, 10);
+            insert into public.customers(id, name)
+                values ('overlap-pull-buyer', 'Synthetic Overlap Pull Buyer')",
+        )
+        .unwrap();
+    let bill = |draft: &str| {
+        json!({
+            "draft_id": draft,
+            "lines": [{"product_id": 912345800, "quantity": 1, "unit_price_minor": 125}],
+            "customer_id": "overlap-pull-buyer",
+            "customer": "Synthetic Overlap Pull Buyer",
+            "date": "2025-04-30"
+        })
+    };
+    post_sale(
+        &mut setup,
+        "overlap-pull-req-0",
+        &bill("test:overlap-pull-0"),
+    )
+    .unwrap();
+    setup.batch_execute("COMMIT").unwrap();
+
+    // Keep the pull transaction open while another connection posts and commits a new bill.
+    let mut puller = client().unwrap();
+    let first: Value = puller
+        .query_one("SELECT public.pull_changes(NULL::bigint, 'owner')", &[])
+        .unwrap()
+        .get(0);
+    let checkpoint = first["checkpoint"].as_i64().unwrap();
+
+    let mut writer = client().unwrap();
+    writer
+        .batch_execute("SET LOCAL statement_timeout = '5s'")
+        .unwrap();
+    post_sale(
+        &mut writer,
+        "overlap-pull-req-1",
+        &bill("test:overlap-pull-1"),
+    )
+    .expect("post_sale must not wait for an open pull");
+    writer.batch_execute("COMMIT").unwrap();
+
+    puller.batch_execute("COMMIT").unwrap();
+
+    let mut next = client().unwrap();
+    let delta_pull: Value = next
+        .query_one("SELECT public.pull_changes($1, 'owner')", &[&checkpoint])
+        .unwrap()
+        .get(0);
+    assert_eq!(delta_pull["full"], false);
+    assert!(delta_pull["checkpoint"].as_i64().unwrap() > checkpoint);
+    let added = delta_pull["delta"]["added"].as_object().unwrap();
+    assert!(
+        added
+            .values()
+            .any(|row| row.get("draft_id").and_then(Value::as_str) == Some("test:overlap-pull-1")),
+        "missing rows.sales entry for test:overlap-pull-1: {delta_pull}"
+    );
+    assert!(
+        added
+            .values()
+            .any(|row| row.get("draft").and_then(Value::as_str) == Some("test:overlap-pull-1")),
+        "missing owner.book.sales entry for test:overlap-pull-1: {delta_pull}"
+    );
+    let full: Value = next
+        .query_one("SELECT public.pull_changes(NULL::bigint, 'owner')", &[])
+        .unwrap()
+        .get(0);
+    let reference: Value = next
+        .query_one("SELECT public.pull_projection(NULL::bigint)", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(full["rows"], reference["rows"]);
+    next.batch_execute("ROLLBACK").unwrap();
+}

@@ -1186,3 +1186,34 @@ fn a_journal_replays_earlier_cancels_and_edits_beside_reasons_and_whole_bill_edi
     assert_eq!(seen(&reopened), expected);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Both the app and the HTML show only the last 200 activity entries; the pull carries them
+/// oldest first while the authority keeps the full history internally.
+#[test]
+fn owner_pull_carries_the_last_200_activity_entries_in_order() {
+    let mut authority = seeded();
+    for n in 1..=205_u64 {
+        authority
+            .post_sale(
+                Role::Owner,
+                &request(&format!("act-{n}")),
+                &sale(&authority, n, 1),
+            )
+            .unwrap();
+    }
+    let book = authority
+        .pull(Role::Owner, None)
+        .unwrap()
+        .snapshot
+        .unwrap()
+        .owner
+        .unwrap()
+        .book;
+    assert_eq!(book.activity.len(), 200);
+    let subjects: Vec<_> = book.activity.iter().map(|r| r.subject.as_str()).collect();
+    let expected: Vec<_> = (6..=205_u64)
+        .map(|n| format!("#{n} Synthetic Customer"))
+        .collect();
+    let expected_refs: Vec<_> = expected.iter().map(String::as_str).collect();
+    assert_eq!(subjects, expected_refs);
+}
