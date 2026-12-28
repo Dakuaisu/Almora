@@ -5388,3 +5388,35 @@ The last line counts only once the app sends the time of its last answer.
 **Seen once:** the test project's database restarted at 11:49 while a comparison built 10,000 bills with `pull_projection` as one value. The computer there is small (224 MB of shared memory), so it was probably short of memory; that was not looked into. The data was unchanged. The app never calls `pull_projection`.
 
 **Not measured:** a paid project's computer, several devices pulling at the same moment, and more than 10,000 bills.
+
+## The app opens without a connection
+
+[OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection) and the third point of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills). Branch `verify/parity-2`, commit `8fbc208` (2026-12-29). Synthetic data only. No migration.
+
+**What changed**
+- The app opens the last account from the device's own files. The first check in the background renews the sign-in, checks access and brings changes.
+- After 72 hours without an answer the device shows only "Connection needed" ([DEC-043](DECISIONS.md#dec-043-how-long-a-device-shows-its-data-without-the-server)). The page names no customer and no figure.
+- A save that never left the device says "nothing was saved". One whose answer was lost says that it may have been.
+- **Pressing again after a lost answer is safe.** The app asks the server about the first request, then acts by its kind. What can exist only once, such as a bill, opens. A state, such as a cancel, is set anew. A payment, order, crate, Cash Book day, customer, supplier or product is not recorded a second time, and the message says so. It holds after the app was closed.
+- "Check status" says what it found. A refused lookup no longer signs the account out.
+- When an account's own files cannot be read, nobody is signed in. Before, the app could be signed in as one account over the files of another.
+- A restore from a backup waits up to 180 seconds for the full copy, was 20, and changes nothing on the device before it has it.
+
+**Faults found in review and fixed before the commit:** 16 in the first version and 5 in the second, each with a test that failed first. The worst: a payment could be recorded twice after a lost answer, and a bill cancelled again after Undo was reported as cancelled while it still counted as sold.
+
+**In Chrome, on the real Rust commands:** with the server gone, the first screen after opening came in 0.07 to 0.3 s, as Owner and as Manager.
+
+**Changed expectations, with reasons:** the words for a lost answer are new, and pressing again retries the stored request where it was refused before. The tests still check one request and one effect.
+
+**Gates (offline cargo, from `phase2-local`):** `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,351 passed, 0 failed, 199 ignored. Page tests 100 passed; Chrome tests 18. In the reviewer's own run, on a Mac with a load above 60, one timing test and one Chrome test failed; both passed when run again on their own. All 14 browser walks passed.
+
+**CI** at `8fbc208`: the server checks (run 52372856962, passed when run again after the image registry had refused a download) and the Windows build (52372857153) passed. The server checks ran 66 migrations, pgTAP 1,185/1,185 in 39 files, conformance 63 and the differential 33. In the app builds (52372856985) Android passed; the macOS job never got a machine from GitHub.
+
+**macOS, checked on the development Mac instead**, from a clean copy of the commit: the tests above, sign-in without a keychain, the release app bundle, its signature before and after a start, and a start with an empty home folder, after which the app was still running at 10 seconds. The disk image was not built.
+
+**Known limits**
+- A GST invoice or a new product typed in again after the app was closed counts as a new one, even when the first was saved. The list shows it.
+- Signing out forgets waiting answers that were already found.
+- While the device is locked, saves are refused; what was typed stays.
+
+**Not tested:** a tablet, the macOS app and a Windows PC. The hosted test project was used only to show that a request that never left the device is recognised over HTTPS.

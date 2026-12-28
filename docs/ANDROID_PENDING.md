@@ -144,6 +144,16 @@ Not run on Android. Use an APK of `79b6757` or later ([record](RESULTS.md#change
 
 Fixed since the 2026-12-24 run: Android's Back key no longer leaves the app from any screen (checks 35 to 38).
 
+## Without a connection
+
+In `8fbc208`. Use flight mode.
+
+68. Sign in, wait for "Synced", close the app, turn flight mode on and open it. The first screen is there within a second or two, with the shop's data, and the footer says "No connection since".
+69. Save a bill as a draft, then try to save a new customer. It says "No connection: nothing was saved", and the form keeps what was typed.
+70. Turn flight mode off and save again. The customer is there once. The draft has not been posted by itself.
+71. Set the date four days ahead with flight mode on. The app shows "Connection needed" and no shop data. "Check again" says there is still no connection. With the right date and a connection it opens by itself.
+72. Do 68 as a Manager. No cost, buy rate or profit is shown.
+
 ## Noticed on the device, not changed
 
 - **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards. Changed since: see checks 35 to 38.

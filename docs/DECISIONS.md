@@ -420,3 +420,12 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Purchase order numbers:** an order gets its number when it is saved, keeps it, and the number is not used again after a delete. In the HTML, deleting the newest order frees its number.
 - **Deleting a purchase order:** the Owner may delete one even after goods were received, as in the HTML. Stock goes back down, below zero if the goods were sold (DEC-041). Past bills keep their cost and profit.
 - **Blank rate when receiving goods:** it counts as 0, as in the HTML, so the order's rate, the buy price and the supplier's price stay as they were.
+
+## DEC-043 How long a device shows its data without the server
+- Decided by: reviewer (2026-12-29), so that the app can open without a connection ([OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection)). The owner has not been asked yet.
+- Status: REVIEWER DEFAULT, open to the owner's change
+
+- **72 hours:** a device shows its copy and keeps drafts for 72 hours after the server's last answer. Then it shows only "Connection needed" and opens by itself when the server answers. Nothing on the device is deleted.
+- **Why a limit:** a staff member who has left must lose access (DEC-034), and a device without a connection cannot be told. A shorter time shuts them out sooner; a longer one helps through a long outage.
+- **Clock:** a clock set back by more than 10 minutes locks the page too. Small steps back are not noticed.
+- **Saving still needs the server:** nothing is posted by itself when the connection returns.

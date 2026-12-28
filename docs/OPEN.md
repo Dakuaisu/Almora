@@ -276,9 +276,9 @@ Until `e4d96ee` a pull built every row again and compared it with what the devic
 Done:
 1. No press waits for a pull except a saved action: the page is drawn first and asks for changes in the background (`79b6757`).
 2. The server builds only the bills that changed (`e4d96ee`): after one more bill 0.5 s at 3,000 bills and 1.2 to 2.1 s at 10,000 ([times](RESULTS.md#the-server-builds-only-the-bills-that-changed)).
+3. A Manager's device sends the time of its last answer, so a check with nothing new is no full pull (`8fbc208`).
 
 Being worked on:
-3. A Manager's device asks for "nothing new". The server can answer it since `e4d96ee`; the app does not send the time of its last answer yet, so each check is still a full pull.
 4. The device's own work for one more bill, during which presses wait: about 0.17 s at 3,000 bills and 0.55 s at 10,000 on the development Mac (release build). A tablet will be slower; not measured.
 5. The size of an answer after one more bill: 184 KB at 3,000 bills and 574 KB at 10,000, nearly all of it a list of the unchanged rows.
 
@@ -288,8 +288,20 @@ Being worked on:
 What went wrong: a rate typed just before a quantity was lost; Tab and a digit made 1 into 31; a refused quantity such as 2.5 was saved as the earlier one without a word; a crate row's quantity typed without Set was dropped; letters typed while an update was on its way were lost; and in portrait the GST form's Item box lay under its Browse button.
 
 ## OPEN-017 Opening the app without a connection
-- Status: OPEN. **It must be solved before real use.** Found on 2026-12-27; on `main` as well. Being worked on.
+- Status: FIXED in `8fbc208` on 2026-12-29 ([record](RESULTS.md#the-app-opens-without-a-connection)). Not tried on a tablet yet ([checks 68 to 72](ANDROID_PENDING.md#without-a-connection)). Found on 2026-12-27; older builds have it.
 
-A device that is already open keeps working when the connection goes: it shows what it holds and keeps drafts. After it is closed and opened again without a connection, it shows only the sign-in page, because it cannot confirm the account. The bills, customers and drafts are still on the device, but nobody can reach them until the connection is back. The HTML opens and works offline.
+After it was closed and opened again without a connection, the app showed only the sign-in page, although the bills, customers and drafts were on the device. It opens from its own files now, for up to 72 hours without an answer from the server.
 
-To be decided by the owner: for how long a device may show its data without the server confirming the account. A shorter time shuts out a staff member who has left sooner (DEC-034). Until there is an answer, 72 hours is planned as a reviewer default.
+Left for the owner: whether 72 hours is right ([DEC-043](DECISIONS.md#dec-043-how-long-a-device-shows-its-data-without-the-server)).
+
+## OPEN-018 A double tap can save twice
+- Status: OPEN. Found on 2026-12-29 by reading the code; older builds have it.
+
+Most forms close when they are saved, so a second tap finds nothing to save. In these a second tap sends a second request:
+- **Records a second one:** Cash Book entry (a second day), and Receive Goods, which opens again by itself and can receive what remains.
+- **Repeats the same, with no harm to the figures:** godown row, supplier prices row, Settings profile, crate delete, GST cancel and delete, backup restore.
+
+## OPEN-019 After the server is restored from an older backup
+- Status: OPEN. **Needed before real use**, as a step in the restore instructions.
+
+Devices hold a newer state than a restored server. A device takes a full copy when the server's number is behind its own. If new work has brought the server past that number before the device asks, it is not noticed, and the device could show rows that no longer exist. The restore must therefore raise the server's revision above every device's and clear the change history.
