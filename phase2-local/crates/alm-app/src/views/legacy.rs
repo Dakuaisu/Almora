@@ -81,7 +81,7 @@ fn report(
                 };
                 let _ = write!(
                     html,
-                    r#"<tr><td>{}</td><td>{}</td><td>{}</td><td><form data-action="legacy_resolve" data-payload="terms"><input type="hidden" name="entry" value="{entry}"><select class="inp" name="decision" aria-label="Decision for {1}"><option value="exclude">Keep excluded</option><option value="import">Import as corrected</option></select><input class="inp" name="reason" required placeholder="Reason" aria-label="Reason for {1}"><textarea class="inp" name="record" rows="4" aria-label="Corrected record for {1}" style="font-family:monospace;font-size:11px">{}</textarea><button class="btn sm" type="submit">Record decision</button></form></td></tr>"#,
+                    r#"<tr><td>{}</td><td>{}</td><td>{}</td><td><form data-action="legacy_resolve" data-payload="terms"><input type="hidden" name="entry" value="{entry}"><select class="inp" name="decision" aria-label="Decision for {1}"><option value="exclude">Keep excluded</option><option value="import">Import as corrected</option></select><input class="inp" name="reason" required placeholder="Reason" aria-label="Reason for {1}"><textarea class="inp" name="record" rows="4" aria-label="Corrected record for {1}" style="font-family:monospace;font-size:11px">{}</textarea><button class="btn sm" data-once="{entry}" type="submit">Record decision</button></form></td></tr>"#,
                     esc(&q.kind),
                     esc(&q.legacy_id),
                     esc(&q.reason),
@@ -139,7 +139,7 @@ pub fn legacy_card(files: &[(String, u64)], review: Option<(&str, LegacyStage<'_
                 esc(name)
             );
             report(&mut html, r, None);
-            html.push_str(r#"<div class="row" style="justify-content:flex-end;margin-top:10px;gap:8px"><button class="btn" type="button" data-action="legacy_close">Cancel</button><details style="display:inline-block"><summary class="btn primary">Import into the authority…</summary><button class="btn sm danger" type="button" data-action="legacy_import_confirm">Confirm import of this file</button></details></div></div>"#);
+            html.push_str(r#"<div class="row" style="justify-content:flex-end;margin-top:10px;gap:8px"><button class="btn" type="button" data-action="legacy_close">Cancel</button><details style="display:inline-block"><summary class="btn primary">Import into the authority…</summary><button class="btn sm danger" type="button" data-once data-action="legacy_import_confirm">Confirm import of this file</button></details></div></div>"#);
         }
         Some((name, LegacyStage::Imported(manifest, r, open))) => {
             let _ = write!(

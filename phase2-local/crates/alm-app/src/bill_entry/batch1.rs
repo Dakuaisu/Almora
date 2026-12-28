@@ -205,9 +205,17 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
         "0 bills · 0 pkt · avg <span class=\"priv\">₹0</span> per bill · last month <span class=\"priv\">₹0</span>"
     ));
     assert!(dashboard.contains(r#"<div class="help">01-May-2025 to 02-May-2025</div>"#));
+    // Collected is the receipt alone; the list the card opens has the bills beside it.
     assert!(dashboard.contains(
-        "bills <span class=\"priv\">₹0</span> · receipts <span class=\"priv\">₹31</span>"
+        r#"<div class="sl">Collected</div><div class="sv"><span class="priv">₹31</span>"#
     ));
+    trial.dash_detail = crate::views::DashDetail::parse("collected");
+    let collected = trial.render("dashboard").unwrap();
+    assert!(collected.contains(
+        r#"<td>Payment received</td><td>Synthetic Customer</td><td>Online</td><td class="muted">udhaar collection</td><td class="num" style="font-weight:700">₹31</td>"#
+    ));
+    assert!(!collected.contains("data-from=\"dashboard\">Bill #"));
+    trial.dash_detail = None;
     assert!(dashboard.contains(
         r#"<div class="sl">Receivables</div><div class="sv"><span class="priv">₹0</span>"#
     ));

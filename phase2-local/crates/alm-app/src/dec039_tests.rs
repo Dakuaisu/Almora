@@ -57,6 +57,7 @@ pub(crate) fn six_pack(trial: &mut Trial) -> ProductId {
         .unwrap();
     let owner = trial.projected().unwrap().snapshot.owner.unwrap();
     let po = owner.purchase_orders.iter().map(|po| po.id).max().unwrap();
+    trial.po_receive_open(po).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", &po.to_string()),

@@ -6,6 +6,8 @@ use alm_core::confirmation::manual_cashbook::{
 
 use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 
+const FORM_CLOSED: &str = "This entry form is closed — nothing was saved. Open it again.";
+
 #[derive(serde::Deserialize)]
 pub struct Entry {
     pub id: String,
@@ -82,6 +84,17 @@ impl Trial {
         Ok((draft, editing))
     }
 
+    /// "＋ Add Day Entry": an empty form for today.
+    pub(crate) fn cash_new(&mut self) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::CashBook)?;
+        self.cash_form = Some((
+            ManualCashBookDraft::new(Some(self.today()?), CashBookAmounts::ZERO),
+            None,
+        ));
+        self.cash_notes = Default::default();
+        Ok(())
+    }
+
     pub(crate) fn cash_entry(&mut self, entry: Entry) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::CashBook)?;
         if entry.intent == "delete" {
@@ -99,6 +112,11 @@ impl Trial {
             return Ok(());
         }
         let (mut draft, editing) = self.cash_draft(role, &entry)?;
+        // The press that saved closed the form: a second one from it is not a second day.
+        let open = self.cash_form.as_ref().map(|(_, id)| *id);
+        if entry.intent == "save" && open != Some(editing) {
+            return Err(FORM_CLOSED.into());
+        }
         self.cash_notes = alm_core::confirmation::manual_cashbook::CashDayNotes {
             goods: entry.goods_note.clone(),
             misc: entry.misc_note.clone(),
@@ -169,15 +187,7 @@ pub fn cash_live(state: State<'_, AppState>, terms: Entry) -> Result<String, Str
 
 #[tauri::command(async)]
 pub fn cash_new(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "expenses", |trial| {
-        trial.require(alm_core::permissions::Capability::CashBook)?;
-        trial.cash_form = Some((
-            ManualCashBookDraft::new(Some(trial.today()?), CashBookAmounts::ZERO),
-            None,
-        ));
-        trial.cash_notes = Default::default();
-        Ok(())
-    })
+    with(&state, "expenses", Trial::cash_new)
 }
 
 #[tauri::command(async)]

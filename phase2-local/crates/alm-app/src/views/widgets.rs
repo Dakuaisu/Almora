@@ -24,7 +24,9 @@ pub fn modal(icon: &str, title: &str, close: &str, large: bool, body: &str) -> S
 }
 
 /// The HTML's `confirmDialog` (L7069): `title`, `message`, Cancel (the `close` command) and
-/// "Yes, continue", whose button carries the attributes `yes` (its command and id).
+/// "Yes, continue", whose button carries the attributes `yes` (its command and id). It answers
+/// once: `data-once` marks every control that saves, for the glue to drop a second press while
+/// the first is on its way.
 pub fn confirm_dialog(title: &str, message: &str, close: &str, yes: &str) -> String {
     modal(
         "⚠️",
@@ -32,7 +34,7 @@ pub fn confirm_dialog(title: &str, message: &str, close: &str, yes: &str) -> Str
         close,
         false,
         &format!(
-            r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="{close}" data-dismiss>Cancel</button><button class="btn danger" type="button" {yes}>Yes, continue</button></div>"#,
+            r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="{close}" data-dismiss>Cancel</button><button class="btn danger" type="button" data-once {yes}>Yes, continue</button></div>"#,
             esc(message)
         ),
     )

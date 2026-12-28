@@ -190,33 +190,51 @@ pub fn customers_screen(
     } else if let Some(form) = &state.form {
         html += &customer_form(form, role);
     }
-    if let Some(open) = &state.open
-        && alm_core::permissions::allows(role, alm_core::permissions::Capability::CustomerLedger)
-        && let Some(row) = directory.customers(fixture).find(|c| c.id == *open)
-    {
-        let contact = projected
-            .customers
-            .iter()
-            .find(|c| c.id == row.id)
-            .map_or_else(
-                || "no mobile · ".to_owned(),
-                |c| {
-                    let mobile = if c.mobile.is_empty() {
-                        "no mobile"
-                    } else {
-                        &c.mobile
-                    };
-                    format!("{mobile} · {}", c.address())
-                },
-            );
-        let remind = projected
-            .customers
-            .iter()
-            .find(|c| c.id == row.id)
-            .is_some_and(|c| !c.mobile.is_empty() && c.balance.rounded_rupees() > 0);
-        html += &ledger(fixture, role, (&row.id, &row.name), &contact, remind)?;
+    if let Some(open) = &state.open {
+        let over = ("customers", "customer_close");
+        html += &customer_ledger(projected, fixture, directory, role, open, over)?;
     }
     Ok(html)
+}
+
+/// `openCustomer`: the customer's ledger over the screen `from`, which `close` returns to.
+/// Nothing for a customer no longer on file.
+pub fn customer_ledger(
+    projected: &ProjectionSnapshot,
+    fixture: &ConfirmationFixture,
+    directory: &BillingDirectory,
+    role: Role,
+    id: &str,
+    (from, close): (&str, &str),
+) -> Result<String, ConfirmationError> {
+    if !alm_core::permissions::allows(role, alm_core::permissions::Capability::CustomerLedger) {
+        return Ok(String::new());
+    }
+    let Some(row) = directory.customers(fixture).find(|c| c.id == id) else {
+        return Ok(String::new());
+    };
+    let contact = projected
+        .customers
+        .iter()
+        .find(|c| c.id == row.id)
+        .map_or_else(
+            || "no mobile · ".to_owned(),
+            |c| {
+                let mobile = if c.mobile.is_empty() {
+                    "no mobile"
+                } else {
+                    &c.mobile
+                };
+                format!("{mobile} · {}", c.address())
+            },
+        );
+    let remind = projected
+        .customers
+        .iter()
+        .find(|c| c.id == row.id)
+        .is_some_and(|c| !c.mobile.is_empty() && c.balance.rounded_rupees() > 0);
+    let body = ledger(fixture, role, &row.id, &contact, remind, from)?;
+    Ok(super::modal("👤", &row.name, close, true, &body))
 }
 
 /// `editCustomer` (L7211-7318). The Owner's: Name, Mobile, Opening Balance, Address 1 and 2,
@@ -232,7 +250,7 @@ fn customer_form(form: &CustomerForm, role: Role) -> String {
             ""
         };
         format!(
-            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" required></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div><label>Opening Balance ₹ <input class="inp num" name="opening" inputmode="decimal" value="{}"></label></div></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="field"><label>GSTIN (optional) <input class="inp" name="gstin"{} placeholder="optional — shows on GST invoices" value="{}"></label></div><div class="help">Opening balance = old udhaar before using this app (positive = customer owes you).</div><div class="row" style="justify-content:flex-end;margin-top:10px">{delete}<button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save"><span class="bi">{save}</span>Save</button></div></form>"#,
+            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" required></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div><label>Opening Balance ₹ <input class="inp num" name="opening" inputmode="decimal" value="{}"></label></div></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="field"><label>GSTIN (optional) <input class="inp" name="gstin"{} placeholder="optional — shows on GST invoices" value="{}"></label></div><div class="help">Opening balance = old udhaar before using this app (positive = customer owes you).</div><div class="row" style="justify-content:flex-end;margin-top:10px">{delete}<button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" data-once type="submit" name="intent" value="save"><span class="bi">{save}</span>Save</button></div></form>"#,
             esc(form.id.as_deref().unwrap_or("")),
             esc(&form.name),
             esc(&form.mobile),
@@ -245,7 +263,7 @@ fn customer_form(form: &CustomerForm, role: Role) -> String {
     } else {
         let readonly = if form.id.is_some() { " readonly" } else { "" };
         format!(
-            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}"{readonly} required></label></div><div class="field"><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
+            r#"<form data-action="customer_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{}"><div class="field"><label>Name * <input class="inp" name="name" value="{}"{readonly} required></label></div><div class="field"><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}"></label></div><div class="f2"><div><label>Address 1 <input class="inp" name="addr1" value="{}"></label></div><div><label>Address 2 <input class="inp" name="addr2" value="{}"></label></div></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-action="customer_close">Cancel</button><button class="btn primary" data-once type="submit">Save</button></div></form>"#,
             esc(form.id.as_deref().unwrap_or("")),
             esc(&form.name),
             esc(&form.mobile),
@@ -264,9 +282,10 @@ fn customer_form(form: &CustomerForm, role: Role) -> String {
 fn ledger(
     fixture: &ConfirmationFixture,
     role: Role,
-    (id, name): (&str, &str),
+    id: &str,
     contact: &str,
     remind: bool,
+    from: &str,
 ) -> Result<String, ConfirmationError> {
     let ledger = fixture.customer_ledger_with_opening(role, &DraftCustomerId::new(id.into()))?;
     // BALANCE is `custBalance`, whole rupees (L7328).
@@ -278,7 +297,7 @@ fn ledger(
         }
     };
     let mut html = format!(
-        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn primary sm" type="button" data-action="bill_new" data-from="customers" data-id="{}"><span class="bi">{}</span>New Bill</button><button class="btn sm" type="button" data-action="receipt_open" data-from="customers" data-id="{}">💵 Receive Payment</button>{}</div>"#,
+        r#"<div class="row" style="justify-content:space-between"><div style="font-size:13px;color:var(--mut)">{contact}</div><div style="text-align:right"><div class="muted" style="font-size:11px">BALANCE</div><div style="font-size:22px;font-weight:800" class="{class}">{balance}</div></div></div><div class="row" style="margin:12px 0"><button class="btn primary sm" type="button" data-action="bill_new" data-from="{from}" data-id="{}"><span class="bi">{}</span>New Bill</button><button class="btn sm" type="button" data-action="receipt_open" data-from="{from}" data-id="{}">💵 Receive Payment</button>{}</div>"#,
         esc(id),
         super::icons::icon("bill", 15),
         esc(id),
@@ -308,7 +327,7 @@ fn ledger(
                 let (review, _) = fixture.current_sale(role, *draft_id)?;
                 // The bill opens from the ledger (HTML L7399-7404); a crate row is an item.
                 format!(
-                    r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft_id}" data-from="customers">Bill #{invoice} ({} items)</button>"#,
+                    r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft_id}" data-from="{from}">Bill #{invoice} ({} items)</button>"#,
                     review.draft().lines().len() + review.draft().crate_rows().len()
                 )
             }
@@ -341,5 +360,5 @@ fn ledger(
         );
     }
     html += "</tbody></table></div>";
-    Ok(super::modal("👤", name, "customer_close", true, &html))
+    Ok(html)
 }

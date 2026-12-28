@@ -20,7 +20,7 @@ pub fn line_chart(chart: &LineChart, title: &str) -> String {
     for (y, label) in &chart.grid {
         let _ = write!(
             svg,
-            r#"<line x1="46" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="var(--line)" stroke-width="1"/><text x="4" y="{:.1}" fill="var(--mut)" class="priv">{}</text>"#,
+            r#"<line x1="46" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="var(--line)" stroke-width="1"/><text x="4" y="{:.1}" fill="var(--mut)">{}</text>"#,
             f64::from(chart.width) - 12.0,
             y + 3.0,
             esc(label)

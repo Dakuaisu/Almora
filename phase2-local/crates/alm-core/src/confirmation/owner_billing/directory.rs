@@ -27,6 +27,19 @@ impl DirectoryCustomer {
             format!("{}, {}", self.addr1, self.addr2)
         }
     }
+
+    /// See [`customer_added`].
+    pub fn added(&self) -> u64 {
+        customer_added(&self.id)
+    }
+}
+
+/// A customer's place in the order they were added, which `DB.customers` keeps: the authority
+/// numbers a new one `cust-<n>`; one without a number is from before them all.
+pub fn customer_added(id: &str) -> u64 {
+    id.strip_prefix("cust-")
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(0)
 }
 
 /// A product offered on New Bill with its provisional (Manager-visible) GST-inclusive rate.

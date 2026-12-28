@@ -42,12 +42,12 @@ const NAV: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
-/// A screen's own header, where it depends on what the screen shows (the GST form's number, a
-/// GST invoice's): its title, subtitle and top actions.
+/// A screen's own header, where it depends on what the screen shows (the shop's name, the GST
+/// form's number, a GST invoice's): its title, subtitle and top actions (`None`: the tab's own).
 pub struct Header {
     pub title: String,
     pub subtitle: String,
-    pub actions: &'static str,
+    pub actions: Option<&'static str>,
 }
 
 pub fn tabs(active: &str, role: alm_core::Role) -> String {
@@ -56,10 +56,11 @@ pub fn tabs(active: &str, role: alm_core::Role) -> String {
 
 pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) -> String {
     let (title, subtitle) = match active {
-        "counter" => ("Counter", "What to do next · counts only"),
+        // `setHead` names the shop and the day here, and the period on the Dashboard.
+        "counter" => ("Counter", ""),
         "customers" => ("Customers", "Contacts & credit ledger (udhaar)"),
         "expenses" => ("Cash Book", "Daily income & expenses"),
-        "dashboard" => ("Dashboard", "Sales, collections and udhaar"),
+        "dashboard" => ("Dashboard", ""),
         "reports" => ("Reports", "Business performance"),
         "settings" => ("Settings", "Business profile · Backup"),
         "reorder" => ("Reorder Planner", "Items running low + cheapest supplier"),
@@ -126,12 +127,11 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         esc(active)
     );
     html += "</template>";
-    if let Some(header) = header {
-        if !header.actions.is_empty() {
+    if let Some(actions) = header.and_then(|header| header.actions) {
+        if !actions.is_empty() {
             let _ = write!(
                 html,
-                r#"<template id="screen-actions">{}</template>"#,
-                header.actions
+                r#"<template id="screen-actions">{actions}</template>"#
             );
         }
         return html;

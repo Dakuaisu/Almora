@@ -149,6 +149,7 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
     assert_eq!(reorder, [LIME, SODA]);
 
     // Two dated partial receipts at different rates, then close the unreceived remainder.
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", "0"),
@@ -159,6 +160,7 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
             ("rate_1", "35"),
         ]))
         .unwrap();
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", "0"),

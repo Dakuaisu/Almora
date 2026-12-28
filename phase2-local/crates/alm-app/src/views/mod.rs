@@ -43,8 +43,10 @@ pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
 pub use counter::counter_screen;
 pub use crate_builder::{crate_builder, crate_builder_body};
 pub use crates::{CrateForm, crates_screen};
-pub use customers::{CustomerForm, CustomersState, customers_screen, plain_rupees};
-pub use dashboard::{DashDetail, dashboard_screen};
+pub use customers::{
+    CustomerForm, CustomersState, customer_ledger, customers_screen, plain_rupees,
+};
+pub use dashboard::{DashDetail, collected_list, dashboard_screen, period_labels};
 pub use drafts::{ReviewView, posting_review, review_screen};
 pub use godown::godown_screen;
 pub use gst::{gst_screen, print_page};

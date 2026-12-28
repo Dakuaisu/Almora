@@ -2,7 +2,7 @@
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
 // Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
 // data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
-// data-keep and data-drop.
+// data-keep, data-drop and data-once.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -418,7 +418,30 @@ async function openLink(url) {
   note("The message is copied: paste it in the WhatsApp chat that opened.");
 }
 
+// A control Rust marks data-once saves something: until its answer is drawn, pressing it again or
+// sending its form in any other way does nothing. A press is known by its markup, not by its
+// element, which may be drawn again meanwhile; the mark's value tells rows apart.
+const saving = new Set();
+function saves(element) {
+  const controls = element.tagName === "FORM" ? Array.from(element.elements ?? []) : [element];
+  const once = controls.find((control) => control.dataset?.once !== undefined)?.dataset.once;
+  const { action, id, q } = element.dataset;
+  return once === undefined ? null : JSON.stringify([action, id, q, once]);
+}
+
 async function act(element, submitter) {
+  const save = saves(element);
+  if (save && saving.has(save)) return;
+  if (!save || (submitter ?? element).dataset.once === undefined) return perform(element, submitter);
+  saving.add(save);
+  try {
+    return await perform(element, submitter);
+  } finally {
+    saving.delete(save);
+  }
+}
+
+async function perform(element, submitter) {
   const action = element.dataset.action;
   const data = element.dataset;
   if (data.copy) return copy(data.copy, data.copied);
@@ -1059,6 +1082,18 @@ function onSubmit(event) {
   event.preventDefault();
   act(event.target, event.submitter);
 }
+
+// While the amounts are hidden, a tap on one shows that one and the next tap hides it again
+// (HTML L1505); caught before the card or link it stands in, which do not open. A page drawn
+// again has them all hidden.
+document.addEventListener("click", (event) => {
+  if (!document.body?.classList?.contains("privon")) return;
+  const amount = event.target.closest?.(".priv");
+  if (!amount) return;
+  event.stopPropagation();
+  event.preventDefault();
+  amount.classList.toggle("reveal");
+}, true);
 
 const app = document.getElementById("app");
 app.addEventListener("click", onClick);

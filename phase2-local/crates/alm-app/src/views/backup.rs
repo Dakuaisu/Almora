@@ -20,7 +20,7 @@ pub fn backup_section(
     restored: Option<(&str, &RestoredSummary)>,
 ) -> String {
     let mut html = String::from(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">💾 Backup &amp; Restore</div><div class="help">A full backup holds every record, standalone GST bill and shared setting. Backups stay on this device only until sign-out; use Save a copy to keep one and Choose a backup file… to bring a saved copy back. Restoring checks the backup at a fresh place first, so a bad file cannot damage your data; a good one replaces the shop settings and the posted data is reloaded from the authority.</div><div class="row" style="margin:10px 0;gap:8px"><button class="btn primary" type="button" data-action="backup_create">⬇ Full Backup (.json)</button><button class="btn" type="button" data-action="file_pick" data-q="backup">📂 Choose a backup file…</button></div><div class="tbl-wrap"><table><thead><tr><th>Backup</th><th class="num">Size</th><th class="num">Actions</th></tr></thead><tbody>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">💾 Backup &amp; Restore</div><div class="help">A full backup holds every record, standalone GST bill and shared setting. Backups stay on this device only until sign-out; use Save a copy to keep one and Choose a backup file… to bring a saved copy back. Restoring checks the backup at a fresh place first, so a bad file cannot damage your data; a good one replaces the shop settings and the posted data is reloaded from the authority.</div><div class="row" style="margin:10px 0;gap:8px"><button class="btn primary" type="button" data-once data-action="backup_create">⬇ Full Backup (.json)</button><button class="btn" type="button" data-action="file_pick" data-q="backup">📂 Choose a backup file…</button></div><div class="tbl-wrap"><table><thead><tr><th>Backup</th><th class="num">Size</th><th class="num">Actions</th></tr></thead><tbody>"#,
     );
     if backups.is_empty() {
         html += r#"<tr><td colspan="3"><div class="empty">No backups yet</div></td></tr>"#;
@@ -28,7 +28,7 @@ pub fn backup_section(
     for (name, size) in backups {
         let _ = write!(
             html,
-            r#"<tr><td>{0}</td><td class="num">{1} bytes</td><td class="num"><button class="btn sm" type="button" data-action="share_file" data-command="backup_share" data-q="{0}" data-save="1" aria-label="Share or save {0}">📤 Save a copy</button> <details style="display:inline-block"><summary class="btn sm">⬆ Restore</summary><button class="btn sm danger" type="button" data-action="backup_restore" data-q="{0}" aria-label="Restore {0}">Restore this backup</button></details></td></tr>"#,
+            r#"<tr><td>{0}</td><td class="num">{1} bytes</td><td class="num"><button class="btn sm" type="button" data-action="share_file" data-command="backup_share" data-q="{0}" data-save="1" aria-label="Share or save {0}">📤 Save a copy</button> <details style="display:inline-block"><summary class="btn sm">⬆ Restore</summary><button class="btn sm danger" type="button" data-once data-action="backup_restore" data-q="{0}" aria-label="Restore {0}">Restore this backup</button></details></td></tr>"#,
             esc(name),
             indian_digits(*size)
         );

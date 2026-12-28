@@ -277,7 +277,7 @@ fn receive_goods(
     }
     let _ = write!(
         html,
-        r#"<button class="btn primary" type="submit" name="intent" value="receive"><span class="bi">{}</span>Receive Goods</button></div></form>"#,
+        r#"<button class="btn primary" data-once type="submit" name="intent" value="receive"><span class="bi">{}</span>Receive Goods</button></div></form>"#,
         super::icons::icon("save", 15)
     );
     let title = format!("Receive Goods — {}", row.number);

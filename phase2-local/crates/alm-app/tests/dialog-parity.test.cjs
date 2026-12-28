@@ -66,6 +66,21 @@ const submit = pickIntent === "None" ? "" : ` data-submit="${pickIntent.slice(6,
 const option = format(optionRow, { submit, sub: "<small>₹70 due</small>" },
   ["Ravi Stores, ₹70 due", "customer=c1&amp;customer_q=Ravi%20Stores", "Ravi Stores"]);
 const balance = 'Current balance: <b class="neg">₹70</b>';
+// A Dashboard scrolled down, with its Profit card and a debtor's name; what a tap on either opens.
+const dashboard = read("src/views/dashboard.rs");
+const card = format(raw(dashboard, /r#"(<\{tag\} class="stat\{tap\}">[^]*?<\/\{tag\}>)"#/), {
+  tag: "button", tap: ' tapme" type="button" data-action="dash_detail" data-q="profit', label: "Profit",
+  private: "priv", value: "₹175", delta: "",
+}, ["41% margin"]);
+const debtor = format(raw(dashboard, /r#"(<button class="list-link" type="button" data-action="customer_open" data-id="\{\}" data-from="dashboard">\{\}<\/button>)"#/),
+  {}, ["c1", "Ravi Stores"]);
+const board = shell.replace('data-tab="counter"', 'data-tab="dashboard"')
+  + '<template id="screen-theme" data-theme="light" data-privacy="%privacy%"></template>'
+  + '<style>#view{height:600px;overflow:auto}body.privon .priv{filter:blur(8px)}</style>'
+  + `<div style="height:900px"></div>${card}<p>${debtor} <b class="priv" id="due">₹70</b></p><div style="height:2000px"></div>`;
+const opened = (title) => format(modal, { title, close: "dash_detail_close", guard: "", icon: "", body: "", question: "" });
+const dashAnswer = `${JSON.stringify(board)}.replace("%privacy%", window.__privacy ?? "on")
+  + ({ dash_detail: ${JSON.stringify(opened("Profit Breakdown"))}, customer_open: ${JSON.stringify(opened("Ravi Stores"))} }[command] ?? "")`;
 
 const stub = (first) => `window.__calls = []; window.__delay = 30;
 const shell = ${JSON.stringify(shell)};
@@ -82,7 +97,7 @@ window.__TAURI__ = { core: { invoke: async (command, args) => {
   return ${first};
 } } };`;
 
-test("Enter presses nothing in the customer forms and Receive Payment, Alt+N keeps a dialog, a pick keeps the focus", { skip: !browser && "Chrome/Chromium is not installed", timeout: 300000 }, async () => {
+test("Enter presses nothing in the customer forms and Receive Payment, Alt+N keeps a dialog, a pick keeps the focus, a double click saves once, a masked amount opens nothing", { skip: !browser && "Chrome/Chromium is not installed", timeout: 300000 }, async () => {
   assert.ok(ownerForm && managerForm, "the Owner's and the Manager's customer forms");
   const dir = mkdtempSync(join(tmpdir(), "alm-dialogs-"));
   const pages = {};
@@ -100,6 +115,7 @@ test("Enter presses nothing in the customer forms and Receive Payment, Alt+N kee
   page("managerAdd", over(manager("", ["", "", "", ""])));
   page("payment", 'draw({ date: "2026-12-27" })');
   page("plain", "shell");
+  page("dashboard", dashAnswer);
   const chrome = spawn(browser, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-sync",
     "--no-first-run", "--no-default-browser-check", "--disable-component-update",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--remote-debugging-port=0",
@@ -226,6 +242,59 @@ test("Enter presses nothing in the customer forms and Receive Payment, Alt+N kee
       const sent = await calls();
       assert.ok(sent.includes("receipt_live") && !sent.some((c) => c.startsWith("receipt_save")), `${delay} ms: ${sent}`);
     }
+
+    const tap = async (selector, times = 1) => {
+      const [x, y] = await js(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      for (let clickCount = 1; clickCount <= times; clickCount++) {
+        for (const kind of ["mousePressed", "mouseReleased"]) {
+          await call("Input.dispatchMouseEvent", { type: kind, x, y, button: "left", clickCount });
+        }
+      }
+      await sleep(200);
+    };
+
+    // A double click on Save Payment, answered slowly: one payment. Pressed again later, another.
+    await open("payment");
+    await js(`window.__calls = []; window.__delay = 600; document.querySelector('.modal [name="amount"]').focus(); 1`);
+    await type("500");
+    await sleep(1000);
+    const saved = async () => (await calls()).filter((c) => c.startsWith("receipt_save"));
+    await tap(".modal button[data-once]", 2);
+    await sleep(1200);
+    assert.deepEqual(await saved(), ["receipt_save:save"], "the second press of a double click saves nothing");
+    await tap(".modal button[data-once]");
+    await sleep(1000);
+    assert.equal((await saved()).length, 2, "after the answer the button saves again");
+
+    // Over a scrolled Dashboard with the amounts masked, a tap on one shows that one and the next
+    // hides it; the card opens from beside it, and a dialog closes back to the same place.
+    const revealed = () => js("[...document.querySelectorAll('.priv')].map((e) => e.classList.contains('reveal'))");
+    const place = () => js("document.getElementById('view').scrollTop");
+    await open("dashboard");
+    await js("window.__calls = []; document.getElementById('view').scrollTop = 700; 1");
+    await tap(".stat .priv");
+    assert.deepEqual(await revealed(), [true, false], "the amount tapped, and no other");
+    await tap(".stat .priv");
+    assert.deepEqual(await revealed(), [false, false]);
+    assert.deepEqual(await calls(), [], "neither tap opens the card");
+    await tap("#due");
+    await tap(".stat .sl");
+    assert.deepEqual(await calls(), ["dash_detail"]);
+    assert.ok(await shown("Profit Breakdown"));
+    assert.equal(await place(), 700, "the screen under the dialog stays where it was");
+    assert.deepEqual(await revealed(), [false, false], "a page drawn again masks them all");
+    await tap(".modal .x");
+    await tap(".list-link");
+    assert.ok(await shown("Ravi Stores"));
+    await tap(".modal .x");
+    assert.deepEqual(await calls(), ["dash_detail", "dash_detail_close", "customer_open", "dash_detail_close"]);
+    assert.ok(!(await shown("Ravi Stores")));
+    assert.equal(await place(), 700, "the ledger closes back to the same place");
+    await js("window.__privacy = 'off'; 1");
+    await tap(".list-link");
+    await tap(".modal .x");
+    await tap(".stat .priv");
+    assert.ok(await shown("Profit Breakdown"), "with the figures shown the amount opens its card");
   } finally {
     socket?.close();
     chrome.kill();

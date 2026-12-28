@@ -62,7 +62,7 @@ impl Trial {
                 Some(&views::Header {
                     title: "Connection needed".into(),
                     subtitle: String::new(),
-                    actions: "",
+                    actions: Some(""),
                 }),
             ) + &views::session_header(
                 Some((account, self.role())),
@@ -118,14 +118,40 @@ impl Trial {
                 today: self.today()?,
             })
             .map_err(refusal)?,
-            "dashboard" => views::dashboard_screen(
-                &self.posted,
-                &self.directory,
-                self.role(),
-                self.today()?,
-                self.dash_period,
-                self.dash_detail,
-            )?,
+            "dashboard" => {
+                header = Some(views::Header {
+                    title: "Dashboard".into(),
+                    subtitle: format!(
+                        "{} · {}",
+                        self.shop_header()?.0,
+                        views::period_labels(self.dash_period).0
+                    ),
+                    actions: None,
+                });
+                let (role, today, period) = (self.role(), self.today()?, self.dash_period);
+                let detail = self.dash_detail.as_ref();
+                let (posted, directory) = (&self.posted, &self.directory);
+                views::dashboard_screen(posted, directory, role, today, period, detail)?
+                    + &match detail {
+                        Some(views::DashDetail::Collected) => views::collected_list(
+                            posted,
+                            role,
+                            today,
+                            period,
+                            self.utc_offset_minutes,
+                        )?,
+                        Some(views::DashDetail::Ledger(id)) => views::customer_ledger(
+                            self.screen_rows(self.held_stored()),
+                            posted,
+                            directory,
+                            role,
+                            id,
+                            ("dashboard", "dash_detail_close"),
+                        )
+                        .map_err(refusal)?,
+                        _ => String::new(),
+                    }
+            }
             "reorder" => views::reorder_screen(&self.posted, self.role()).map_err(refusal)?,
             "stock" => {
                 let stored = self.held_stored();
@@ -150,7 +176,9 @@ impl Trial {
                             "{}  ·  not linked to stock or dues",
                             views::gst_form_number(form)
                         ),
-                        actions: r#"<button type="button" class="btn ghost" data-action="gst_back">← Back to list</button>"#,
+                        actions: Some(
+                            r#"<button type="button" class="btn ghost" data-action="gst_back">← Back to list</button>"#,
+                        ),
                     });
                 }
                 views::gst_sales_screen(
@@ -289,7 +317,14 @@ impl Trial {
                 })
             }
             "counter" => {
-                views::counter_screen(&self.posted, self.role(), self.today()?).map_err(refusal)?
+                let today = self.today()?;
+                header = Some(views::Header {
+                    title: "Counter".into(),
+                    subtitle: format!("{} · {}", self.shop_header()?.0, today.display()),
+                    actions: None,
+                });
+                let now = (self.now_ms(), self.utc_offset_minutes);
+                views::counter_screen(&self.posted, self.role(), today, now).map_err(refusal)?
             }
             "sales" => {
                 let modal = self.sales_modal()?;
@@ -381,7 +416,7 @@ impl Trial {
                 header = Some(views::Header {
                     title: format!("GST Tax Invoice — INV-{}", invoice.record.number.0),
                     subtitle: String::new(),
-                    actions: "",
+                    actions: Some(""),
                 });
                 let contact = self.gst_contact(&invoice);
                 let html = gst_print::invoice_html(&invoice, &seller, contact.as_ref())?;

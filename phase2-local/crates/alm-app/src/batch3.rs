@@ -56,6 +56,7 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     trial
         .po_form_save_as("Synthetic Depot", "2025-04-30", "back gate")
         .unwrap();
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", "0"),

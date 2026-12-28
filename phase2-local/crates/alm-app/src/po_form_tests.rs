@@ -422,6 +422,7 @@ fn view_and_receive_goods_read_as_the_htmls_for_both_roles() {
         .po_form_save_as("Synthetic <Depot>", "2025-04-30", "")
         .unwrap();
     // A blank rate leaves the order's rate, the buy price and the supplier's price (DEC-042).
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", "0"),

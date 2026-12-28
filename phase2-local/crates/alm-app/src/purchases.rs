@@ -14,6 +14,9 @@ use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 /// Another device changed, received or deleted the order since it was opened here.
 pub(crate) const CHANGED: &str = "This purchase order changed — open it again.";
 
+/// Receive Goods was pressed while its dialog is not the one open.
+const NOT_OPEN: &str = "Receive Goods is closed — nothing was saved. Open it again.";
+
 /// Receive Goods as it is open: the order as it showed it, and what is typed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Receiving {
@@ -104,10 +107,11 @@ impl Trial {
             .and_then(|text| text.parse().ok())
             .ok_or("Purchase order not found")?;
         let id = self.purchase_id(po)?;
-        if self.receiving.as_ref().is_none_or(|open| open.id != id) {
-            self.po_receive_open(po)?;
-        }
-        let open = self.receiving.as_mut().ok_or("Purchase order not found")?;
+        let close = (terms.get("intent")).is_some_and(|intent| intent == "close");
+        // Only the dialog on screen saves: not one that is closed, nor one under its question.
+        let open = (self.receiving.as_mut())
+            .filter(|open| open.id == id && (close || !open.closing))
+            .ok_or(NOT_OPEN)?;
         if let Some(date) = terms.remove("date") {
             open.date = date;
         }
@@ -119,7 +123,7 @@ impl Trial {
                 *rate = text;
             }
         }
-        if terms.get("intent").is_some_and(|intent| intent == "close") {
+        if close {
             self.require(Capability::ClosePurchaseOrder)?;
             self.receiving.as_mut().ok_or(CHANGED)?.closing = true;
             return Ok(());

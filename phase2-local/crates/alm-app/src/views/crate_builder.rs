@@ -10,7 +10,7 @@ use super::widgets::search_popup;
 pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
     let b = view.builder;
     let mut html = String::from(
-        r#"<div id="crate-builder"><form data-action="{}" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" name="intent" value="save" hidden tabindex="-1" aria-hidden="true"></button>"#,
+        r#"<div id="crate-builder"><form data-action="{}" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button data-once type="submit" name="intent" value="save" hidden tabindex="-1" aria-hidden="true"></button>"#,
     )
     .replace(
         "{}",
@@ -64,7 +64,7 @@ pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
     };
     let _ = write!(
         html,
-        r#"<button class="btn sm" type="submit" name="intent" value="add" style="margin-top:6px">＋ Add Item</button><div style="margin-top:12px"><label for="crate-price">Crate Price ₹ (per crate)</label><input id="crate-price" class="inp num" name="price" inputmode="decimal" value="{}" placeholder="0"><div class="help">Suggested price (sum of contents): ₹{}</div><div class="help">Pieces sell near MRP, Cases at your sell rate. Edit the price if you give a deal.</div></div><label style="display:flex;gap:7px;align-items:center;margin-top:12px;font-weight:500;color:var(--txt)"><input type="checkbox" name="save_template" value="1"{}> Save as a reusable crate template</label><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-drop data-action="{close}">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Add to Bill</button></div></form></div>"#,
+        r#"<button class="btn sm" type="submit" name="intent" value="add" style="margin-top:6px">＋ Add Item</button><div style="margin-top:12px"><label for="crate-price">Crate Price ₹ (per crate)</label><input id="crate-price" class="inp num" name="price" inputmode="decimal" value="{}" placeholder="0"><div class="help">Suggested price (sum of contents): ₹{}</div><div class="help">Pieces sell near MRP, Cases at your sell rate. Edit the price if you give a deal.</div></div><label style="display:flex;gap:7px;align-items:center;margin-top:12px;font-weight:500;color:var(--txt)"><input type="checkbox" name="save_template" value="1"{}> Save as a reusable crate template</label><div class="row" style="justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" data-drop data-action="{close}">Cancel</button><button class="btn primary" data-once type="submit" name="intent" value="save">Add to Bill</button></div></form></div>"#,
         esc(&b.price),
         fmt_rupees(view.suggested),
         if b.save_template { " checked" } else { "" },

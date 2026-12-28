@@ -53,6 +53,7 @@ pub(crate) fn sell_four_pieces_of_a_new_pack(trial: &mut Trial, pack: &str) -> P
         .unwrap();
     let owner = trial.projected().unwrap().snapshot.owner.unwrap();
     let po = owner.purchase_orders.iter().map(|po| po.id).max().unwrap();
+    trial.po_receive_open(po).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", &po.to_string()),

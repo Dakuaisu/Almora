@@ -77,6 +77,7 @@ fn draft_post_lost_response_restart_receipt_cash_close_backup_restore_and_image(
             mode: crate::receipts::Mode::Cash,
         })
         .unwrap();
+    trial.cash_new().unwrap();
     trial
         .cash_entry(crate::cashbook::Entry {
             id: String::new(),

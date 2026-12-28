@@ -257,7 +257,7 @@ fn counter_lists_counts_and_recent_bills_without_amounts() {
         .confirm(&mut fixture, Role::Owner, 1)
         .expect("post");
     let core = fixture.counter(Role::Owner, day()).expect("counter");
-    let html = views::counter_screen(&fixture, Role::Owner, day()).expect("counter");
+    let html = views::counter_screen(&fixture, Role::Owner, day(), (0, 0)).expect("counter");
     assert_eq!(core.billed_today_count, 1);
     assert_eq!(core.attention.debtors, 1);
     assert!(html.contains("1 bill billed today · 30-Apr-2025"));
@@ -266,7 +266,7 @@ fn counter_lists_counts_and_recent_bills_without_amounts() {
     assert!(html.contains(r#"<div class="rnm">Synthetic Customer</div><div class="rsub">#1 · 30-Apr-2025</div></span><span class="tag cash">Cash</span>"#));
     assert!(!html.contains('₹'), "Counter carries no amounts");
     // DEC-034: a Manager's Counter is the same (it carries no amounts or profit).
-    let manager = views::counter_screen(&fixture, Role::Manager, day()).expect("counter");
+    let manager = views::counter_screen(&fixture, Role::Manager, day(), (0, 0)).expect("counter");
     assert_eq!(manager, html);
 }
 
@@ -329,7 +329,7 @@ fn screens_display_ddisp_dates_and_forms_keep_iso() {
     assert!(sales.contains("<tr style=\"\"><td>30-Apr-2025</td>"));
     let receipt = views::payment_dialog(&payment_dialog(), None);
     assert!(receipt.contains(r#"type="date" name="date" value="2025-04-30""#));
-    let counter = views::counter_screen(&fixture, Role::Owner, day()).unwrap();
+    let counter = views::counter_screen(&fixture, Role::Owner, day(), (0, 0)).unwrap();
     assert!(counter.contains("1 bill billed today · 30-Apr-2025"));
 }
 

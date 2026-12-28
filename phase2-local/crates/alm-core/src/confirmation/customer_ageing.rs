@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::{
     ConfirmationError, ConfirmationFixture, CustomerLedgerKind, Money, OpeningLedgerKind, Role,
 };
@@ -31,6 +29,20 @@ pub struct AgeingReport {
     pub d30: Money,
     pub d60: Money,
     pub old: Money,
+}
+
+impl AgeingReport {
+    /// A band's share of everything outstanding, in hundredths of a percent (its bar, L2930).
+    pub fn share(&self, band: Money) -> i128 {
+        let total: i128 = [self.d15, self.d30, self.d60, self.old]
+            .iter()
+            .map(|band| i128::from(band.minor_units()))
+            .sum();
+        if total == 0 {
+            return 0;
+        }
+        (i128::from(band.minor_units()) * 20_000 + total) / (total * 2)
+    }
 }
 
 struct Debt {
@@ -69,9 +81,11 @@ impl ConfirmationFixture {
             d60: Money::from_minor_units(0),
             old: Money::from_minor_units(0),
         };
-        let customers: BTreeSet<_> = self.registered_customers.iter().cloned().collect();
+        // In the order they were added, which equal ages and amounts keep.
+        let mut customers: Vec<_> = self.registered_customers.iter().collect();
+        customers.sort_by_key(|id| super::owner_billing::customer_added(id));
         for key in customers {
-            let customer_id = DraftCustomerId::new(key);
+            let customer_id = DraftCustomerId::new(key.clone());
             let ledger = self.customer_ledger_with_opening(role, &customer_id)?;
             let mut debts = Vec::new();
             let mut pool = 0i128;

@@ -126,9 +126,9 @@ pub fn suppliers_screen(
         });
         let _ = write!(
             html,
-            r#"<td>{}</td><td><form id="{form}" data-action="supplier_quotes" data-payload="terms"><input type="hidden" name="product" value="{}">{drawn_quotes}<button class="btn sm" type="submit">Save</button></form></td></tr>"#,
+            r#"<td>{}</td><td><form id="{form}" data-action="supplier_quotes" data-payload="terms"><input type="hidden" name="product" value="{product}">{drawn_quotes}<button class="btn sm" data-once="{product}" type="submit">Save</button></form></td></tr>"#,
             best.unwrap_or_else(|| "—".into()),
-            row.product
+            product = row.product
         );
     }
     Ok(html + "</tbody></table></div></div>")
@@ -146,7 +146,7 @@ fn supplier_form(form: &SupplierContact) -> String {
         )
     });
     let body = format!(
-        r#"<form data-action="supplier_save" data-payload="terms"><input type="hidden" name="id" value="{id}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" autocomplete="off"></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}" autocomplete="off"></label></div><div><label>Note / Area <input class="inp" name="note" value="{}" autocomplete="off"></label></div></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px">{delete}<button class="btn" type="button" data-action="supplier_close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>"#,
+        r#"<form data-action="supplier_save" data-payload="terms"><input type="hidden" name="id" value="{id}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" autocomplete="off"></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}" autocomplete="off"></label></div><div><label>Note / Area <input class="inp" name="note" value="{}" autocomplete="off"></label></div></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px">{delete}<button class="btn" type="button" data-action="supplier_close">Cancel</button><button class="btn primary" data-once type="submit">Save</button></div></form>"#,
         esc(&form.name),
         esc(&form.mobile),
         esc(&form.note),

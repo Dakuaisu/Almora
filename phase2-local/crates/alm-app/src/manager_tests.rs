@@ -326,6 +326,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
         !page.contains("(month)") && page.contains("not closed yet"),
         "{page}"
     );
+    trial.cash_new().unwrap();
     let earlier = crate::screen_tests::entry("", "2025-04-30", "10", "save");
     assert!(trial.cash_entry(earlier).is_err());
     trial
@@ -339,6 +340,7 @@ fn a_manager_sees_balances_adds_customers_records_payments_and_closes_today_only
     let page = trial.render("expenses").unwrap();
     assert!(page.contains("closed") && page.contains("₹70"), "{page}");
     assert!(!page.contains("cash_edit"));
+    trial.cash_new().unwrap();
     assert!(
         trial
             .cash_entry(crate::screen_tests::entry(

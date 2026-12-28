@@ -10,6 +10,7 @@ mod new_bill;
 pub use customer_book::{BalanceSide, CustomerBook, CustomerBookRow, CustomerFilter, is_debtor};
 pub use directory::{
     BillingDirectory, CustomerContact, CustomerFormError, DirectoryCustomer, DirectoryProduct,
+    customer_added,
 };
 pub use new_bill::{NewBillCrate, NewBillItem, NewBillPricing, NewBillPricingError};
 

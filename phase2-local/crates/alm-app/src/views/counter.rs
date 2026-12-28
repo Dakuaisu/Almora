@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, CounterTag};
+use alm_core::projection::{greeting, time_of_day};
 use alm_core::{BillDate, Role};
 
 use super::denied;
@@ -44,10 +45,12 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("<b>{count}</b>{}", if count == 1 { one } else { many })
 }
 
+/// `now` is the device clock and its offset from UTC in minutes.
 pub fn counter_screen(
     fixture: &ConfirmationFixture,
     role: Role,
     today: BillDate,
+    now: (u64, i32),
 ) -> Result<String, ConfirmationError> {
     let counter = match fixture.counter(role, today) {
         Ok(counter) => counter,
@@ -60,8 +63,10 @@ pub fn counter_screen(
         1 => "1 bill billed today".to_owned(),
         n => format!("{n} bills billed today"),
     };
+    let tile = |tab: &str, name: &str| act("sm", &nav(tab), name, "", tab);
     let mut html = format!(
-        r#"<div id="counter"><div class="ctr-hi"><h3>Counter</h3><p>{billed} · {}</p></div><div class="ctr-acts">{}{}</div><div class="ctr-tiles">{}</div>"#,
+        r#"<div id="counter"><div class="ctr-hi"><h3>{}</h3><p>{billed} · {}</p></div><div class="ctr-acts">{}{}{}</div><div class="ctr-tiles">{}</div>"#,
+        greeting(now.0, now.1),
         today.display(),
         act(
             "primary",
@@ -77,14 +82,24 @@ pub fn counter_screen(
             "Settle udhaar",
             "receipt"
         ),
-        act("sm", &nav("sales"), "Sales", "", "sales")
-            + &act("sm", &nav("customers"), "Customers", "", "customers"),
+        act(
+            "",
+            &nav("ratelist"),
+            "Rate List",
+            "Send today's prices",
+            "ratelist"
+        ),
+        tile("sales", "Sales")
+            + &tile("stock", "Stock")
+            + &tile("purchases", "Purchase Orders")
+            + &tile("customers", "Customers"),
     );
     html += r#"<div class="ctr-sec">Needs attention</div><div class="ctr-flag">"#;
     let attention = counter.attention;
-    let flag = |class: &str, ico: String, text: String| {
+    // Each opens the screen that answers it.
+    let flag = |class: &str, ico: String, text: String, tab: &str| {
         format!(
-            r#"<div class="flag {class}"><span class="fi">{ico}</span><span>{text}</span></div>"#
+            r#"<button class="flag {class}" type="button" data-action="screen" data-tab="{tab}"><span class="fi">{ico}</span><span>{text}</span></button>"#
         )
     };
     if attention.low_stock > 0 {
@@ -96,6 +111,7 @@ pub fn counter_screen(
                 " item needs reordering",
                 " items need reordering",
             ),
+            "reorder",
         );
     }
     if attention.open_purchase_orders > 0 {
@@ -107,6 +123,7 @@ pub fn counter_screen(
                 " order awaiting goods",
                 " orders awaiting goods",
             ),
+            "purchases",
         );
     }
     if attention.debtors > 0 {
@@ -122,10 +139,10 @@ pub fn counter_screen(
         );
     }
     if attention.low_stock + attention.open_purchase_orders + attention.debtors == 0 {
-        html += &flag(
-            "ok",
-            icon("check", 15),
-            "Nothing needs attention right now".into(),
+        let _ = write!(
+            html,
+            r#"<div class="flag ok"><span class="fi">{}</span><span>Nothing needs attention right now</span></div>"#,
+            icon("check", 15)
         );
     }
     html += r#"</div><div class="ctr-sec">Recent bills</div><div class="card" style="padding:0;overflow:hidden">"#;
@@ -133,10 +150,12 @@ pub fn counter_screen(
         html += r#"<div class="empty" style="padding:34px 20px"><div class="big">🧾</div>No bills yet — tap New Bill to make the first one.</div>"#;
     }
     for row in recents {
-        let name = row.customer.as_deref().unwrap_or("—");
-        let when = row
-            .date
-            .map_or_else(String::new, alm_core::BillDate::display);
+        let name = row.customer.as_deref();
+        // Today's bills by the time they were made, older ones by their date (L2424).
+        let when = match row.created_ms {
+            Some(ms) if row.date == Some(today) => time_of_day(ms, now.1),
+            _ => row.date.map_or_else(String::new, BillDate::display),
+        };
         let (tag, label) = match row.tag {
             CounterTag::Credit => ("credit", "Credit"),
             CounterTag::Cash => ("cash", "Cash"),
@@ -147,8 +166,8 @@ pub fn counter_screen(
             // `showInvoice(s)` (HTML L2431): the saved bill.
             r#"<button class="rbill" type="button" data-action="print_open" data-q="estimate" data-id="{}" data-from="counter"><span class="rav">{}</span><span style="flex:1;min-width:0"><div class="rnm">{}</div><div class="rsub">#{} · {when}</div></span><span class="tag {tag}">{label}</span></button>"#,
             row.bill.draft_id,
-            esc(&initials(name)),
-            esc(name),
+            esc(&initials(name.unwrap_or("?"))),
+            esc(name.unwrap_or("—")),
             row.bill.invoice
         );
     }

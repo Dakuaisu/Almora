@@ -51,8 +51,11 @@ pub enum CounterTag {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterRecent {
     pub bill: CounterBill,
+    /// `None` without a name, an empty one included.
     pub customer: Option<String>,
     pub date: Option<BillDate>,
+    /// When the authority first posted it (`s.created`), in milliseconds.
+    pub created_ms: Option<u64>,
     pub tag: CounterTag,
 }
 
@@ -153,7 +156,7 @@ impl ConfirmationFixture {
                 let customer = match review.draft().customer() {
                     DraftCustomer::Unassigned => None,
                     DraftCustomer::Typed(name) | DraftCustomer::Selected { name, .. } => {
-                        Some(name.clone())
+                        Some(name.clone()).filter(|name| !name.is_empty())
                     }
                 };
                 let tag = match review.mode() {
@@ -165,6 +168,10 @@ impl ConfirmationFixture {
                     bill: *bill,
                     customer,
                     date: review.draft().bill_date(),
+                    created_ms: self
+                        .bill_creation_key(bill.draft_id)
+                        .map(CreationKey::value)
+                        .filter(|ms| *ms > 0),
                     tag,
                 })
             })

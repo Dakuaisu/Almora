@@ -334,7 +334,7 @@ fn cancel_and_delete_ask_first() {
         super::gst_cancel_open(State::for_test(&state, "gst_cancel_open").unwrap(), id(1)).unwrap();
     assert!(html.contains(r#"aria-label="Cancel this GST invoice?""#));
     assert!(html.contains("It will be marked CANCELLED but kept in the list (the invoice number stays used, for a clean sequence). Stock and dues are not affected."));
-    assert!(html.contains(r#"<button class="btn danger" type="button" data-action="gst_cancel" data-id="1">Yes, continue</button>"#));
+    assert!(html.contains(r#"<button class="btn danger" type="button" data-once data-action="gst_cancel" data-id="1">Yes, continue</button>"#));
     let html = super::gst_ask_close(State::for_test(&state, "gst_ask_close").unwrap()).unwrap();
     assert!(!html.contains("screen-modal"));
     let html =

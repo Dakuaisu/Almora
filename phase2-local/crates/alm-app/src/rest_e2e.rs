@@ -215,6 +215,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
         })
         .unwrap();
     assert_eq!(trial.message, "Payment of ₹10 recorded ✓");
+    trial.cash_new().unwrap();
     trial
         .cash_entry(entry("", "2025-04-30", "30", "save"))
         .unwrap();
@@ -256,6 +257,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
         .po_form_save_as("Synthetic Wholesale", "2025-04-30", "rest")
         .unwrap();
     for (qty, rate) in [("4", "69"), ("3", "71.50")] {
+        trial.po_receive_open(0).unwrap();
         trial
             .po_receive_save(map(&[
                 ("po", "0"),
@@ -1174,6 +1176,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
         .id
         .index();
     trial.render("purchases").unwrap();
+    trial.po_receive_open(u64::try_from(po).unwrap()).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", &po.to_string()),
@@ -1207,6 +1210,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
             note: String::new(),
         })
         .unwrap();
+    trial.cash_new().unwrap();
     trial
         .cash_entry(entry("", &today.to_string(), "100", "save"))
         .unwrap();
@@ -2334,6 +2338,7 @@ fn a_purchase_order_is_deleted_through_rest() {
         ("qty_0", "4"),
         ("rate_0", "36"),
     ];
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(
             terms

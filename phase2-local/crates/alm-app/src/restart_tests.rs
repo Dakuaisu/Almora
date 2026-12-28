@@ -94,6 +94,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
     trial
         .po_form_save_as("Synthetic Traders", "2025-04-30", "restart")
         .unwrap();
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(map(&[
             ("po", "0"),
@@ -167,6 +168,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
             note: "dropped".into(),
         })
         .unwrap();
+    trial.cash_new().unwrap();
     trial
         .cash_entry(entry("", "2025-04-30", "25", "save"))
         .unwrap();

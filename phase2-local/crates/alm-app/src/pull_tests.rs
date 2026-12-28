@@ -283,7 +283,11 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
         crate::stock::stock_log_close(cmd(&state, "stock_log_close"))
     });
     check_zero("customer_open", &mut || {
-        crate::customers::customer_open(cmd(&state, "customer_open"), "batch1-customer".into())
+        crate::customers::customer_open(
+            cmd(&state, "customer_open"),
+            "batch1-customer".into(),
+            None,
+        )
     });
     check_zero("customer_close", &mut || {
         crate::customers::customer_close(cmd(&state, "customer_close"))
@@ -722,6 +726,11 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     });
 
     // Received purchase order.
+    crate::purchases::po_receive(
+        cmd(&state, "po_receive"),
+        from_json(json!(po_index.to_string())),
+    )
+    .unwrap();
     check_count("po_receive_save", 1, &mut || {
         crate::purchases::po_receive_save(
             cmd(&state, "po_receive_save"),

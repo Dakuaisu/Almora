@@ -56,7 +56,7 @@ pub fn po_form(form: &PoForm) -> String {
     }
     let _ = write!(
         html,
-        r#"<button class="btn sm" type="submit" name="intent" value="add" style="margin-top:8px">＋ Add Item</button><div class="field" style="margin-top:12px"><label>Note <input class="inp" name="note" value="{}"></label></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" type="submit" name="intent" value="save"><span class="bi">{}</span>Save Purchase Order</button></div></form>"#,
+        r#"<button class="btn sm" type="submit" name="intent" value="add" style="margin-top:8px">＋ Add Item</button><div class="field" style="margin-top:12px"><label>Note <input class="inp" name="note" value="{}"></label></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-once type="submit" name="intent" value="save"><span class="bi">{}</span>Save Purchase Order</button></div></form>"#,
         esc(&form.note),
         super::icons::icon("save", 15),
     );

@@ -1,7 +1,8 @@
 //! Dashboard: ALM_Business_Manager.html L2457–2500 (dashRange), L2689–2984 (VIEWS.dashboard),
 //! L2574–2579 (AGE_BANDS). Windows and totals come from `ConfirmationFixture::dashboard`, deltas,
 //! rates, packets, top lists and chart geometry from `dashboard_insights`, receivables/top debtors
-//! from `customer_book`, bands from `customer_ageing`. Charts are inline SVG (no JS charting).
+//! from `customer_book`, bands and their bars from `customer_ageing`. Charts are inline SVG (no JS
+//! charting).
 use std::fmt::Write as _;
 
 use alm_core::confirmation::owner_billing::{BillingDirectory, CustomerFilter};
@@ -16,7 +17,10 @@ use crate::gst_print::esc;
 use crate::quantity_display::packet_ratio;
 use crate::refusal;
 
+mod breakdown;
 mod charts;
+
+pub use breakdown::collected_list;
 
 fn chip(delta: Delta) -> String {
     let (class, text) = delta.chip();
@@ -28,30 +32,54 @@ fn chip(delta: Delta) -> String {
     format!(r#"<span class="delta {class}">{arrow}{text}</span>"#)
 }
 
-/// The list a Dashboard card opens (HTML `udhaarBreakdown` L3252, `udhaarAgeDetail` L2581).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What is open over the Dashboard: the list a card opens (HTML `profitBreakdown` L3042,
+/// `collectedBreakdown` L3151, `udhaarBreakdown` L3252, `udhaarAgeDetail` L2581), or the ledger
+/// of the customer with this ID.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DashDetail {
+    Profit,
+    Collected,
     Receivables,
     Band(AgeingBucket),
+    Ledger(String),
 }
 
-const BANDS: [(AgeingBucket, &str, &str); 4] = [
-    (AgeingBucket::D15, "d15", "0–15 days"),
-    (AgeingBucket::D30, "d30", "16–30 days"),
-    (AgeingBucket::D60, "d60", "31–60 days"),
-    (AgeingBucket::Old, "old", "60+ days"),
+const BANDS: [(AgeingBucket, &str, &str, &str); 4] = [
+    (AgeingBucket::D15, "d15", "0–15 days", "good"),
+    (AgeingBucket::D30, "d30", "16–30 days", "brand"),
+    (AgeingBucket::D60, "d60", "31–60 days", "warn"),
+    (AgeingBucket::Old, "old", "60+ days", "bad"),
 ];
 
 impl DashDetail {
+    /// The list a card names; a ledger opens by its customer (`customer_open`).
     pub fn parse(q: &str) -> Option<Self> {
-        if q == "receivables" {
-            return Some(Self::Receivables);
+        match q {
+            "profit" => Some(Self::Profit),
+            "collected" => Some(Self::Collected),
+            "receivables" => Some(Self::Receivables),
+            _ => BANDS
+                .iter()
+                .find(|(_, key, ..)| *key == q)
+                .map(|(bucket, ..)| Self::Band(*bucket)),
         }
-        BANDS
-            .iter()
-            .find(|(_, key, _)| *key == q)
-            .map(|(bucket, ..)| Self::Band(*bucket))
     }
+}
+
+/// `dashRange`'s names for the period and for the one before it.
+pub const fn period_labels(period: DashboardPeriod) -> (&'static str, &'static str) {
+    match period {
+        DashboardPeriod::Today => ("today", "yesterday"),
+        DashboardPeriod::Week => ("last 7 days", "previous 7 days"),
+        DashboardPeriod::Month => ("this month", "last month"),
+    }
+}
+
+/// `tableWrap`'s row for a table with nothing in it (L2287).
+fn empty_row(columns: u8, text: &str) -> String {
+    format!(
+        r#"<tr><td colspan="{columns}"><div class="empty"><div class="big">📭</div>{text}</div></td></tr>"#
+    )
 }
 
 fn whatsapp(id: &str, mobile: &str) -> String {
@@ -64,15 +92,30 @@ fn whatsapp(id: &str, mobile: &str) -> String {
     )
 }
 
-fn stat(label: &str, value: &str, sub: &str) -> String {
-    stat_with(label, value, sub, "")
+/// A figure and its words; one that opens a list (`opens`) is a button.
+fn stat(label: &str, value: &str, sub: &str, delta: &str, opens: Option<&str>) -> String {
+    let private = if value.starts_with('₹') { "priv" } else { "" };
+    let (tag, tap) = opens.map_or_else(
+        || ("div", String::new()),
+        |list| {
+            (
+                "button",
+                format!(r#" tapme" type="button" data-action="dash_detail" data-q="{list}"#),
+            )
+        },
+    );
+    format!(
+        r#"<{tag} class="stat{tap}"><div class="sl">{label}</div><div class="sv"><span class="{private}">{value}</span>{delta}</div><div class="ss">{}</div></{tag}>"#,
+        esc(sub)
+    )
 }
 
-fn stat_with(label: &str, value: &str, sub: &str, delta: &str) -> String {
-    let private = if value.starts_with('₹') { "priv" } else { "" };
+/// A customer's name that opens the ledger over the Dashboard.
+fn ledger_link(id: &str, name: &str) -> String {
     format!(
-        r#"<div class="stat"><div class="sl">{label}</div><div class="sv"><span class="{private}">{value}</span>{delta}</div><div class="ss">{}</div></div>"#,
-        esc(sub)
+        r#"<button class="list-link" type="button" data-action="customer_open" data-id="{}" data-from="dashboard">{}</button>"#,
+        esc(id),
+        esc(name)
     )
 }
 
@@ -82,18 +125,14 @@ pub fn dashboard_screen(
     role: Role,
     today: BillDate,
     period: DashboardPeriod,
-    detail: Option<DashDetail>,
+    detail: Option<&DashDetail>,
 ) -> Result<String, String> {
     let dashboard = match fixture.dashboard(role, today, period) {
         Ok(dashboard) => dashboard,
         Err(DashboardError::AccessDenied) => return Ok(denied("Dashboard")),
         Err(error) => return Err(refusal(error)),
     };
-    let (label, prior_label) = match period {
-        DashboardPeriod::Today => ("today", "yesterday"),
-        DashboardPeriod::Week => ("last 7 days", "previous 7 days"),
-        DashboardPeriod::Month => ("this month", "last month"),
-    };
+    let (label, prior_label) = period_labels(period);
     let cur = &dashboard.current;
     let insights = fixture
         .dashboard_insights(role, today, period)
@@ -127,36 +166,44 @@ pub fn dashboard_screen(
         cur.window.end.display(),
     );
     html += &match &insights.profit {
-        Some((profit, delta, margin)) => stat_with(
+        Some((profit, delta, margin)) => stat(
             "Profit",
             &money_r(*profit),
-            &format!("{margin}% margin · estimated from FIFO cost"),
+            &format!("{margin}% margin · tap for breakdown"),
             &chip(*delta),
+            Some("profit"),
         ),
-        None => stat("Profit", "Unavailable", "estimated from FIFO cost"),
+        None => stat(
+            "Profit",
+            "Unavailable",
+            "estimated from FIFO cost",
+            "",
+            None,
+        ),
     };
-    // The amounts in the sub-line are masked with privacy on, as every ₹ figure is.
-    let _ = write!(
-        html,
-        r#"<div class="stat"><div class="sl">Collected</div><div class="sv"><span class="priv">{}</span>{}</div><div class="ss">{}% of what you billed · bills <span class="priv">{}</span> · receipts <span class="priv">{}</span></div></div>"#,
-        money_r(cur.collected),
-        chip(insights.collected_delta),
-        insights.collection_rate,
-        money_r(cur.bill_paid),
-        money_r(cur.receipts)
+    html += &stat(
+        "Collected",
+        &money_r(cur.collected),
+        &format!(
+            "{}% of what you billed · tap for detail",
+            insights.collection_rate
+        ),
+        &chip(insights.collected_delta),
+        Some("collected"),
     );
-    // A tappable card (HTML `stat(…, udhaarBreakdown)`).
-    let _ = write!(
-        html,
-        r#"<button class="stat tapme" type="button" data-action="dash_detail" data-q="receivables"><div class="sl">Receivables</div><div class="sv"><span class="priv">{}</span></div><div class="ss">{} customers owe · tap for the list</div></button>"#,
-        money_r(book.receivable),
-        book.debtors
+    html += &stat(
+        "Receivables",
+        &money_r(book.receivable),
+        &format!("{} customers owe · tap for the list", book.debtors),
+        "",
+        Some("receivables"),
     );
-    html += &stat_with(
+    html += &stat(
         "Packets Sold",
         &format!("{} pkt", packet_ratio(insights.exact_packets)),
         &format!("packets billed · {label}"),
         &chip(insights.packets_delta),
+        None,
     );
     let mix = insights.pay_mix.as_ref().map_or_else(
         || r#"<div class="empty" style="height:230px;display:grid;place-items:center">No sales in this period</div>"#.to_owned(),
@@ -190,9 +237,8 @@ pub fn dashboard_screen(
     for row in top {
         let _ = write!(
             html,
-            r#"<div class="mini"><button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button><span class="row" style="gap:8px"><b class="neg priv">{}</b>{}</span></div>"#,
-            esc(&row.customer.id),
-            esc(&row.customer.name),
+            r#"<div class="mini">{}<span class="row" style="gap:8px"><b class="neg priv">{}</b>{}</span></div>"#,
+            ledger_link(&row.customer.id, &row.customer.name),
             money_r(row.balance),
             whatsapp(&row.customer.id, &row.customer.mobile)
         );
@@ -202,25 +248,25 @@ pub fn dashboard_screen(
     if ageing.rows.is_empty() {
         html += r#"<div class="empty">Nothing outstanding 🎉</div>"#;
     } else {
-        for ((_, key, band), value) in BANDS
-            .iter()
-            .zip([ageing.d15, ageing.d30, ageing.d60, ageing.old])
-        {
+        let values = [ageing.d15, ageing.d30, ageing.d60, ageing.old];
+        for ((_, key, band, color), value) in BANDS.iter().zip(values) {
+            let share = ageing.share(value);
+            let row = format!(
+                r#"<span class="al">{band}</span><span class="ab"><span style="width:{}.{:02}%;background:var(--{color})"></span></span><span class="av priv">{}</span>"#,
+                share / 100,
+                share % 100,
+                money_r(value)
+            );
             // An empty band has nothing to open (`val > 0.5`).
-            if value.minor_units() > 50 {
-                let _ = write!(
-                    html,
-                    r#"<button class="agerow tapme" type="button" title="See who owes this — {band}" data-action="dash_detail" data-q="{key}"><span class="al">{band}</span><span class="av priv">{}</span></button>"#,
-                    money_r(value)
-                );
+            html += &if value.minor_units() > 50 {
+                format!(
+                    r#"<button class="agerow tapme" type="button" title="See who owes this — {band}" data-action="dash_detail" data-q="{key}">{row}</button>"#
+                )
             } else {
-                let _ = write!(
-                    html,
-                    r#"<div class="agerow"><span class="al">{band}</span><span class="av priv">{}</span></div>"#,
-                    money_r(value)
-                );
-            }
+                format!(r#"<div class="agerow">{row}</div>"#)
+            };
         }
+        html += r#"<div class="help" style="margin-top:12px">Tap a band to see exactly who owes it, from which bill and when. Payments clear the oldest bill first, so anything sitting in 60+ days has genuinely been outstanding that long.</div>"#;
     }
     let _ = write!(
         html,
@@ -236,13 +282,7 @@ pub fn dashboard_screen(
             .find(|row| row.customer.name == name.as_str());
         let name_html = link.map_or_else(
             || format!("<span>{}</span>", esc(name)),
-            |row| {
-                format!(
-                    r#"<button class="list-link" type="button" data-action="customer_open" data-id="{}">{}</button>"#,
-                    esc(&row.customer.id),
-                    esc(name)
-                )
-            },
+            |row| ledger_link(&row.customer.id, name),
         );
         let _ = write!(
             html,
@@ -251,11 +291,13 @@ pub fn dashboard_screen(
         );
     }
     html += "</div></div></div>";
-    match detail {
-        Some(DashDetail::Receivables) => html += &receivables(fixture, &book)?,
-        Some(DashDetail::Band(bucket)) => html += &band(fixture, directory, &ageing, bucket)?,
-        None => {}
-    }
+    html += &match detail {
+        Some(DashDetail::Profit) => breakdown::profit(fixture, role, today, period)?,
+        Some(DashDetail::Receivables) => receivables(fixture, &book)?,
+        Some(DashDetail::Band(bucket)) => band(fixture, directory, &ageing, *bucket)?,
+        // The caller draws these: they need the device's clock and the customer's contact.
+        Some(DashDetail::Collected | DashDetail::Ledger(_)) | None => String::new(),
+    };
     Ok(html)
 }
 
@@ -281,21 +323,17 @@ fn receivables(
     fixture: &ConfirmationFixture,
     book: &alm_core::confirmation::owner_billing::CustomerBook,
 ) -> Result<String, String> {
-    // Whole rupees, as `custBalanceMap` (L1125): ₹0.30 due is no udhaar.
-    let whole = |r: &&alm_core::confirmation::owner_billing::CustomerBookRow| {
-        r.balance.rounded_rupees().saturating_mul(100)
-    };
-    let mut rows: Vec<_> = book.rows.iter().filter(|r| whole(r) != 0).collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(whole(r)));
+    let rows = book.running();
     let mut html = String::from(
         r#"<div class="help" style="margin-bottom:8px">Everyone with a running balance — tap a name for the full ledger, WA to send a reminder.</div><div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Customer</th><th>Mobile</th><th>Last payment</th><th class="num">Balance</th><th class="num">Actions</th></tr></thead><tbody>"#,
     );
     if rows.is_empty() {
-        html += r#"<tr><td colspan="5"><div class="empty">No pending udhaar 🎉</div></td></tr>"#;
+        html += &empty_row(5, "No pending udhaar 🎉");
     }
     let (mut owe, mut receivable, mut advances) = (0, 0_i64, 0_i64);
     for row in &rows {
-        let paise = whole(row);
+        // Whole rupees, as `custBalanceMap` (L1125): ₹0.30 due is no udhaar.
+        let paise = row.balance.rounded_rupees().saturating_mul(100);
         let balance = if paise > 0 {
             owe += 1;
             receivable += paise;
@@ -357,7 +395,7 @@ fn band(
     let label = BANDS
         .iter()
         .find(|(b, ..)| *b == bucket)
-        .map_or("", |(.., label)| *label);
+        .map_or("", |(_, _, label, _)| *label);
     let mut rows: Vec<_> = ageing.rows.iter().filter(|r| r.bucket == bucket).collect();
     rows.sort_by_key(|r| {
         (
@@ -370,7 +408,7 @@ fn band(
         label.to_lowercase()
     );
     if rows.is_empty() {
-        html += r#"<tr><td colspan="7"><div class="empty">Nothing in this band</div></td></tr>"#;
+        html += &empty_row(7, "Nothing in this band");
     }
     let mut total = 0_i64;
     for row in &rows {

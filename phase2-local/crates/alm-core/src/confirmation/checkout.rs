@@ -135,6 +135,18 @@ impl Review {
         })
     }
 
+    /// An ordinary line's rate for each unit it was sold in.
+    pub(super) fn line_price(&self, index: usize) -> Result<Money, ConfirmationError> {
+        let price = match &self.checkout {
+            Some(terms) => terms.lines.get(index).map(|line| match line.unit {
+                SaleUnit::Case => line.product.case_price,
+                SaleUnit::Piece => line.product.piece_price,
+            }),
+            None => self.prices.get(index).copied(),
+        };
+        price.ok_or(ConfirmationError::InvalidDraft)
+    }
+
     pub(super) fn line_values(&self, index: usize) -> Result<(u32, Money), ConfirmationError> {
         let line = self
             .draft

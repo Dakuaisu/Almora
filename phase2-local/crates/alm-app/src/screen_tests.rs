@@ -253,11 +253,13 @@ fn cash_book_renders_core_system_figures_differences_and_month_totals() {
     );
 
     trial.set_owner(false).unwrap();
+    trial.cash_new().unwrap();
     assert!(
         trial
             .cash_entry(entry("", "2025-04-30", "1", "save"))
             .is_err()
     );
+    trial.cash_form = None;
     // DEC-034: a Manager's Cash Book is today's: no month totals and no edit of a closed day.
     let html = trial.render("expenses").unwrap();
     assert!(!html.contains("role=\"alert\""), "{html}");
@@ -318,9 +320,28 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         r#"<div class="sl">Collected</div><div class="sv"><span class="priv">₹20</span>"#
     ));
     assert!(html.contains(r#"<button class="stat tapme" type="button" data-action="dash_detail" data-q="receivables"><div class="sl">Receivables</div><div class="sv"><span class="priv">₹321</span></div><div class="ss">2 customers owe · tap for the list</div></button>"#));
+    // ₹70 and ₹250.50 of ₹320.50, as bars; an empty band has none and opens nothing.
+    assert_eq!(
+        (ageing.d15.minor_units(), ageing.old.minor_units()),
+        (7_000, 25_050)
+    );
+    let bar = |width: &str, color: &str| {
+        format!(
+            r#"<span class="ab"><span style="width:{width}%;background:var(--{color})"></span></span>"#
+        )
+    };
     assert!(html.contains(&format!(
-        r#"<span class="al">0–15 days</span><span class="av priv">{}</span>"#,
+        r#"<span class="al">0–15 days</span>{}<span class="av priv">{}</span>"#,
+        bar("21.84", "good"),
         money_r(ageing.d15)
+    )));
+    assert!(html.contains(&format!(
+        r#"<div class="agerow"><span class="al">31–60 days</span>{}<span class="av priv">₹0</span></div>"#,
+        bar("0.00", "warn")
+    )));
+    assert!(html.contains(&format!(
+        r#"<span class="al">60+ days</span>{}<span class="av priv">₹251</span></button>"#,
+        bar("78.16", "bad")
     )));
     assert!(html.find("Synthetic Market").unwrap() < html.find("Synthetic Customer").unwrap());
 
@@ -334,10 +355,11 @@ fn dashboard_renders_core_window_totals_profit_receivables_and_ageing() {
         None,
     )
     .expect("today");
-    // The sub-line's amounts are masked with privacy on.
+    // Nothing was billed, so there is no rate; the sub-line has no amount to mask.
     assert!(html.contains(
-        r#"bills <span class="priv">₹0</span> · receipts <span class="priv">₹31</span>"#
+        r#"<div class="sl">Collected</div><div class="sv"><span class="priv">₹31</span><span class="delta "#
     ));
+    assert!(html.contains(r#"<div class="ss">0% of what you billed · tap for detail</div>"#));
     assert!(html.contains(r#"<span>Online</span><b class="priv">₹31</b>"#));
 
     let manager = views::dashboard_screen(
@@ -782,6 +804,7 @@ fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
         ("qty_0", "3"),
         ("rate_0", "36"),
     ];
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(
             terms
@@ -887,12 +910,15 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
     };
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(receive("2025-05-01", "3", "36"))
         .unwrap();
+    trial.po_receive_open(0).unwrap();
     trial
         .po_receive_save(receive("2025-05-03", "4", "37.50"))
         .unwrap();
+    trial.po_receive_open(0).unwrap();
     assert!(
         trial
             .po_receive_save(receive("2025-05-03", "0", ""))

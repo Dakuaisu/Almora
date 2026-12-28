@@ -33,17 +33,15 @@ pub fn customers_filter(state: State<'_, AppState>, terms: Filter) -> Result<Str
     })
 }
 
+/// The ledger, over the Dashboard when opened from its own names, else over Customers.
 #[tauri::command(async)]
-pub fn customer_open(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    with(&state, "customers", |trial| {
-        trial.require_owner()?;
-        trial
-            .directory
-            .customer(&trial.posted, &id)
-            .map_err(refusal)?;
-        trial.customers.open = Some(id);
-        trial.dash_detail = None;
-        Ok(())
+pub fn customer_open(
+    state: State<'_, AppState>,
+    id: String,
+    from: Option<String>,
+) -> Result<String, String> {
+    crate::with_screen(&state, |trial| {
+        trial.customer_open(id, from.as_deref() == Some("dashboard"))
     })
 }
 
@@ -119,6 +117,25 @@ fn form_refusal(error: CustomerFormError) -> String {
 }
 
 impl crate::Trial {
+    /// Opens the ledger and names the screen it is over.
+    pub(crate) fn customer_open(
+        &mut self,
+        id: String,
+        dashboard: bool,
+    ) -> Result<&'static str, String> {
+        self.require_owner()?;
+        self.directory
+            .customer(&self.posted, &id)
+            .map_err(refusal)?;
+        if dashboard {
+            self.dash_detail = Some(crate::views::DashDetail::Ledger(id));
+            return Ok("dashboard");
+        }
+        self.customers.open = Some(id);
+        self.dash_detail = None;
+        Ok("customers")
+    }
+
     pub(crate) fn customer_edit(&mut self, id: &str) -> Result<(), String> {
         self.require(alm_core::permissions::Capability::SaveCustomer)?;
         let form = if id == "new" {

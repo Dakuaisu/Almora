@@ -21,6 +21,8 @@ mod cashbook;
 mod commands;
 mod copy;
 #[cfg(test)]
+mod counter_dashboard_tests;
+#[cfg(test)]
 mod crate_builder_tests;
 mod crates;
 mod credentials;
@@ -53,6 +55,8 @@ mod legacy_import;
 #[cfg(test)]
 mod manager_tests;
 mod navigation;
+#[cfg(test)]
+mod once_tests;
 mod order;
 #[cfg(test)]
 mod order_groups_tests;

@@ -3,8 +3,8 @@
 //! (L1669–1745) and donut (L1833–1870), as numbers for a renderer to draw.
 use super::{DashboardError, DashboardPeriod, DashboardWindow, windows};
 use crate::confirmation::image_handoff::format_amount;
-use crate::confirmation::{ConfirmationFixture, PacketRatio, ReceiptMode, SalesPeriod};
-use crate::{BillDate, DraftCustomer, Money, Role, SaleUnit};
+use crate::confirmation::{ConfirmationFixture, PacketRatio, ReceiptMode};
+use crate::{BillDate, DraftCustomer, Money, Role};
 
 /// `deltaChip(cur, prev)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,8 +102,8 @@ pub struct DashboardInsights {
     pub packets_delta: Delta,
     /// `moneyR(cur.avg)`: sales per bill rounded to whole rupees.
     pub average: Money,
-    /// `Math.round(collected / sales * 100)`, 0 without sales.
-    pub collection_rate: u64,
+    /// `Math.round(collected / sales * 100)`, 0 without sales; negative when more was paid back.
+    pub collection_rate: i64,
     /// Owner-only: profit, its delta and `margin.toFixed(1)`; `None` when unavailable.
     pub profit: Option<(Money, Delta, String)>,
     pub top_products: Vec<TopProduct>,
@@ -201,22 +201,15 @@ impl ConfirmationFixture {
         let collection_rate = if cur.sales == 0 {
             0
         } else {
-            u64::try_from(round_div(
+            i64::try_from(round_div(
                 i128::from(cur.collected) * 100,
                 i128::from(cur.sales),
             ))
-            .unwrap_or(0)
+            .map_err(|_| DashboardError::Overflow)?
         };
         let profit_of = |window: DashboardWindow| {
-            self.sales_history_for_reports(
-                role,
-                today,
-                SalesPeriod::Custom((Some(window.start), Some(window.end))),
-                "",
-            )
-            .ok()
-            .and_then(|history| history.profit.ok())
-            .map(|profit| profit.profit)
+            self.window_profit(role, today, window)
+                .map(|profit| profit.profit)
         };
         let profit = match (profit_of(current), profit_of(prior)) {
             (Some(now), Some(before)) => {
@@ -283,7 +276,12 @@ impl ConfirmationFixture {
             collected: collected.minor_units(),
             ..Window::default()
         };
-        for (id, (review, receipt, _)) in &self.current_sales {
+        // Newest first, as `DB.sales` is kept: equal products and customers stay in that order.
+        for (id, _) in self.first_posts.iter().rev() {
+            let (review, receipt, _) = self
+                .current_sales
+                .get(id)
+                .ok_or(DashboardError::UnsupportedRecord)?;
             let cancelled = self.lifecycle.get(id).is_some_and(|(c, _)| *c);
             let Some(date) = review.draft.bill_date() else {
                 continue;
@@ -333,23 +331,9 @@ impl ConfirmationFixture {
                 let quantity =
                     PacketRatio::new(u128::from(demand.pieces()), u128::from(demand.pack().get()));
                 let amount = if let Some(line) = review.draft.lines().get(index) {
-                    let price = match &review.checkout {
-                        Some(terms) => {
-                            let terms = terms
-                                .lines
-                                .get(index)
-                                .ok_or(DashboardError::UnsupportedRecord)?;
-                            match terms.unit {
-                                SaleUnit::Case => terms.product.case_price,
-                                SaleUnit::Piece => terms.product.piece_price,
-                            }
-                        }
-                        None => *review
-                            .prices
-                            .get(index)
-                            .ok_or(DashboardError::UnsupportedRecord)?,
-                    };
-                    price
+                    review
+                        .line_price(index)
+                        .map_err(|_| DashboardError::UnsupportedRecord)?
                         .minor_units()
                         .checked_mul(i64::from(line.quantity().get()))
                         .ok_or(DashboardError::Overflow)?

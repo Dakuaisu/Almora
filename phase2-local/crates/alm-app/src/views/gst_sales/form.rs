@@ -157,7 +157,7 @@ pub fn gst_form(
     let save = crate::views::icons::icon("save", 15);
     let _ = write!(
         html,
-        r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" style="padding:11px 22px" type="submit" name="intent" value="save"><span class="bi">{save}</span>Save &amp; View Invoice</button></div></form></div>"#
+        r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-action="gst_back">Cancel</button><button class="btn primary" style="padding:11px 22px" data-once type="submit" name="intent" value="save"><span class="bi">{save}</span>Save &amp; View Invoice</button></div></form></div>"#
     );
     Ok(html)
 }

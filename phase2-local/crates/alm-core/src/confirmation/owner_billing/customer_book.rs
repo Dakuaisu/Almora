@@ -65,15 +65,28 @@ pub struct CustomerBook {
 }
 
 impl CustomerBook {
-    /// The Dashboard's top debtors: debtor rows by descending balance, at most `count`.
+    /// The Dashboard's top debtors: the largest balances, at most `count`.
     pub fn top_debtors(&self, count: usize) -> Vec<&CustomerBookRow> {
+        let mut rows = self.running();
+        rows.retain(|row| is_debtor(row.balance));
+        rows.truncate(count);
+        rows
+    }
+
+    /// Everyone with a running balance (`udhaarBreakdown`, L3258), largest first in whole
+    /// rupees; equal balances in the order the customers were added.
+    pub fn running(&self) -> Vec<&CustomerBookRow> {
         let mut rows: Vec<_> = self
             .rows
             .iter()
-            .filter(|row| is_debtor(row.balance))
+            .filter(|row| row.balance.rounded_rupees() != 0)
             .collect();
-        rows.sort_by_key(|row| std::cmp::Reverse(row.balance.minor_units()));
-        rows.truncate(count);
+        rows.sort_by_key(|row| {
+            (
+                std::cmp::Reverse(row.balance.rounded_rupees()),
+                row.customer.added(),
+            )
+        });
         rows
     }
 }

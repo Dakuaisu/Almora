@@ -573,23 +573,43 @@ pub fn activity_time(ms: u64, utc_offset_minutes: i32) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let local = i64::try_from(ms / 1000).unwrap_or(0) + i64::from(utc_offset_minutes) * 60;
-    let Some(date) = civil_date(local.div_euclid(86_400)) else {
+    let Some(date) = local_date(ms, utc_offset_minutes) else {
         return "?".to_owned();
     };
-    let minute = local.rem_euclid(86_400) / 60;
+    let (_, month, day) = date.parts();
+    format!(
+        "{day:02} {}, {}",
+        MONTHS[usize::from(month) - 1],
+        time_of_day(ms, utc_offset_minutes)
+    )
+}
+
+/// `toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit"})` at the device's offset
+/// from UTC, e.g. "03:15 pm".
+pub fn time_of_day(ms: u64, utc_offset_minutes: i32) -> String {
+    let minute = local_minute(ms, utc_offset_minutes);
     let (hour, period) = match minute / 60 {
         0 => (12, "am"),
         h @ 1..=11 => (h, "am"),
         12 => (12, "pm"),
         h => (h - 12, "pm"),
     };
-    let (_, month, day) = date.parts();
-    format!(
-        "{day:02} {}, {hour:02}:{:02} {period}",
-        MONTHS[usize::from(month) - 1],
-        minute % 60
-    )
+    format!("{hour:02}:{:02} {period}", minute % 60)
+}
+
+/// `greetNow` (L2310) at the device's offset from UTC.
+pub fn greeting(ms: u64, utc_offset_minutes: i32) -> &'static str {
+    match local_minute(ms, utc_offset_minutes) / 60 {
+        0..=11 => "Good morning",
+        12..=16 => "Good afternoon",
+        _ => "Good evening",
+    }
+}
+
+/// Minutes since the device's local midnight.
+fn local_minute(ms: u64, utc_offset_minutes: i32) -> i64 {
+    let local = i64::try_from(ms / 1000).unwrap_or(0) + i64::from(utc_offset_minutes) * 60;
+    local.rem_euclid(86_400) / 60
 }
 
 /// The device's local calendar day at `ms` since the Unix epoch for `utc_offset_minutes`
@@ -671,5 +691,25 @@ mod tests {
         assert_eq!(super::activity_time(t, -300), "29 Nov, 07:42 pm");
         assert_eq!(super::activity_time(0, 0), "01 Jan, 12:00 am");
         assert_eq!(super::activity_time(t + 40_680_000, 0), "30 Nov, 12:00 pm");
+    }
+
+    #[test]
+    fn the_greeting_and_the_time_of_day_follow_the_device_clock() {
+        let hour = |hour: u64, minute: u64| (hour * 60 + minute) * 60_000;
+        for (ms, greeting, time) in [
+            (hour(0, 0), "Good morning", "12:00 am"),
+            (hour(11, 59), "Good morning", "11:59 am"),
+            (hour(12, 0), "Good afternoon", "12:00 pm"),
+            (hour(16, 59), "Good afternoon", "04:59 pm"),
+            (hour(17, 0), "Good evening", "05:00 pm"),
+            (hour(23, 5), "Good evening", "11:05 pm"),
+        ] {
+            assert_eq!(super::greeting(ms, 0), greeting);
+            assert_eq!(super::time_of_day(ms, 0), time);
+        }
+        // 06:29 UTC is 11:59 in the shop; a minute later it is noon there.
+        assert_eq!(super::greeting(hour(6, 29), 330), "Good morning");
+        assert_eq!(super::greeting(hour(6, 30), 330), "Good afternoon");
+        assert_eq!(super::time_of_day(hour(20, 0), 330), "01:30 am");
     }
 }

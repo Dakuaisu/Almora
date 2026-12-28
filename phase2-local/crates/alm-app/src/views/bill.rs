@@ -50,7 +50,7 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     );
     header(&mut html, view);
     html += &bill_body(view);
-    html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_fresh">Clear</button><button class="btn primary" type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
+    html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_fresh">Clear</button><button class="btn primary" data-once type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
     if view.role == Role::Owner && view.saved && !single_crate(view) {
         html += r#"<button class="btn" type="button" data-action="screen" data-tab="review">Owner review</button>"#;
     }
@@ -61,7 +61,7 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     {
         let _ = write!(
             html,
-            r#"<form class="card pay-form" style="margin-top:10px" data-action="bill_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><span class="help">Posts at today's rates: <b>₹{}</b></span><button class="btn primary" type="submit">Post bill</button></div></form>"#,
+            r#"<form class="card pay-form" style="margin-top:10px" data-action="bill_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><span class="help">Posts at today's rates: <b>₹{}</b></span><button class="btn primary" data-once type="submit">Post bill</button></div></form>"#,
             super::drafts::live_totals(view.payment.as_ref()),
             post_payment(view, total),
             inr(total),
@@ -282,7 +282,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
             if view.saved {
                 let _ = write!(
                     html,
-                    r#"<form class="card pay-form" data-action="bill_crate_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" type="submit">Post crate bill</button></div></form>"#,
+                    r#"<form class="card pay-form" data-action="bill_crate_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" data-once type="submit">Post crate bill</button></div></form>"#,
                     super::drafts::live_totals(view.payment.as_ref()),
                     post_payment(view, amounts.total),
                 );

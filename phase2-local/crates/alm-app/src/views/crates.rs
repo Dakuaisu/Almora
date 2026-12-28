@@ -47,7 +47,7 @@ pub fn crates_screen(
         // DEC-034: deleting a template stays the Owner's.
         let delete = if role == Role::Owner {
             format!(
-                r#" <details style="display:inline-block"><summary class="btn sm danger">✕</summary><button class="btn sm danger" data-action="crate_delete" data-id="{id}">Delete template</button></details>"#
+                r#" <details style="display:inline-block"><summary class="btn sm danger">✕</summary><button class="btn sm danger" data-once data-action="crate_delete" data-id="{id}">Delete template</button></details>"#
             )
         } else {
             String::new()
@@ -116,5 +116,5 @@ fn builder(
         }
         html += "</select></div>";
     }
-    html + r#"<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="submit" name="intent" value="add">＋ Component</button><button class="btn" type="button" data-action="crate_close">Cancel</button><button class="btn primary" type="submit" name="intent" value="save">Save crate</button></div></form></div>"#
+    html + r#"<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="submit" name="intent" value="add">＋ Component</button><button class="btn" type="button" data-action="crate_close">Cancel</button><button class="btn primary" data-once type="submit" name="intent" value="save">Save crate</button></div></form></div>"#
 }

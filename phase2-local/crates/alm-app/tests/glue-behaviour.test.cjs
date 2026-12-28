@@ -25,7 +25,7 @@ function element(extra = {}) {
     classList: {
       add: (c) => classes.add(c),
       remove: (c) => classes.delete(c),
-      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)),
       contains: (c) => classes.has(c),
     },
     replaceChildren(...kids) {
@@ -174,6 +174,29 @@ test("screen privacy turns amount masking on and back off", async () => {
   assert.equal(h.document.body.classList.contains("privon"), false);
 });
 
+test("a tap on a masked amount shows that one, the next hides it, and nothing under it is pressed", async () => {
+  const h = harness({ screen: "<p>screen</p>" });
+  await tick(5);
+  const amount = element();
+  const tap = (target) => {
+    const event = { target, stopped: false, prevented: false };
+    event.stopPropagation = () => { event.stopped = true; };
+    event.preventDefault = () => { event.prevented = true; };
+    h.document.listeners.click(event);
+    return [event.stopped, event.prevented];
+  };
+  const inAmount = { closest: (s) => (s === ".priv" ? amount : null) };
+  assert.deepEqual(tap(inAmount), [false, false], "with the figures shown a tap is the card's own");
+  assert.equal(amount.classList.contains("reveal"), false);
+  h.document.body.classList.add("privon");
+  assert.deepEqual(tap(inAmount), [true, true]);
+  assert.equal(amount.classList.contains("reveal"), true);
+  assert.deepEqual(tap({ closest: () => null }), [false, false], "beside an amount a tap is the card's own");
+  assert.equal(amount.classList.contains("reveal"), true);
+  assert.deepEqual(tap(inAmount), [true, true]);
+  assert.equal(amount.classList.contains("reveal"), false);
+});
+
 test("data-live forms send their fields and the changed box, then replace only the target", async () => {
   const target = { outerHTML: "old" };
   const h = harness({ cash_live: '<div id="cash-system">new</div>' });
@@ -286,6 +309,81 @@ test("Save pressed straight after typing sends the typed line first, once", asyn
 
   assert.deepEqual(h.calls.map((c) => c.command).filter((c) => c !== "start"), ["bill_live", "bill_header"]);
   assert.equal(h.calls.find((c) => c.command === "bill_live").args.terms.qty, "5");
+});
+
+// A press Rust marks data-once: `answers` holds each request until the test lets it answer.
+function onceHarness(commands) {
+  const answers = [];
+  const h = harness(Object.fromEntries(commands.map((command) =>
+    [command, () => new Promise((done, fail) => answers.push({ done, fail }))])));
+  const sent = () => h.calls.filter((c) => commands.includes(c.command));
+  const click = (button) => h.ids.app.listeners.click({
+    target: { closest: (s) => (s.includes("button[data-action]") ? button : null) },
+  });
+  const submit = (form, submitter) => h.view.listeners.submit({ target: form, submitter, preventDefault() {} });
+  return { h, answers, sent, click, submit };
+}
+const saveButton = (once = "") => ({ dataset: { once } });
+const formWith = (action, elements, values = {}) => ({ tagName: "FORM", dataset: { action, payload: "terms" }, elements, values });
+
+test("a second press of a button that saves does nothing until the first is answered", async () => {
+  const { h, answers, sent, click } = onceHarness(["sale_confirm"]);
+  await tick(5);
+  // The page may draw the button again meanwhile: another element, the same markup.
+  const button = (id) => ({ tagName: "BUTTON", dataset: { action: "sale_confirm", id, once: "" } });
+  click(button("7"));
+  click(button("7"));
+  click(button("7"));
+  await tick(5);
+  assert.equal(sent().length, 1);
+  answers[0].done("<p>saved</p>");
+  await tick(5);
+  assert.equal(sent().length, 1, "the other presses were dropped, not kept for later");
+  click(button("7"));
+  await tick(5);
+  assert.equal(sent().length, 2, "pressed again after the answer it goes");
+  answers[1].fail(new Error("refused"));
+  await tick(5);
+  click(button("7"));
+  await tick(5);
+  assert.equal(sent().length, 3, "a refusal lets the button go again");
+  answers[2].done("");
+  assert.equal(h.ids.toasts.children.length, 1);
+});
+
+test("while a form's Save is on its way Enter and its other buttons do nothing, another row's Save goes", async () => {
+  const { answers, sent, submit } = onceHarness(["supplier_quotes"]);
+  await tick(5);
+  const row = (product) => {
+    const save = saveButton(product);
+    const add = { dataset: {} };
+    return { form: formWith("supplier_quotes", [add, save], { product }), save, add };
+  };
+  const [first, second] = [row("1"), row("2")];
+  submit(first.form, first.save);
+  submit(first.form, first.save);
+  submit(first.form, first.add);
+  submit(first.form);
+  submit(second.form, second.save);
+  await tick(5);
+  answers[0].done("");
+  await tick(5);
+  assert.deepEqual(sent().map((c) => c.args.terms.product), ["1", "2"]);
+  answers[1].done("");
+});
+
+test("a button that does not save keeps every press", async () => {
+  const { answers, sent, submit, click } = onceHarness(["crate_submit", "order_add"]);
+  await tick(5);
+  const form = formWith("crate_submit", [{ dataset: {} }, saveButton()]);
+  for (let i = 0; i < 3; i++) submit(form, form.elements[0]);
+  for (let i = 0; i < 3; i++) click({ tagName: "BUTTON", dataset: { action: "order_add", id: "2" } });
+  for (let i = 0; i < 6; i++) {
+    await tick(2);
+    answers[i].done("");
+  }
+  await tick(5);
+  assert.deepEqual(sent().map((c) => c.command), [...Array(3).fill("crate_submit"), ...Array(3).fill("order_add")]);
 });
 
 test("a line's own Set replaces its pending live edit", async () => {

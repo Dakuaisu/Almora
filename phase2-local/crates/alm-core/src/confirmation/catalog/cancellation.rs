@@ -143,4 +143,44 @@ impl Catalog {
             .copied()
             .ok_or(ConfirmationError::InvalidDraft)
     }
+
+    /// The bill's frozen cost by line: its ordinary `lines`, then each crate's components. They
+    /// always add up to the bill's: what the lines alone do not explain goes to the line with no
+    /// cost of its own, else to the dearest one.
+    pub(in crate::confirmation) fn frozen_line_costs(
+        &self,
+        id: DraftId,
+        lines: usize,
+    ) -> Result<Option<Vec<i64>>, ConfirmationError> {
+        let Some(total) = self.frozen_cost(id)? else {
+            return Ok(None);
+        };
+        let own: Vec<_> = (0..lines).map(|line| self.frozen_line(id, line)).collect();
+        let mut costs: Vec<_> = own.iter().map(|cost| cost.unwrap_or(0)).collect();
+        let rest = costs
+            .iter()
+            .try_fold(total, |rest, cost| rest.checked_sub(*cost))
+            .ok_or(ConfirmationError::Overflow)?;
+        let holder = own
+            .iter()
+            .position(Option::is_none)
+            .or_else(|| (0..lines).max_by_key(|line| costs[*line]))
+            .ok_or(ConfirmationError::InvalidDraft)?;
+        costs[holder] = costs[holder]
+            .checked_add(rest)
+            .ok_or(ConfirmationError::Overflow)?;
+        Ok(Some(costs))
+    }
+
+    /// One line's part of the frozen cost, as posting and editing a bill add it up.
+    fn frozen_line(&self, id: DraftId, line: usize) -> Option<i64> {
+        let pieces = self.line_pieces(id, line);
+        if let Some(basis) = self.allocations.line_bases.get(&(id, line)) {
+            return super::piece_accounting::scaled_basis(*basis, pieces).ok();
+        }
+        match self.allocations.line_units.get(&(id, line)) {
+            Some(unit) => unit.and_then(|unit| unit.checked_mul(i64::from(pieces))),
+            None => self.line_cost(id, line),
+        }
+    }
 }

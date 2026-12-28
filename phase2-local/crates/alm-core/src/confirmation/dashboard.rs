@@ -1,9 +1,11 @@
 //! Read-only synthetic dashboard; role selection is not authentication.
+mod breakdown;
 mod insights;
 #[cfg(test)]
 mod tests;
 pub(super) mod windows;
 
+pub use breakdown::{CollectedNote, CollectedRow, ProfitBreakdown, ProfitRow};
 pub use insights::{
     ChartPoint, DashboardInsights, Delta, Donut, DonutSlice, LineChart, TopProduct,
 };
