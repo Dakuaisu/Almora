@@ -565,13 +565,17 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
             bytes.extend(std::fs::read(&path).unwrap());
         }
     }
-    let text = String::from_utf8_lossy(&bytes).to_lowercase();
+    let text = without_row_names(&String::from_utf8_lossy(&bytes).to_lowercase());
     assert!(text.contains("synthetic lime"));
     for word in [
         "cost", "margin", "fifo", "profit", "owner_", "buy", "6900", "7150", "legacy", "buyrate",
         "avgcost",
     ] {
-        assert!(!text.contains(word), "{word} in the Manager projection");
+        assert_eq!(
+            around(&text, word),
+            None,
+            "{word} in the Manager projection"
+        );
     }
 }
 
@@ -985,6 +989,40 @@ fn shop_today() -> BillDate {
     alm_core::projection::shop_today(u64::try_from(now).unwrap()).unwrap()
 }
 
+/// `text` without the rows' names and the lists' checksums: 16 hex digits of a hash hold any four
+/// figures by chance, and no amount is that long.
+fn without_row_names(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut run = String::new();
+    for c in text.chars().chain(['\n']) {
+        if c.is_ascii_hexdigit() {
+            run.push(c);
+            continue;
+        }
+        if run.len() < 16 {
+            kept.push_str(&run);
+        }
+        run.clear();
+        kept.push(c);
+    }
+    kept
+}
+
+/// The first place of `word` in `text`, with what stands beside it.
+fn around<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let at = text.find(word)?;
+    let start = text.floor_char_boundary(at.saturating_sub(60));
+    Some(&text[start..text.floor_char_boundary(at + 60)])
+}
+
+#[test]
+fn only_row_names_are_left_out_of_the_search_for_costs() {
+    let row = "\u{1}50f2589736105364\u{1}{\"unit\":3610,\"n\":[6900,7200]}c361036103610361.2";
+    let text = without_row_names(row);
+    assert!(!text.contains("50f2") && !text.contains("c361"));
+    assert!(text.contains("\"unit\":3610") && text.contains("[6900,7200]"));
+}
+
 /// DEC-034 smoke through local GoTrue and PostgREST: a signed-in Manager posts a mixed bill,
 /// records a payment, edits and cancels bills, receives goods on a PO by quantity, adjusts
 /// stock and closes today's Cash Book; no screen or device file shows a cost or profit; the
@@ -1211,7 +1249,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
             bytes.extend(std::fs::read(&path).unwrap());
         }
     }
-    let text = String::from_utf8_lossy(&bytes).to_lowercase();
+    let text = without_row_names(&String::from_utf8_lossy(&bytes).to_lowercase());
     assert!(text.contains("synthetic lime"));
     for word in [
         "unit_cost",
@@ -1223,7 +1261,11 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
         "6900",
         "7200",
     ] {
-        assert!(!text.contains(word), "{word} in the Manager projection");
+        assert_eq!(
+            around(&text, word),
+            None,
+            "{word} in the Manager projection"
+        );
     }
     trial.rest_logout().unwrap();
 
