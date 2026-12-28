@@ -5305,3 +5305,46 @@ The second column was measured on a busier Mac. How long the server takes for a 
 **CI** at `e3eb9f7`: all three workflows passed: server checks (run 52173210559), app builds (52173210566) and Windows (52173210633).
 
 **Not run:** a tablet, the macOS app and a Windows PC.
+
+## Changes arrive in the background
+
+The second part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills). Branch `verify/parity-2`, commit `79b6757` (2026-12-28). Synthetic development data only.
+
+**What changed**
+- Opening a screen draws at once from what the device holds and asks the server behind it. The page is drawn again only when something changed.
+- The app also asks every 60 seconds while it is in front, 3 seconds after coming back to it, and at once when the connection returns (HTML L9806-9811). One pull runs at a time.
+- Neither a background pull nor the renewal of the sign-in holds up a press. With a server that took 6 seconds to answer, screens opened in about 55 ms. A saved action still waits for its own answer.
+- An arriving change is never drawn over work: a changed box, an open section, the print view, and the product, crate and GST forms. It shows at the next check once the work is done. Lists keep their scroll place.
+- What a press saves is what the page showed. When a price or a bill changed on another device in the meantime, the save is refused with a message and nothing is overwritten.
+- The footer says "Synced", "No connection since" or "Sync problem since", with the time.
+- Android has the `ACCESS_NETWORK_STATE` permission. Without it the page never hears that the connection is back.
+
+**Also found on `main` and fixed here**
+1. After midnight the app went on dating bills, Cash Book days and payments with the day it was opened.
+2. A payment could be recorded twice: when the pull after it got an answer the app could not use, the payment was shown as failed.
+3. The new sign-in was stored only after the first pull. When that pull's answer could not be used, the stored sign-in was deleted, or the sign-in page stayed up.
+4. Saving one supplier's quote put back the other suppliers' old quotes.
+5. Changing only Opening Stock Cost put back an old average cost.
+6. A default loading charge the server did not take was kept as saved and never sent again.
+7. A new product could not be saved when another device had taken its ID.
+8. A product form left open overwrote a rate changed on another device.
+9. Pressing Save again after the sign-in had expired was refused with "Outcome unknown", although the first press had never run.
+
+**One departure from the HTML:** an empty New Bill that still has the app's own date takes the new day after midnight. A date the user chose stays. The HTML keeps the old one until the bill is cleared.
+
+**Tests:** 36 Rust tests, 4 page tests and 2 Chrome tests were added and none dropped. The page and Chrome tests and 27 of the Rust tests were seen to fail on the code before the change they hold. The other nine were not: the first eight of `sync_tests.rs` (background pull, renewal, footer) and the one for midnight.
+
+**Changed expectations, with reasons:**
+1. Opening a screen pulls 0 times and the background check once: `local_commands_do_not_pull_and_saved_actions_pull_once`, `second_device_change_shows_only_after_opening_a_screen`.
+2. The footer has the time of the last answer: `the_header_shows_the_signed_in_account_role_and_authority`, and the header check in the REST tests.
+3. `tablet-parity` waits until the page has the focus before it measures it.
+
+**Looked at:** the running app in headless Chrome with real keys, answered by the real Rust commands, while a second device changed products, customers, bills and settings: 11 walks as Owner and Manager. All 20 pages of both roles are drawn again when something changed and left alone when nothing did. One walk crosses midnight. The first walk failed once, because the bridge was being built again at that moment; alone it passed.
+
+**Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,291 passed, 0 failed, 198 ignored. Page tests 97 passed; Chrome tests 18 passed. The Android permission was added after that run; `android_policy.py --source` passed with it.
+
+**CI** at `79b6757`: all three workflows passed: server checks (run 52214773155), app builds (52214773203, its second attempt: the macOS job had got no runner) and Windows (52214773159). The server checks ran pgTAP 1,108/1,108 in 38 files, conformance 63 and the differential 33.
+
+**Still open:** the time a pull takes on the server, a Manager's full pull every minute, and opening the app without a connection, which shows only the sign-in page. All three are in [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-bills) and [OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection).
+
+**Not run:** a tablet ([checks 63 to 67](ANDROID_PENDING.md#changes-from-other-devices)), the macOS app and a Windows PC.

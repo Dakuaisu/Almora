@@ -267,17 +267,28 @@ A pull builds every row again and compares it with what the device holds, so its
 | Manager, nothing changed | not measured | 4.4 s, 1.8 MB | not measured | not measured |
 
 - The Owner's pull with nothing changed takes 12 ms. A Manager's is a full pull every time.
-- Since `e3eb9f7` only opening a screen and saving wait for a pull, not every press ([record](RESULTS.md#screens-draw-from-what-the-device-holds)).
+- Since `79b6757` only a saved action waits for a pull; opening a screen does not ([record](RESULTS.md#changes-arrive-in-the-background)).
+- Every open device now asks once a minute. For a Manager each of those is a full pull: 1.8 MB at 3,000 bills, 6 MB at 10,000.
 - Measured again on 2026-12-28 at 65 migrations, the Owner after one more bill: 4.8 s at 3,000 bills, 37 to 52 s at 10,000.
 - A signed-in user's statement is cancelled there after 8 seconds (`statement_timeout`), so a shop with some thousands of bills could no longer pull.
 - Not measured: a paid project's computer, bills of several lines, and tables after maintenance.
 
+Done:
+1. No press waits for a pull except a saved action: the page is drawn first and asks for changes in the background (`79b6757`).
+
 Being worked on:
-1. No press waits for a pull: the page is drawn first and asks for changes in the background.
-2. The server keeps each bill's finished row and builds only the bills touched since the last pull. The same functions, given only the touched bill, took 0.04 s at 3,000 bills and 0.07 s at 10,000 (rolled back).
+2. The server keeps each bill's finished row and builds only the bills touched since the last pull. A trial of the whole pull, rolled back, took 0.6 s after one more bill at 3,000 bills and 2.0 s at 10,000 (3-line bills, 201 customers, payments and a log). Building every row for the first time took 4.5 s and 19 s, once.
 3. A Manager's unchanged pull on the same shop day is answered early.
+4. The device's own work for one more bill, during which presses wait: about 0.17 s at 3,000 bills and 0.55 s at 10,000 on the development Mac (release build). A tablet will be slower; not measured.
 
 ## OPEN-016 Typing that is lost or saved wrong
 - Status: FIXED in `4fb6ac1` and `7d0bd41` on 2026-12-28 ([record](RESULTS.md#typing-that-was-lost-or-saved-wrong)). Not tried on a tablet yet ([checks 59 to 62](ANDROID_PENDING.md#typing-that-was-lost-or-saved-wrong)). Found on 2026-12-27 by typing into the running app in Chrome; older builds have it.
 
 What went wrong: a rate typed just before a quantity was lost; Tab and a digit made 1 into 31; a refused quantity such as 2.5 was saved as the earlier one without a word; a crate row's quantity typed without Set was dropped; letters typed while an update was on its way were lost; and in portrait the GST form's Item box lay under its Browse button.
+
+## OPEN-017 Opening the app without a connection
+- Status: OPEN. **It must be solved before real use.** Found on 2026-12-27; on `main` as well. Being worked on.
+
+A device that is already open keeps working when the connection goes: it shows what it holds and keeps drafts. After it is closed and opened again without a connection, it shows only the sign-in page, because it cannot confirm the account. The bills, customers and drafts are still on the device, but nobody can reach them until the connection is back. The HTML opens and works offline.
+
+To be decided by the owner: for how long a device may show its data without the server confirming the account. A shorter time shuts out a staff member who has left sooner (DEC-034). Until there is an answer, 72 hours is planned as a reviewer default.

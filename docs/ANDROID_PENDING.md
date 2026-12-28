@@ -130,6 +130,18 @@ Not run on Android. Use a fresh install of an APK of `7d0bd41` or later ([record
 | 61 | Back in Edit Bill | Post the bill. Sales, Edit: quantity 2.5, Note "back gate", then Back. Keep editing | "Discard changes?", then both boxes as typed. Save Changes answers "Each line needs a whole quantity above zero and a rate in rupees." | `sale_edit_tests` |
 | 62 | A crate on a bill | New Bill: 📦 Add Crate, Synthetic Lime 2 Case, price 100, Add to Bill. On its row: 3 crates, then rate 90 | ₹300.00, then ₹270.00, without a Set button | `crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review` |
 
+## Changes from other devices
+
+Not run on Android. Use an APK of `79b6757` or later ([record](RESULTS.md#changes-arrive-in-the-background)), signed in to the test project as the Owner, and a second device signed in to the same project. The footer is under the menu; screens narrower than 760 px do not show it.
+
+| # | Check | Steps | Expected | Covered without Android by |
+| --- | --- | --- | --- | --- |
+| 63 | The connection goes and comes back | Turn on flight mode, open Sales, wait a minute. Turn flight mode off and touch nothing | Sales opens at once. The footer says "No connection since" and the time. A few seconds after the connection is back it says "Synced" | `glue-sync.test.cjs` with a simulated event; the real event has not been seen |
+| 64 | Coming back to the app | Open Customers, press Home. On the second device add a customer. Open the app again | The new customer is in the list about 3 seconds later | `glue-sync.test.cjs` |
+| 65 | Typing while a change arrives | New Bill: pick a customer and an item, type a rate, and keep the keyboard open for two minutes. Meanwhile change that customer's name on the second device | The page does not jump, the keyboard stays open and every typed figure stays | `sync-parity.test.cjs` |
+| 66 | A slow connection | On a weak mobile connection open five screens one after the other | Each opens at once | `held_background_pull_does_not_block_local_commands`; a server that took 6 seconds |
+| 67 | Midnight | Leave the app open on an empty New Bill past midnight (or set the tablet's clock to 23:58) | Within a minute after midnight the bill has the new date. Receive Payment and a new Cash Book day have it too | `midnight_rollover_updates_today_cashbook_triggers_offline_redraw_and_empty_bill_date` |
+
 Fixed since the 2026-12-24 run: Android's Back key no longer leaves the app from any screen (checks 35 to 38).
 
 ## Noticed on the device, not changed
