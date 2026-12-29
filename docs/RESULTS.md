@@ -4879,67 +4879,67 @@ The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function b
 | --- | --- | --- | --- | --- | --- | --- |
 | 189 | Rate List header (print, PDF, copy, WhatsApp) | L11507-11508, 11556 | Uses saved business name, tagline, mobile | Hardcoded `SELLER`: "ALM Enterprises (synthetic)", the SELLER **address** in the tagline slot, mobile "". Ignores Settings > Business Profile (`alm-app/src/render.rs:253-260`, `render.rs:107`, `copy.rs:35`, `copy.rs:204`, `trial.rs:22-27`) | small | **Fixed (bebbd64)** |
 | 190 | Rate List print page, "Share" button | L11524-11542 | No Share button | `gst_screen` adds Share with no `data-command`, so it calls `share_text`: shares a **GST invoice** summary (or "GST bill missing"; refused for Manager) (`views/gst.rs:4-11`, `ui/glue.js` action `share`, `commands.rs:202-219`) | small | **Fixed (bebbd64)** |
-| 191 | Excel export, Products sheet "Stock" | L10090 | On-hand including fraction (4.33) | Whole packets rounded down, loose pieces lost (4; negative rounds further down) (`alm-core/src/confirmation/archive_records.rs:~90` `on_hand: row.on_hand`, `synthetic_read_model/export.rs:177`) | small | no |
+| 191 | Excel export, Products sheet "Stock" | L10090 | On-hand including fraction (4.33) | Whole packets rounded down, loose pieces lost (4; negative rounds further down) (`alm-core/src/confirmation/archive_records.rs:~90` `on_hand: row.on_hand`, `synthetic_read_model/export.rs:177`) | small | **Fixed (`ab5a896`)** |
 | 192 | Sales vs Profit chart | L8730-8739, 8947-8958 | 6-month bar chart, Sales and Gross profit | Missing (`alm-app/src/views/reports.rs:29-78`) | large | yes: still wanted? |
-| 193 | Top Customers (all time) | L8806-8824 | Top 8 by total | Missing; `customer_ranking` exists in core but no view calls it (`alm-core/.../reporting/monthly.rs:160`) | small | no |
-| 194 | Top Products (all time) | L8825-8844 | Top 8 by packets with value | Missing (Dashboard has a different top 6 by period) | large | no |
-| 195 | Outstanding Customers | L8853-8878 | Total receivable, count, top 12 dues; "All clear 🎉" | Missing from Reports | small | no |
-| 196 | Supplier-wise Purchases | L8879-8903 | Every supplier's total bought, descending | Missing from Reports (the Suppliers screen has the totals, sorted by name) | small | no |
-| 197 | P&L month order | L8756, 8961-8968 | Oldest month first | Newest first (`views/reports.rs:32` `.rev()`) | small | no |
+| 193 | Top Customers (all time) | L8806-8824 | Top 8 by total | Missing; `customer_ranking` exists in core but no view calls it (`alm-core/.../reporting/monthly.rs:160`) | small | **Fixed (`ab5a896`)** |
+| 194 | Top Products (all time) | L8825-8844 | Top 8 by packets with value | Missing (Dashboard has a different top 6 by period) | large | **Fixed (`ab5a896`)** |
+| 195 | Outstanding Customers | L8853-8878 | Total receivable, count, top 12 dues; "All clear 🎉" | Missing from Reports | small | **Fixed (`ab5a896`)** |
+| 196 | Supplier-wise Purchases | L8879-8903 | Every supplier's total bought, descending | Missing from Reports (the Suppliers screen has the totals, sorted by name) | small | **Fixed (`ab5a896`)** |
+| 197 | P&L month order | L8756, 8961-8968 | Oldest month first | Newest first (`views/reports.rs:32` `.rev()`) | small | **Fixed (`ab5a896`)** |
 | 198 | P&L / whole overview when a bill has no frozen cost | L8759, 3008-3027 | Falls back to current buy rate | `UnknownFrozenCost`: the whole overview, dead stock included, becomes "This bill can't be shown here." (`reporting/monthly.rs:128-132`, `views/report_movement.rs:40-49`). Not determined whether any real record can lack a cost | small | yes, if imported bills can lack cost |
-| 199 | Dead stock "In Stock" | L8938 | "4" or "4 + 18pc" | Appends " pkt"; also adds "Last sold before <date>." (`views/reports.rs:56,65`) | small | no |
+| 199 | Dead stock "In Stock" | L8938 | "4" or "4 + 18pc" | Appends " pkt"; also adds "Last sold before <date>." (`views/reports.rs:56,65`) | small | **Fixed (`ab5a896`)** |
 | 200 | Save Profile: Default Loading | L9091 | Non-number becomes 0; negative accepted | Refused: "Default Loading must be a non-negative amount." (`alm-app/src/settings.rs:72`) | small | no: stricter is reasonable |
 | 201 | Save Profile: Default Reorder Level | L9092 | Non-number or negative becomes 0; decimal kept | Refused: "must be a whole number." (`settings.rs:54-55`) | small | no |
-| 202 | Appearance help, "Match device" | L9010 | "Your device is currently set to dark/light." | "Following this device's light or dark setting." (`views/settings.rs:112-118`) | small | no |
-| 203 | Sales CSV / Excel file names | L10070, 10100 | `ALM_sales_<date>.csv`, `ALM_export_<date>.xls`; toasts "Sales CSV downloaded ✓", "Excel exported ✓" | `ALM-sales-<date>.csv`, `ALM-<date>.xls`; note "Saved <path>" (`outputs/export.rs:30-38`) | small | no |
+| 202 | Appearance help, "Match device" | L9010 | "Your device is currently set to dark/light." | "Following this device's light or dark setting." (`views/settings.rs:112-118`) | small | **Fixed (`ab5a896`)** |
+| 203 | Sales CSV / Excel file names | L10070, 10100 | `ALM_sales_<date>.csv`, `ALM_export_<date>.xls`; toasts "Sales CSV downloaded ✓", "Excel exported ✓" | `ALM-sales-<date>.csv`, `ALM-<date>.xls`; note "Saved <path>" (`outputs/export.rs:30-38`) | small | **Fixed (`ab5a896`)** |
 | 204 | Sales CSV, names starting `= + - @` | L10060-10063 | Written as is | Prefixed with `'` (formula guard) (`synthetic_read_model/export.rs:28-36`) | small | no: safety addition |
-| 205 | Excel Customers "Balance" | L10091 | Rounded to whole rupee | Unrounded paise (`export.rs:196`) | small | no |
-| 206 | Excel Stock sheet | L10095-10098 | Numbers; no movement = 0 | "4 + 2pc" text; products with no movement rows show "—" (`export.rs:241-257`) | small | no |
+| 205 | Excel Customers "Balance" | L10091 | Rounded to whole rupee | Unrounded paise (`export.rs:196`) | small | **Fixed (`ab5a896`)** |
+| 206 | Excel Stock sheet | L10095-10098 | Numbers; no movement = 0 | "4 + 2pc" text; products with no movement rows show "—" (`export.rs:241-257`) | small | **Fixed (`ab5a896`)** |
 | 207 | Settings extras (app only) | n/a | n/a | "Estimate balance" and "Privacy" cards, profile version line (`views/settings.rs:129-151,70`) | small | no |
 | 208 | Component quantity | L10255, 10301, 10310 | Decimal (and negative) quantities accepted | Whole numbers above zero only (`bill_entry/crate_builder.rs:293-305`, `views/crate_builder.rs:55`) | large | yes: are fractional components (e.g. 0.5 case) used? |
 | 209 | Typed item that is not a product | L10236-10239, 10306-10308 | Kept by name (no id, no cost) | Refused "Unknown item: X" (`bill_entry/crate_builder.rs:297-301`) | small | no: stock needs a product |
-| 210 | Crate price: bad text / negative | L10312 | Bad text falls back to suggestion; negative accepted | "Enter the crate price in rupees." (`bill_entry/crate_builder.rs:311-318`) | small | no |
-| 211 | New template (Crates tab): defaults | L10117-10122, 10107-10113 | Name "Mixed Crate", Piece × 6 | Name blank, **Case × 1**; unit list Case first (`alm-app/src/crates.rs:9-11,190-195`, `views/crates.rs:145`) | small | no |
-| 212 | New/Edit template: suggested price | L10193-10209, 10312 | Live "Suggested price: ₹X", fills price until typed; blank saves the suggestion | No suggestion, no help text; blank price refused (`views/crates.rs:123-152`, `crates.rs:~150`) | small | no |
-| 213 | New/Edit template: remove a component | L10265-10271 | × on each row | No × (only by clearing the item box) (`views/crates.rs:124-150`) | small | no |
-| 214 | New/Edit template: load a saved crate | L10133-10158 | "Saved Templates" dropdown here too | Absent (`views/crates.rs:123`) | small | no |
-| 215 | New/Edit template: typed exact item name | L10308 | Resolved by name | "Unknown item." unless picked from the list (`crates.rs:76-83`); the bill builder does resolve it | small | no |
-| 216 | New/Edit template: zero quantity row | L10301 | Dropped silently | Refused (`crates.rs:122-134`) | small | no |
-| 217 | New/Edit template: dialog | L10351-10356, 10326 | Modal "New Crate"/"Edit Crate", asks before discarding; toast "Crate saved ✓" | Inline card "📦 Crate template", Cancel discards at once; "Crate template saved ✓" (`views/crates.rs:123-152`) | small | no |
-| 218 | Compare Prices | L10364-10367, 7835-7929 | Header button opens a modal | No button; comparison is a card under the list (`views/nav.rs:122-124`, `views/suppliers.rs:83-130`) | small | no |
+| 210 | Crate price: bad text / negative | L10312 | Bad text falls back to suggestion; negative accepted | "Enter the crate price in rupees." (`bill_entry/crate_builder.rs:311-318`) | small | **Fixed (`ab5a896`)** |
+| 211 | New template (Crates tab): defaults | L10117-10122, 10107-10113 | Name "Mixed Crate", Piece × 6 | Name blank, **Case × 1**; unit list Case first (`alm-app/src/crates.rs:9-11,190-195`, `views/crates.rs:145`) | small | **Fixed (`0fe0142`)** |
+| 212 | New/Edit template: suggested price | L10193-10209, 10312 | Live "Suggested price: ₹X", fills price until typed; blank saves the suggestion | No suggestion, no help text; blank price refused (`views/crates.rs:123-152`, `crates.rs:~150`) | small | **Fixed (`0fe0142`)** |
+| 213 | New/Edit template: remove a component | L10265-10271 | × on each row | No × (only by clearing the item box) (`views/crates.rs:124-150`) | small | **Fixed (`0fe0142`)** |
+| 214 | New/Edit template: load a saved crate | L10133-10158 | "Saved Templates" dropdown here too | Absent (`views/crates.rs:123`) | small | **Fixed (`0fe0142`)** |
+| 215 | New/Edit template: typed exact item name | L10308 | Resolved by name | "Unknown item." unless picked from the list (`crates.rs:76-83`); the bill builder does resolve it | small | **Fixed (`0fe0142`)** |
+| 216 | New/Edit template: zero quantity row | L10301 | Dropped silently | Refused (`crates.rs:122-134`) | small | **Fixed (`0fe0142`)** |
+| 217 | New/Edit template: dialog | L10351-10356, 10326 | Modal "New Crate"/"Edit Crate", asks before discarding; toast "Crate saved ✓" | Inline card "📦 Crate template", Cancel discards at once; "Crate template saved ✓" (`views/crates.rs:123-152`) | small | **Fixed (`0fe0142`)** |
+| 218 | Compare Prices | L10364-10367, 7835-7929 | Header button opens a modal | No button; comparison is a card under the list (`views/nav.rs:122-124`, `views/suppliers.rs:83-130`) | small | **Fixed (`0fe0142`)** |
 | 219 | Comparison: saving | L7904-7911 | Saves on each cell change | Per-row "Save" button (`views/suppliers.rs:123-128`) | small | yes: an unsaved edit is lost silently |
-| 220 | Comparison: "Best" and "Our Buy" | L7884-7897 | Best "Name ₹68.5" (decimals); Our Buy "—" when 0 | `money_r` rounds (₹69); shows ₹0 (`views/suppliers.rs:97,115-121`) | small | no |
-| 221 | Comparison: ＋ Supplier, empty text | L7845-7865, 7925 | "＋ Supplier" button; "No supplier price data — add prices via a product's edit screen" | Neither (use Add Supplier); empty table body (`views/suppliers.rs:86-130`) | small | no |
+| 220 | Comparison: "Best" and "Our Buy" | L7884-7897 | Best "Name ₹68.5" (decimals); Our Buy "—" when 0 | `money_r` rounds (₹69); shows ₹0 (`views/suppliers.rs:97,115-121`) | small | **Fixed (`0fe0142`)** |
+| 221 | Comparison: ＋ Supplier, empty text | L7845-7865, 7925 | "＋ Supplier" button; "No supplier price data — add prices via a product's edit screen" | Neither (use Add Supplier); empty table body (`views/suppliers.rs:86-130`) | small | **Fixed (`0fe0142`)** |
 | 222 | Comparison: negative quote | L7905 | Stored (never cheapest) | Refused (`alm-app/src/suppliers.rs:150-155`) | small | no |
 | 223 | Add/Edit: duplicate name | L10485-10500 | Allowed | Refused "Enter a new supplier name." (`suppliers.rs:27`) | small | no |
-| 224 | Delete: Cancel | L10470 | Returns to Edit Supplier | Edit form already closed; Cancel returns to the list (`suppliers.rs:103-108`) | small | no |
+| 224 | Delete: Cancel | L10470 | Returns to Edit Supplier | Edit form already closed; Cancel returns to the list (`suppliers.rs:103-108`) | small | **Fixed (`ab5a896`)** |
 | 225 | Purchases / Total Bought | L10375-10385 | Legacy `DB.purchases` plus POs | POs only (`alm-core/.../purchase_orders/supplier_book.rs:41-73`); matters only for imported old data | small | yes: should imported purchases count? |
-| 226 | Name sort (known) | L10374 | `localeCompare` | Byte order (`supplier_book.rs:~83` `a.name.cmp`) | small | no |
-| 227 | Copy Plan (known) | L10579-10582, 10821-10843 | Header button copies the plan | Missing; `copy_order_plan` exists in core, not wired (`alm-core/.../order_planner/copy.rs`) | small | no |
-| 228 | 🗑 Clear cart | L10601-10607 | Empties the cart | Missing (`views/order.rs:138-143`) | small | no |
+| 226 | Name sort (known) | L10374 | `localeCompare` | Byte order (`supplier_book.rs:~83` `a.name.cmp`) | small | **Fixed (`a555484`)** |
+| 227 | Copy Plan (known) | L10579-10582, 10821-10843 | Header button copies the plan | Missing; `copy_order_plan` exists in core, not wired (`alm-core/.../order_planner/copy.rs`) | small | **Fixed (`ab5a896`)** |
+| 228 | 🗑 Clear cart | L10601-10607 | Empties the cart | Missing (`views/order.rs:138-143`) | small | **Fixed (`ab5a896`)** |
 | 229 | → Create Purchase | L10546-10576 | Opens the full PO form on Purchases: PO number, edit item/rate/qty, add/remove lines, paste | Inline "New Purchase Order" card on the planner; lines read-only, no PO number; only supplier/date/note/paste (`views/order.rs:179-206`) | large | **Fixed (`3a457b6`)** |
 | 230 | In-cart row | L10740-10771 | Qty box stays and updates the cart live; ✓ button toggles the item out | "in cart" tag only; edit/remove in an extra "Cart" table with Set and × (`views/order.rs:147-164,250-263`) | large | yes: keep the separate cart table? |
 | 231 | Order Qty values | L10744, 10747, 10671 | Decimals allowed; box pre-filled with the suggestion | Whole numbers only ("Quantity must be a whole number."); box blank with suggestion as placeholder (`alm-app/src/order.rs:30-38`, `views/order.rs:254`) | small | yes: are part-packet orders needed? |
-| 232 | "best: X @ ₹" rate | L10776 | Decimals (₹68.5) | Rounded (₹69) (`views/order.rs:246`) | small | no |
+| 232 | "best: X @ ₹" rate | L10776 | Decimals (₹68.5) | Rounded (₹69) (`views/order.rs:246`) | small | **Fixed (`ab5a896`)** |
 | 233 | Typed quantities kept (known) | L10735, 10747 | Kept while the list redraws | Fixed this round: same (`order.rs:73-83,239-246`) | none | **Fixed (6b41505)** |
-| 234 | Name sort (known) | L10707 | `localeCompare` | Groups use an approximation, not bytes (`views/order.rs:48-64`) | small | no |
-| 235 | Remove a row (✕) | L11080-11087 | Confirm "Remove X from the godown list?" then delete | **No way to delete a row**; no intent exists (`views/godown.rs:27-44`, `alm-app/src/godown.rs`) | large (core, sync, SQL) | no |
-| 236 | Edit a row (✎) | L11071-11079 | Fills the form with item, qty, note | Missing; retype the name (`views/godown.rs:35-43`) | small | no |
+| 234 | Name sort (known) | L10707 | `localeCompare` | Groups use an approximation, not bytes (`views/order.rs:48-64`) | small | **Fixed (`a555484`)** |
+| 235 | Remove a row (✕) | L11080-11087 | Confirm "Remove X from the godown list?" then delete | **No way to delete a row**; no intent exists (`views/godown.rs:27-44`, `alm-app/src/godown.rs`) | large (core, sync, SQL) | **Fixed (`ab5a896`)** |
+| 236 | Edit a row (✎) | L11071-11079 | Fills the form with item, qty, note | Missing; retype the name (`views/godown.rs:35-43`) | small | **Fixed (`ab5a896`)** |
 | 237 | "Updated" column | L11062-11067 | Date of last change | Missing; not stored (`manual_godown.rs:~22`) | large (stored field) | yes: needed? |
 | 238 | Qty (cases) | L10975, 10985-10993 | Decimals ≥ 0 | Digits only (`manual_godown.rs:~165`, `views/godown.rs:22`) | large | yes: are half cases recorded? |
-| 239 | Save toast | L11000, 11009 | "X updated → N cases" / "X added ✓" | "X saved ✓" (`godown.rs:25`) | small | no |
-| 240 | Search | L11036-11041 | Filters on each keystroke | Needs the Search button or Enter (`views/godown.rs:27`) | small | no |
-| 241 | Item suggestions | L10965 | Matches item name only | Matches item or brand (`copy.rs:~55-85`) | small | no |
-| 242 | Empty list text | L11113 | "Nothing recorded yet — add items above" | "Nothing in the godown list yet" (`views/godown.rs:33`) | small | no |
-| 243 | Copy List, empty | L11122-11124 | "Godown list is empty" | "Copy failed: Godown list is empty" (`ui/glue.js:137-139`) | small | no |
-| 244 | Name sort, list and copy (known) | L11050, 11121 | `localeCompare` | Byte order (`manual_godown.rs` `a.item.cmp`) | small | no |
+| 239 | Save toast | L11000, 11009 | "X updated → N cases" / "X added ✓" | "X saved ✓" (`godown.rs:25`) | small | **Fixed (`ab5a896`)** |
+| 240 | Search | L11036-11041 | Filters on each keystroke | Needs the Search button or Enter (`views/godown.rs:27`) | small | **Fixed (`a555484`)** |
+| 241 | Item suggestions | L10965 | Matches item name only | Matches item or brand (`copy.rs:~55-85`) | small | **Fixed (`ab5a896`)** |
+| 242 | Empty list text | L11113 | "Nothing recorded yet — add items above" | "Nothing in the godown list yet" (`views/godown.rs:33`) | small | **Fixed (`ab5a896`)** |
+| 243 | Copy List, empty | L11122-11124 | "Godown list is empty" | "Copy failed: Godown list is empty" (`ui/glue.js:137-139`) | small | **Fixed (`ab5a896`)** |
+| 244 | Name sort, list and copy (known) | L11050, 11121 | `localeCompare` | Byte order (`manual_godown.rs` `a.item.cmp`) | small | **Fixed (`a555484`)** |
 | 245 | 📅 Movement Register button | L10933-10939, 11134-11143 | On Godown, with "📦 Storage List" back | No button; register is under Reports, so Owner only (`views/nav.rs:134-136`, `views/report_movement.rs:20-37`) | small | yes: should a Manager see the register? |
-| 246 | Register date change | L11158-11167 | Changes on picking a date | Needs "Show" (`views/report_movement.rs:74`) | small | no |
-| 247 | Live preview | L11475-11493 | Printable list shown under the picker, updates on each tick; "Nothing selected — tick some items above…" | No preview; only "Tick at least one item first." (`views/ratelist.rs:61-69`) | small | no |
-| 248 | No products | L11312-11321 | "No products yet — add some in Products first." | No such message; empty picker (`views/ratelist.rs:25-62`) | small | no |
-| 249 | Print / Save PDF | L11524-11542 | Opens print dialog at once; PDF shows "choose 'Save as PDF'" | Both open an in-app page needing a second button; no PDF hint (`views/nav.rs:138`, `render.rs:250-266`) | small | no |
-| 250 | Pack column, unset pieces | L11516 | "×" with nothing | "×1" (`rate_list.rs:194`) | small | no |
-| 251 | Item order in picker (known) | L11288 | `localeCompare` within brand | Byte order (`rate_list.rs:116`) | small | no |
+| 246 | Register date change | L11158-11167 | Changes on picking a date | Needs "Show" (`views/report_movement.rs:74`) | small | **Fixed (`ab5a896`)** |
+| 247 | Live preview | L11475-11493 | Printable list shown under the picker, updates on each tick; "Nothing selected — tick some items above…" | No preview; only "Tick at least one item first." (`views/ratelist.rs:61-69`) | small | **Fixed (`ab5a896`)** |
+| 248 | No products | L11312-11321 | "No products yet — add some in Products first." | No such message; empty picker (`views/ratelist.rs:25-62`) | small | **Fixed (`ab5a896`)** |
+| 249 | Print / Save PDF | L11524-11542 | Opens print dialog at once; PDF shows "choose 'Save as PDF'" | Both open an in-app page needing a second button; no PDF hint (`views/nav.rs:138`, `render.rs:250-266`) | small | **Fixed (`ab5a896`)** |
+| 250 | Pack column, unset pieces | L11516 | "×" with nothing | "×1" (`rate_list.rs:194`) | small | **Fixed (`ab5a896`)** |
+| 251 | Item order in picker (known) | L11288 | `localeCompare` within brand | Byte order (`rate_list.rs:116`) | small | **Fixed (`a555484`)** |
 | 252 | Copy button (app only) | n/a | None | "📋 Copy" (`views/nav.rs:138`) | none | no |
 | 253 | New and Edit Bill: two customers of one name, typed | L1032, L3499-3503 | `custByName` binds the first of them. | Binds no one, and Save refuses (New Bill "Select a connected customer.", Edit Bill "Select a listed customer."); a pick, or the id's own name, still binds (`alm-app/src/bill_entry/search.rs` `box_customer`). | small | no: refusing is safer (fifth review) |
 | 254 | GST invoice: the shop's state | L4999-5001 | CGST/SGST or IGST is decided against the state in the shop's GSTIN, or "09" without one. | Decided against a fixed "09" (`alm-core/src/confirmation/gst_standalone/record.rs:18`), though the invoice prints the Business Profile's GSTIN. A shop GSTIN starting with 09 gives the same result. | small | **Fixed (`6805793`)** |
@@ -5504,3 +5504,21 @@ Commit `0fe0142` (2026-12-29), 28 rows; three more were done with group 2. Migra
 - **Changed expectations, with reasons:** a cleared opening cost is the average, was the old cost; a piece without an MRP counts as 0 in the suggestion, was a refusal; figures and toasts are written as in the HTML; tests go through the dialogs.
 - **Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,447 passed, 0 failed, 204 ignored. Page tests 106 passed; Chrome tests 21. Browser walks: 17, among them a new one.
 - **Hosted, before the commit:** the new pgTAP file 28/28 and five related files, rolled back; the data was unchanged.
+
+### Group 4: Reports, Settings, Suppliers, Order Planner, Godown and Rate List
+
+Commit `ab5a896` (2026-12-29), 27 rows; 15 more were done with groups 2 and 3. Migration `20270111000000`.
+
+- **Reports** has Top Customers, Top Products, Outstanding Customers and Supplier-wise Purchases, for the Owner. Top Products counts loose pieces as parts of a packet (DEC-035); the HTML skips them.
+- **Exports** hold stock as a number with its pieces, and use the HTML's file names.
+- **Godown:** a row can be edited and taken off the list. **Order Planner:** Copy Plan and Clear. **Rate List:** the printable list follows each tick.
+- **Print** opens the print dialog with one press. Not tried on a tablet or a Windows PC.
+- **Messages** about an action are toasts. **Development words** ("authority", "checkpoint") show only with the built-in simulation. **Names that open something** are drawn as links; they were raw grey buttons.
+- Row 209 stays refused, because stock needs a product. Rows 200, 201, 204, 207, 222, 223, 252 and 253 are kept on purpose. Rows 192, 198, 208, 219, 225, 230, 231, 237, 238 and 245 wait for the owner. Row 219's danger is gone: a price is saved when its cell is left.
+- **Changed expectations, with reasons:** exported stock is a number, was text; words, toasts, file names and the order of months are the HTML's.
+- **Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,471 passed, 0 failed, 207 ignored. Page tests 112 passed; Chrome tests 26. Browser walks: 18, among them a new one.
+- **Hosted, before the commit:** the new pgTAP file 26/26 and four related files, rolled back; the data was unchanged. One of the new checks looked for a Manager's list in the Owner's place and was corrected first.
+
+### What is left of the comparison
+
+Every row is fixed, kept on purpose with its reason, or waits for the owner. These wait: 13, 15, 18, 23, 24, 25, 36, 37, 43, 49, 53, 57, 75, 76, 94, 105, 112, 164, 165, 183, 185, 186, 192, 198, 208, 219, 225, 230, 231, 237, 238 and 245.
