@@ -76,7 +76,7 @@ pub use checkout::{CheckoutAmounts, CheckoutTerms, LineTerms, PacketRatio, Produ
 pub use counter::{Counter, CounterAttention, CounterBill, CounterRecent, CounterTag, CreationKey};
 pub use crate_list::{CrateListRow, crate_component_from_text};
 use crate_templates::CrateTemplateBook;
-pub use crate_templates::{CrateTemplate, CrateTemplateError, CrateTemplateId};
+pub use crate_templates::{CrateTemplate, CrateTemplateError, CrateTemplateId, crate_name};
 pub use customer_accounts::{
     CustomerLedger, CustomerLedgerEntry, CustomerLedgerKind, CustomerReceiptInput,
     CustomerReceiptMetadata, ReceiptMode,

@@ -18,6 +18,9 @@
 #nav button.navitem:hover { background: var(--panel2); }
 #nav button.navitem.on { background: var(--accent-weak); }
 
+/* A box that saves by itself, while what is typed in it is not saved. */
+.inp[aria-invalid="true"] { border-color: var(--bad); }
+
 #main, #view, #top > div:first-child { min-width: 0; }
 #top-actions { display: flex; gap: 8px; min-width: 0; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 /* A button keeps its text's width; when they do not all fit they wrap and the header grows (on

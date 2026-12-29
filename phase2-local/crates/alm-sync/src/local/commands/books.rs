@@ -30,7 +30,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 .collect::<Option<Vec<_>>>()
                 .ok_or(AuthorityError::Invalid)?;
             let template = CrateTemplate {
-                name: c.name.trim().to_owned(),
+                name: c.name.clone(),
                 components,
                 price: c.price,
             };

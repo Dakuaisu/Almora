@@ -159,8 +159,8 @@ impl ProductEntry {
         Ok(())
     }
 
-    /// Reads the MRP field (`+mrp.value`): blank is "not set"; otherwise exact rupees, never
-    /// negative.
+    /// Reads the MRP field (`+mrp.value`): blank and 0, which the HTML shows for a product without
+    /// one, are "not set"; otherwise exact rupees, never negative.
     ///
     /// # Errors
     /// [`ProductEntryError::InvalidMrp`], leaving the entry unchanged.
@@ -171,7 +171,7 @@ impl ProductEntry {
         } else {
             Some(Money::parse_rupees(text).map_err(|_| ProductEntryError::InvalidMrp)?)
         };
-        self.label.get_or_insert_with(ProductLabel::default).mrp = mrp;
+        self.label.get_or_insert_with(ProductLabel::default).mrp = mrp.filter(|mrp| !mrp.is_zero());
         Ok(())
     }
 
@@ -470,9 +470,15 @@ impl ConfirmationFixture {
                     .products
                     .get_mut(&id.value())
                     .ok_or(ProductEntryError::ProductNotFound)?;
-                product.details = Some(details);
+                let renamed = product.details.replace(details).map(|old| old.item);
                 product.pricing = form.pricing;
                 self.terms_revision = revision;
+                if let Some(old) = renamed.filter(|old| old != item)
+                    // Another product still of the old name keeps the row (L740).
+                    && self.catalog.product_id_by_exact_name(&old).is_none()
+                {
+                    self.rename_manual_godown(&old, item);
+                }
                 Ok(())
             }
         }?;

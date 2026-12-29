@@ -492,13 +492,16 @@ fn a_crate_suggests_the_mrp_for_a_piece_component_and_the_sell_rate_for_a_packet
         .unwrap();
     // `comp.unit === "Packet" ? p.sellRate : p.mrp`: 4 × ₹12.50 + ₹60.
     assert_eq!(suggested, money(5_000 + 6_000));
-    // A Piece of a product with no MRP has no suggestion.
-    assert!(
+    // L7969: a Piece of a product with no MRP counts as nothing beside the others.
+    assert_eq!(
         shop.suggest_crate_price(
             Role::Manager,
-            &[alm_core::CrateComponent::new(SEED, n(1), SaleUnit::Piece)],
-        )
-        .is_err()
+            &[
+                alm_core::CrateComponent::new(SEED, n(1), SaleUnit::Piece),
+                alm_core::CrateComponent::new(SIX, n(1), SaleUnit::Case),
+            ],
+        ),
+        Ok(money(6_000))
     );
 }
 

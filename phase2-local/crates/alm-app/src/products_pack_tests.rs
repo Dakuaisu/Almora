@@ -62,30 +62,8 @@ pub(crate) fn sell_four_pieces_of_a_new_pack(trial: &mut Trial, pack: &str) -> P
             ("rate_0", "30"),
         ]))
         .unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![(String::new(), String::new(), String::new())],
-        ..Default::default()
-    });
-    let product = id.value().to_string();
-    trial
-        .crate_submit(map(&[
-            ("name", "Loose Four"),
-            ("price", "40"),
-            ("product_0", &product),
-            ("qty_0", "4"),
-            ("unit_0", "Piece"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial
-        .projected()
-        .unwrap()
-        .snapshot
-        .crates
-        .iter()
-        .find(|c| c.name == "Loose Four")
-        .unwrap()
-        .id;
+    let loose = [(id.value(), "4", "Piece")];
+    let template = crate::total_invariant_tests::save_template(trial, "Loose Four", "40", &loose);
     crate::bill_entry::crate_row::sell_on_new_bill(
         trial,
         template,
@@ -112,7 +90,7 @@ fn pcs_per_packet_renders_with_one_and_saves_through_the_authority() {
         blank.contains(r#"<label>Pcs/Packet <input class="inp num" id="product-pack" name="pack" inputmode="numeric" value="1"></label>"#),
         "{blank}"
     );
-    assert_eq!(trial.message, format!("{ITEM} saved ✓"));
+    assert_eq!(trial.message, "Product saved ✓");
     assert_eq!(
         trial
             .posted
@@ -222,7 +200,7 @@ fn product_preview_and_save_apply_changed_price_fields_in_typed_order() {
     preview.changed = "buy margin".into();
     let html = trial.product_preview(&preview).unwrap();
     assert!(
-        html.contains(r#"id="product-sell" name="sell" inputmode="decimal" value="52.00""#),
+        html.contains(r#"id="product-sell" name="sell" inputmode="decimal" value="52""#),
         "{html}"
     );
 

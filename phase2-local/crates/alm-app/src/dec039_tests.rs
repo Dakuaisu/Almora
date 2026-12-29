@@ -135,7 +135,7 @@ fn products_save_pack_size_unit_and_mrp_and_show_them_on_the_list_and_outputs() 
         r#"name="pack_size" value="500 ml""#,
         r#"name="uom" value="Bottle""#,
         r#"name="pack" inputmode="numeric" value="6""#,
-        r#"name="mrp" inputmode="decimal" value="12.50""#,
+        r#"name="mrp" inputmode="decimal" value="12.5""#,
     ] {
         assert!(edit.contains(field), "prefilled on edit: {field}");
     }
@@ -504,29 +504,9 @@ fn a_piece_line_beside_a_crate_posts_for_a_manager_and_survives_restart() {
     let root = Root::new("dec039-mixed");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let id = six_pack(&mut trial);
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![(String::new(), String::new(), String::new())],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Soda Case"),
-            ("price", "90"),
-            ("product_0", "2"),
-            ("qty_0", "1"),
-            ("unit_0", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial
-        .projected()
-        .unwrap()
-        .snapshot
-        .crates
-        .iter()
-        .find(|c| c.name == "Soda Case")
-        .unwrap()
-        .id;
+    let soda = [(2, "1", "Case")];
+    let template =
+        crate::total_invariant_tests::save_template(&mut trial, "Soda Case", "90", &soda);
     trial.set_owner(false).unwrap();
     trial.current = None;
     trial.render("bill").unwrap();

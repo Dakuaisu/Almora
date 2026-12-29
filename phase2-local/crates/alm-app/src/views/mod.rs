@@ -3,6 +3,7 @@
 mod backup;
 mod bill;
 mod cashbook;
+mod compare;
 mod counter;
 mod crate_builder;
 mod crates;
@@ -40,9 +41,10 @@ pub use bill::{
     BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, bill_status, unsaved_bill,
 };
 pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
+pub use compare::{NEW_SUPPLIER, compare_dialog, compare_row, price_box, supplier_name_dialog};
 pub use counter::counter_screen;
 pub use crate_builder::{crate_builder, crate_builder_body};
-pub use crates::{CrateForm, crates_screen};
+pub use crates::crates_screen;
 pub use customers::{
     CustomerForm, CustomersState, customer_ledger, customers_list, customers_screen, plain_rupees,
 };
@@ -58,7 +60,10 @@ pub use nav::{Header, footer_status, session_header, tabs, tabs_titled};
 pub use order::{OrderState, order_groups, order_groups_html, order_screen};
 pub use payment::{EnteredPayment, PAY_TOTALS, PaymentView, payment_fields, payment_totals};
 pub use po_form::po_form;
-pub use products::{ProductExtra, ProductsState, product_form, products_list, products_screen};
+pub use products::{
+    ProductAsk, ProductExtra, ProductsState, product_form, product_rate_box, products_list,
+    products_screen,
+};
 pub use purchases::{PurchasesView, purchases_screen};
 pub use ratelist::{rate_picker, ratelist_screen};
 pub use receipt::{PaymentDialog, payment_balance, payment_dialog, receipt_customer_options};

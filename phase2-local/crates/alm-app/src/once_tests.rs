@@ -18,9 +18,7 @@ const SAVES: &[(&str, &[&str])] = &[
     ("bill_crate_post", &[""]),
     ("bill_header", &["save"]),
     ("bill_post", &[""]),
-    ("cash_entry", &["save", "delete"]),
-    ("crate_delete", &[""]),
-    ("crate_submit", &["save"]),
+    ("cash_entry", &["save"]),
     ("customer_save", &["save", ""]),
     ("godown_save", &[""]),
     ("gst_submit", &["save"]),
@@ -29,7 +27,7 @@ const SAVES: &[(&str, &[&str])] = &[
     ("outbox_retry", &[""]),
     ("po_form", &["save"]),
     ("po_receive_save", &["receive"]),
-    ("product_delete", &["confirm"]),
+    ("price_supplier_add", &[""]),
     ("product_save", &[""]),
     ("receipt_save", &["save"]),
     ("sale_cancel", &["cancel"]),
@@ -37,7 +35,6 @@ const SAVES: &[(&str, &[&str])] = &[
     ("sale_edit_save", &["save"]),
     ("settings_profile", &[""]),
     ("stock_count", &[""]),
-    ("supplier_quotes", &[""]),
     ("supplier_save", &[""]),
 ];
 
@@ -97,9 +94,9 @@ fn every_control_that_saves_answers_once_and_the_others_keep_every_press() {
             let command = match attr(button, "type") {
                 Some("submit") => form_command(text, at, button)
                     .or(Some("bill_crate_builder"))
-                    // The builder's form names its command later (`{}`).
+                    // The crate builder's form is of New Bill, Edit Bill or Crates.
                     .map(|command| {
-                        if command == "{}" {
+                        if command == "{submit}" {
                             "bill_crate_builder"
                         } else {
                             command
@@ -130,14 +127,11 @@ fn every_control_that_saves_answers_once_and_the_others_keep_every_press() {
 fn rows_that_save_on_their_own_are_told_apart() {
     let root = Root::new("once-rows");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.compare_open("", "suppliers").unwrap();
     let html = trial.render("suppliers").unwrap();
-    for product in [1, 2] {
-        assert!(
-            html.contains(&format!(
-                r#"<button class="btn sm" data-once="{product}" type="submit">Save</button>"#
-            )),
-            "{html}"
-        );
+    for cell in ["1-0", "1-1", "2-0", "2-1"] {
+        let form = format!(r#"<form id="price-{cell}-form" data-live="supplier_quotes""#);
+        assert_eq!(html.matches(&form).count(), 1, "{form}\n{html}");
     }
 }
 

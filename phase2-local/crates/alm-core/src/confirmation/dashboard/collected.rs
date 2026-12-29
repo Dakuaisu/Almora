@@ -58,10 +58,11 @@ impl ConfirmationFixture {
     }
 
     /// The Sales screen's Collected card, over the bills and payments its dates and search
-    /// show. A Manager sees Sales and its Collected figure too (DEC-034).
+    /// show. Cash and online totals for any dates are the Owner's, as the Cash Book's earlier
+    /// days are (DEC-034); a Manager sees the card's figure alone.
     ///
     /// # Errors
-    /// Denies a role the matrix keeps from Sales; rejects records Sales cannot list.
+    /// Denies Managers; rejects records Sales cannot list.
     pub fn sales_collected_breakdown(
         &self,
         role: Role,
@@ -69,7 +70,7 @@ impl ConfirmationFixture {
         period: SalesPeriod,
         search: &str,
     ) -> Result<CollectedBreakdown, DashboardError> {
-        crate::permissions::require(role, crate::permissions::Capability::Sales)
+        crate::permissions::require(role, crate::permissions::Capability::CashBookHistory)
             .map_err(|_| DashboardError::AccessDenied)?;
         let history = self
             .sales_history_for_reports(Role::Owner, today, period, search)

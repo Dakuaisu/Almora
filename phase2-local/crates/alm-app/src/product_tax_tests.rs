@@ -50,7 +50,7 @@ fn the_form_shows_and_saves_tax_and_costs_as_the_html_and_a_manager_sees_none() 
     for field in [
         r#"<label>MRP ₹ <input class="inp num" id="product-mrp""#,
         r#"<label>Last Buy Price ₹ <input class="inp num" id="product-buy""#,
-        r#"<label>Avg Cost ₹ <input class="inp num" id="product-avg" name="avg" inputmode="decimal" value="0.00">"#,
+        r#"<label>Avg Cost ₹ <input class="inp num" id="product-avg" name="avg" inputmode="decimal" value="0">"#,
         r#"<label>Opening Stock Cost ₹ (FIFO) <input class="inp num" id="product-opening" name="opening" inputmode="decimal" value=""#,
         r#"<label>Reorder Level (pkt) <input"#,
         r#"<label>GST % (blank = auto) <input class="inp num" id="product-gst" name="gst" inputmode="decimal" value="" placeholder="auto">"#,
@@ -97,8 +97,8 @@ fn the_form_shows_and_saves_tax_and_costs_as_the_html_and_a_manager_sees_none() 
         r#"name="gst" inputmode="decimal" value="12.5""#,
         r#"name="cess" inputmode="decimal" value="1""#,
         r#"name="hsn" value="2202 99""#,
-        r#"name="avg" inputmode="decimal" value="55.50""#,
-        r#"name="opening" inputmode="decimal" value="40.00""#,
+        r#"name="avg" inputmode="decimal" value="55.5""#,
+        r#"name="opening" inputmode="decimal" value="40""#,
     ] {
         assert!(html.contains(value), "{value}");
     }
@@ -117,7 +117,8 @@ fn the_form_shows_and_saves_tax_and_costs_as_the_html_and_a_manager_sees_none() 
     let (avg, opening) = trial.posted.product_costs(Role::Owner, LIME).unwrap();
     assert_eq!(
         (avg.minor_units(), opening.map(alm_core::Money::minor_units)),
-        (6_900, Some(4_000))
+        (6_900, Some(6_900)),
+        "a cleared Opening Stock Cost is the average again (L7806, L1234)"
     );
 
     // DEC-034: a Manager has no Products and no costs.

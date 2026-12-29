@@ -1,13 +1,17 @@
-//! New Bill's crate builder (HTML `openCrateBuilder` L10115-10352): a one-off crate made while
-//! billing, from scratch or from a saved crate, with its contents, its price per crate and
-//! optionally saved as a template; and the same dialog for a crate row already on the bill.
+//! The crate builder (HTML `openCrateBuilder` L10115-10352): a one-off crate made while billing,
+//! from scratch or from a saved crate, with its contents, its price per crate and optionally
+//! saved as a template; the same dialog for a crate row already on the bill; and the Crates
+//! screen's own (`crates.rs`).
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use crate::ipc::State;
+use alm_core::confirmation::{CrateTemplateId, crate_component_from_text, crate_name};
+use alm_core::permissions::Capability;
 use alm_core::projection::ProjectedProductTerms;
 use alm_core::{CrateComponent, CrateRow, Money, ProductId, SaleUnit};
 
+use crate::views::plain_rupees;
 use crate::{AppState, Trial, refusal, with};
 
 /// One contents row as typed: the picked product's ID, the item box, the quantity and the unit
@@ -43,6 +47,60 @@ pub struct CrateBuilder {
     pub save_template: bool,
     /// Opened from Edit Bill (the HTML's one bill form, `buildBillForm`): saving changes its copy.
     pub edit: bool,
+    /// Opened on the Crates screen (`opts.template`): saving makes or changes a saved crate.
+    pub template: Option<Template>,
+}
+
+/// The saved crate the builder makes (`opts.tplId` absent) or changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Template {
+    New,
+    Saved(u64),
+}
+
+impl CrateBuilder {
+    /// The dialog for a crate from scratch.
+    pub(crate) fn blank() -> Self {
+        Self {
+            row: None,
+            name: "Mixed Crate".into(),
+            rows: vec![blank_row()],
+            price: String::new(),
+            touched: false,
+            save_template: false,
+            edit: false,
+            template: None,
+        }
+    }
+}
+
+/// The crate the dialog describes, checked.
+pub(crate) struct BuiltCrate {
+    name: String,
+    rate: Money,
+    components: Vec<CrateComponent>,
+}
+
+impl BuiltCrate {
+    /// What saves it as a template: a new one, or the one with `id`.
+    pub(crate) fn saved(&self, id: Option<u64>) -> alm_sync::Intent {
+        alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
+            id,
+            name: self.name.clone(),
+            price: self.rate,
+            components: self
+                .components
+                .iter()
+                .map(|c| {
+                    (
+                        c.product.value(),
+                        c.quantity.get(),
+                        c.unit == SaleUnit::Piece,
+                    )
+                })
+                .collect(),
+        })
+    }
 }
 
 /// What the dialog shows besides the fields: the saved crates and the suggested price.
@@ -65,23 +123,19 @@ impl Trial {
         Ok(self.screen_rows(self.held_stored()).products.clone())
     }
 
-    /// `suggestedPrice()`: each row's quantity at the MRP for Pieces, the sell rate for Cases.
+    /// `suggestedPrice()`: what the picked rows with a quantity come to at today's rates.
     fn suggested_price(&self, builder: &CrateBuilder) -> Result<Money, String> {
-        let products = self.builder_products()?;
-        let mut total = 0_i64;
-        for row in &builder.rows {
-            let Some(product) = products.iter().find(|p| p.id.to_string() == row.product) else {
-                continue;
-            };
-            let rate = if row.unit == "Case" {
-                product.sell
-            } else {
-                product.label.mrp.unwrap_or(Money::from_minor_units(0))
-            };
-            let qty: i64 = row.qty.trim().parse().unwrap_or(0);
-            total = total.saturating_add(qty.saturating_mul(rate.minor_units()));
-        }
-        Ok(Money::from_minor_units(total))
+        let components: Vec<_> = builder
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let product = ProductId::new(row.product.parse().ok()?);
+                crate_component_from_text(product, &row.qty, &row.unit).ok()
+            })
+            .collect();
+        self.posted
+            .suggest_crate_price(self.role(), &components)
+            .map_err(refusal)
     }
 
     fn rows_of(&self, components: &[CrateComponent]) -> Result<Vec<BuilderRow>, String> {
@@ -128,26 +182,39 @@ impl Trial {
     }
 
     fn open_builder(&mut self, row: Option<(usize, CrateRow)>, edit: bool) -> Result<(), String> {
-        let mut builder = match row {
-            None => CrateBuilder {
-                row: None,
-                name: "Mixed Crate".into(),
-                rows: vec![blank_row()],
-                price: String::new(),
-                touched: false,
-                save_template: false,
-                edit,
-            },
-            Some((index, row)) => CrateBuilder {
-                row: Some(index),
-                name: row.name().unwrap_or("Crate").to_owned(),
-                rows: self.rows_of(row.components())?,
-                price: row.rate().map_or_else(String::new, |r| r.to_rupee_text()),
-                touched: row.rate().is_some(),
-                save_template: false,
-                edit,
-            },
+        let mut builder = CrateBuilder {
+            edit,
+            ..CrateBuilder::blank()
         };
+        if let Some((index, row)) = row {
+            builder.row = Some(index);
+            row.name().unwrap_or("Crate").clone_into(&mut builder.name);
+            builder.rows = self.rows_of(row.components())?;
+            builder.price = row.rate().map_or_else(String::new, plain_rupees);
+            builder.touched = row.rate().is_some();
+        }
+        self.show_builder(builder)
+    }
+
+    /// Puts a saved crate's name, contents and price in the dialog. One without a price takes the
+    /// suggestion, as the HTML's `t.price || ""`.
+    pub(crate) fn load_saved(
+        &self,
+        builder: &mut CrateBuilder,
+        id: CrateTemplateId,
+    ) -> Result<(), String> {
+        let saved = self
+            .posted
+            .crate_template(self.role(), id)
+            .map_err(refusal)?;
+        builder.name.clone_from(&saved.name);
+        builder.rows = self.rows_of(&saved.components)?;
+        builder.touched = !saved.price.is_zero();
+        builder.price = plain_rupees(saved.price);
+        Ok(())
+    }
+
+    pub(crate) fn show_builder(&mut self, mut builder: CrateBuilder) -> Result<(), String> {
         if !builder.touched {
             let suggested = self.suggested_price(&builder)?;
             builder.price = suggested.rounded_rupees().to_string();
@@ -156,11 +223,11 @@ impl Trial {
         Ok(())
     }
 
-    fn builder_capability(&self) -> alm_core::permissions::Capability {
-        if self.crate_builder.as_ref().is_some_and(|b| b.edit) {
-            alm_core::permissions::Capability::EditSale
-        } else {
-            alm_core::permissions::Capability::NewBill
+    fn builder_capability(&self) -> Capability {
+        match &self.crate_builder {
+            Some(builder) if builder.template.is_some() => Capability::SaveCrate,
+            Some(builder) if builder.edit => Capability::EditSale,
+            _ => Capability::NewBill,
         }
     }
 
@@ -225,7 +292,6 @@ impl Trial {
                 row.unit = if unit == "Case" { "Case" } else { "Piece" }.into();
             }
         }
-        let contents_changed = builder.rows != before_rows;
         let price = terms.remove("price");
         builder.save_template = terms.remove("save_template").is_some();
         // "— Load a saved crate —" (`sel.onchange`): its name, contents and price.
@@ -238,15 +304,7 @@ impl Trial {
                         .crate_template_id(role, value)
                         .map_err(|_| "Choose a saved crate.".to_owned())
                 })?;
-            let saved = self
-                .posted
-                .crate_template(role, id)
-                .map_err(refusal)?
-                .clone();
-            builder.name = saved.name;
-            builder.rows = self.rows_of(&saved.components)?;
-            builder.price = saved.price.to_rupee_text();
-            builder.touched = true;
+            self.load_saved(&mut builder, id)?;
         }
         if let Some(price) = price {
             if changed.is_empty() {
@@ -261,7 +319,7 @@ impl Trial {
                 builder.price = price;
             }
         }
-        if !builder.touched && contents_changed {
+        if !builder.touched && builder.rows != before_rows {
             let suggested = self.suggested_price(&builder)?;
             builder.price = suggested.rounded_rupees().to_string();
         }
@@ -269,18 +327,29 @@ impl Trial {
         Ok(())
     }
 
-    /// The dialog's buttons: ＋ Add Item, ×, a picked item, or "Add to Bill".
+    /// The dialog's buttons on a bill: "Add to Bill" adds or changes the crate row.
     pub(crate) fn bill_crate_builder(
         &mut self,
-        mut terms: HashMap<String, String>,
+        terms: HashMap<String, String>,
     ) -> Result<(), String> {
+        if self.builder_buttons(terms)? {
+            self.add_built_crate()?;
+        }
+        Ok(())
+    }
+
+    /// Takes the fields and does ＋ Add Item, × or a picked item; answers `true` for the button
+    /// that saves, which is the screen's own.
+    pub(crate) fn builder_buttons(
+        &mut self,
+        mut terms: HashMap<String, String>,
+    ) -> Result<bool, String> {
         let intent = terms.remove("intent").unwrap_or_default();
         self.read_builder(&mut terms)?;
         let builder = self.crate_builder.as_mut().ok_or("No crate is open.")?;
         match intent.as_str() {
             "add" => {
                 builder.rows.push(blank_row());
-                return self.refresh_suggestion();
             }
             remove if remove.starts_with("remove:") => {
                 let index: usize = remove["remove:".len()..]
@@ -292,18 +361,17 @@ impl Trial {
                 if builder.rows.is_empty() {
                     builder.rows.push(blank_row());
                 }
-                return self.refresh_suggestion();
             }
-            "save" => {}
-            _ => return Ok(()),
+            intent => return Ok(intent == "save"),
         }
-        self.add_built_crate()
+        self.refresh_suggestion()?;
+        Ok(false)
     }
 
-    /// "Add to Bill": the crate row from the dialog (and, when ticked, a saved template).
-    fn add_built_crate(&mut self) -> Result<(), String> {
-        self.require(self.builder_capability())?;
-        let builder = self.crate_builder.clone().ok_or("No crate is open.")?;
+    /// The open dialog as a crate: rows without an item or a quantity are left out, a blank or 0
+    /// price is the suggestion and a blank name "Crate".
+    pub(crate) fn built_crate(&self) -> Result<BuiltCrate, String> {
+        let builder = self.crate_builder.as_ref().ok_or("No crate is open.")?;
         let mut components = Vec::new();
         for row in &builder.rows {
             if row.item.trim().is_empty() && row.product.is_empty() {
@@ -319,7 +387,7 @@ impl Trial {
                 .map(ProductId::new)
                 .map_err(|_| format!("Unknown item: {}", row.item.trim()))?;
             components.push(
-                alm_core::confirmation::crate_component_from_text(product, qty, &row.unit)
+                crate_component_from_text(product, qty, &row.unit)
                     .map_err(|_| "Each item needs a whole quantity above zero.".to_owned())?,
             );
         }
@@ -338,34 +406,32 @@ impl Trial {
         let rate = match rate.filter(|r| !r.is_zero()) {
             Some(rate) => rate,
             None => Money::from_minor_units(
-                self.suggested_price(&builder)?
+                self.suggested_price(builder)?
                     .rounded_rupees()
                     .saturating_mul(100),
             ),
         };
-        let name = match builder.name.trim() {
-            "" => "Crate".to_owned(),
-            name => name.to_owned(),
-        };
+        Ok(BuiltCrate {
+            name: crate_name(&builder.name).to_owned(),
+            rate,
+            components,
+        })
+    }
+
+    /// "Add to Bill": the crate row from the dialog (and, when ticked, a saved template).
+    fn add_built_crate(&mut self) -> Result<(), String> {
+        self.require(self.builder_capability())?;
+        let builder = self.crate_builder.clone().ok_or("No crate is open.")?;
+        let built = self.built_crate()?;
         if builder.save_template {
-            self.require(alm_core::permissions::Capability::SaveCrate)?;
-            let intent = alm_sync::Intent::SaveCrate(alm_sync::CrateTerms {
-                id: None,
-                name: name.clone(),
-                price: rate,
-                components: components
-                    .iter()
-                    .map(|c| {
-                        (
-                            c.product.value(),
-                            c.quantity.get(),
-                            c.unit == SaleUnit::Piece,
-                        )
-                    })
-                    .collect(),
-            });
-            self.send_saying(&intent, |_| "Crate template saved ✓".into())?;
+            self.require(Capability::SaveCrate)?;
+            self.send_saying(&built.saved(None), |_| "Crate template saved ✓".into())?;
         }
+        let BuiltCrate {
+            name,
+            rate,
+            components,
+        } = built;
         let index = builder.row;
         if builder.edit {
             // Changed contents are a new crate row (`keep: None`); a crate changed only in name
@@ -430,7 +496,16 @@ impl Trial {
 
     /// The dialog over New Bill (`edit` false) or Edit Bill, when open there.
     pub(crate) fn crate_builder_modal(&mut self, edit: bool) -> Result<String, String> {
-        let Some(builder) = self.crate_builder.as_ref().filter(|b| b.edit == edit) else {
+        self.builder_modal(|b| b.template.is_none() && b.edit == edit)
+    }
+
+    /// The dialog over the Crates screen, when open there.
+    pub(crate) fn crate_template_modal(&mut self) -> Result<String, String> {
+        self.builder_modal(|b| b.template.is_some())
+    }
+
+    fn builder_modal(&mut self, here: impl Fn(&CrateBuilder) -> bool) -> Result<String, String> {
+        let Some(builder) = self.crate_builder.as_ref().filter(|b| here(b)) else {
             return Ok(String::new());
         };
         let suggested = self.suggested_price(builder)?;

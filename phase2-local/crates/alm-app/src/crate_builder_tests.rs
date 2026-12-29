@@ -10,6 +10,7 @@ use crate::Trial;
 use crate::bill_entry::{Header, HeaderIntent};
 use crate::billing::Terms;
 use crate::billing_tests::day;
+use crate::counter_dashboard_tests::{cmd, dialog};
 use crate::screen_tests::Root;
 
 fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -33,21 +34,8 @@ fn new_bill(trial: &mut Trial) {
 }
 
 fn party_crate(trial: &mut Trial) -> u64 {
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![("1".into(), "2".into(), "Case".into())],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    trial.projected().unwrap().snapshot.crates[0].id
+    let lime = [(1, "2", "Case")];
+    crate::total_invariant_tests::save_template(trial, "Party Crate", "400", &lime)
 }
 
 #[test]
@@ -174,7 +162,7 @@ fn a_crate_is_built_priced_saved_as_a_template_and_changed_on_the_bill() {
             builder.price.as_str(),
             builder.rows.len()
         ),
-        ("Party Crate", "400.00", 1)
+        ("Party Crate", "400", 1)
     );
     trial
         .bill_crate_builder(map(&[("qty_0", "3"), ("intent", "save")]))
@@ -614,4 +602,172 @@ fn crate_builder_cancel_matches_close_on_new_bill_and_edit_bill() {
         "{live}"
     );
     assert!(!live.contains("bill_crate_builder_close"), "{live}");
+}
+
+/// The Crates screen's builder (ALM_Business_Manager.html L7957-8016, `opts.template`) keeps New
+/// Bill's rules and saves the crate itself.
+#[test]
+fn the_crates_screen_builds_a_crate_by_new_bills_rules() {
+    let root = Root::new("crates-builder");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let html = trial.render("crates").unwrap();
+    assert!(
+        html.contains("No crates yet — press New Crate above to build your first mixed crate"),
+        "{html}"
+    );
+    assert_eq!(dialog(&html), "");
+    trial.crate_open(None).unwrap();
+    let html = trial.render("crates").unwrap();
+    let open = dialog(&html);
+    for part in [
+        r#"<div class="modal lg" role="dialog" aria-modal="true" aria-label="New Crate" data-guard="crate_builder"><h3>📦 New Crate"#,
+        // The first submit button is a dead one, so Enter does nothing.
+        r#"<form data-action="crate_submit" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" disabled hidden"#,
+        r#"name="name" value="Mixed Crate""#,
+        r#"name="qty_0" inputmode="numeric" value="6""#,
+        r#"<option value="Piece" selected>Piece</option><option value="Case">Case</option>"#,
+        r#"name="intent" value="remove:0" aria-label="Remove crate item 1" formnovalidate>×</button>"#,
+        "Suggested price (sum of contents): ₹0",
+        "Pieces sell near MRP, Cases at your sell rate. Edit the price if you give a deal.",
+        r#"data-once type="submit" name="intent" value="save">Save Crate</button>"#,
+    ] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+    assert!(!open.contains("save_template") && !open.contains("Saved Templates"));
+    assert_eq!(
+        trial.crate_submit(map(&[("qty_0", "6"), ("intent", "save")])),
+        Err("Add at least one item to the crate".into())
+    );
+
+    // Two cases of Lime by its exact name, a row of nothing, one of none and one taken out.
+    trial
+        .crate_submit(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("qty_0", "2"),
+            ("unit_0", "Case"),
+            ("intent", "add"),
+        ]))
+        .unwrap();
+    for _ in 0..2 {
+        trial.crate_submit(map(&[("intent", "add")])).unwrap();
+    }
+    trial
+        .crate_submit(map(&[
+            ("product_q_1", "Synthetic Soda"),
+            ("qty_1", "0"),
+            ("product_q_2", "Synthetic Soda"),
+            ("qty_2", ""),
+            ("product_q_3", "Not An Item"),
+            ("intent", "remove:3"),
+        ]))
+        .unwrap();
+    assert_eq!(trial.crate_builder.as_ref().unwrap().rows.len(), 3);
+    let html = trial.render("crates").unwrap();
+    let open = dialog(&html);
+    assert!(
+        open.contains(r#"name="price" inputmode="decimal" value="241""#)
+            && open.contains("Suggested price (sum of contents): ₹241"),
+        "the price follows the contents: {open}"
+    );
+    // A cleared name and price are "Crate" and the suggestion.
+    trial
+        .crate_submit(map(&[("name", " "), ("price", "0"), ("intent", "save")]))
+        .unwrap();
+    assert_eq!(trial.message, "Crate saved ✓");
+    assert!(trial.crate_builder.is_none());
+    let held = trial.projected().unwrap().snapshot.crates;
+    assert_eq!(
+        (held[0].name.as_str(), held[0].price.minor_units()),
+        ("Crate", 24_100)
+    );
+    let first = held[0].id;
+
+    // Another crate starts from a saved one, and stays another crate.
+    trial.crate_open(None).unwrap();
+    let live = trial
+        .bill_crate_live(map(&[
+            ("template", &first.to_string()),
+            ("_changed", "template"),
+        ]))
+        .unwrap();
+    assert!(
+        live.contains(r#"<label for="crate-template">Saved Templates</label>"#)
+            && live.contains(r#"aria-label="Crate item 1" value="Synthetic Lime""#),
+        "{live}"
+    );
+    trial
+        .crate_submit(map(&[
+            ("name", "Party"),
+            ("price", "200"),
+            ("_changed", "name price"),
+            ("intent", "save"),
+        ]))
+        .unwrap();
+    let held = trial.projected().unwrap().snapshot.crates;
+    assert_eq!(held.len(), 2);
+    let party = held.iter().find(|held| held.name == "Party").unwrap().id;
+    // ✎ Edit changes the crate it was opened for.
+    trial.crate_open(Some(party)).unwrap();
+    let html = trial.render("crates").unwrap();
+    assert!(dialog(&html).contains(r#"aria-label="Edit Crate""#));
+    trial
+        .crate_submit(map(&[("qty_0", "3"), ("intent", "save")]))
+        .unwrap();
+    let held = trial.projected().unwrap().snapshot.crates;
+    let changed = held.iter().find(|held| held.id == party).unwrap();
+    assert_eq!((held.len(), changed.price.minor_units()), (2, 20_000));
+}
+
+/// A piece without an MRP counts as nothing (L7969-7973); a Manager gets the suggestion too, as it
+/// is made of selling rates.
+#[test]
+fn a_piece_without_an_mrp_counts_as_nothing_and_a_manager_gets_the_suggestion() {
+    let root = Root::new("crates-no-mrp");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let pieces = [(2, "4", "Piece"), (1, "1", "Case")];
+    crate::total_invariant_tests::save_template(&mut trial, "Mixed", "150", &pieces);
+    let html = trial.render("crates").unwrap();
+    assert!(
+        html.contains(r#"<td class="num" title="Sum of contents at today's rates">₹121</td>"#),
+        "{html}"
+    );
+    trial.set_owner(false).unwrap();
+    trial.crate_open(None).unwrap();
+    let live = trial
+        .bill_crate_live(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("qty_0", "2"),
+            ("unit_0", "Case"),
+            ("_changed", "product_q_0 qty_0 unit_0"),
+        ]))
+        .unwrap();
+    assert!(live.contains("(sum of contents): ₹241<"), "{live}");
+    assert!(!live.contains("cost") && !live.contains("Buy"), "{live}");
+}
+
+#[test]
+fn deleting_a_saved_crate_asks_in_a_dialog() {
+    let root = Root::new("crates-delete");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = party_crate(&mut trial);
+    let html = trial.render("crates").unwrap();
+    assert!(html.contains(&format!(r#"data-action="crate_delete_open" data-id="{id}" aria-label="Delete Party Crate">✕</button>"#)), "{html}");
+    assert!(!html.contains(r#"data-action="crate_delete""#));
+    trial.crate_delete_open(id).unwrap();
+    let html = trial.render("crates").unwrap();
+    let question = dialog(&html);
+    for part in [
+        "⚠️ Delete crate 'Party Crate'?",
+        "Only removes the template — old bills that used it are not affected.",
+    ] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+    let state = std::sync::Mutex::new(trial);
+    let kept = crate::crates::crate_close(cmd(&state, "crate_close")).unwrap();
+    assert!(dialog(&kept).is_empty() && kept.contains("<b>Party Crate</b>"));
+    let mut trial = state.into_inner().unwrap();
+    trial.crate_delete_open(id).unwrap();
+    trial.crate_delete(id).unwrap();
+    let html = trial.render("crates").unwrap();
+    assert!(!html.contains("Party Crate"), "{html}");
 }

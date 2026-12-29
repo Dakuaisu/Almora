@@ -279,27 +279,9 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
     );
 
     // A crate sale, a stock count and a GST bill.
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![
-            ("1".into(), "2".into(), "Case".into()),
-            ("2".into(), "3".into(), "Case".into()),
-        ],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("product_1", "2"),
-            ("qty_1", "3"),
-            ("unit_1", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let party = [(1, "2", "Case"), (2, "3", "Case")];
+    let template =
+        crate::total_invariant_tests::save_template(&mut trial, "Party Crate", "400", &party);
     crate::bill_entry::crate_row::sell_on_new_bill(
         &mut trial,
         template,

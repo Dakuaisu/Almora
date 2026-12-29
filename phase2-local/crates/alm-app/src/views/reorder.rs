@@ -7,7 +7,7 @@ use alm_core::Role;
 use alm_core::confirmation::{ConfirmationFixture, ReorderError, ReorderStatus};
 
 use super::denied;
-use crate::gst_print::{esc, indian_digits, inr};
+use crate::gst_print::{esc, fmt_rupees, indian_digits};
 use crate::quantity_display::stock_label;
 
 pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<String, ReorderError> {
@@ -49,9 +49,12 @@ pub fn reorder_screen(fixture: &ConfirmationFixture, role: Role) -> Result<Strin
                 Some(name) => format!(
                     r#"<span><b class="pos">{}</b> @ ₹{}</span>"#,
                     esc(name),
-                    inr(row.unit_rate)
+                    fmt_rupees(row.unit_rate)
                 ),
-                None => format!(r#"<span class="muted">buy ₹{}</span>"#, inr(row.unit_rate)),
+                None => format!(
+                    r#"<span class="muted">buy ₹{}</span>"#,
+                    fmt_rupees(row.unit_rate)
+                ),
             };
             format!(
                 r#"<td>{supplier}</td><td class="num">{}</td>"#,

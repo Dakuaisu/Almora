@@ -67,6 +67,7 @@ impl Trial {
         self.sale_cancel = None;
         self.sale_restore = None;
         self.cash_form = None;
+        self.cash_delete = None;
         self.gst_form = None;
         self.gst_typed = crate::views::GstTyped::default();
         self.gst_question = None;
@@ -89,7 +90,8 @@ impl Trial {
         self.stock = Default::default();
         self.order = Default::default();
         self.products = Default::default();
-        self.crate_form = None;
+        self.compare = None;
+        self.crate_delete = None;
         self.close_order_dialogs();
         self.rates = Default::default();
         self.reports = Default::default();

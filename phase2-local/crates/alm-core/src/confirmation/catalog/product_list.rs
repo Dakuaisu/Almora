@@ -1,5 +1,5 @@
 //! Products screen (legacy VIEWS.products): price list rows, brand chips and the edit form text.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::confirmation::{ConfirmationError, ConfirmationFixture, ProductPriceInput};
 use crate::{Money, ProductId, Role};
@@ -198,6 +198,29 @@ impl ConfirmationFixture {
         })
     }
 
+    /// Names that more than one product has, ignoring case and the spaces around them, once each as
+    /// the second product spells them. A save refuses such a name, but two devices can each send
+    /// one at the same moment, and the shop's old books may hold one.
+    pub fn duplicate_product_names(&self) -> Vec<&str> {
+        let mut seen = BTreeMap::new();
+        let mut twice = Vec::new();
+        let details = self
+            .catalog
+            .products
+            .values()
+            .filter_map(|p| p.details.as_ref());
+        for details in details {
+            let count = seen
+                .entry(details.item.trim().to_lowercase())
+                .and_modify(|count| *count += 1_u32)
+                .or_insert(1);
+            if *count == 2 {
+                twice.push(details.item.as_str());
+            }
+        }
+        twice
+    }
+
     /// The Owner item autocomplete: item or brand containing `query`, catalog order, at most 40.
     pub fn product_suggestions(
         &self,
@@ -392,6 +415,30 @@ mod tests {
             fixture.product_suggestions(Role::Manager, ""),
             Err(ProductEntryError::AccessDenied)
         );
+    }
+
+    #[test]
+    fn names_two_products_share_are_listed_once() {
+        let mut fixture = fixture().unwrap();
+        assert!(fixture.duplicate_product_names().is_empty());
+        for (id, item) in [
+            (7, " synthetic SODA"),
+            (8, "Synthetic Soda"),
+            (9, "Another"),
+        ] {
+            fixture
+                .add_product(ProductId::new(id), 0, Money::from_minor_units(100))
+                .unwrap();
+            fixture.catalog.products.get_mut(&id).unwrap().details =
+                Some(super::super::product_entry::ProductDetails {
+                    item: item.into(),
+                    brand: String::new(),
+                    reorder_level: 0,
+                    tax: crate::confirmation::ProductTaxOverrides::default(),
+                    label: super::super::ProductLabel::default(),
+                });
+        }
+        assert_eq!(fixture.duplicate_product_names(), [" synthetic SODA"]);
     }
 
     #[test]

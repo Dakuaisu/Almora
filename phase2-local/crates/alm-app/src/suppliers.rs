@@ -1,10 +1,5 @@
-use std::collections::HashMap;
-
 use crate::ipc::State;
-use alm_core::ProductId;
-use alm_core::confirmation::{
-    SavedPurchaseSupplier, SupplierContact, SupplierContactError, parse_quote,
-};
+use alm_core::confirmation::{SavedPurchaseSupplier, SupplierContact, SupplierContactError};
 
 use crate::{AppState, Trial, refusal, with};
 
@@ -129,52 +124,6 @@ impl Trial {
             alm_core::confirmation::whatsapp::clean_phone(&supplier.mobile)
         ))
     }
-
-    /// Saves every supplier column of one product row; inputs are named `s<supplier index>`.
-    pub(crate) fn supplier_quotes(
-        &mut self,
-        mut terms: HashMap<String, String>,
-    ) -> Result<(), String> {
-        let role = self.require_owner()?;
-        let product = terms
-            .remove("product")
-            .and_then(|id| id.parse().ok())
-            .map(ProductId::new)
-            .ok_or("Unknown product.")?;
-        let suppliers = self
-            .posted
-            .purchase_suppliers(role)
-            .map_err(refusal)?
-            .to_vec();
-        let mut rates = Vec::new();
-        for supplier in suppliers {
-            let key = format!("s{}", supplier.id.index());
-            let was = terms.remove(&format!("was_{key}"));
-            let Some(text) = terms.remove(&key) else {
-                continue;
-            };
-            // Only send boxes that changed relative to how the row was drawn, so a quote updated
-            // on another device beside this box is not overwritten.
-            if was.as_deref().is_some_and(|w| w.trim() == text.trim()) {
-                continue;
-            }
-            let rate = parse_quote(&text).map_err(|_| {
-                format!(
-                    "{}: enter exact rupees, or leave blank to clear.",
-                    supplier.name
-                )
-            })?;
-            rates.push((u64::try_from(supplier.id.index()).map_err(refusal)?, rate));
-        }
-        if !rates.is_empty() {
-            self.send(&alm_sync::Intent::SetSupplierPrices {
-                product: product.value(),
-                rates,
-            })?;
-        }
-        self.message = "Supplier prices saved ✓".into();
-        Ok(())
-    }
 }
 
 #[tauri::command(async)]
@@ -208,12 +157,4 @@ pub fn supplier_delete(state: State<'_, AppState>, id: String) -> Result<String,
 #[tauri::command(async)]
 pub fn supplier_whatsapp_url(state: State<'_, AppState>, id: String) -> Result<String, String> {
     state.lock()?.supplier_whatsapp_url(&id)
-}
-
-#[tauri::command(async)]
-pub fn supplier_quotes(
-    state: State<'_, AppState>,
-    terms: HashMap<String, String>,
-) -> Result<String, String> {
-    with(&state, "suppliers", |trial| trial.supplier_quotes(terms))
 }

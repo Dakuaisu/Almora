@@ -1,7 +1,10 @@
-use crate::ipc::State;
-use alm_core::ProductId;
-use alm_core::confirmation::{PriceField, ProductText};
+use std::collections::HashMap;
 
+use crate::ipc::State;
+use alm_core::confirmation::{PriceField, ProductCosts, ProductText};
+use alm_core::{Money, ProductId};
+
+use crate::views::{ProductAsk, plain_rupees};
 use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 
 #[derive(serde::Deserialize)]
@@ -45,6 +48,9 @@ pub struct Form {
     /// The price box the user typed in, sent by live forms (`_changed`).
     #[serde(default, rename = "_changed")]
     pub changed: String,
+    /// Supplier Buy Prices, as [`Trial::typed_rates`] reads them.
+    #[serde(flatten)]
+    pub rates: HashMap<String, String>,
 }
 
 const PERCENT: &str = "GST % and Cess % must be percentages (0 or more), or blank.";
@@ -73,7 +79,8 @@ fn cost(text: &str) -> Result<Option<alm_core::Money>, String> {
 }
 
 impl Trial {
-    /// The form's GST %, Cess %, HSN, Avg Cost and Opening Stock Cost as stored.
+    /// The form's GST %, Cess %, HSN, Avg Cost and Opening Stock Cost as stored. An Opening Stock
+    /// Cost equal to the average (else the buy price) is the automatic one, and its box is blank.
     pub(crate) fn product_extra(
         &self,
         entry: &alm_core::confirmation::ProductEntry,
@@ -81,18 +88,55 @@ impl Trial {
         use alm_core::confirmation::percent_text;
         let role = self.require_owner()?;
         let (id, new) = entry.target();
+        let buy = entry.pricing().buy();
         let (avg, opening) = if new {
-            (entry.pricing().buy(), None)
+            (buy, None)
         } else {
             self.posted.product_costs(role, id).map_err(refusal)?
         };
+        let automatic = if avg.is_zero() { buy } else { avg };
         Ok(crate::views::ProductExtra {
             gst: entry.tax.gst_rate.map_or_else(String::new, percent_text),
             cess: entry.tax.cess.map_or_else(String::new, percent_text),
             hsn: entry.tax.hsn.clone().unwrap_or_default(),
-            avg: avg.to_rupee_text(),
-            opening: opening.map_or_else(String::new, |m| m.to_rupee_text()),
+            avg: plain_rupees(avg),
+            opening: opening
+                .filter(|opening| *opening != automatic)
+                .map_or_else(String::new, plain_rupees),
         })
+    }
+
+    /// Avg Cost and Opening Stock Cost to save: `None` when neither box differs from how it was
+    /// opened. A blank or 0 Opening Stock Cost is automatic, so it follows a new Avg Cost too.
+    fn typed_costs(
+        &self,
+        form: &Form,
+        (id, new): (ProductId, bool),
+    ) -> Result<Option<ProductCosts>, String> {
+        if form.avg.is_none() && form.opening.is_none() {
+            return Ok(None);
+        }
+        let role = self.require_owner()?;
+        let text = |typed: &Option<String>| typed.as_deref().unwrap_or("").trim().to_owned();
+        let (avg, opening) = (text(&form.avg), text(&form.opening));
+        let opened = self.products.opened_costs.as_ref().filter(|_| !new);
+        let avg_changed = opened.is_none_or(|(old, _)| old.trim() != avg);
+        let opening_changed = opened.is_none_or(|(_, old)| old.trim() != opening);
+        if !avg_changed && !opening_changed {
+            return Ok(None);
+        }
+        // The book's average now, when only Opening Stock Cost was typed.
+        let average = if avg_changed {
+            cost(&avg)?
+        } else {
+            Some(self.posted.product_costs(role, id).map_err(refusal)?.0)
+        };
+        let opening = cost(&opening)?.filter(|cost| !cost.is_zero());
+        Ok(Some(ProductCosts {
+            average,
+            opening: (opening_changed || opening.is_none())
+                .then(|| opening.unwrap_or(Money::from_minor_units(0))),
+        }))
     }
 
     pub(crate) fn product_save(&mut self, form: &Form) -> Result<(), String> {
@@ -157,6 +201,10 @@ impl Trial {
         } else {
             None
         };
+        let rates = self.typed_rates(role, &form.rates, |supplier| {
+            let id = crate::views::product_rate_box(supplier.id);
+            (id, supplier.name.clone())
+        })?;
         let (mut id, new) = entry.target();
         if new {
             // Take the new product ID on the first Save press and reuse it if retried.
@@ -169,46 +217,7 @@ impl Trial {
                 }
             };
         }
-        let costs = if !new {
-            match &self.products.opened_costs {
-                Some((old_avg, old_open)) => {
-                    let avg_changed = form.avg.as_deref().unwrap_or("").trim() != old_avg.trim();
-                    let open_changed =
-                        form.opening.as_deref().unwrap_or("").trim() != old_open.trim();
-                    if !avg_changed && !open_changed {
-                        None
-                    } else {
-                        // Keep the book's current average when only Opening Stock Cost was edited,
-                        // and leave Opening Stock Cost out when only Avg Cost was edited.
-                        let average = if avg_changed {
-                            cost(form.avg.as_deref().unwrap_or(""))?
-                        } else {
-                            Some(self.posted.product_costs(role, id).map_err(refusal)?.0)
-                        };
-                        let opening = if open_changed {
-                            cost(form.opening.as_deref().unwrap_or(""))?
-                        } else {
-                            None
-                        };
-                        Some(alm_core::confirmation::ProductCosts { average, opening })
-                    }
-                }
-                None if form.avg.is_some() || form.opening.is_some() => {
-                    Some(alm_core::confirmation::ProductCosts {
-                        average: cost(form.avg.as_deref().unwrap_or(""))?,
-                        opening: cost(form.opening.as_deref().unwrap_or(""))?,
-                    })
-                }
-                None => None,
-            }
-        } else if form.avg.is_some() || form.opening.is_some() {
-            Some(alm_core::confirmation::ProductCosts {
-                average: cost(form.avg.as_deref().unwrap_or(""))?,
-                opening: cost(form.opening.as_deref().unwrap_or(""))?,
-            })
-        } else {
-            None
-        };
+        let costs = self.typed_costs(form, (id, new))?;
         let reviewed = if new {
             None
         } else {
@@ -237,7 +246,7 @@ impl Trial {
             })
         };
         let intent = make_intent(id, reviewed);
-        let said = |_: &alm_sync::Outcome| format!("{} saved ✓", entry.item);
+        let said = |_: &alm_sync::Outcome| "Product saved ✓".to_owned();
         if let Err(error) = self.send_saying(&intent, said) {
             if !new
                 && error == crate::device::refused(&alm_sync::AuthorityError::StaleReview)
@@ -269,6 +278,7 @@ impl Trial {
                 if next_id != id {
                     self.products.pending_new_id = Some(next_id);
                     self.send_saying(&make_intent(next_id, reviewed), said)?;
+                    id = next_id;
                 } else {
                     return Err(error);
                 }
@@ -276,42 +286,41 @@ impl Trial {
                 return Err(error);
             }
         }
-        self.products.form = None;
-        self.products.pack = None;
-        self.products.mrp = None;
-        self.products.opened_reviewed = None;
-        self.products.opened_costs = None;
-        self.products.pending_new_id = None;
+        if !rates.is_empty()
+            && let Err(error) = self.send_rates(id, &rates)
+        {
+            // The form stays for its rates, as the saved product's: Save again adds no second one.
+            let told = format!("The product is saved, its supplier prices are not: {error}");
+            self.product_open(id)
+                .map_err(|unknown| format!("{told} {unknown}"))?;
+            return Err(told);
+        }
+        self.products.close();
         Ok(())
     }
-}
 
-impl Trial {
-    /// Live "buy keeps margin" preview: core recalculates; only the form card is returned.
+    /// Live "buy keeps margin" preview: core recalculates; only the form is returned.
     pub(crate) fn product_preview(&mut self, form: &Form) -> Result<String, String> {
-        self.require_owner()?;
+        let role = self.require_owner()?;
         let entry = self.products.form.as_mut().ok_or("No product is open.")?;
-        // The re-rendered card must keep what was typed in the other boxes.
+        // The form drawn again must keep what was typed in the other boxes.
         entry.item.clone_from(&form.item);
         entry.brand.clone_from(&form.brand);
-        if let Ok(level) = form.reorder.trim().parse() {
-            entry.reorder_level = Some(level);
-        } else if form.reorder.trim().is_empty() {
-            entry.reorder_level = None;
-        }
         let label = entry.label.get_or_insert_with(Default::default);
         label.pack_size.clone_from(&form.pack_size);
         label.uom.clone_from(&form.uom);
-        let pack = self.products.pack.insert(form.pack.clone());
-        let mrp = self.products.mrp.insert(form.mrp.clone());
-        let extra = crate::views::ProductExtra {
+        self.products.reorder = Some(form.reorder.clone());
+        self.products.pack = Some(form.pack.clone());
+        self.products.mrp = Some(form.mrp.clone());
+        self.products.rates.clone_from(&form.rates);
+        self.products.typed = true;
+        self.products.extra = crate::views::ProductExtra {
             gst: form.gst.clone().unwrap_or_default(),
             cess: form.cess.clone().unwrap_or_default(),
             hsn: form.hsn.clone().unwrap_or_default(),
             avg: form.avg.clone().unwrap_or_default(),
             opening: form.opening.clone().unwrap_or_default(),
         };
-        self.products.extra.clone_from(&extra);
         let fields = price_fields(&form.changed);
         if !fields.is_empty() {
             entry
@@ -319,11 +328,46 @@ impl Trial {
                 .map_err(|_| "Enter prices in rupees (up to two decimals).".to_owned())?;
         }
         Ok(crate::views::product_form(
-            entry,
-            Some(pack),
-            Some(mrp),
-            &extra,
+            &self.posted,
+            role,
+            &self.products,
         ))
+    }
+
+    /// Opens "Edit Product".
+    fn product_open(&mut self, id: ProductId) -> Result<(), String> {
+        let role = self.require_owner()?;
+        let entry = self.posted.open_product_entry(role, id).map_err(refusal)?;
+        let extra = self.product_extra(&entry)?;
+        self.products.close();
+        self.products.opened_reviewed = Some((entry.pricing().buy(), entry.pricing().sell()));
+        self.products.opened_costs = Some((extra.avg.clone(), extra.opening.clone()));
+        self.products.extra = extra;
+        self.products.form = Some(entry);
+        Ok(())
+    }
+
+    /// Delete's question, over the form.
+    fn product_delete_open(&mut self) -> Result<(), String> {
+        self.require_owner()?;
+        let entry = self.products.form.as_ref().ok_or("No product is open.")?;
+        if entry.target().1 {
+            return Err("This product is not saved yet.".into());
+        }
+        self.products.ask = Some(ProductAsk::Delete);
+        Ok(())
+    }
+
+    pub(crate) fn product_delete(&mut self) -> Result<(), String> {
+        self.require_owner()?;
+        let entry = self.products.form.as_ref().ok_or("No product is open.")?;
+        let (id, new) = entry.target();
+        if new {
+            return Err("This product is not saved yet.".into());
+        }
+        self.send(&alm_sync::Intent::DeleteProduct { id: id.value() })?;
+        self.products.close();
+        Ok(())
     }
 }
 
@@ -361,18 +405,16 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
             .posted
             .begin_product_entry(role, id)
             .map_err(refusal)?;
-        // The HTML's new product starts with the Unit "ml".
+        // The HTML's new product starts with the Unit "ml" and the shop's reorder level.
+        entry.reorder_level = Some(trial.posted.product_reorder_default());
         entry.label = Some(alm_core::confirmation::ProductLabel {
             uom: "ml".into(),
             ..Default::default()
         });
-        trial.products.extra = trial.product_extra(&entry)?;
+        let extra = trial.product_extra(&entry)?;
+        trial.products.close();
+        trial.products.extra = extra;
         trial.products.form = Some(entry);
-        trial.products.pack = None;
-        trial.products.mrp = None;
-        trial.products.opened_reviewed = None;
-        trial.products.opened_costs = None;
-        trial.products.pending_new_id = None;
         Ok(())
     })
 }
@@ -380,19 +422,7 @@ pub fn product_new(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command(async)]
 pub fn product_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
     let id = ProductId::new(id.value());
-    with(&state, "products", |trial| {
-        let role = trial.require_owner()?;
-        let entry = trial.posted.open_product_entry(role, id).map_err(refusal)?;
-        let extra = trial.product_extra(&entry)?;
-        trial.products.opened_reviewed = Some((entry.pricing().buy(), entry.pricing().sell()));
-        trial.products.opened_costs = Some((extra.avg.clone(), extra.opening.clone()));
-        trial.products.extra = extra;
-        trial.products.form = Some(entry);
-        trial.products.pack = None;
-        trial.products.mrp = None;
-        trial.products.pending_new_id = None;
-        Ok(())
-    })
+    with(&state, "products", |trial| trial.product_open(id))
 }
 
 #[tauri::command(async)]
@@ -401,59 +431,28 @@ pub fn product_save(state: State<'_, AppState>, terms: Form) -> Result<String, S
 }
 
 #[tauri::command(async)]
-pub fn product_delete(state: State<'_, AppState>, q: String) -> Result<String, String> {
-    crate::with_html(&state, |trial| {
-        let had_session = !trial.signed_out() && !trial.revoked;
-        match trial.product_delete(&q) {
-            Ok(Some(html)) => Ok(html),
-            Ok(None) => trial.draw("products"),
-            Err(error) if had_session && (trial.signed_out() || trial.revoked) => {
-                if trial.message.is_empty() {
-                    trial.message = error;
-                }
-                trial.draw("products")
-            }
-            Err(error) => Err(error),
-        }
-    })
+pub fn product_delete_open(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "products", Trial::product_delete_open)
 }
 
-impl Trial {
-    /// "ask" shows the confirmation; "confirm" deletes through the authority.
-    pub(crate) fn product_delete(&mut self, step: &str) -> Result<Option<String>, String> {
-        self.require_owner()?;
-        let entry = self.products.form.as_ref().ok_or("No product is open.")?;
-        let (id, new) = entry.target();
-        if new {
-            return Err("This product is not saved yet.".into());
-        }
-        if step != "confirm" {
-            let html = self.draw("products")?;
-            return Ok(Some(html.replacen(
-                "data-delete-ask hidden",
-                "data-delete-ask",
-                1,
-            )));
-        }
-        let item = entry.item.clone();
-        self.send(&alm_sync::Intent::DeleteProduct { id: id.value() })?;
-        self.products.form = None;
-        self.products.pack = None;
-        self.products.opened_reviewed = None;
-        self.products.opened_costs = None;
-        self.message = format!("{item} deleted ✓");
-        Ok(None)
-    }
+#[tauri::command(async)]
+pub fn product_delete(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "products", Trial::product_delete)
+}
+
+/// Delete's Cancel: back to the form, with what was typed in it.
+#[tauri::command(async)]
+pub fn product_delete_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "products", |trial| {
+        trial.products.ask = None;
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
 pub fn product_close(state: State<'_, AppState>) -> Result<String, String> {
     with(&state, "products", |trial| {
-        trial.products.form = None;
-        trial.products.pack = None;
-        trial.products.opened_reviewed = None;
-        trial.products.opened_costs = None;
-        trial.products.pending_new_id = None;
+        trial.products.close();
         Ok(())
     })
 }

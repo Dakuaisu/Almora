@@ -59,7 +59,6 @@ fn wording(token: &str) -> Option<&'static str> {
             "This bill can't be priced as entered — check its items and crates."
         }
         "ProductInUse" => "This product is on posted bills.",
-        "MissingPieceMrp" => "Set the item's MRP to price it by the piece.",
         "Cancelled" => "This bill is cancelled.",
         "Deleted" => "This bill was deleted.",
         "Overflow" | "AmountOverflow" | "ReceiptOverflow" | "VersionOverflow" => {

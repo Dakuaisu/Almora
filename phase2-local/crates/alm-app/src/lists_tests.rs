@@ -250,7 +250,10 @@ fn a_managers_typed_searches_show_no_cost() {
         terms(json!({"q": "", "from": "", "to": ""})),
     )
     .unwrap();
-    assert!(sales.contains(r#"data-q="collected""#), "{sales}");
+    assert!(
+        sales.contains(r#"<div class="label">Collected</div>"#),
+        "{sales}"
+    );
     let stock =
         stock_filter_live(cmd(&state, "stock_filter_live"), terms(json!({"q": ""}))).unwrap();
     for html in [&sales, &stock] {
@@ -297,7 +300,13 @@ fn the_sales_cards_carry_their_icons_and_two_of_them_open() {
     }
     trial.set_owner(false).unwrap();
     let html = trial.render("sales").unwrap();
-    assert!(html.contains(r#"data-q="collected""#) && !html.contains(r#"data-q="profit""#));
+    assert!(
+        html.contains(
+            r#"<div class="kpi a privcard"><div class="ic">💵</div><div class="label">Collected</div><div class="val">₹368</div><div class="sub">(₹308 bills · ₹60 received)</div></div>"#
+        ),
+        "{html}"
+    );
+    assert!(!html.contains(r#"data-action="sales_detail""#), "{html}");
     assert!(
         !html.contains("Est. Profit") && !html.contains("📈"),
         "{html}"
@@ -386,23 +395,21 @@ fn the_lists_behind_the_sales_cards_add_up_to_them_with_the_search_and_the_dates
 }
 
 #[test]
-fn a_manager_opens_the_collected_list_of_sales_and_never_the_profit() {
+fn a_manager_opens_neither_list_of_sales() {
     let root = Root::new("sales-manager");
     let mut trial = shop(&root);
     trial.set_owner(false).unwrap();
     // Not even one left open from before the role changed is drawn.
-    trial.dash_detail = Some(crate::views::DashDetail::Profit);
-    let html = trial.render("sales").unwrap();
-    assert_eq!(dialog(&html), "");
+    for list in ["profit", "collected"] {
+        trial.dash_detail = crate::views::DashDetail::parse(list);
+        let html = trial.render("sales").unwrap();
+        assert_eq!(dialog(&html), "", "{list}");
+    }
     let state = Mutex::new(trial);
-    let list = sales_detail(cmd(&state, "sales_detail"), "collected".into()).unwrap();
-    assert!(
-        dialog(&list).contains(r#"<span class="pos">Total ₹368</span>"#),
-        "{list}"
-    );
-    assert!(!list.contains("Profit") && !list.contains("Cost"), "{list}");
-    let refused = sales_detail(cmd(&state, "sales_detail"), "profit".into());
-    assert_eq!(refused.unwrap_err(), crate::refusals::OWNER_ONLY);
+    for list in ["profit", "collected"] {
+        let refused = sales_detail(cmd(&state, "sales_detail"), list.into());
+        assert_eq!(refused.unwrap_err(), crate::refusals::OWNER_ONLY, "{list}");
+    }
 }
 
 /// L5981-5984: "⬇ Export" gives the file Reports gives, every bill, for the Owner only.

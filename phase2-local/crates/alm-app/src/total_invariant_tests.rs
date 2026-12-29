@@ -162,19 +162,22 @@ pub(crate) fn save_template(
     price: &str,
     components: &[(u64, &str, &str)],
 ) -> u64 {
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: components
-            .iter()
-            .map(|(p, q, u)| (p.to_string(), (*q).to_owned(), (*u).to_owned()))
-            .collect(),
-        ..Default::default()
-    });
+    trial.crate_open(None).unwrap();
+    for _ in 1..components.len() {
+        let add = [("intent".to_owned(), "add".to_owned())];
+        trial.crate_submit(add.into_iter().collect()).unwrap();
+    }
     let mut terms = vec![
         ("name".to_owned(), name.to_owned()),
         ("price".to_owned(), price.to_owned()),
         ("intent".to_owned(), "save".to_owned()),
     ];
     for (i, (p, q, u)) in components.iter().enumerate() {
+        let product = trial
+            .posted
+            .open_product_entry(alm_core::Role::Owner, ProductId::new(*p))
+            .unwrap();
+        terms.push((format!("product_q_{i}"), product.item));
         terms.push((format!("product_{i}"), p.to_string()));
         terms.push((format!("qty_{i}"), (*q).to_owned()));
         terms.push((format!("unit_{i}"), (*u).to_owned()));

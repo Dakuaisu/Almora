@@ -19,6 +19,11 @@ fn map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
+fn party_crate(trial: &mut Trial) -> u64 {
+    let contents = [(1, "2", "Case"), (2, "3", "Case")];
+    crate::total_invariant_tests::save_template(trial, "Party Crate", "400", &contents)
+}
+
 fn product_form(item: &str, buy: &str, sell: &str) -> crate::products::Form {
     crate::products::Form {
         item: item.into(),
@@ -57,8 +62,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         .unwrap();
     let gone = add_product(trial, "Synthetic Grape", "20", "30");
     trial.products.form = Some(trial.posted.open_product_entry(Role::Owner, gone).unwrap());
-    assert!(trial.product_delete("ask").unwrap().is_some());
-    assert!(trial.product_delete("confirm").unwrap().is_none());
+    trial.product_delete().unwrap();
 
     trial
         .send(&Intent::AddSupplier {
@@ -117,20 +121,8 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         })
         .unwrap();
 
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![(String::new(), "1".into(), "Case".into())],
-        ..crate::views::CrateForm::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Restart Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
+    let lime = [(1, "2", "Case")];
+    crate::total_invariant_tests::save_template(trial, "Restart Crate", "400", &lime);
 
     crate::customers::save_opening(
         trial,
@@ -519,27 +511,7 @@ fn new_bill_applies_the_default_loading_charge_through_review_posting_and_restar
 fn a_crate_sale_goes_through_the_authority_and_survives_a_restart() {
     let root = Root::new("crate-sale");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![
-            ("1".into(), "2".into(), "Case".into()),
-            ("2".into(), "3".into(), "Case".into()),
-        ],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("product_1", "2"),
-            ("qty_1", "3"),
-            ("unit_1", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let template = party_crate(&mut trial);
     let sell = |trial: &mut Trial| {
         crate::bill_entry::crate_row::sell_on_new_bill(
             trial,
@@ -591,27 +563,7 @@ fn a_crate_sale_goes_through_the_authority_and_survives_a_restart() {
 fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales() {
     let root = Root::new("crate-bill-sales");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![
-            ("1".into(), "2".into(), "Case".into()),
-            ("2".into(), "3".into(), "Case".into()),
-        ],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("product_1", "2"),
-            ("qty_1", "3"),
-            ("unit_1", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let template = party_crate(&mut trial);
     crate::bill_entry::crate_row::sell_on_new_bill(
         &mut trial,
         template,
@@ -739,17 +691,14 @@ fn the_crate_picker_lists_every_product_including_new_ones() {
     let root = Root::new("crate-picker");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
     let orange = add_product(&mut trial, "Synthetic Orange", "30", "45");
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![(String::new(), "1".into(), "Case".into())],
-        ..Default::default()
-    });
+    trial.crate_open(None).unwrap();
     let html = trial.render("crates").unwrap();
     assert!(
-        html.contains(r#"data-search="crate_item_search""#)
-            && html.contains(r#"id="crate-item-list-0""#),
+        html.contains(r#"data-search="bill_crate_item_search""#)
+            && html.contains(r#"id="crate-build-list-0""#),
         "{html}"
     );
-    let found = trial.crate_item_options("", "product_q_0", None).unwrap();
+    let found = trial.bill_crate_item_options("", "product_q_0").unwrap();
     for (id, item) in [
         (1, "Synthetic Lime"),
         (2, "Synthetic Soda"),
@@ -765,6 +714,7 @@ fn the_crate_picker_lists_every_product_including_new_ones() {
         .crate_submit(map(&[
             ("name", "Orange Box"),
             ("price", "90"),
+            ("product_q_0", "Synthetic Orange"),
             ("product_0", &orange.value().to_string()),
             ("qty_0", "2"),
             ("unit_0", "Case"),
@@ -925,27 +875,7 @@ fn new_bill_takes_a_crate_row_and_posts_it_through_the_crate_sale_command() {
     use crate::bill_entry::{Header, HeaderIntent};
     let root = Root::new("new-bill-crate");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![
-            ("1".into(), "2".into(), "Case".into()),
-            ("2".into(), "3".into(), "Case".into()),
-        ],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("product_1", "2"),
-            ("qty_1", "3"),
-            ("unit_1", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let template = party_crate(&mut trial);
     assert!(
         !trial.render("crates").unwrap().contains("crate_sell"),
         "the HTML's Crates screen has no Sell form"
@@ -1036,27 +966,7 @@ fn new_bill_mixes_item_lines_and_crate_rows_and_posts_them_as_one_sale() {
     use crate::bill_entry::{Header, HeaderIntent};
     let root = Root::new("new-bill-mixed");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![
-            ("1".into(), "2".into(), "Case".into()),
-            ("2".into(), "3".into(), "Case".into()),
-        ],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Party Crate"),
-            ("price", "400"),
-            ("product_0", "1"),
-            ("qty_0", "2"),
-            ("unit_0", "Case"),
-            ("product_1", "2"),
-            ("qty_1", "3"),
-            ("unit_1", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let template = party_crate(&mut trial);
     let header = |intent| Header::new("batch1-customer", "2025-04-30", Some(""), intent);
     trial.current = None;
     trial.render("bill").unwrap();

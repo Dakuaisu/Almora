@@ -207,7 +207,7 @@ fn stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost
     let products = trial.render("products").unwrap();
     let listed = row(&products, "<tr><td><b>Synthetic Six Pack</b>");
     assert!(
-        listed.contains("-4 + 2pc") && listed.contains(r#"<span class="tag low">low</span>"#),
+        listed.contains(r#"<span class="neg">-4 + 2pc</span><span class="tag low" "#),
         "{listed}"
     );
     let stored = trial.projected().unwrap();

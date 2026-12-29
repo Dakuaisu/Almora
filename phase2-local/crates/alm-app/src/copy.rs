@@ -213,12 +213,3 @@ pub fn gst_item_search(
 pub fn godown_item_search(state: State<'_, AppState>, q: String) -> Result<String, String> {
     lock(&state)?.item_options(&q, "item", None)
 }
-
-#[tauri::command(async)]
-pub fn crate_item_search(
-    state: State<'_, AppState>,
-    q: String,
-    field: String,
-) -> Result<String, String> {
-    lock(&state)?.crate_item_options(&q, &field, None)
-}

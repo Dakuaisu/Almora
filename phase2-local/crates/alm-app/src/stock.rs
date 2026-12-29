@@ -106,14 +106,11 @@ impl crate::Trial {
         if shown_pack > 1 && counted != on_hand && loose.is_none() {
             return Err(early_error(crate::refusals::ENTER_LOOSE));
         }
-        let fridge = if count.fridge.trim().is_empty() {
-            None
-        } else {
-            Some(
-                whole(&count.fridge)
-                    .map_err(|_| early_error("Fridge count must be whole packets."))?,
-            )
-        };
+        // `+fridge.value || 0`: a cleared box is an empty fridge.
+        let fridge = Some(match count.fridge.trim() {
+            "" => 0,
+            text => whole(text).map_err(|_| early_error("Fridge count must be whole packets."))?,
+        });
         let reason = (!count.reason.is_empty()).then(|| count.reason.clone());
         let note = (!count.note.trim().is_empty()).then(|| count.note.trim().to_owned());
         let date = self.today()?;

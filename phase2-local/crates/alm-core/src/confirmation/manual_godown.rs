@@ -141,6 +141,31 @@ impl ConfirmationFixture {
         }
         Ok(())
     }
+
+    /// `renameProductRefs` (L748): the row that carries a renamed product's old name takes the
+    /// new one. The HTML can then list two rows of the new name; here a name has one row, so
+    /// both rows' cases are added and both notes kept.
+    pub(super) fn rename_manual_godown(&mut self, old: &str, new: &str) {
+        // The most a row can be saved with, so that no rename fails on it.
+        const MOST_CASES: u32 = 999_999_999;
+        let key = old.to_lowercase();
+        if self.manual_godown.get(&key).is_none_or(|r| r.item != old) {
+            return;
+        }
+        let Some(mut row) = self.manual_godown.remove(&key) else {
+            return;
+        };
+        row.item = new.to_owned();
+        if let Some(other) = self.manual_godown.remove(&new.to_lowercase()) {
+            let cases = other.cases.get().saturating_add(row.cases.get());
+            row.cases = GodownCases::new(cases.min(MOST_CASES));
+            row.note = match (other.note, row.note) {
+                (Some(kept), Some(moved)) if kept != moved => Some(format!("{kept}, {moved}")),
+                (kept, moved) => kept.or(moved),
+            };
+        }
+        self.manual_godown.insert(new.to_lowercase(), row);
+    }
 }
 
 #[cfg(test)]

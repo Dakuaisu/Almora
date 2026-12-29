@@ -55,7 +55,8 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "settings_rest" | "settings_rest_off" => C::AuthorityConnection,
         "outbox_check" | "outbox_retry" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,
-        "sales_filter" | "sales_filter_live" | "sales_detail" | "sales_detail_close" => C::Sales,
+        "sales_filter" | "sales_filter_live" | "sales_detail_close" => C::Sales,
+        "sales_detail" => C::CashBookHistory,
         "sale_cancel_open" | "sale_cancel" | "sale_cancel_close" => C::CancelSale,
         "sale_restore_open" | "sale_restore" | "sale_restore_close" => C::RestoreSale,
         "sale_edit_open"
@@ -88,6 +89,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "customer_open" => C::CustomerLedger,
         "cash_entry" | "cash_new" | "cash_close" | "cash_live" => C::CashBook,
         "cash_edit" => C::EditCashDay,
+        "cash_delete" | "cash_delete_close" => C::DeleteCashDay,
         "dash_period" | "dash_detail" | "dash_detail_close" => C::Dashboard,
         "reports_movement" | "reports_date" => C::Reports,
         "reorder_copy_text" => C::Reorder,
@@ -120,12 +122,16 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "product_edit"
         | "product_save"
         | "product_close"
+        | "product_delete_open"
         | "product_delete"
+        | "product_delete_close"
         | "product_preview" => C::Products,
         "supplier_edit" | "supplier_close" | "supplier_whatsapp_url" => C::Suppliers,
-        "supplier_save" => C::AddSupplier,
+        "supplier_save" | "price_supplier_ask" | "price_supplier_close" | "price_supplier_add" => {
+            C::AddSupplier
+        }
         "supplier_delete_open" | "supplier_delete" => C::DeleteSupplier,
-        "supplier_quotes" => C::SetSupplierPrices,
+        "compare_open" | "compare_close" | "supplier_quotes" => C::SetSupplierPrices,
         "order_add" | "order_qty" | "order_remove" | "order_low" | "order_mode"
         | "order_search" | "order_search_live" | "order_typed" | "order_checkout" => {
             C::OrderPlanner
@@ -136,9 +142,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "po_receive_save" => C::ReceiveGoods,
         "po_close" | "po_close_keep" => C::ClosePurchaseOrder,
         "po_delete_open" | "po_delete" => C::DeletePurchaseOrder,
-        "crate_new" | "crate_edit" | "crate_close" | "crate_item_search" => C::Crates,
+        "crate_new" | "crate_edit" | "crate_close" => C::Crates,
         "crate_submit" => C::SaveCrate,
-        "crate_delete" => C::DeleteCrate,
+        "crate_delete_open" | "crate_delete" => C::DeleteCrate,
         "legacy_dry_run"
         | "legacy_import_confirm"
         | "legacy_close"

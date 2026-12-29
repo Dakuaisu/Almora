@@ -7,6 +7,11 @@ impl ConfirmationFixture {
         self
     }
 
+    /// The reorder level a new product starts with.
+    pub const fn product_reorder_default(&self) -> u32 {
+        self.product_reorder_default
+    }
+
     /// Saves the synthetic fallback for future product entries.
     ///
     /// # Errors

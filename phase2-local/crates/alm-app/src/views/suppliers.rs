@@ -1,6 +1,5 @@
-//! Suppliers: ALM_Business_Manager.html L10362–10512 (VIEWS.suppliers, editSupplier) and L7835–7950
-//! (priceCompareModal, shown inline). Counts and amounts come from `supplier_book`; quotes, best
-//! supplier and highlighting from `compare_supplier_prices`.
+//! Suppliers: ALM_Business_Manager.html L10362–10512 (VIEWS.suppliers, editSupplier). Counts and
+//! amounts come from `supplier_book`; the price comparison is `compare.rs`.
 use std::fmt::Write as _;
 
 use alm_core::Role;
@@ -76,62 +75,7 @@ pub fn suppliers_screen(
             &format!(r#"data-action="supplier_delete" data-id="{}""#, id.index()),
         );
     }
-    let comparison = fixture
-        .compare_supplier_prices(role, None)
-        .map_err(crate::refusal)?;
-    html += r#"<div class="card"><div class="sectit">⚖️ Compare supplier prices</div><div class="help">Buy rate per packet from each supplier. Blank or 0 clears a quote; the cheapest is highlighted.</div><div class="tbl-wrap"><table><thead><tr><th>Product</th><th class="num">Our Buy</th>"#;
-    for supplier in &comparison.suppliers {
-        let _ = write!(html, r#"<th class="num">{}</th>"#, esc(&supplier.name));
-    }
-    html += r#"<th>Best</th><th></th></tr></thead><tbody>"#;
-    for row in &comparison.rows {
-        let form = format!("quote-{}", row.product);
-        let _ = write!(
-            html,
-            r#"<tr><td><b>{}</b></td><td class="num">{}</td>"#,
-            esc(&row.item),
-            money_r(row.our_buy)
-        );
-        let mut drawn_quotes = String::new();
-        for (column, (supplier, price)) in comparison.suppliers.iter().zip(&row.prices).enumerate()
-        {
-            let drawn = price.map_or_else(String::new, |p| p.to_rupee_text());
-            let _ = write!(
-                drawn_quotes,
-                r#"<input type="hidden" name="was_s{}" value="{}">"#,
-                supplier.id.index(),
-                esc(&drawn)
-            );
-            let style = if row.is_highlighted(column) {
-                r#" style="color:var(--good);font-weight:700""#
-            } else {
-                ""
-            };
-            let _ = write!(
-                html,
-                r#"<td class="num"><input class="inp num" form="{form}" name="s{}" inputmode="decimal" aria-label="{} quote for {}" value="{}"{style}></td>"#,
-                supplier.id.index(),
-                esc(&supplier.name),
-                esc(&row.item),
-                esc(&drawn)
-            );
-        }
-        let best = row.best.and_then(|(id, rate)| {
-            let name = &comparison.suppliers.iter().find(|s| s.id == id)?.name;
-            Some(format!(
-                "<b class=\"pos\">{}</b> @ {}",
-                esc(name),
-                money_r(rate)
-            ))
-        });
-        let _ = write!(
-            html,
-            r#"<td>{}</td><td><form id="{form}" data-action="supplier_quotes" data-payload="terms"><input type="hidden" name="product" value="{product}">{drawn_quotes}<button class="btn sm" data-once="{product}" type="submit">Save</button></form></td></tr>"#,
-            best.unwrap_or_else(|| "—".into()),
-            product = row.product
-        );
-    }
-    Ok(html + "</tbody></table></div></div>")
+    Ok(html)
 }
 
 /// `editSupplier`: Name *, Mobile and Note / Area; an edit also offers Delete.

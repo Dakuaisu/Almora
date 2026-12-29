@@ -243,6 +243,7 @@ fn cash_book_renders_core_system_figures_differences_and_month_totals() {
     trial
         .cash_entry(entry("0", "2025-04-30", "20", "delete"))
         .unwrap();
+    trial.cash_delete(0).unwrap();
     assert!(
         trial
             .authority
@@ -394,7 +395,7 @@ fn reorder_renders_core_rows_and_hides_costs_from_the_manager() {
     assert_eq!(rows[0].estimated_cost.minor_units(), 910_000);
     let html = views::reorder_screen(&fixture, Role::Owner).unwrap();
     assert!(html.contains("<b>⚠️ 1 item(s) at or below reorder level.</b>"));
-    assert!(html.contains(r#"<td class="num">50</td><td class="num">60</td><td class="num" style="font-weight:700;color:var(--accent)">130 pkt</td><td><span class="muted">buy ₹70.00</span></td><td class="num">₹9,100</td><td><span class="tag low">LOW</span>"#), "{html}");
+    assert!(html.contains(r#"<td class="num">50</td><td class="num">60</td><td class="num" style="font-weight:700;color:var(--accent)">130 pkt</td><td><span class="muted">buy ₹70</span></td><td class="num">₹9,100</td><td><span class="tag low">LOW</span>"#), "{html}");
     // DEC-034: a Manager's list holds the quantities without a supplier or cost.
     let manager = views::reorder_screen(&fixture, Role::Manager).unwrap();
     assert!(!manager.contains("role=\"alert\""));
@@ -405,6 +406,22 @@ fn reorder_renders_core_rows_and_hides_costs_from_the_manager() {
     assert!(
         !manager.contains('₹') && !manager.contains("Best Supplier"),
         "{manager}"
+    );
+    // The cheapest supplier and its rate as `fmtN` writes it (L8370).
+    let depot = fixture
+        .add_comparison_supplier(Role::Owner, "Depot & Co")
+        .unwrap()
+        .unwrap();
+    let quote = alm_core::confirmation::SupplierPriceEdit {
+        product: ProductId::new(1),
+        supplier: depot.id,
+        rate: Some(Money::from_minor_units(3_850)),
+    };
+    fixture.edit_comparison_price(Role::Owner, quote).unwrap();
+    let html = views::reorder_screen(&fixture, Role::Owner).unwrap();
+    assert!(
+        html.contains(r#"<span><b class="pos">Depot &amp; Co</b> @ ₹38.5</span>"#),
+        "{html}"
     );
 }
 
@@ -633,7 +650,7 @@ fn products_render_core_prices_margins_and_hide_them_from_the_manager() {
     );
     assert_eq!(row.margin_percent.as_deref(), Some("172.1%"));
     let html = trial.render("products").unwrap();
-    assert!(html.contains(r#"<td class="num">₹70<div class="muted" style="font-size:10px">avg ₹70</div></td><td class="num">₹191</td><td class="num">172.1%</td><td class="num"><span>50 pkt</span> <span class="tag low">low</span>"#), "{html}");
+    assert!(html.contains(r#"<td class="num">₹70<div class="muted" style="font-size:10px">avg ₹70</div></td><td class="num">₹191</td><td class="num pos">172.1%</td><td class="num"><span class="neg">50</span><span class="tag low" style="margin-left:6px">low</span>"#), "{html}");
     assert!(html.contains(r#"value="Synthetic Co">Synthetic Co</button>"#));
     trial.products.form = Some(
         trial
@@ -666,6 +683,7 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
     use std::collections::HashMap;
     let root = Root::new("suppliers");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    trial.compare_open("", "suppliers").unwrap();
     let html = trial.render("suppliers").unwrap();
     assert!(
         html.contains(
@@ -673,8 +691,8 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
         ),
         "{html}"
     );
-    assert!(html.contains(r#"value="69.00" style="color:var(--good);font-weight:700""#));
-    assert!(html.contains(r#"<b class="pos">Synthetic Wholesale</b> @ ₹69"#));
+    assert!(html.contains(r#"color:var(--good);font-weight:800" value="69""#));
+    assert!(html.contains(r#"<span class="tag ok">Synthetic Wholesale ₹69</span>"#));
     let depot = trial.authority.purchase_suppliers(Role::Owner).unwrap()[1]
         .id
         .index();
@@ -692,7 +710,7 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
         .remove(0);
     assert_eq!(row.best.unwrap().1.minor_units(), 6_850);
     let html = trial.render("suppliers").unwrap();
-    assert!(html.contains(r#"<b class="pos">Synthetic Depot</b> @ ₹69"#));
+    assert!(html.contains(r#"<span class="tag ok">Synthetic Depot ₹68.5</span>"#));
     assert!(html.contains(
         "<td><b>Synthetic Depot</b></td><td class=\"muted\">—</td><td class=\"muted\">—</td><td class=\"num\">0</td><td class=\"num\">₹0</td>"
     ));
@@ -705,7 +723,7 @@ fn suppliers_render_core_quotes_best_and_hide_buy_rates_from_the_manager() {
     trial.set_owner(false).unwrap();
     let html = trial.render("suppliers").unwrap();
     assert!(html.contains("role=\"alert\""));
-    for hidden in ["₹", "68.50", "Synthetic Depot"] {
+    for hidden in ["₹", "68.5", "Synthetic Depot"] {
         assert!(!html.contains(hidden), "{hidden}");
     }
 }
@@ -985,17 +1003,16 @@ fn crates_render_core_contents_and_value_and_deny_the_manager() {
     use std::collections::HashMap;
     let root = Root::new("crates");
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(views::CrateForm {
-        rows: vec![("1".into(), "2".into(), "Case".into())],
-        ..Default::default()
-    });
+    trial.crate_open(None).unwrap();
     let terms = |intent: &str| -> HashMap<String, String> {
         [
             ("name", "Party Crate"),
             ("price", "400"),
+            ("product_q_0", "Synthetic Lime"),
             ("product_0", "1"),
             ("qty_0", "2"),
             ("unit_0", "Case"),
+            ("product_q_1", "Synthetic Soda"),
             ("product_1", "2"),
             ("qty_1", "3"),
             ("unit_1", "Case"),
@@ -1006,19 +1023,17 @@ fn crates_render_core_contents_and_value_and_deny_the_manager() {
         .collect()
     };
     trial.crate_submit(terms("add")).unwrap();
-    assert_eq!(trial.crate_form.as_ref().unwrap().rows.len(), 2);
+    assert_eq!(trial.crate_builder.as_ref().unwrap().rows.len(), 2);
     trial.crate_submit(terms("save")).unwrap();
     let rows = trial.authority.crate_template_list(Role::Owner).unwrap();
     assert_eq!(rows[0].value, Ok(alm_core::Money::from_minor_units(42_850)));
     let html = trial.render("crates").unwrap();
     assert!(html.contains(r#"<td><b>Party Crate</b></td><td class="muted">2cs Synthetic Lime + 3cs Synthetic Soda</td><td class="num">2</td><td class="num">₹400</td><td class="num" title="Sum of contents at today's rates">₹429</td>"#), "{html}");
     let mut bad = terms("save");
-    bad.insert("qty_1".into(), "0".into());
-    trial.crate_form = Some(views::CrateForm {
-        rows: vec![Default::default(), Default::default()],
-        ..Default::default()
-    });
+    bad.insert("qty_0".into(), "1.5".into());
+    trial.crate_open(None).unwrap();
     assert!(trial.crate_submit(bad).is_err());
+    trial.crate_builder = None;
     // DEC-034: a Manager sees and edits the templates at selling rates, without deleting them.
     trial.set_owner(false).unwrap();
     let html = trial.render("crates").unwrap();
@@ -1135,19 +1150,19 @@ fn products_margin_preview_comes_from_core() {
     let html = trial
         .product_preview(&form("38", "24.50", "62.50", "margin buy"))
         .unwrap();
-    assert!(html.starts_with(r#"<div class="card" id="product-form""#));
+    assert!(html.starts_with(r#"<div id="product-form""#));
     assert!(
-        html.contains(r#"name="sell" inputmode="decimal" value="62.50""#),
+        html.contains(r#"name="sell" inputmode="decimal" value="62.5""#),
         "{html}"
     );
     let html = trial
         .product_preview(&form("40", "24.50", "62.50", "buy"))
         .unwrap();
-    assert!(html.contains(r#"name="sell" inputmode="decimal" value="64.50""#));
+    assert!(html.contains(r#"name="sell" inputmode="decimal" value="64.5""#));
     let html = trial
         .product_preview(&form("40", "", "30", "sell"))
         .unwrap();
-    assert!(html.contains(r#"name="margin" inputmode="decimal" value="-10.00""#));
+    assert!(html.contains(r#"name="margin" inputmode="decimal" value="-10""#));
     assert!(trial.product_preview(&form("x", "", "", "buy")).is_err());
     trial.set_owner(false).unwrap();
     assert!(trial.product_preview(&form("40", "", "", "buy")).is_err());
@@ -2014,12 +2029,9 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     assert_widget(&gst, "gst-customer-list", "Customer");
     assert_widget(&gst, "gst-item-list-0", "Item 1");
     assert_widget(&gst, "gst-item-list-1", "Item 2");
-    trial.crate_form = Some(views::CrateForm {
-        rows: vec![Default::default()],
-        ..Default::default()
-    });
+    trial.crate_open(None).unwrap();
     let crates = trial.render("crates").unwrap();
-    assert_widget(&crates, "crate-item-list-0", "Component 1");
+    assert_widget(&crates, "crate-build-list-0", "Crate item 1");
     trial.po_new("reorder").unwrap();
     let order = trial.render("reorder").unwrap();
     assert_widget(&order, "po-supplier-list", "Supplier");
@@ -2334,13 +2346,12 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
     let mut trial = crate::Trial::open(&root.0, Some(day())).unwrap();
 
     // Crate component autocomplete matches item or brand and fills hidden ID + typed name.
-    trial.crate_form = Some(views::CrateForm {
-        rows: vec![("1".into(), "2".into(), "Case".into())],
-        ..Default::default()
-    });
+    let lime = [(1, "2", "Case")];
+    let saved = super::total_invariant_tests::save_template(&mut trial, "Lime", "240", &lime);
+    trial.crate_open(Some(saved)).unwrap();
     let html = trial.render("crates").unwrap();
     assert!(
-        html.contains(r#"name="product_q_0" data-search="crate_item_search""#)
+        html.contains(r#"name="product_q_0" data-search="bill_crate_item_search""#)
             && html.contains(r#"value="Synthetic Lime""#)
             && html.contains(r#"<input type="hidden" name="product_0" value="1">"#),
         "{html}"
@@ -2367,7 +2378,7 @@ fn crate_component_and_order_supplier_autocompletes_follow_html_and_matrix() {
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect();
     assert!(trial.crate_submit(stale).is_err());
-    assert!(trial.crate_form.is_some());
+    assert!(trial.crate_builder.is_some());
 
     // Valid picked product_q_0 + product_0 saves cleanly.
     let valid: HashMap<String, String> = [

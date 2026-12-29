@@ -175,13 +175,13 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         );
     }
     if active == "suppliers" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="supplier_edit" data-id="new">＋ Add Supplier</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="compare_open" data-id="" data-from="suppliers">⚖️ Compare Prices</button><button type="button" class="btn primary" data-action="supplier_edit" data-id="new">＋ Add Supplier</button></template>"#;
     }
     if active == "crates" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="crate_new">＋ New Crate</button></template>"#;
     }
     if active == "products" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="product_new">＋ Add Product</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="compare_open" data-id="" data-from="products">⚖️ Compare Suppliers</button><button type="button" class="btn primary" data-action="product_new">＋ Add Product</button></template>"#;
     }
     if active == "reports" {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Sales CSV</button></template>"#;

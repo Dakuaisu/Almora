@@ -16,6 +16,11 @@ pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String>
         trial.bill_question = None;
         trial.customers.form = None;
         trial.customers.delete = None;
+        trial.products.close();
+        trial.compare = None;
+        trial.crate_builder = None;
+        trial.crate_delete = None;
+        trial.cash_delete = None;
         trial.close_order_dialogs();
         // `VIEWS.gstsales` drops the GST form: the list always shows (L5233).
         if tab == "gstsales" {
@@ -64,7 +69,7 @@ pub fn dash_detail_close(state: State<'_, AppState>) -> Result<String, String> {
     })
 }
 
-/// Opens the list a card of Sales shows; Profit is the Owner's.
+/// Opens the list a card of Sales shows; both are the Owner's (DEC-034).
 #[tauri::command(async)]
 pub fn sales_detail(state: State<'_, AppState>, q: String) -> Result<String, String> {
     use crate::views::DashDetail;
@@ -72,10 +77,7 @@ pub fn sales_detail(state: State<'_, AppState>, q: String) -> Result<String, Str
         .filter(|detail| matches!(detail, DashDetail::Profit | DashDetail::Collected))
         .ok_or("Unknown list.")?;
     with(&state, "sales", |trial| {
-        trial.require(alm_core::permissions::Capability::Sales)?;
-        if detail == DashDetail::Profit {
-            trial.require_owner()?;
-        }
+        trial.require_owner()?;
         trial.dash_detail = Some(detail);
         Ok(())
     })

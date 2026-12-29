@@ -900,6 +900,57 @@ test("a data-flush form sends its pending live edit before an action outside it"
   assert.deepEqual(commands(), ["sale_edit_close", "sale_edit_live"]);
 });
 
+test("a data-leave form goes when its box is left or Enter is pressed in it, once, and a refused text goes again", async () => {
+  let refuse = false;
+  const h = harness({
+    supplier_quotes: () => {
+      if (refuse) throw "FIELD\tprice-1-0\tLime — Depot: not saved";
+      return '<div id="compare-said"></div>';
+    },
+    compare_close: "<p>products</p>",
+  });
+  await tick(0);
+  const form = element({
+    tagName: "FORM", isConnected: true, values: { product: "1", s0: "68" },
+    dataset: { live: "supplier_quotes", target: "compare-said", payload: "terms", leave: "", flush: "" },
+  });
+  const box = element({ id: "price-1-0", name: "s0", value: "68", form, focus() {}, select() {}, closest: (s) => (s === "form[data-live]" ? form : null) });
+  form.elements = [box];
+  h.ids["price-1-0"] = box;
+  const quotes = () => h.calls.filter((c) => c.command === "supplier_quotes").length;
+  const leave = () => h.ids.app.listeners.focusout({ target: box, relatedTarget: null });
+
+  h.ids.overlay.listeners.input({ target: box });
+  h.document.activeElement = box;
+  await tick(320);
+  assert.equal(quotes(), 0, "not while it is typed");
+  leave();
+  await tick(10);
+  assert.equal(quotes(), 0, "drawn again, it has the focus back");
+  h.document.activeElement = null;
+  leave();
+  await tick(10);
+  leave();
+  await tick(10);
+  assert.equal(quotes(), 1, "left again with nothing typed");
+  assert.equal(h.calls.at(-1).args.terms._changed, "s0");
+
+  refuse = true;
+  h.ids.overlay.listeners.input({ target: box });
+  await h.ids.overlay.listeners.submit({ target: form, preventDefault() {} });
+  await tick(10);
+  assert.equal(quotes(), 2, "Enter");
+  assert.equal(box.attributes["aria-invalid"], "true");
+  assert.match(h.ids.toasts.children.at(-1).textContent, /Lime — Depot: not saved/);
+  leave();
+  await tick(10);
+  assert.equal(quotes(), 3, "a lost save goes again as it is left again");
+  const close = element({ dataset: { action: "compare_close", drop: "" } });
+  close.closest = (s) => (s.includes("button[data-action]") ? close : null);
+  await h.ids.app.listeners.click({ target: close });
+  assert.equal(h.calls.at(-1).command, "compare_close", "told already, it closes");
+});
+
 // Item 11: the Order Planner keeps each row's Order Qty as it is typed (`ORDERQ`, L10747). A
 // search typed after it sends the quantity first, so the list drawn again still shows it.
 test("a live search first sends the quantity typed in another flush form", async () => {

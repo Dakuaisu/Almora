@@ -344,8 +344,39 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     check_zero("product_new", &mut || {
         crate::products::product_new(cmd(&state, "product_new"))
     });
+    check_zero("product_edit", &mut || {
+        crate::products::product_edit(cmd(&state, "product_edit"), from_json(json!("1")))
+    });
+    check_zero("price_supplier_ask", &mut || {
+        crate::compare::price_supplier_ask(cmd(&state, "price_supplier_ask"))
+    });
+    check_zero("price_supplier_close", &mut || {
+        crate::compare::price_supplier_close(cmd(&state, "price_supplier_close"))
+    });
+    check_zero("product_delete_open", &mut || {
+        crate::products::product_delete_open(cmd(&state, "product_delete_open"))
+    });
+    check_zero("product_delete_close", &mut || {
+        crate::products::product_delete_close(cmd(&state, "product_delete_close"))
+    });
     check_zero("product_close", &mut || {
         crate::products::product_close(cmd(&state, "product_close"))
+    });
+    check_zero("compare_open", &mut || {
+        crate::compare::compare_open(
+            cmd(&state, "compare_open"),
+            String::new(),
+            "suppliers".into(),
+        )
+    });
+    check_zero("supplier_quotes(as drawn)", &mut || {
+        crate::compare::supplier_quotes(
+            cmd(&state, "supplier_quotes"),
+            map(&[("product", "1"), ("s0", "69"), ("was_s0", "69")]),
+        )
+    });
+    check_zero("compare_close", &mut || {
+        crate::compare::compare_close(cmd(&state, "compare_close"))
     });
     check_zero("supplier_edit", &mut || {
         crate::suppliers::supplier_edit(cmd(&state, "supplier_edit"), "new".into())
@@ -370,6 +401,21 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     });
     check_zero("crate_new", &mut || {
         crate::crates::crate_new(cmd(&state, "crate_new"))
+    });
+    check_zero("crate_submit(add)", &mut || {
+        crate::crates::crate_submit(cmd(&state, "crate_submit"), map(&[("intent", "add")]))
+    });
+    check_zero("crate_edit", &mut || {
+        crate::crates::crate_edit(
+            cmd(&state, "crate_edit"),
+            from_json(json!(crate_id.to_string())),
+        )
+    });
+    check_zero("crate_delete_open", &mut || {
+        crate::crates::crate_delete_open(
+            cmd(&state, "crate_delete_open"),
+            from_json(json!(crate_id.to_string())),
+        )
     });
     check_zero("crate_close", &mut || {
         crate::crates::crate_close(cmd(&state, "crate_close"))

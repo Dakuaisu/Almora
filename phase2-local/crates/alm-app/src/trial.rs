@@ -111,6 +111,8 @@ pub(crate) struct Trial {
     pub(crate) customers: views::CustomersState,
     pub(crate) suppliers: views::SuppliersState,
     pub(crate) cash_form: Option<(ManualCashBookDraft, Option<u64>)>,
+    /// The Cash Book entry Delete asks about.
+    pub(crate) cash_delete: Option<u64>,
     /// The open Cash Book form's notes, as last typed.
     pub(crate) cash_notes: alm_core::confirmation::manual_cashbook::CashDayNotes,
     pub(crate) dash_period: alm_core::confirmation::DashboardPeriod,
@@ -136,8 +138,11 @@ pub(crate) struct Trial {
     pub(crate) receiving: Option<crate::purchases::Receiving>,
     /// The order whose Delete question is open, and its edits count when it was asked.
     pub(crate) po_delete: Option<(alm_core::confirmation::PurchaseOrderId, u64)>,
-    pub(crate) crate_form: Option<views::CrateForm>,
-    /// New Bill's "Build a Crate" / "Edit Crate" dialog, when open.
+    /// The supplier price comparison, over the screen it was opened from.
+    pub(crate) compare: Option<crate::compare::Compare>,
+    /// The saved crate Delete asks about.
+    pub(crate) crate_delete: Option<u64>,
+    /// The crate builder of New Bill, Edit Bill or Crates, when open.
     pub(crate) crate_builder: Option<crate::bill_entry::crate_builder::CrateBuilder>,
     pub(crate) rates: alm_core::confirmation::rate_list::RateListSelection,
     /// The posted bill open in Edit Bill, and the dialog's own copy of it.
@@ -297,6 +302,7 @@ impl Trial {
             customers: views::CustomersState::default(),
             suppliers: views::SuppliersState::default(),
             cash_form: None,
+            cash_delete: None,
             cash_notes: Default::default(),
             dash_period: alm_core::confirmation::DashboardPeriod::Month,
             dash_detail: None,
@@ -314,7 +320,8 @@ impl Trial {
             po_view: None,
             receiving: None,
             po_delete: None,
-            crate_form: None,
+            compare: None,
+            crate_delete: None,
             crate_builder: None,
             rates: Default::default(),
             sale_edit: None,

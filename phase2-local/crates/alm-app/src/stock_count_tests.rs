@@ -90,6 +90,29 @@ fn blank_loose_preserves_partial_stock_and_lots_while_updating_fridge() {
     );
 }
 
+/// ALM_Business_Manager.html L8251: `+fridge.value || 0`.
+#[test]
+fn a_cleared_fridge_box_is_an_empty_fridge() {
+    let root = Root::new("count-blank-fridge");
+    let mut trial = multi_pack_trial(&root);
+    let fridge = |trial: &Trial| {
+        let held = trial.authority.open_physical_count(Role::Owner, SODA);
+        held.unwrap().fridge
+    };
+    for (typed, saved) in [("7", 7), ("", 0)] {
+        let mut terms = count(&trial, Role::Owner);
+        terms.fridge = typed.into();
+        trial.stock_count(&terms).unwrap();
+        assert_eq!(fridge(&trial), saved, "{typed:?}");
+    }
+    let mut terms = count(&trial, Role::Owner);
+    terms.fridge = "1.5".into();
+    assert_eq!(
+        trial.stock_count(&terms).unwrap_err(),
+        "Fridge count must be whole packets."
+    );
+}
+
 #[test]
 fn changed_packets_with_blank_loose_are_refused_without_changing_stock() {
     let root = Root::new("count-missing-loose");

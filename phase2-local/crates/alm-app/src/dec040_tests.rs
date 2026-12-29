@@ -397,21 +397,9 @@ fn a_credit_bill_is_tagged_credit_and_its_payment_counts_as_cash() {
 fn a_crate_bill_posts_from_new_bill_in_its_payment_mode() {
     let root = Root::new("dec040-crate");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.crate_form = Some(crate::views::CrateForm {
-        rows: vec![(String::new(), "1".into(), "Case".into())],
-        ..Default::default()
-    });
-    trial
-        .crate_submit(map(&[
-            ("name", "Pay Crate"),
-            ("price", "200"),
-            ("product_0", "1"),
-            ("qty_0", "1"),
-            ("unit_0", "Case"),
-            ("intent", "save"),
-        ]))
-        .unwrap();
-    let template = trial.projected().unwrap().snapshot.crates[0].id;
+    let lime = [(1, "1", "Case")];
+    let template =
+        crate::total_invariant_tests::save_template(&mut trial, "Pay Crate", "200", &lime);
     trial.current = None;
     trial.render("bill").unwrap();
     trial

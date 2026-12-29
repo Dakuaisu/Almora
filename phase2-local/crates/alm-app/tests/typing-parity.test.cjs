@@ -360,6 +360,113 @@ test("a list is searched as it is typed, with nothing typed lost and its place k
   });
 });
 
+// The price comparison's cell, as Rust writes it: a form of its own that goes when it is left. The
+// answer, after 350 ms, draws every cell of the row again.
+const priceCell = tag(read("src/views/compare.rs"), /<form id="\{id\}-form".*?<\/form>/);
+const priceStub = `{
+const held = ["69", "72"];
+window.__sent = []; window.__inflight = 0;
+const cell = (n) => ${JSON.stringify(priceCell)}.replaceAll("{id}", "price-1-" + n).replaceAll("{index}", n)
+  .replaceAll("{rate}", held[n]).replace("{cheapest}", "").replace('value="{}"', 'value="1"').replaceAll("{}", "x");
+const said = (text) => '<div id="compare-said">' + text + "</div>";
+const page = (open) => '<template id="screen-session" data-account="Owner A" data-authority="" data-dot=""></template>'
+  + '<template id="screen-nav" data-title="Suppliers" data-subtitle="" data-tab="suppliers"></template>'
+  + (open ? '<template id="screen-modal"><div class="modal"><h3>Prices<button id="close" class="x" type="button" data-action="compare_close" data-drop>×</button></h3><div class="body">'
+    + said("") + cell(0) + cell(1) + "</div></div></template>" : "");
+window.__TAURI__ = { core: { invoke: async (command, args) => {
+  if (command === "start") return page(true);
+  window.__inflight++;
+  try {
+    await new Promise((done) => setTimeout(done, 350));
+    if (command === "compare_close") { window.__sent.push(["closed"]); return page(false); }
+    const n = "s0" in args.terms ? 0 : 1;
+    const typed = args.terms["s" + n];
+    window.__sent.push([n, typed, args.terms["was_s" + n]]);
+    if (!/^[0-9.]*$/.test(typed)) throw "FIELD\\tprice-1-" + n + "\\tLime — Depot: enter exact rupees";
+    held[n] = typed;
+    return said("Lime — " + n + " saved") + cell(0) + cell(1);
+  } finally {
+    window.__inflight--;
+  }
+} } };
+}`;
+
+test("a price is saved when its box is left, beside one still typed in, and a refused one stays", { skip: !browser && "Chrome/Chromium is not installed", timeout: 60000 }, async () => {
+  await inChrome(priceStub, async (call, js) => {
+    const settled = async () => {
+      for (let i = 0; i < 60; i++) {
+        await sleep(60);
+        if (await js("window.__inflight === 0")) return;
+      }
+      assert.fail("still busy");
+    };
+    const key = async (name, code) => {
+      const text = name === "Enter" ? "\r" : undefined;
+      for (const type of ["keyDown", "keyUp"]) {
+        await call("Input.dispatchKeyEvent", { type, key: name, code: name, text: type === "keyDown" ? text : undefined, windowsVirtualKeyCode: code });
+      }
+    };
+    const enter = (n) => js(`(() => { const box = document.getElementById("price-1-${n}"); box.focus(); box.select(); return 1; })()`);
+    const type = async (text) => { for (const ch of text) await press(call, ch, 90); };
+    const boxes = () => js('[0, 1].map((n) => { const box = document.getElementById("price-1-" + n); return [box.value, box.getAttribute("aria-invalid")]; })');
+    const sent = () => js("window.__sent.splice(0)");
+
+    // Nothing goes while a price is typed; the next box is typed in as the first is saved.
+    await enter(0);
+    await type("43.1");
+    await sleep(500);
+    assert.deepEqual(await sent(), [], "not while it is typed");
+    await key("Tab", 9);
+    assert.equal(await js("document.activeElement.id"), "price-1-1");
+    await type("4455");
+    await settled();
+    assert.deepEqual(await sent(), [[0, "43.1", "69"]]);
+    assert.deepEqual(await boxes(), [["43.1", null], ["4455", null]], "what is typed beside it stays");
+    assert.equal(await js('document.getElementById("compare-said").textContent'), "Lime — 0 saved");
+    assert.equal(await js("document.activeElement.id"), "price-1-1");
+    await key("Enter", 13);
+    await settled();
+    assert.deepEqual(await sent(), [[1, "4455", "72"]], "Enter saves it too");
+
+    // Left as it was: nothing goes.
+    await enter(0);
+    await key("Tab", 9);
+    await settled();
+    assert.deepEqual(await sent(), []);
+
+    // A refused price keeps its text and is marked; written right, it is saved.
+    await enter(0);
+    await type("4x");
+    await key("Tab", 9);
+    await settled();
+    assert.deepEqual(await boxes(), [["4x", "true"], ["4455", null]]);
+    assert.match(await js('document.getElementById("toasts").textContent'), /Lime — Depot: enter exact rupees/);
+    await sent();
+    await enter(0);
+    await type("44");
+    await key("Tab", 9);
+    await settled();
+    assert.deepEqual(await sent(), [[0, "44", "43.1"]]);
+    assert.deepEqual(await boxes(), [["44", null], ["4455", null]]);
+
+    // × straight from the box: a price refused only now is told before the dialog goes.
+    await enter(1);
+    await type("5x");
+    const click = async () => {
+      const at = await js('(() => { const box = document.getElementById("close").getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()');
+      for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1 });
+      await settled();
+      await sleep(100);
+    };
+    await click();
+    assert.ok(!(await sent()).some(([what]) => what === "closed"), "told first");
+    assert.deepEqual((await boxes())[1], ["5x", "true"]);
+    await click();
+    assert.deepEqual((await sent()).at(-1), ["closed"], "then it closes");
+    assert.equal(await js('document.getElementById("overlay").classList.contains("show")'), false);
+  });
+});
+
 // New Bill's blank row as Rust writes it: its number, then in turn whether it is let go, the item
 // text, the pick, the focus, the product, the list and the quantity.
 const blankRow = tag(bill, /<form id="bill-item-\{n\}".*?<\/form>/);

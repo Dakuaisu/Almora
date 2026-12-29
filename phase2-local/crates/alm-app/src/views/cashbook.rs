@@ -17,6 +17,8 @@ pub struct CashBookView<'a> {
     pub book: &'a ManualCashBook,
     pub entry: Option<&'a ManualCashBookDraft>,
     pub editing: Option<u64>,
+    /// The entry Delete is asking about.
+    pub deleting: Option<u64>,
     /// The open form's notes.
     pub notes: &'a alm_core::confirmation::manual_cashbook::CashDayNotes,
     pub role: Role,
@@ -158,12 +160,25 @@ fn entry_form(
     view: &CashBookView<'_>,
     entry: &ManualCashBookDraft,
 ) -> Result<String, ManualCashBookError> {
+    if let Some(id) = view.deleting {
+        return Ok(super::confirm_dialog(
+            "Delete this entry?",
+            "",
+            "cash_delete_close",
+            &format!(r#"data-action="cash_delete" data-id="{id}""#),
+        ));
+    }
     let date = entry.date.map_or_else(String::new, |d| d.to_string());
     let title = if view.editing.is_some() {
         "Edit Entry"
     } else {
         "Add Day Entry"
     };
+    // What was typed before Delete's question still counts as not saved.
+    let dirty = view
+        .editing
+        .and_then(|id| view.book.find(view.role, id).ok())
+        .is_some_and(|row| row.draft() != *entry || view.book.notes(row.id) != *view.notes);
     // A Manager's entry is for today (DEC-034).
     let fixed = if view.role == Role::Owner {
         ""
@@ -197,16 +212,17 @@ fn entry_form(
     );
     html += r#"<div class="row" style="margin-top:10px">"#;
     if view.editing.is_some() {
-        html += r#"<details style="margin-right:auto"><summary class="btn danger">Delete</summary><button class="btn danger" data-once type="submit" name="intent" value="delete">Delete this entry</button></details>"#;
+        html += r#"<button class="btn danger" style="margin-right:auto" type="submit" name="intent" value="delete" formnovalidate>Delete</button>"#;
     }
     html += r#"<button class="btn" type="button" data-drop data-action="cash_close">Cancel</button><button class="btn primary" data-once type="submit" name="intent" value="save">Save</button></div></form>"#;
-    Ok(super::guarded_modal(
+    Ok(super::widgets::guarded_modal_dirty(
         "📒",
         title,
         "cash_close",
         false,
         &html,
         "cash_entry",
+        dirty,
     ))
 }
 

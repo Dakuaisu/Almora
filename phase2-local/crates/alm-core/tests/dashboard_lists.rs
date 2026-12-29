@@ -404,10 +404,10 @@ fn the_sales_lists_add_up_to_the_sales_cards_with_the_dates_and_the_search() {
             list.cash.minor_units() + list.online.minor_units(),
             collected
         );
-        // A Manager's Sales has the same card and list.
+        // DEC-034: cash and online totals of earlier days are the Owner's.
         assert_eq!(
             shop.sales_collected_breakdown(Role::Manager, day(), period, search),
-            Ok(list)
+            Err(DashboardError::AccessDenied)
         );
         let list = shop
             .sales_profit_breakdown(OWNER, day(), period, search)

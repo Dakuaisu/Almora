@@ -19,6 +19,7 @@ mod billing_tests;
 mod cash_notes_tests;
 mod cashbook;
 mod commands;
+mod compare;
 mod copy;
 #[cfg(test)]
 mod counter_dashboard_tests;
@@ -69,6 +70,8 @@ mod po_form_tests;
 #[cfg(test)]
 mod product_tax_tests;
 mod products;
+#[cfg(test)]
+mod products_dialog_tests;
 #[cfg(test)]
 mod products_pack_tests;
 #[cfg(test)]
@@ -391,6 +394,8 @@ pub fn run() {
                 cashbook::cash_new,
                 cashbook::cash_edit,
                 cashbook::cash_close,
+                cashbook::cash_delete,
+                cashbook::cash_delete_close,
                 cashbook::cash_live,
                 commands::dash_period,
                 commands::dash_detail,
@@ -406,7 +411,6 @@ pub fn run() {
                 copy::receipt_customer_search,
                 copy::gst_item_search,
                 copy::godown_item_search,
-                copy::crate_item_search,
                 stock::stock_filter,
                 stock::stock_filter_live,
                 stock::stock_lots,
@@ -437,7 +441,9 @@ pub fn run() {
                 products::product_edit,
                 products::product_save,
                 products::product_close,
+                products::product_delete_open,
                 products::product_delete,
+                products::product_delete_close,
                 products::product_preview,
                 suppliers::supplier_edit,
                 suppliers::supplier_close,
@@ -445,7 +451,12 @@ pub fn run() {
                 suppliers::supplier_delete_open,
                 suppliers::supplier_delete,
                 suppliers::supplier_whatsapp_url,
-                suppliers::supplier_quotes,
+                compare::compare_open,
+                compare::compare_close,
+                compare::supplier_quotes,
+                compare::price_supplier_ask,
+                compare::price_supplier_close,
+                compare::price_supplier_add,
                 order::order_add,
                 order::order_qty,
                 order::order_remove,
@@ -473,6 +484,7 @@ pub fn run() {
                 crates::crate_edit,
                 crates::crate_submit,
                 crates::crate_close,
+                crates::crate_delete_open,
                 crates::crate_delete,
                 legacy_import::legacy_dry_run,
                 legacy_import::legacy_import_confirm,

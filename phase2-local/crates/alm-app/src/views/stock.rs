@@ -115,7 +115,8 @@ pub fn stock_screen(
     else {
         return Ok(denied("Stock"));
     };
-    let mut html = String::from(r#"<div class="kpis" style="margin-bottom:14px">"#);
+    let mut html = super::products::duplicate_notice(&fixture.duplicate_product_names());
+    html += r#"<div class="kpis" style="margin-bottom:14px">"#;
     // DEC-034: stock value is the Owner's.
     if role == Role::Owner {
         let value = list.value.map_or_else(|| "Unknown".to_owned(), money_r);

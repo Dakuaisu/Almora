@@ -23,7 +23,6 @@ pub enum CrateTemplateError {
     NotFound,
     Empty,
     InvalidPrice,
-    MissingPieceMrp(ProductId),
     Overflow,
 }
 
@@ -62,10 +61,16 @@ impl CrateTemplate {
         if self.price.minor_units() < 0 {
             return Err(CrateTemplateError::InvalidPrice);
         }
-        if self.name.is_empty() {
-            self.name = "Crate".into();
-        }
+        self.name = crate_name(&self.name).to_owned();
         Ok(self)
+    }
+}
+
+/// The name a crate is saved under: as typed, else "Crate" (HTML L10316).
+pub fn crate_name(typed: &str) -> &str {
+    match typed.trim() {
+        "" => "Crate",
+        name => name,
     }
 }
 
@@ -100,7 +105,7 @@ impl ConfirmationFixture {
                     return Ok(sum);
                 };
                 // `comp.unit === "Packet" ? p.sellRate : p.mrp` (DEC-039: the product's MRP,
-                // else the earlier crate-only piece MRP).
+                // else the earlier crate-only piece MRP). A piece without one counts as nothing.
                 let rate = match component.unit {
                     SaleUnit::Piece => self
                         .catalog
@@ -112,7 +117,7 @@ impl ConfirmationFixture {
                                 .get(&component.product.value())
                                 .copied()
                         })
-                        .ok_or(CrateTemplateError::MissingPieceMrp(component.product))?,
+                        .unwrap_or(Money::from_minor_units(0)),
                     SaleUnit::Case => sell,
                 };
                 rate.minor_units()

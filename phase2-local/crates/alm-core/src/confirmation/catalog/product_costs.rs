@@ -11,8 +11,9 @@ pub struct ProductCosts {
     /// The running average a receipt blends into (`applyReceiptCost`); `None` (blank or 0)
     /// leaves no average, so the buy price stands in for it, as `avgCostOf` does.
     pub average: Option<Money>,
-    /// The cost of the opening stock still on hand (the FIFO "Opening stock" layer); `None`
-    /// (blank) leaves it as it is.
+    /// The cost of the opening stock still on hand (the FIFO "Opening stock" layer). 0 is
+    /// automatic, as in the HTML (L1234): it costs the average, else the buy price. `None`
+    /// leaves it as it is.
     pub opening: Option<Money>,
 }
 
@@ -51,14 +52,16 @@ impl ConfirmationFixture {
         id: ProductId,
     ) -> Result<(Money, Option<Money>), super::ProductEntryError> {
         super::product_entry::owner(role)?;
-        // `avgCostOf`: an average above 0, else the buy price.
-        let average = self
-            .purchases
+        Ok((self.average_or_buy(id), self.catalog.opening_cost(id)))
+    }
+
+    /// `avgCostOf`: an average above 0, else the buy price.
+    fn average_or_buy(&self, id: ProductId) -> Money {
+        self.purchases
             .average_cost(id)
             .filter(|average| average.minor_units() > 0)
             .or_else(|| self.catalog.product_buy(id))
-            .unwrap_or_else(|| Money::from_minor_units(0));
-        Ok((average, self.catalog.opening_cost(id)))
+            .unwrap_or_else(|| Money::from_minor_units(0))
     }
 
     /// Saves Avg Cost and Opening Stock Cost: the average a later receipt blends from, and the
@@ -78,6 +81,11 @@ impl ConfirmationFixture {
             None => self.purchases.clear_average(id),
         }
         if let Some(opening) = costs.opening {
+            let opening = if opening.minor_units() > 0 {
+                opening
+            } else {
+                self.average_or_buy(id)
+            };
             self.catalog.set_opening_cost(id, opening);
         }
         Ok(())

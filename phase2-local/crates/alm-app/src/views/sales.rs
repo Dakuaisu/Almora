@@ -183,8 +183,9 @@ fn cards(
         }
         None => indian_digits(u64::from(history.packets)),
     };
-    let collected = format!(
-        "({} bills · {} received) ▸",
+    let collected = money_r(history.total_collected);
+    let parts = format!(
+        "({} bills · {} received)",
         money_r(history.bill_paid),
         money_r(history.receipt_paid)
     );
@@ -198,18 +199,18 @@ fn cards(
         "in view",
         "📦",
     );
-    html += &kpi_tap(
-        "a",
-        (
-            "Collected",
-            &money_r(history.total_collected),
-            &collected,
-            "💵",
-        ),
-        "Tap: every bill & payment behind this number",
-        r#"data-action="sales_detail" data-q="collected""#,
-    );
-    // DEC-034: profit is the Owner's. Not known, it opens no list.
+    // DEC-034: the lists behind the cards, and profit, are the Owner's.
+    html += &if role == Role::Owner {
+        kpi_tap(
+            "a",
+            ("Collected", &collected, &format!("{parts} ▸"), "💵"),
+            "Tap: every bill & payment behind this number",
+            r#"data-action="sales_detail" data-q="collected""#,
+        )
+    } else {
+        kpi("a", "Collected", &collected, &parts, "💵")
+    };
+    // A profit that is not known opens no list.
     if role == Role::Owner {
         html += &history.profit.map_or_else(
             || kpi("w", "Est. Profit", "Unavailable", "", "📈"),

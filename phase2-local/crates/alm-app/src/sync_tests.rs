@@ -1102,7 +1102,7 @@ fn crate_builder_keeps_shown_price_on_save_and_refreshes_on_contents_or_draw() {
 }
 
 #[test]
-fn product_save_checks_reviewed_rates_after_nav_and_omits_unchanged_costs() {
+fn product_save_checks_reviewed_rates_and_omits_unchanged_costs() {
     let root = Root::new("sync-product-stale");
     let trial = Trial::open(&root.0, Some(day())).unwrap();
     let state = Mutex::new(trial);
@@ -1115,10 +1115,9 @@ fn product_save_checks_reviewed_rates_after_nav_and_omits_unchanged_costs() {
         other_device_set_price(&mut t, "other-prod-price", 1, 77_700);
     }
     commands::sync_pull(cmd(&state, "sync_pull"), "products".into()).unwrap();
-    // Navigate away and back: form stays open with old sell rate.
-    commands::screen(cmd(&state, "screen"), "stock".into()).unwrap();
-    let back = commands::screen(cmd(&state, "screen"), "products".into()).unwrap();
-    assert!(back.contains(r#"value="120.50""#), "{back}");
+    // The form stays open with the old sell rate.
+    let open = state.lock().unwrap().draw("products").unwrap();
+    assert!(open.contains(r#"value="120.5""#), "{open}");
 
     let err = {
         let mut t = state.lock().unwrap();
@@ -1155,7 +1154,7 @@ fn product_save_checks_reviewed_rates_after_nav_and_omits_unchanged_costs() {
 
     // Reopening product 1 now shows ₹777.00.
     let reopened = crate::products::product_edit(cmd(&state, "product_edit"), pid()).unwrap();
-    assert!(reopened.contains(r#"value="777.00""#), "{reopened}");
+    assert!(reopened.contains(r#"value="777""#), "{reopened}");
 
     // Seed product 1 with buy=900 and avg=500, then open it. Receiving more at buy=900
     // moves the weighted-average cost while keeping (buy, sell) unchanged.
@@ -1865,8 +1864,9 @@ fn crate_quantity_typed_and_added_at_once_is_priced_for_it() {
 fn quote_saved_beside_one_changed_on_another_device_leaves_it() {
     let root = Root::new("sync-quote-sibling");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.compare_open("", "suppliers").unwrap();
     let html = trial.draw("suppliers").unwrap();
-    assert!(html.contains(r#"form="quote-1""#));
+    assert!(html.contains(r#"<form id="price-1-0-form""#), "{html}");
     let quotes = |trial: &Trial| {
         let all = trial
             .authority
@@ -1911,6 +1911,67 @@ fn quote_saved_beside_one_changed_on_another_device_leaves_it() {
     let mut t = state.lock().unwrap();
     t.supplier_quotes(terms).unwrap();
     assert_eq!(quotes(&t), ["43.10", "99.00"]);
+}
+
+/// The product form's supplier rates are a request of their own after the product's.
+#[test]
+fn a_saved_product_whose_rates_were_lost_says_so_and_a_second_press_saves_them() {
+    let root = Root::new("sync-product-rates");
+    let auth = StubAuth::start("owner");
+    let names = Arc::new(Mutex::new(Vec::new()));
+    let asked = names.clone();
+    let url = shop_server(move |line, body| {
+        if line.contains("request_lookup") {
+            return (ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.to_owned());
+        }
+        if line.contains("pull_changes") {
+            let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+            let nothing_new = json!({"role": "owner", "checkpoint": asked["p_checkpoint"],
+                "as_of_ms": now_secs() * 1000, "full": false, "rows": null});
+            return ("200 OK", nothing_new.to_string());
+        }
+        for name in ["save_product", "set_supplier_prices"] {
+            if line.contains(name) {
+                let mut asked = asked.lock().unwrap();
+                asked.push(name);
+                if asked.len() == 2 {
+                    return ("503 Service Unavailable", String::new());
+                }
+            }
+        }
+        ("200 OK", r#"{"done":true}"#.to_owned())
+    });
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &url);
+    let entry = trial
+        .posted
+        .open_product_entry(Role::Owner, ProductId::new(1))
+        .unwrap();
+    trial.products.form = Some(entry);
+    let form = crate::products::Form {
+        item: "Synthetic Lime".into(),
+        sell: "120.50".into(),
+        rates: [("s0", "68"), ("was_s0", "69")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into(),
+        ..Default::default()
+    };
+    let told = trial.product_save(&form).unwrap_err();
+    assert!(
+        told.starts_with("The product is saved, its supplier prices are not: "),
+        "{told}"
+    );
+    assert!(trial.products.form.is_some(), "the form stays for them");
+    trial.product_save(&form).unwrap();
+    assert!(trial.products.form.is_none());
+    assert_eq!(
+        *names.lock().unwrap(),
+        [
+            "save_product",
+            "set_supplier_prices",
+            "save_product",
+            "set_supplier_prices"
+        ]
+    );
 }
 
 #[test]
@@ -2222,7 +2283,7 @@ fn deleting_a_product_as_the_session_ends_takes_the_page_away() {
         r#"{"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token"}"#.into(),
     );
     let state = Mutex::new(trial);
-    let answer = crate::products::product_delete(cmd(&state, "product_delete"), "confirm".into());
+    let answer = crate::products::product_delete(cmd(&state, "product_delete"));
     assert!(answer.unwrap().contains(r#"data-action="rest_login""#));
 }
 
@@ -4335,11 +4396,11 @@ fn a_delete_the_first_press_made_is_done_on_the_next_one() {
     let entry = trial.posted.open_product_entry(Role::Owner, lime).unwrap();
     trial.products.form = Some(entry);
     trial.authority.lose_next_response();
-    trial.product_delete("confirm").unwrap_err();
+    trial.product_delete().unwrap_err();
     let mut trial = checked(trial);
-    trial.product_delete("confirm").unwrap();
-    assert_eq!(trial.message, "Synthetic Lime deleted ✓");
+    trial.product_delete().unwrap();
     assert!(trial.products.form.is_none());
+    assert!(trial.posted.open_product_entry(Role::Owner, lime).is_err());
 
     trial.supplier_delete_open("0").unwrap();
     trial.authority.lose_next_response();
@@ -4397,7 +4458,7 @@ fn prices_the_first_press_saved_are_not_called_another_devices_change() {
     trial.product_save(&form).unwrap_err();
     let mut trial = checked(trial);
     trial.product_save(&form).unwrap();
-    assert_eq!(trial.message, "Synthetic Lime saved ✓");
+    assert_eq!(trial.message, "Product saved ✓");
     assert!(trial.products.form.is_none());
     let held = trial.posted.open_product_entry(Role::Owner, lime).unwrap();
     assert_eq!(held.pricing().sell().minor_units(), 13_000);

@@ -141,7 +141,7 @@ fn entry(
             } else {
                 "crate-save"
             },
-            c.name.trim().to_owned(),
+            alm_core::confirmation::crate_name(&c.name).to_owned(),
             None,
             none(),
         ),

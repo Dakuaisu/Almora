@@ -1,7 +1,7 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
-// Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
-// data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
+// Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush,
+// data-leave), data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
 // data-keep, data-drop, data-once, data-list and data-leaving.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
@@ -105,10 +105,13 @@ async function run(command, args, source, submitter) {
   const skip = drop === "self" ? source?.closest?.("form") : source;
   const waiting = waitingEdits(skip);
   if (waiting.length) {
+    // A data-leave box saves by itself: a refusal nobody has been told of yet stops even that.
+    const unsaid = waiting.some((edit) => leaves(edit.form) && !(edit.refused?.noted && edit.at <= edit.sent));
     const refused = (await Promise.all(waiting.map(sendOne))).find(Boolean);
     // Nothing that would draw the screen again goes while something typed is refused, unless
     // the control throws the text away on purpose (data-drop, or data-drop="self" on its line).
-    if (refused && drop !== "") {
+    if (refused && (drop !== "" || unsaid)) {
+      refused.noted = true;
       focusBox(refusedBox(refused.id, refused.edit));
       return note(refused.text, true);
     }
@@ -635,6 +638,7 @@ function changedIn(form) {
 
 function liveLater(edit) {
   clearTimeout(edit.timer);
+  if (leaves(edit.form)) return;
   // A box cleared to be typed in again is no mistake yet.
   edit.timer = setTimeout(async () => {
     const refused = await send(edit);
@@ -648,6 +652,35 @@ function liveLater(edit) {
 }
 
 const flushes = (form) => form.dataset.live === "bill_live" || form.dataset.flush !== undefined;
+
+// A data-leave form goes when its box is left or Enter is pressed in it, not while it is typed
+// in; a text Rust refused goes again.
+const leaves = (form) => form.dataset.leave !== undefined;
+async function leave(edit) {
+  if (!edit?.changed.size) return;
+  const again = edit.refused && !edit.queued && !edit.inflight;
+  const refused = await (again ? live(edit) : send(edit));
+  if (!refused) return;
+  refused.noted = true;
+  note(refused.text, true);
+}
+
+function onLeave({ target }) {
+  if (target.form?.dataset?.leave === undefined) return;
+  const { id } = target;
+  // A box drawn again under the person's hands loses the focus only to get it back.
+  setTimeout(() => {
+    const box = document.getElementById(id);
+    if (box?.form && box !== document.activeElement) leave(edits.get(box.form));
+  });
+}
+
+// The box of a data-leave form whose text Rust refused is marked, also when it is drawn again.
+function markRefused(edit) {
+  if (edit.refused && leaves(edit.form)) {
+    refusedBox(edit.refused.id, edit)?.setAttribute("aria-invalid", "true");
+  }
+}
 
 function sendOne(edit) {
   clearTimeout(edit.timer);
@@ -694,6 +727,7 @@ function live(edit) {
       if (!onPage(edit) || edit.at > sent) return;
       const { id, text } = refusalOf(error);
       edit.refused = { edit, id, text };
+      markRefused(edit);
       return edit.refused;
     } finally {
       if (edit.inflight === token) edit.inflight = null;
@@ -768,8 +802,10 @@ function moveEdits() {
     edits.delete(form);
     const box = edit.changed.size && edit.input.id && document.getElementById(edit.input.id);
     const again = box && unsent.has(box.id) && liveForm(box);
-    if (again) edits.set(again, Object.assign(edit, { form: again, input: box }));
-    else clearTimeout(edit.timer);
+    if (again) {
+      edits.set(again, Object.assign(edit, { form: again, input: box }));
+      markRefused(edit);
+    } else clearTimeout(edit.timer);
   }
 }
 
@@ -1007,6 +1043,7 @@ function dismissOutside(target) {
 
 function onFocusOut(event) {
   if (openSearch?.box.contains(event.target)) dismissOutside(event.relatedTarget);
+  onLeave(event);
 }
 
 function onSearchKey(event) {
@@ -1112,7 +1149,8 @@ function onClick(event) {
 
 function onSubmit(event) {
   event.preventDefault();
-  act(event.target, event.submitter);
+  if (leaves(event.target)) leave(edits.get(event.target));
+  else act(event.target, event.submitter);
 }
 
 // While the amounts are hidden, a tap on one shows that one and the next tap hides it again

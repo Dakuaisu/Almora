@@ -59,7 +59,6 @@ const VARIANTS: &[&str] = &[
     "DateOutOfRange",
     "UnsupportedRecord",
     "InvalidPrice",
-    "MissingPieceMrp",
     "PieceRateRequired",
     "InvalidMrp",
     "OrderNotFound",

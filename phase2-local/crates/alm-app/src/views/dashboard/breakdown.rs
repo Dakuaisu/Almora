@@ -104,8 +104,11 @@ pub fn sales_detail(
     utc_offset_minutes: i32,
 ) -> Result<String, String> {
     let close = "sales_detail_close";
+    if role != Role::Owner {
+        return Ok(String::new());
+    }
     match detail {
-        DashDetail::Profit if role == Role::Owner => {
+        DashDetail::Profit => {
             let list = fixture
                 .sales_profit_breakdown(role, today, filter.period, &filter.q)
                 .map_err(refusal)?;

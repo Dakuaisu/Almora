@@ -1521,8 +1521,9 @@ pub fn edit_product<A: SalesAuthority>(a: &mut A) {
 }
 
 /// Products' GST %, Cess %, HSN, Avg Cost and Opening Stock Cost (HTML `editProduct`), Owner
-/// only: the overrides and costs land in the Owner book, blank is automatic or leaves the
-/// opening stock's cost, and a negative cost is refused with nothing changed.
+/// only: the overrides and costs land in the Owner book, blank tax is automatic, an opening cost
+/// not sent leaves the opening stock's, 0 makes it the average or the buy price, and a negative
+/// cost is refused with nothing changed.
 pub fn product_tax_and_costs<A: SalesAuthority>(a: &mut A) {
     use alm_core::confirmation::{ProductCosts, ProductTaxOverrides};
     let w = world(a);
@@ -1594,15 +1595,19 @@ pub fn product_tax_and_costs<A: SalesAuthority>(a: &mut A) {
         (details.gst_rate, details.cess, details.hsn.as_deref()),
         (Some(1_250), Some(100), Some("2202 99"))
     );
-    let opening: Vec<_> = product(&s)
-        .lots
-        .iter()
-        .filter(|lot| lot.date.is_none() && lot.piece_qty > 0)
-        .map(|lot| lot.unit_cost)
-        .collect();
-    assert!(!opening.is_empty() && opening.iter().all(|c| *c == Some(money(2_222))));
+    let opening = |s: &ProjectionSnapshot| {
+        let mut costs: Vec<_> = product(s)
+            .lots
+            .iter()
+            .filter(|lot| lot.date.is_none() && lot.piece_qty > 0)
+            .map(|lot| lot.unit_cost)
+            .collect();
+        costs.dedup();
+        costs
+    };
+    assert_eq!(opening(&s), [Some(money(2_222))]);
 
-    // Blank: automatic tax, no average (the buy price stands in), the opening cost left.
+    // Not sent: automatic tax, no average (the buy price stands in), the opening cost left.
     let blank = save(ProductTaxOverrides::default(), ProductCosts::default());
     assert_eq!(
         a.submit(Role::Owner, &req("product-tax", "blank"), &blank),
@@ -1615,12 +1620,72 @@ pub fn product_tax_and_costs<A: SalesAuthority>(a: &mut A) {
         (None, None, None)
     );
     assert_eq!(average(&s), None);
-    assert!(
-        product(&s)
-            .lots
+    assert_eq!(opening(&s), [Some(money(2_222))]);
+
+    for (tag, average, cost) in [("auto", 4_321, money(4_321)), ("auto-buy", 0, w.buy)] {
+        let costs = ProductCosts {
+            average: Some(money(average)),
+            opening: Some(money(0)),
+        };
+        let automatic = save(ProductTaxOverrides::default(), costs);
+        assert_eq!(
+            a.submit(Role::Owner, &req("product-tax", tag), &automatic),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(opening(&state(a).1), [Some(cost)], "{tag}");
+    }
+}
+
+/// `renameProductRefs` (L734-750): the Owner's rename takes the product's Godown row along; a
+/// row of the new name is one row with it.
+pub fn rename_product_godown<A: SalesAuthority>(a: &mut A) {
+    let w = world(a);
+    let named = |item: &str| {
+        Intent::SaveProduct(ProductTerms {
+            item: item.into(),
+            brand: w.brand.clone(),
+            buy: w.buy,
+            sell: w.sell,
+            reviewed: Some((w.buy, w.sell)),
+            ..product(w.product, false, item, 0)
+        })
+    };
+    let row = |item: &str, cases: &str, note: &str| Intent::SaveGodown {
+        item: item.into(),
+        cases: cases.into(),
+        note: note.into(),
+    };
+    let rows = |s: &ProjectionSnapshot| -> Vec<(String, u32, String)> {
+        s.godown
             .iter()
-            .filter(|lot| lot.date.is_none() && lot.piece_qty > 0)
-            .all(|lot| lot.unit_cost == Some(money(2_222)))
+            .filter(|row| row.item.contains("Conformance") || row.item == w.item)
+            .map(|row| (row.item.clone(), row.cases, row.note.clone()))
+            .collect()
+    };
+    setup(a, "rename", "row", &row(&w.item, "7", "back rack"));
+    exercise(
+        a,
+        "rename",
+        &named("Conformance Mango"),
+        &named("Conformance Guava"),
+        None,
+        Some(&named(" ")),
+        |s| rows(s) == [("Conformance Mango".to_owned(), 7, "back rack".to_owned())],
+    );
+    setup(
+        a,
+        "rename",
+        "other",
+        &row("conformance guava", "5", "front"),
+    );
+    setup(a, "rename", "joined", &named("Conformance Guava"));
+    assert_eq!(
+        rows(&state(a).1),
+        [(
+            "Conformance Guava".to_owned(),
+            12,
+            "front, back rack".to_owned()
+        )]
     );
 }
 
@@ -2269,6 +2334,23 @@ pub fn save_crate<A: SalesAuthority>(a: &mut A) {
         s.crates
             .iter()
             .any(|c| c.id == id && c.price == money(40_000))
+    );
+    // L10316: a crate without a name is called Crate, in the log too.
+    let Intent::SaveCrate(terms) = crate_terms(&w, None, 42_000, true) else {
+        unreachable!("crate_terms() saves a crate")
+    };
+    let unnamed = Intent::SaveCrate(CrateTerms {
+        name: "  ".into(),
+        ..terms
+    });
+    let id = created(setup(a, "crate", "unnamed", &unnamed));
+    let (_, s) = state(a);
+    assert!(s.crates.iter().any(|c| c.id == id && c.name == "Crate"));
+    let activity = &s.owner.as_ref().unwrap().book.activity;
+    assert!(
+        activity
+            .iter()
+            .any(|entry| entry.kind == "crate-save" && entry.subject == "Crate")
     );
 }
 
@@ -4066,7 +4148,7 @@ macro_rules! conformance_tests {
             $make; [$($mode)?];
             post_sale, cancel_sale, restore_sale, edit_sale, cancel_any_bill, edit_whole_bill, bill_note,
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
-            delete_cash_day, add_product, edit_product, product_tax_and_costs, delete_product, add_supplier, supplier_contacts,
+            delete_cash_day, add_product, edit_product, product_tax_and_costs, rename_product_godown, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, edit_purchase_order, delete_purchase_order, receive_purchase_order, lot_sources,
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,

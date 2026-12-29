@@ -3018,6 +3018,59 @@ fn product_tax_and_costs() {
         "restore the edited bill",
         &Intent::RestoreSale { draft: bill_id },
     );
+    for (step, average) in [("automatic opening cost", 5_250), ("from the buy price", 0)] {
+        let terms = save(
+            &p,
+            ProductTaxOverrides::default(),
+            costs(Some(average), Some(0)),
+        );
+        p.owner(step, &terms);
+    }
+    p.finish();
+}
+
+/// `renameProductRefs` (L734-750): a renamed product's Godown row, alone, in other letters, beside
+/// a row of the new name, and rows that are not its own; then crates saved without a name.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn product_rename_and_unnamed_crates() {
+    let Some(mut p) = Pair::new("product_rename_and_unnamed_crates") else {
+        return;
+    };
+    let row = |item: &str, cases: &str, note: &str| Intent::SaveGodown {
+        item: item.into(),
+        cases: cases.into(),
+        note: note.into(),
+    };
+    let named = |item: &str| product(LIME, false, item, 3_000, 12_050, None);
+    p.owner("its row", &row("Synthetic Lime", "7", "back rack"));
+    p.owner("renamed", &named(" Synthetic Mango "));
+    p.owner("in other letters", &named("synthetic MANGO"));
+    p.owner("a row of another name", &row("Synthetic Guava", "5", ""));
+    p.owner("onto that name", &named("Synthetic Guava"));
+    p.owner("another row", &row("Synthetic Plum", "999999999", "front"));
+    p.owner("onto a full row", &named("Synthetic Plum"));
+    p.owner("the buy price alone", &named("Synthetic Plum"));
+    p.owner("a row in other letters", &row("SYNTHETIC SODA", "2", ""));
+    p.owner(
+        "keeps its own name",
+        &product(SODA, false, "Synthetic Cola", 3_000, 6_250, None),
+    );
+    p.owner("a name already taken", &named("synthetic cola"));
+    p.run(Role::Manager, "a Manager", &named("Synthetic Kiwi"));
+    for name in ["", "  ", " Party "] {
+        let step = format!("a crate called {name:?}");
+        let saved = p.run(
+            Role::Manager,
+            &step,
+            &crate_terms(None, name, 40_000, &[(LIME, 2, false)]),
+        );
+        p.owner(
+            "and edited without a name",
+            &crate_terms(Some(created(saved)), "", 41_000, &[(LIME, 1, false)]),
+        );
+    }
+    p.owner("no items", &crate_terms(None, "", 40_000, &[]));
     p.finish();
 }
 

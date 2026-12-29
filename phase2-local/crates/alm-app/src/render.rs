@@ -113,6 +113,7 @@ impl Trial {
                 book: self.posted.cashbook(),
                 entry: self.cash_form.as_ref().map(|(draft, _)| draft),
                 editing: self.cash_form.as_ref().and_then(|(_, id)| *id),
+                deleting: self.cash_delete,
                 notes: &self.cash_notes,
                 role: self.role(),
                 today: self.today()?,
@@ -208,13 +209,12 @@ impl Trial {
                     },
                 )?
             }
-            "crates" => views::crates_screen(
-                &self.posted,
-                self.role(),
-                self.crate_form.as_ref(),
-                &self.posted.lists.products,
-            )
-            .map_err(refusal)?,
+            "crates" => {
+                let builder = self.crate_template_modal()?;
+                views::crates_screen(&self.posted, self.role(), self.crate_delete)
+                    .map_err(refusal)?
+                    + &builder
+            }
             "ratelist" => {
                 let (today, role) = (self.today()?, self.role());
                 let [name, ..] = self.shop.business_profile(role).map_err(refusal)?.header();
@@ -481,6 +481,7 @@ impl Trial {
             body + &self.bill_question_modal(tab)
                 + &self.payment_modal(tab)
                 + &self.po_form_modal(tab)
+                + &self.compare_modal(tab)
         } else {
             body
         };

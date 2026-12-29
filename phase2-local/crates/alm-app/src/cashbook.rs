@@ -98,18 +98,7 @@ impl Trial {
     pub(crate) fn cash_entry(&mut self, entry: Entry) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::CashBook)?;
         if entry.intent == "delete" {
-            self.require(alm_core::permissions::Capability::DeleteCashDay)?;
-            let id = entry
-                .id
-                .parse::<u64>()
-                .map_err(|_| "Unknown entry.".to_owned())?;
-            let intent = alm_sync::Intent::DeleteCashDay { id };
-            if !self.unanswered(&intent)? {
-                self.posted.cashbook().find(role, id).map_err(refusal)?;
-            }
-            self.send(&intent)?;
-            self.cash_form = None;
-            return Ok(());
+            return self.cash_delete_open(role, &entry);
         }
         let (mut draft, editing) = self.cash_draft(role, &entry)?;
         // The press that saved closed the form: a second one from it is not a second day.
@@ -159,6 +148,38 @@ impl Trial {
         self.cash_form = Some((draft, editing));
         Ok(())
     }
+
+    /// Delete's question over the form. An amount that cannot be read stops no delete: the form
+    /// then comes back with the figures it had.
+    fn cash_delete_open(&mut self, role: alm_core::Role, entry: &Entry) -> Result<(), String> {
+        self.require(alm_core::permissions::Capability::DeleteCashDay)?;
+        let id = entry
+            .id
+            .parse::<u64>()
+            .map_err(|_| "Unknown entry.".to_owned())?;
+        self.posted.cashbook().find(role, id).map_err(refusal)?;
+        if let Ok(typed) = self.cash_draft(role, entry) {
+            self.cash_form = Some(typed);
+        }
+        self.cash_notes = alm_core::confirmation::manual_cashbook::CashDayNotes {
+            goods: entry.goods_note.clone(),
+            misc: entry.misc_note.clone(),
+        };
+        self.cash_delete = Some(id);
+        Ok(())
+    }
+
+    pub(crate) fn cash_delete(&mut self, id: u64) -> Result<(), String> {
+        let role = self.require(alm_core::permissions::Capability::DeleteCashDay)?;
+        let intent = alm_sync::Intent::DeleteCashDay { id };
+        if !self.unanswered(&intent)? {
+            self.posted.cashbook().find(role, id).map_err(refusal)?;
+        }
+        self.send(&intent)?;
+        self.cash_delete = None;
+        self.cash_form = None;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +219,20 @@ pub fn cash_edit(state: State<'_, AppState>, id: IpcId) -> Result<String, String
         let row = trial.posted.cashbook().find(role, id).map_err(refusal)?;
         trial.cash_notes = trial.posted.cashbook().notes(row.id);
         trial.cash_form = Some((row.draft(), Some(id)));
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn cash_delete(state: State<'_, AppState>, id: IpcId) -> Result<String, String> {
+    with(&state, "expenses", |trial| trial.cash_delete(id.value()))
+}
+
+/// Delete's Cancel: back to the form, with what was typed in it.
+#[tauri::command(async)]
+pub fn cash_delete_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "expenses", |trial| {
+        trial.cash_delete = None;
         Ok(())
     })
 }
