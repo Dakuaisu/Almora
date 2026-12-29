@@ -150,7 +150,7 @@ impl Trial {
         }
         self.restored = Some((name.to_owned(), store));
         self.message =
-            format!("Restored {name}: settings replaced, posted data rebuilt from the authority ✓");
+            format!("Restored {name}: settings replaced, shop data loaded from the server ✓");
         Ok(())
     }
 }

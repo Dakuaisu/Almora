@@ -23,11 +23,11 @@ impl Trial {
         let today = self.today()?;
         Ok(match kind {
             Export::SalesCsv => (
-                format!("ALM-sales-{today}.csv"),
+                format!("ALM_sales_{today}.csv"),
                 model.sales_csv(role).map_err(refusal)?,
             ),
             Export::Workbook => (
-                format!("ALM-{today}.xls"),
+                format!("ALM_export_{today}.xls"),
                 model.workbook(role).map_err(refusal)?,
             ),
         })

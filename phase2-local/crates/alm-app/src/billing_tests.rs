@@ -225,28 +225,26 @@ fn review_screen_amounts_equal_the_core_projection() {
 }
 
 #[test]
-fn owner_posting_names_the_authority_the_sale_goes_to() {
+fn owner_posting_says_so_where_the_bill_only_goes_to_the_simulation() {
     let mut fixture = fixture().expect("synthetic fixture");
     let posting = review(&mut fixture);
     let saved = draft().with_bill_date(Some(day()));
-    for (authority, absent) in [
-        ("by the REST authority (development)", "simulat"),
-        ("in the local simulation", "REST"),
-    ] {
+    for simulated in [false, true] {
         let html = views::posting_review(
             day(),
-            authority,
+            simulated,
             posting.pending(Role::Owner),
             Some(&saved),
             None,
             None,
         );
-        assert!(
-            html.contains(&format!("to be posted {authority};")),
+        assert_eq!(
+            html.contains("Development only: posts in the local simulation."),
+            simulated,
             "{html}"
         );
+        assert!(html.contains("Confirming posts the bill:"), "{html}");
         assert!(html.contains(">Confirm sale</button>"), "{html}");
-        assert!(!html.contains(absent), "{html}");
     }
 }
 
@@ -325,7 +323,6 @@ fn screens_display_ddisp_dates_and_forms_keep_iso() {
         day(),
     )
     .unwrap();
-    assert!(sales.contains("today: 30-Apr-2025"));
     assert!(sales.contains("<tr style=\"\"><td>30-Apr-2025</td>"));
     let receipt = views::payment_dialog(&payment_dialog(), None);
     assert!(receipt.contains(r#"type="date" name="date" value="2025-04-30""#));

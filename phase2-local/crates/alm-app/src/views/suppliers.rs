@@ -63,34 +63,39 @@ pub fn suppliers_screen(
         );
     }
     html += "</tbody></table></div>";
-    if let Some(form) = &state.form {
-        html += &supplier_form(form);
-    } else if let Some(id) = state.delete
+    if let Some(id) = state.delete
         && let Some(row) = book.iter().find(|row| row.id == id)
     {
         html += &super::confirm_dialog(
             &format!("Delete {}?", row.name),
             "Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison.",
-            "supplier_close",
+            "supplier_delete_close",
             &format!(r#"data-action="supplier_delete" data-id="{}""#, id.index()),
         );
+    } else if let Some(form) = &state.form {
+        // What was typed before Delete's question still counts as not saved.
+        let dirty = book.iter().any(|row| {
+            Some(row.id) == form.id
+                && (&row.name, &row.mobile, &row.note) != (&form.name, &form.mobile, &form.note)
+        });
+        html += &supplier_form(form, dirty);
     }
     Ok(html)
 }
 
-/// `editSupplier`: Name *, Mobile and Note / Area; an edit also offers Delete.
-fn supplier_form(form: &SupplierContact) -> String {
+/// `editSupplier`: Name *, Mobile and Note / Area; an edit also offers Delete. The HTML's boxes
+/// are in no form, so Enter presses nothing: the first submit button is a disabled one.
+fn supplier_form(form: &SupplierContact, dirty: bool) -> String {
     let id = form
         .id
         .map_or_else(|| "new".to_owned(), |id| id.index().to_string());
-    let delete = form.id.map_or_else(String::new, |id| {
-        format!(
-            r#"<button class="btn danger" type="button" style="margin-right:auto" data-action="supplier_delete_open" data-id="{}">Delete</button>"#,
-            id.index()
-        )
-    });
+    let delete = if form.id.is_some() {
+        r#"<button class="btn danger" style="margin-right:auto" type="submit" name="intent" value="delete" formnovalidate>Delete</button>"#
+    } else {
+        ""
+    };
     let body = format!(
-        r#"<form data-action="supplier_save" data-payload="terms"><input type="hidden" name="id" value="{id}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" autocomplete="off"></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}" autocomplete="off"></label></div><div><label>Note / Area <input class="inp" name="note" value="{}" autocomplete="off"></label></div></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px">{delete}<button class="btn" type="button" data-action="supplier_close">Cancel</button><button class="btn primary" data-once type="submit">Save</button></div></form>"#,
+        r#"<form data-action="supplier_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="id" value="{id}"><div class="field"><label>Name * <input class="inp" name="name" value="{}" autocomplete="off"></label></div><div class="f2"><div><label>Mobile <input class="inp" name="mobile" inputmode="numeric" value="{}" autocomplete="off"></label></div><div><label>Note / Area <input class="inp" name="note" value="{}" autocomplete="off"></label></div></div><div class="row" style="justify-content:flex-end;gap:10px;margin-top:10px">{delete}<button class="btn" type="button" data-action="supplier_close">Cancel</button><button class="btn primary" data-once type="submit" name="intent" value="save">Save</button></div></form>"#,
         esc(&form.name),
         esc(&form.mobile),
         esc(&form.note),
@@ -100,5 +105,13 @@ fn supplier_form(form: &SupplierContact) -> String {
     } else {
         "Add Supplier"
     };
-    super::guarded_modal("🏭", title, "supplier_close", false, &body, "supplier")
+    super::widgets::guarded_modal_dirty(
+        "🏭",
+        title,
+        "supplier_close",
+        false,
+        &body,
+        "supplier",
+        dirty,
+    )
 }

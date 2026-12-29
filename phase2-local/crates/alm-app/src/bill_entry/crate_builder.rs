@@ -368,8 +368,8 @@ impl Trial {
         Ok(false)
     }
 
-    /// The open dialog as a crate: rows without an item or a quantity are left out, a blank or 0
-    /// price is the suggestion and a blank name "Crate".
+    /// The open dialog as a crate: rows without an item or a quantity are left out, a blank, 0 or
+    /// unreadable price is the suggestion and a blank name "Crate".
     pub(crate) fn built_crate(&self) -> Result<BuiltCrate, String> {
         let builder = self.crate_builder.as_ref().ok_or("No crate is open.")?;
         let mut components = Vec::new();
@@ -378,7 +378,7 @@ impl Trial {
                 continue;
             }
             let qty = row.qty.trim();
-            if qty.is_empty() || qty == "0" {
+            if qty.bytes().all(|digit| digit == b'0') {
                 continue;
             }
             let product = row
@@ -394,14 +394,13 @@ impl Trial {
         if components.is_empty() {
             return Err("Add at least one item to the crate".into());
         }
-        // `+priceIn.value || Math.round(suggestedPrice())`.
+        // `+priceIn.value || Math.round(suggestedPrice())`: text that is no number is the
+        // suggestion too. A number that is no price (below zero, part of a paisa) is refused.
         let typed = builder.price.trim();
-        let rate = match typed {
-            "" => None,
-            text => Some(
-                Money::parse_rupees(text)
-                    .map_err(|_| "Enter the crate price in rupees.".to_owned())?,
-            ),
+        let rate = match Money::parse_rupees(typed) {
+            Ok(rate) => Some(rate),
+            Err(_) if typed.parse::<f64>().is_err() => None,
+            Err(_) => return Err("Enter the crate price in rupees.".into()),
         };
         let rate = match rate.filter(|r| !r.is_zero()) {
             Some(rate) => rate,

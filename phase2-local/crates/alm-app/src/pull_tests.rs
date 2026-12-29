@@ -609,6 +609,12 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
             from_json(json!({"date": "2025-04-30"})),
         )
     });
+    check_zero("reports_date_live", &mut || {
+        crate::commands::reports_date_live(
+            cmd(&state, "reports_date_live"),
+            from_json(json!({"date": "2025-04-29"})),
+        )
+    });
     check_zero("settings_theme", &mut || {
         crate::settings::settings_theme(cmd(&state, "settings_theme"), "dark".into())
     });
@@ -644,8 +650,17 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     check_zero("po_form_close(from_cart)", &mut || {
         crate::po_form::po_form_close(cmd(&state, "po_form_close"))
     });
+    check_zero("order_copy_text", &mut || {
+        crate::order::order_copy_text(cmd(&state, "order_copy_text"))
+    });
     check_zero("order_remove", &mut || {
         crate::order::order_remove(cmd(&state, "order_remove"), from_json(json!("1")))
+    });
+    check_zero("order_clear", &mut || {
+        crate::order::order_clear(cmd(&state, "order_clear"))
+    });
+    check_zero("godown_delete_close", &mut || {
+        crate::godown::godown_delete_close(cmd(&state, "godown_delete_close"))
     });
 
     assert!(

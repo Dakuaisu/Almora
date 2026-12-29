@@ -621,11 +621,7 @@ fn legacy_review_through_rest(bytes: &[u8], quarantined: usize, sub_paisa: Optio
         crate::legacy_import::Stage::Imported { .. } => panic!("a dry run"),
     };
     trial.legacy_import_confirm().unwrap();
-    assert!(
-        trial.message.contains("by the REST authority"),
-        "{}",
-        trial.message
-    );
+    assert!(trial.message.contains("manifest 1"), "{}", trial.message);
     let crate::legacy_import::Stage::Imported {
         manifest, report, ..
     } = &trial.legacy.as_ref().unwrap().stage
@@ -688,8 +684,7 @@ fn owner_review_in_rest_mode_names_item_lines_from_the_pulled_catalog() {
     let review = trial.render("review").unwrap();
     assert!(review.contains("<b>Owner total"), "{review}");
     assert!(
-        review.contains("to be posted by the REST authority (development);")
-            && !review.contains("Local Owner simulation"),
+        review.contains("Confirming posts the bill:") && !review.contains("simulation"),
         "{review}"
     );
     for line in draft.lines() {

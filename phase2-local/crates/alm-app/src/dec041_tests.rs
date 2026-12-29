@@ -272,7 +272,8 @@ fn stock_below_zero_reads_as_the_html_on_every_screen_and_a_manager_sees_no_cost
     );
     let (_, workbook) = trial.export(crate::outputs::Export::Workbook).unwrap();
     for part in [
-        r#"<Data ss:Type="String">-4 + 2pc</Data>"#,
+        // -4 + 2pc of 6, as the number the HTML writes.
+        r#"<Data ss:Type="Number">-3.666667</Data>"#,
         r#"<Data ss:Type="Number">-3</Data>"#,
         r#"<Data ss:Type="Number">-2</Data>"#,
     ] {

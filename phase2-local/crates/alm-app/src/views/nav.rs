@@ -94,7 +94,7 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
             "GST Sales",
             "Standalone GST tax invoices — does NOT change stock or customer balance",
         ),
-        _ => ("New Bill", "Provisional only; not posted"),
+        _ => ("New Bill", "A draft until it is posted"),
     };
     let (title, subtitle) = header.map_or((title, subtitle), |header| {
         (header.title.as_str(), header.subtitle.as_str())
@@ -168,7 +168,7 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
             // DEC-034: exports are the Owner's. The same file as Reports, whatever is in view
             // (`exportSalesCSV`).
             if owner {
-                r#"<button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Export</button>"#
+                r#"<button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv" data-saved="Sales CSV downloaded ✓">⬇ Export</button>"#
             } else {
                 ""
             }
@@ -184,13 +184,20 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="compare_open" data-id="" data-from="products">⚖️ Compare Suppliers</button><button type="button" class="btn primary" data-action="product_new">＋ Add Product</button></template>"#;
     }
     if active == "reports" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Sales CSV</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv" data-saved="Sales CSV downloaded ✓">⬇ Sales CSV</button></template>"#;
+    }
+    if active == "order" && owner {
+        let _ = write!(
+            html,
+            r#"<template id="screen-actions"><button type="button" class="btn" data-copy="order_copy_text" data-copied="{}">📋 Copy Plan</button></template>"#,
+            alm_core::confirmation::order_planner::CopyPlanFeedback::Copied.message()
+        );
     }
     if active == "godown" {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="godown_copy_text" data-copied="Godown list copied ✓">📋 Copy List</button></template>"#;
     }
     if active == "ratelist" {
-        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">🖨️ Print</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>"#;
+        html += r#"<template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List">🖨️ Print</button><button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List" data-said="In the dialog, choose 'Save as PDF'">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>"#;
     }
     if active == "stock" {
         // The Adjust Log is the Owner's: a Manager's book holds no count history.

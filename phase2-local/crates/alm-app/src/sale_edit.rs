@@ -553,7 +553,7 @@ impl Trial {
         // The bill may have been cancelled since the dialog opened, here or on another device.
         if let Err(error) = self.bill_copy(role, id) {
             self.sale_edit_close();
-            self.message = error;
+            self.warn(error);
             return Ok(String::new());
         }
         self.sale_edit_reprice();

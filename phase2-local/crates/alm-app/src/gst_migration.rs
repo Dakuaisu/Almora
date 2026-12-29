@@ -55,10 +55,10 @@ impl Trial {
             }
         }
         if !kept.is_empty() {
-            self.message = format!(
-                "{} GST record(s) on this device were not moved to the authority and stay in the device table.",
+            self.warn(format!(
+                "{} GST record(s) could not be moved to the server and stay on this device.",
                 kept.len()
-            );
+            ));
         }
         Ok(())
     }

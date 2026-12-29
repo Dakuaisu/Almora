@@ -105,7 +105,13 @@ pub(crate) struct Trial {
     pub(crate) revoked: bool,
     /// Background sync, session generation and offline-access state.
     pub(crate) sync: crate::device::SyncState,
+    /// What the next page says once, as a toast.
     pub(crate) message: String,
+    /// `message` is a warning.
+    pub(crate) warns: bool,
+    /// A bill or invoice was saved while the connection dropped: the line every page shows until
+    /// the server answers again.
+    pub(crate) awaited: Option<&'static str>,
     pub(crate) posting: OwnerPosting,
     pub(crate) sales_filter: views::Filter,
     pub(crate) customers: views::CustomersState,
@@ -121,6 +127,7 @@ pub(crate) struct Trial {
     pub(crate) reports: views::ReportsState,
     pub(crate) stock: views::StockState,
     pub(crate) godown_query: String,
+    pub(crate) godown: views::GodownState,
     pub(crate) gst_db: GstBillDatabase,
     pub(crate) gst_form: Option<alm_core::confirmation::GstBillFields>,
     /// Which of the open form's header notes read as typed in.
@@ -192,7 +199,7 @@ pub(crate) struct Trial {
 
 pub(crate) type AppState = Mutex<Trial>;
 
-pub(crate) const REVOKED: &str = "Access to this account was revoked by the authority.";
+pub(crate) const REVOKED: &str = "This account's access was removed. Ask the Owner.";
 
 impl Trial {
     pub(crate) fn open(device_root: &Path, today: Option<BillDate>) -> Result<Self, String> {
@@ -297,6 +304,8 @@ impl Trial {
             saved_refresh: None,
             not_remembered: false,
             message: String::new(),
+            warns: false,
+            awaited: None,
             posting: Default::default(),
             sales_filter: views::Filter::default(),
             customers: views::CustomersState::default(),
@@ -309,6 +318,7 @@ impl Trial {
             reports: views::ReportsState::default(),
             stock: views::StockState::default(),
             godown_query: String::new(),
+            godown: views::GodownState::default(),
             gst_db: gst,
             gst_form: None,
             gst_typed: views::GstTyped::default(),
@@ -458,6 +468,20 @@ impl Trial {
             self.mark_sync_problem();
         }
         Ok(())
+    }
+
+    /// Says `text` with the next page as a warning.
+    pub(crate) fn warn(&mut self, text: impl Into<String>) {
+        self.message = text.into();
+        self.warns = true;
+    }
+
+    /// The line about what is still awaited, until the server answers again.
+    pub(crate) fn awaited_line(&mut self) -> &'static str {
+        if matches!(self.sync.status, crate::device::SyncStatus::Synced { .. }) {
+            self.awaited = None;
+        }
+        self.awaited.unwrap_or_default()
     }
 
     pub(crate) fn require_owner(&self) -> Result<Role, String> {

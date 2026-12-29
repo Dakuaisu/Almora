@@ -7,7 +7,9 @@
 #![allow(dead_code)]
 
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
-use alm_core::confirmation::{GstBillDraft, GstBillId, GstBillLineInput, GstBillNumber, GstUnit};
+use alm_core::confirmation::{
+    GODOWN_ROW_GONE, GstBillDraft, GstBillId, GstBillLineInput, GstBillNumber, GstUnit,
+};
 use alm_core::projection::ProjectionSnapshot;
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
@@ -3307,6 +3309,44 @@ pub fn save_godown<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+pub fn delete_godown<A: SalesAuthority>(a: &mut A) {
+    let _ = world(a);
+    for (tag, item) in [("ice", "Conformance Ice"), ("soda", "Conformance Soda")] {
+        let row = Intent::SaveGodown {
+            item: item.into(),
+            cases: "9".into(),
+            note: "back room".into(),
+        };
+        setup(a, "godowndel", tag, &row);
+    }
+    let stock = state(a).1.products;
+    // The name in any letters, as the list keeps one row for it.
+    let delete = |item: &str| Intent::DeleteGodown { item: item.into() };
+    exercise(
+        a,
+        "godowndel",
+        &delete(" conformance SODA "),
+        &delete("Conformance Ice"),
+        None,
+        Some(&delete("Conformance Water")),
+        |s| !s.godown.iter().any(|g| g.item == "Conformance Soda"),
+    );
+    let after = state(a);
+    assert!(after.1.godown.iter().any(|g| g.item == "Conformance Ice"));
+    assert_eq!(after.1.products, stock, "billing stock is not affected");
+    // The second press under a new request: nothing is left to remove, and it says so.
+    let second = a.submit(
+        Role::Owner,
+        &req("godowndel", "2"),
+        &delete("Conformance Soda"),
+    );
+    assert!(
+        matches!(&second, Err(AuthorityError::Rejected(why)) if why.contains(GODOWN_ROW_GONE)),
+        "{second:?}"
+    );
+    assert_eq!(state(a), after);
+}
+
 pub fn count_stock<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     let snapshot = state(a).1;
@@ -4150,7 +4190,7 @@ macro_rules! conformance_tests {
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, rename_product_godown, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, edit_purchase_order, delete_purchase_order, receive_purchase_order, lot_sources,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown, delete_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
             selling_more_than_stock

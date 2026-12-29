@@ -276,6 +276,9 @@ fn every_intent() -> Vec<Intent> {
             cases: "3".into(),
             note: String::new(),
         },
+        Intent::DeleteGodown {
+            item: "Matrix Soda".into(),
+        },
         Intent::CountStock {
             product: 1,
             counted: 49,

@@ -229,8 +229,7 @@ impl Trial {
                         .any(|bill| bill.id == id && bill.edit_version >= saved)
                 });
                 if !held {
-                    self.message
-                        .push_str(" The invoice appears here when the connection is back.");
+                    self.awaited = Some("The invoice appears here when the connection is back.");
                     return Ok(None);
                 }
                 self.gst_view = id;

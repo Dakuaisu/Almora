@@ -160,6 +160,26 @@ test("a rendered screen-modal template opens the overlay and a plain screen clos
   assert.equal(h.ids.overlay.classList.contains("show"), false);
 });
 
+test("a message Rust draws with a page is a toast over it, and a page without one shows none", async () => {
+  const h = harness({ screen: "<p>screen</p>" });
+  let said = { content: { textContent: "Bill #1001 posted ✓" }, dataset: { kind: "good" } };
+  h.view.querySelector = (selector) =>
+    selector === "#screen-modal" ? null : selector === "#screen-toast" ? said : { content: {}, dataset: {} };
+  await tick(5);
+  const button = { tagName: "BUTTON", dataset: { action: "screen", tab: "sales" } };
+  const press = () => h.ids.app.listeners.click({ target: { closest: (s) => (s.includes("data-fill") ? null : button) } });
+  const shown = () => h.ids.toasts.children.map((toast) => [toast.textContent, toast.className]);
+  assert.deepEqual(shown(), [["Bill #1001 posted ✓", "toast good"]]);
+  // The page drawn next has no message: the toast stays its time, and is not shown again.
+  said = null;
+  await press();
+  assert.deepEqual(shown(), [["Bill #1001 posted ✓", "toast good"]]);
+  // A warning takes the place of the refusal before it, as every warning does.
+  said = { content: { textContent: "Prices changed." }, dataset: { kind: "warn" } };
+  await press();
+  assert.deepEqual(shown().at(-1), ["Prices changed.", "toast warn"]);
+});
+
 test("screen privacy turns amount masking on and back off", async () => {
   const h = harness({ screen: "<p>screen</p>" });
   let privacy = "on";
@@ -496,6 +516,27 @@ test("data-copy writes the Rust-provided text to the clipboard and uses data-cop
   assert.equal(h.ids.toasts.children.at(-1).textContent, "Godown list copied ✓");
 });
 
+test("a copy Rust refuses says why, and only the clipboard's failure is a failed copy", async () => {
+  const h = harness({
+    order_copy_text: "Plan",
+    godown_copy_text: () => { throw "Godown list is empty"; },
+  });
+  await tick(5);
+  const press = async (copy) => {
+    const button = { tagName: "BUTTON", dataset: { copy } };
+    await h.ids.app.listeners.click({
+      target: { closest: (s) => (s.includes("data-fill") ? null : button) },
+    });
+    await tick(5);
+    const toast = h.ids.toasts.children.at(-1);
+    return [toast.className, toast.textContent];
+  };
+  assert.deepEqual(await press("godown_copy_text"), ["toast warn", "Godown list is empty"]);
+  assert.deepEqual(h.clipboard, []);
+  h.clipboard.push = () => { throw new Error("denied"); };
+  assert.deepEqual(await press("order_copy_text"), ["toast warn", "Copy failed: Error: denied"]);
+});
+
 test("Browse uses the current value without an input event", async () => {
   const h = harness({ receipt_customer_search: "<button>Customer</button>" });
   await tick(0);
@@ -733,6 +774,27 @@ test("a data-set button fills its form's field and sends that form's live update
   await h.ids.app.listeners.click({ target: button });
   assert.equal(form.values.paid, "0");
   assert.equal(h.calls.filter((c) => c.command === "pay_live").length, 1);
+});
+
+// A list's row fills the form above the list, which the button names (form="…"), and the box it
+// marks data-enter is typed in next.
+test("a data-set button outside its form fills it and enters the box it names", async () => {
+  const h = harness({});
+  const entered = [];
+  const boxes = Object.fromEntries(["item", "cases", "note"].map((name) => [name, {
+    value: "old",
+    focus: () => entered.push(name),
+  }]));
+  const form = { dataset: {}, elements: { namedItem: (name) => boxes[name] ?? null } };
+  const button = {
+    dataset: { set: "item=Rack%20%26%20Bins&cases=1200&note=", enter: "cases" },
+    form,
+    closest: (s) => (s === "button[data-set]" ? button : null),
+  };
+  await h.ids.app.listeners.click({ target: button });
+  assert.deepEqual(Object.values(boxes).map((box) => box.value), ["Rack & Bins", "1200", ""]);
+  assert.deepEqual(entered, ["cases"]);
+  assert.deepEqual(h.calls.filter((c) => c.command !== "start"), []);
 });
 
 // Rust marks the control a dialog's Esc and backdrop press with data-dismiss (the HTML's

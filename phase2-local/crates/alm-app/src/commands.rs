@@ -21,6 +21,7 @@ pub fn screen(state: State<'_, AppState>, tab: String) -> Result<String, String>
         trial.crate_builder = None;
         trial.crate_delete = None;
         trial.cash_delete = None;
+        trial.godown = Default::default();
         trial.close_order_dialogs();
         // `VIEWS.gstsales` drops the GST form: the list always shows (L5233).
         if tab == "gstsales" {
@@ -126,6 +127,16 @@ pub fn reports_date(state: State<'_, AppState>, terms: ReportDate) -> Result<Str
     with(&state, "reports", |trial| {
         trial.require(alm_core::permissions::Capability::Reports)?;
         trial.reports.set_date(&terms.date)
+    })
+}
+
+/// The date as it is picked: the movements below it alone.
+#[tauri::command(async)]
+pub fn reports_date_live(state: State<'_, AppState>, terms: ReportDate) -> Result<String, String> {
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::Reports)?;
+        trial.reports.set_date(&terms.date)?;
+        crate::views::movement(&trial.reports_view(role)?)
     })
 }
 

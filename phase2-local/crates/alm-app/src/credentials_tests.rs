@@ -709,7 +709,7 @@ fn rebuild_replaces_copy_and_logs_when_second_pull_answers() {
     let log = crate::device_log::rows(&trial.device_root, &trial.device_id);
     assert!(
         log.iter()
-            .any(|row| row.subject == "Rebuilt from the authority snapshot (checkpoint 1)"),
+            .any(|row| row.subject == "Rebuilt from the server's full copy"),
         "{log:?}"
     );
 }
@@ -736,7 +736,7 @@ fn rebuild_keeps_old_copy_when_second_pull_is_unavailable_and_retries_next_pull(
     assert!(
         crate::device_log::rows(&trial.device_root, &trial.device_id)
             .iter()
-            .all(|row| !row.subject.contains("Rebuilt from the authority snapshot"))
+            .all(|row| !row.subject.contains("Rebuilt from the server's full copy"))
     );
 
     // Next pull tries the rebuild again and succeeds once the authority answers.

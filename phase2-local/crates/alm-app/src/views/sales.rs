@@ -323,12 +323,10 @@ fn filters(filter: &Filter, today: BillDate) -> String {
     let (from, to) = filter.dates(today);
     format!(
         r#"<div class="row no-print"><button class="btn" data-action="screen" data-tab="review">Owner review</button></div>
-    <p class="help">Synthetic development records · posted data from this device's projection · today: {}</p>
     <div class="card" style="margin-bottom:14px">{}
     <label class="muted">From <input id="sales-from" class="inp" type="date" name="from" value="{}" style="width:150px"></label>
     <label class="muted">To <input id="sales-to" class="inp" type="date" name="to" value="{}" style="width:150px"></label>
     <button class="pill" name="period" value="Today">Today</button><button class="pill" name="period" value="This Month">This Month</button><button class="pill" name="period" value="All">All</button></form></div>"#,
-        today.display(),
         live_search(
             "sales",
             ["", "flex:1;min-width:200px"],

@@ -47,6 +47,8 @@ mod file_pick;
 #[cfg(test)]
 mod follow_tests;
 mod godown;
+#[cfg(test)]
+mod godown_tests;
 mod gst_migration;
 mod gst_print;
 mod gst_sales;
@@ -57,6 +59,8 @@ mod legacy_import;
 mod lists_tests;
 #[cfg(test)]
 mod manager_tests;
+#[cfg(test)]
+mod messages_tests;
 mod navigation;
 #[cfg(test)]
 mod once_tests;
@@ -404,6 +408,7 @@ pub fn run() {
                 commands::sales_detail_close,
                 commands::reports_movement,
                 commands::reports_date,
+                commands::reports_date_live,
                 copy::reorder_copy_text,
                 copy::rate_copy_text,
                 copy::rate_whatsapp_url,
@@ -421,6 +426,8 @@ pub fn run() {
                 stock::stock_adjust,
                 stock::stock_adjust_close,
                 godown::godown_save,
+                godown::godown_delete,
+                godown::godown_delete_close,
                 godown::godown_filter,
                 godown::godown_filter_live,
                 gst_sales::gst_new,
@@ -448,8 +455,8 @@ pub fn run() {
                 suppliers::supplier_edit,
                 suppliers::supplier_close,
                 suppliers::supplier_save,
-                suppliers::supplier_delete_open,
                 suppliers::supplier_delete,
+                suppliers::supplier_delete_close,
                 suppliers::supplier_whatsapp_url,
                 compare::compare_open,
                 compare::compare_close,
@@ -460,6 +467,8 @@ pub fn run() {
                 order::order_add,
                 order::order_qty,
                 order::order_remove,
+                order::order_clear,
+                order::order_copy_text,
                 order::order_low,
                 order::order_mode,
                 order::order_search,

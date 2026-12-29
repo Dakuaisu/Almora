@@ -3074,6 +3074,46 @@ fn product_rename_and_unnamed_crates() {
     p.finish();
 }
 
+/// The Godown list's ✕ (`removeRec("godown", …)`): a row goes by its name in any letters, once;
+/// a Manager removes none; the name saved again is a new row; a renamed product's row goes under
+/// the new name alone.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn godown_row_delete() {
+    let Some(mut p) = Pair::new("godown_row_delete") else {
+        return;
+    };
+    let row = |item: &str, cases: &str, note: &str| Intent::SaveGodown {
+        item: item.into(),
+        cases: cases.into(),
+        note: note.into(),
+    };
+    let gone = |item: &str| Intent::DeleteGodown { item: item.into() };
+    p.owner("a row", &row("Synthetic Lime", "7", "back rack"));
+    p.owner("another row", &row("Ice Bags", "2", ""));
+    p.run(Role::Manager, "a Manager", &gone("Synthetic Lime"));
+    p.owner("a name without a row", &gone("Synthetic"));
+    p.owner("a blank name", &gone("  "));
+    p.owner("deleted in other letters", &gone(" synthetic LIME "));
+    let left: Vec<_> = p.core().godown.into_iter().map(|g| g.item).collect();
+    assert_eq!(left, ["Ice Bags"]);
+    p.owner("deleted again", &gone("Synthetic Lime"));
+    p.run(
+        Role::Manager,
+        "added again",
+        &row("synthetic lime", "3", ""),
+    );
+    p.owner("and deleted", &gone("Synthetic Lime"));
+    p.owner("a product's row", &row("Synthetic Soda", "5", "front"));
+    p.owner(
+        "its product renamed",
+        &product(SODA, false, "Synthetic Cola", 3_000, 6_250, None),
+    );
+    p.owner("the old name", &gone("Synthetic Soda"));
+    p.owner("the new name", &gone("synthetic cola"));
+    p.finish();
+}
+
 /// DEC-035: bills sold before a product's first Pcs/Packet keep the pack they were sold with (a
 /// Piece line, a Packet-only bill and a crate of loose pieces, each at ₹2 loading a packet): the
 /// book reports it, a date-only edit moves nothing, 2 pieces to 3 take 6 of the new pack, the

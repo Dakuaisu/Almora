@@ -6,6 +6,78 @@ use crate::Trial;
 use crate::billing_tests::day;
 use crate::screen_tests::Root;
 
+/// `renderPreview` (L11475-11493): under the picker the list as it is printed, by the ticks alone.
+#[test]
+fn the_list_to_print_is_shown_under_the_picker_and_follows_each_tick() {
+    let root = Root::new("rate-preview");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let shown = |html: &str| {
+        let (_, card) = html.split_once(r#"<div class="card" id="rlmount">"#)?;
+        Some(card.to_owned())
+    };
+    let printed = trial.render("rateprint").unwrap();
+    let (_, printed) = printed.split_once(r#"data-paper="plain">"#).unwrap();
+    let html = trial.render("ratelist").unwrap();
+    assert_eq!(shown(&html).unwrap(), printed, "the list that is printed");
+    // Neither the search nor a brand changes what is ticked.
+    trial.rates.query = "soda".into();
+    assert_eq!(shown(&trial.render("ratelist").unwrap()).unwrap(), printed);
+    trial.rates.query.clear();
+    let tick = |trial, id: &str| {
+        let state = std::sync::Mutex::new(trial);
+        let html = crate::commands::rate_toggle(
+            crate::ipc::State::for_test(&state, "rate_toggle").unwrap(),
+            serde_json::from_value(serde_json::json!(id)).unwrap(),
+        )
+        .unwrap();
+        (state.into_inner().unwrap(), html)
+    };
+    let (trial, html) = tick(trial, "2");
+    let card = shown(&html).unwrap();
+    assert!(card.contains("Synthetic Lime") && !card.contains("Synthetic Soda"));
+    let (mut trial, html) = tick(trial, "1");
+    assert!(shown(&html).is_none(), "{html}");
+    assert!(html.ends_with(r#"<div class="card"><div class="empty"><div class="big">🏷️</div>Nothing selected — tick some items above to build the rate list.</div></div>"#), "{html}");
+    assert!(html.contains(r#"<div id="rate-picker""#));
+    assert_eq!(
+        trial.render("rateprint"),
+        Err("Tick at least one item first".to_owned())
+    );
+}
+
+/// L11312-11321: without a product there is nothing to pick from.
+#[test]
+fn a_shop_without_products_is_told_where_to_add_them() {
+    let shop = crate::device::Posted::empty().unwrap();
+    let html = crate::views::ratelist_screen(
+        &shop,
+        Role::Manager,
+        &mut Default::default(),
+        ("", "", ""),
+        day(),
+    );
+    assert_eq!(
+        html.unwrap(),
+        r#"<div class="card"><div class="empty"><div class="big">🏷️</div>No products yet — add some in Products first.</div></div>"#
+    );
+}
+
+/// L11524-11542: one press on the list's own screen prints it, and Save PDF says what to choose.
+#[test]
+fn print_and_save_pdf_are_one_press_on_the_rate_list() {
+    let root = Root::new("rate-print");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let html = trial.render("ratelist").unwrap();
+    for button in [
+        r#"<button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List">🖨️ Print</button>"#,
+        r#"<button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List" data-said="In the dialog, choose 'Save as PDF'">📄 Save PDF</button>"#,
+    ] {
+        assert!(html.contains(button), "{button}\n{html}");
+    }
+    let page = trial.render("rateprint").unwrap();
+    assert!(page.contains(r#"data-action="screen" data-tab="ratelist">Close</button>"#));
+}
+
 #[test]
 fn select_and_clear_shown_and_per_brand_follow_the_filter_and_search() {
     let root = Root::new("rate-select");

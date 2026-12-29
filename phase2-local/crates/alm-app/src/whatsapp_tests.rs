@@ -414,20 +414,24 @@ fn a_bill_posted_while_the_connection_drops_says_it_posted_and_appears_later() {
     let invoice = trial.sale_confirm(serial).unwrap();
     let html = trial.after_post("sales").unwrap();
     assert!(!html.contains("Not found"), "{html}");
-    assert!(
-        html.contains(&format!("Bill #{invoice} confirmed")),
-        "{html}"
+    // What the press did is a toast; that the bill is not listed yet stays on every page drawn
+    // meanwhile.
+    let toast = format!(
+        r#"<template id="screen-toast" data-kind="good">Bill #{invoice} posted ✓</template>"#
     );
+    assert!(html.contains(&toast), "{html}");
     assert!(html.contains(LATER));
     assert!(!trial.invoice_fresh && trial.print_view.is_none());
-    // Back online, Sales lists it.
+    for tab in ["sales", "stock"] {
+        let html = trial.draw(tab).unwrap();
+        assert!(!html.contains("screen-toast"), "{html}");
+        assert!(html.contains(LATER), "{html}");
+    }
+    // Back online, Sales lists it and the line goes.
     trial.authority.fail_next_pulls(0);
-    assert!(
-        trial
-            .render("sales")
-            .unwrap()
-            .contains(&format!("<b>#{invoice}</b>"))
-    );
+    let html = trial.render("sales").unwrap();
+    assert!(html.contains(&format!("<b>#{invoice}</b>")), "{html}");
+    assert!(!html.contains(LATER), "{html}");
 
     // A Manager's Post.
     trial.set_owner(false).unwrap();

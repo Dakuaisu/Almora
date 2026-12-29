@@ -281,7 +281,7 @@ fn a_confirm_refused_as_stale_draws_owner_review_again_with_the_terms_entered() 
     // One Review is enough: it is made from the pulled rates.
     let serial = review(&mut state.lock().unwrap());
     let page = confirm(serial);
-    assert!(page.contains("confirmed"), "{page}");
+    assert!(page.contains("posted ✓</template>"), "{page}");
     assert!(posted(&state, id).is_some());
 }
 

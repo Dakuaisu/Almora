@@ -249,6 +249,7 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             escape(cases),
             escape(note)
         ),
+        Intent::DeleteGodown { item } => format!("godowndel item={}", escape(item)),
         Intent::CountStock {
             product,
             counted,

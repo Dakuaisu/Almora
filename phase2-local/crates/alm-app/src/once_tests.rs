@@ -35,7 +35,7 @@ const SAVES: &[(&str, &[&str])] = &[
     ("sale_edit_save", &["save"]),
     ("settings_profile", &[""]),
     ("stock_count", &[""]),
-    ("supplier_save", &[""]),
+    ("supplier_save", &["save"]),
 ];
 
 /// The page's markup as the views write it, tests left out.

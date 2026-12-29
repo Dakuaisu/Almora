@@ -417,7 +417,7 @@ fn a_manager_opens_neither_list_of_sales() {
 fn sales_exports_the_file_of_reports_for_the_owner_only() {
     let root = Root::new("sales-export");
     let mut trial = shop(&root);
-    let export = r#"<button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Export</button>"#;
+    let export = r#"<button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv" data-saved="Sales CSV downloaded ✓">⬇ Export</button>"#;
     let html = trial.render("sales").unwrap();
     let actions = between(&html, r#"<template id="screen-actions">"#, "</template>");
     assert!(actions[0].ends_with(export), "{html}");

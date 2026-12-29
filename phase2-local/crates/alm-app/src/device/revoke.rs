@@ -49,11 +49,11 @@ impl Trial {
             return Ok(());
         }
         self.revoked = true;
-        self.leave_session("Access to this account was revoked by the authority.", true);
+        self.leave_session(crate::trial::REVOKED, true);
         crate::device_log::record(
             &self.device_root,
             "sync",
-            "Authority sync stopped: access revoked",
+            "Sync stopped: this account's access was removed",
         );
         Ok(())
     }
@@ -96,9 +96,9 @@ impl Trial {
             Role::Manager => Role::Owner,
         };
         let mut owner_files = Cleanup::default();
-        owner_files.attempt("purge the active projection", self.projection.purge());
+        owner_files.attempt("remove the shop's data", self.projection.purge());
         owner_files.attempt(
-            "remove the other projection",
+            "remove the other role's shop data",
             ProjectionStore::remove_scoped(&self.device_root, &self.account, other),
         );
         if let Some(account) = remembered
@@ -106,11 +106,11 @@ impl Trial {
             .filter(|account| *account != self.account.as_str())
         {
             owner_files.attempt(
-                "remove remembered Owner projection",
+                "remove the remembered Owner's shop data",
                 ProjectionStore::remove_scoped(&self.device_root, account, Role::Owner),
             );
             owner_files.attempt(
-                "remove remembered Manager projection",
+                "remove the remembered Manager's shop data",
                 ProjectionStore::remove_scoped(&self.device_root, account, Role::Manager),
             );
         }
@@ -119,12 +119,12 @@ impl Trial {
             let opened =
                 ProjectionStore::open_scoped(&self.device_root, &self.account, self.role());
             cleanup.attempt(
-                "open the new role's projection",
+                "open the new role's shop data",
                 opened.map(|store| self.projection = store),
             );
             if self.projection.role() != old {
                 owner_files.attempt(
-                    "remove the old role's projection",
+                    "remove the old role's shop data",
                     ProjectionStore::remove_scoped(&self.device_root, &self.account, old),
                 );
             }

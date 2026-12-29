@@ -377,7 +377,7 @@ fn header(html: &mut String, view: &BillView<'_>) {
     };
     let _ = write!(
         html,
-        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b>{}<span class="help">Provisional · Not posted</span></div>"#,
+        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b>{}<span class="help">Not posted yet</span></div>"#,
         bill_status(view.saved)
     );
     if !view.saved_ids.is_empty() {
@@ -494,7 +494,7 @@ fn note_box(draft: &ProvisionalDraft) -> String {
 
 fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing) {
     let mixed = !pricing.crates.is_empty();
-    html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Provisional totals</div><div class="help">Saving a draft does not post a sale or record payment."#);
+    html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">Saving a draft does not post a sale or record payment."#);
     if mixed {
         html.push_str(" Each crate sells as one line at its rate; stock reduces item by item and loading is charged per packet of its contents.");
     }

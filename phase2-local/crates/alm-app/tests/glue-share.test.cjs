@@ -183,6 +183,15 @@ test("an export uses the same file handoff with its original command and MIME", 
   assert.deepEqual([...new Uint8Array(await shared.files[0].arrayBuffer())], output.bytes);
 });
 
+test("a saved file says what Rust named it, and its path where Rust named nothing", async () => {
+  const h = harness({ saved: "/app/outputs/ALM_export_2025-04-30.xls" });
+  await h.ready;
+  await h.click({ action: "share_file", command: "export_file", q: "xls", saved: "Excel exported ✓" });
+  assert.equal(h.notes[0].textContent, "Excel exported ✓");
+  await h.click({ action: "share_file", command: "export_file", q: "xls" });
+  assert.equal(h.notes[1].textContent, "Saved /app/outputs/ALM_export_2025-04-30.xls");
+});
+
 test("a backup copy opens the native save dialog even where desktop Web Share is available", async () => {
   const output = { name: "backup.json", mime: "application/json", bytes: [123, 125] };
   const h = harness({ output, saved: "/Users/owner/Documents/backup.json", navigator: {
@@ -405,3 +414,30 @@ test("a page with a print title names the document and prints on paper until the
   assert.deepEqual(state(), ["ALM", "all,all", "not all", "not all"]);
   assert.deepEqual(h.calls.map((call) => call.command), ["screen", "print_page", "screen", "screen"]);
 });
+
+for (const android of [false, true]) {
+  test(`one press draws the page to print and opens the ${android ? "Android" : "desktop"} dialog on it`, async () => {
+    const printed = [];
+    let ticked = true;
+    const h = harness({
+      android: android ? { print: (title) => printed.push([title, ...h.sheets()]) } : undefined,
+      reply: (command, args) => {
+        if (command === "print_page") return void printed.push([h.document.title, ...h.sheets()]);
+        if (command !== "screen") return null;
+        if (!ticked) throw "Tick at least one item first";
+        return `<button data-action="print" data-title="Rate List">Print</button><div id="printable" data-paper="plain">${args.tab}</div>`;
+      },
+    });
+    await h.ready;
+    const save = { action: "print", tab: "rateprint", title: "Rate List", said: "In the dialog, choose 'Save as PDF'" };
+    await h.click(save);
+    // The paper's rules are on before the dialog reads the page.
+    assert.deepEqual(printed, [["Rate List", "not all", "print"]]);
+    assert.deepEqual(h.calls[0], { command: "screen", args: { tab: "rateprint" } });
+    assert.equal(h.notes.at(-1).textContent, "In the dialog, choose 'Save as PDF'");
+    ticked = false;
+    await h.click(save);
+    assert.equal(printed.length, 1, "nothing is printed without a page");
+    assert.equal(h.notes.at(-1).textContent, "Tick at least one item first");
+  });
+}

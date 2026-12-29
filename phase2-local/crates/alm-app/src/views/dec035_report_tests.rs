@@ -154,9 +154,12 @@ fn dashboard_renders_daily_and_monthly_frozen_piece_totals() {
 fn monthly_report_renders_frozen_piece_profit_without_exposing_it_to_manager() {
     let fixture = two_frozen_pack_sales();
     let cashbook = ManualCashBook::default();
-    let report = crate::views::reports_screen(&fixture, &cashbook, Role::Owner, day(30)).unwrap();
+    let reports = |role| {
+        crate::views::reports_screen(&fixture, &directory(), &cashbook, role, day(30)).unwrap()
+    };
+    let report = reports(Role::Owner);
     assert!(report.contains("<td>Apr 25</td><td class=\"num\">2</td><td class=\"num\">₹100</td><td class=\"num pos\">₹77</td>"), "{report}");
-    let denied = crate::views::reports_screen(&fixture, &cashbook, Role::Manager, day(30)).unwrap();
+    let denied = reports(Role::Manager);
     assert!(
         !denied.contains("Gross Profit") && !denied.contains('₹'),
         "{denied}"

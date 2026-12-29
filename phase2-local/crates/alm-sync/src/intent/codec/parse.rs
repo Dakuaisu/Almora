@@ -289,6 +289,9 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             cases: f.text("cases")?,
             note: f.text("note")?,
         },
+        "godowndel" => Intent::DeleteGodown {
+            item: f.text("item")?,
+        },
         "count" => Intent::CountStock {
             product: f.num("product")?,
             counted: f.num("counted")?,

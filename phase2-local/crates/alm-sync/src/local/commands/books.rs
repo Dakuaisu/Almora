@@ -2,8 +2,8 @@
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::{
-    CrateTemplate, GstBillId, ManualGodownError, ManualGodownInput, OpeningBalance,
-    PhysicalCountError, PhysicalCountInput, StockCountReason,
+    CrateTemplate, GODOWN_ROW_GONE, GstBillId, ManualGodownError, ManualGodownInput,
+    OpeningBalance, PhysicalCountError, PhysicalCountInput, StockCountReason,
 };
 use alm_core::{CrateComponent, DraftCustomerId, ProductId, SaleUnit};
 
@@ -103,11 +103,14 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             state
                 .fixture
                 .save_manual_godown(ROLE, ManualGodownInput { item, cases, note })
-                .map_err(|error| match error {
-                    ManualGodownError::ItemNameRequired => said("Type an item name"),
-                    ManualGodownError::InvalidCases => said("Enter quantity (whole cases)"),
-                    ManualGodownError::AccessDenied => AuthorityError::Denied,
-                })?;
+                .map_err(godown_error)?;
+            Ok(Outcome::Done)
+        }
+        Intent::DeleteGodown { item } => {
+            state
+                .fixture
+                .delete_manual_godown(ROLE, item)
+                .map_err(godown_error)?;
             Ok(Outcome::Done)
         }
         Intent::CountStock {
@@ -229,6 +232,15 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             Ok(Outcome::Done)
         }
         _ => Err(AuthorityError::Invalid),
+    }
+}
+
+fn godown_error(error: ManualGodownError) -> AuthorityError {
+    match error {
+        ManualGodownError::ItemNameRequired => said("Type an item name"),
+        ManualGodownError::InvalidCases => said("Enter quantity (whole cases)"),
+        ManualGodownError::NotFound => said(GODOWN_ROW_GONE),
+        ManualGodownError::AccessDenied => AuthorityError::Denied,
     }
 }
 

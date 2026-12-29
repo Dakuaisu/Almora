@@ -14,6 +14,9 @@ pub struct SupplierForm {
     mobile: String,
     #[serde(default)]
     note: String,
+    /// `delete` for the form's Delete; Save otherwise.
+    #[serde(default)]
+    intent: String,
 }
 
 fn contact_message(error: SupplierContactError) -> String {
@@ -65,6 +68,17 @@ impl Trial {
         } else {
             Some(self.listed_supplier(&form.id)?.id)
         };
+        if form.intent == "delete" {
+            // What was typed comes back when the question is answered with Cancel.
+            self.supplier_delete_open(&form.id)?;
+            self.suppliers.form = Some(SupplierContact {
+                id,
+                name: form.name,
+                mobile: form.mobile,
+                note: form.note,
+            });
+            return Ok(());
+        }
         let contact = SupplierContact {
             id,
             name: form.name.trim().to_owned(),
@@ -95,11 +109,10 @@ impl Trial {
         Ok(())
     }
 
-    /// Delete's question, from the Edit Supplier form.
+    /// Delete's question, over the Edit Supplier form.
     pub(crate) fn supplier_delete_open(&mut self, id: &str) -> Result<(), String> {
-        let supplier = self.listed_supplier(id)?;
-        self.suppliers.form = None;
-        self.suppliers.delete = Some(supplier.id);
+        self.require(alm_core::permissions::Capability::DeleteSupplier)?;
+        self.suppliers.delete = Some(self.listed_supplier(id)?.id);
         Ok(())
     }
 
@@ -112,7 +125,7 @@ impl Trial {
             self.listed_supplier(id)?;
         }
         self.send(&intent)?;
-        self.suppliers.delete = None;
+        self.suppliers = crate::views::SuppliersState::default();
         Ok(())
     }
 
@@ -145,8 +158,11 @@ pub fn supplier_save(state: State<'_, AppState>, terms: SupplierForm) -> Result<
 }
 
 #[tauri::command(async)]
-pub fn supplier_delete_open(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    with(&state, "suppliers", |trial| trial.supplier_delete_open(&id))
+pub fn supplier_delete_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "suppliers", |trial| {
+        trial.suppliers.delete = None;
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]

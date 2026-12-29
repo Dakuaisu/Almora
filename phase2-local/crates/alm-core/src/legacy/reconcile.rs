@@ -135,12 +135,12 @@ pub fn reconcile(
     let mut numbering = Vec::new();
     for (label, legacy_next, live_next) in [
         (
-            "invoice: legacy next vs authority live series",
+            "invoice: next in the file vs next in this app",
             next("Invoices", "next invoice (not issued)"),
             live.0,
         ),
         (
-            "GST number: legacy next vs authority live series",
+            "GST number: next in the file vs next in this app",
             next("GST bills", "next GST number (not issued)"),
             live.1,
         ),
@@ -153,8 +153,8 @@ pub fn reconcile(
                 LineStatus::Match
             } else {
                 LineStatus::Unexplained(
-                    "the authority's live series would reissue legacy numbers (series and \
-                     continuity need an owner decision, OPEN-003)"
+                    "this app's next number was already used in the file: the Owner decides how \
+                     the numbers go on"
                         .into(),
                 )
             },

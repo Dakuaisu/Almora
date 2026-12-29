@@ -133,9 +133,8 @@ impl Trial {
         } = &stage
         {
             self.message = format!(
-                "Imported {} {}: manifest {id}, {} records, {} quarantined.",
+                "Imported {}: manifest {id}, {} records, {} quarantined.",
                 review.name,
-                self.authority_name(),
                 manifest.entries.len() - report.quarantined.len(),
                 report.quarantined.len()
             );
@@ -153,9 +152,9 @@ impl Trial {
             .iter()
             .find(|m| m.id == id)
             .cloned()
-            .ok_or("The authority holds no such manifest.")?;
+            .ok_or("The server holds no such manifest.")?;
         let report = reconcile(&review.backup, &book.legacy, id, live_numbers(book))
-            .ok_or("The authority holds no such manifest.")?;
+            .ok_or("The server holds no such manifest.")?;
         let open = manifest
             .entries
             .iter()

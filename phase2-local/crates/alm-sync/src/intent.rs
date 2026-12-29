@@ -166,6 +166,10 @@ pub enum Intent {
         cases: String,
         note: String,
     },
+    /// Takes a row off the manual godown list by its name.
+    DeleteGodown {
+        item: String,
+    },
     /// A physical count against the on-hand quantity the form showed. Whole packets and
     /// pieces are signed: stock may be below zero (DEC-041).
     CountStock {
@@ -242,6 +246,7 @@ impl Intent {
             Self::SaveCustomer(_) => C::SaveCustomer,
             Self::DeleteCustomer { .. } => C::DeleteCustomer,
             Self::SaveGodown { .. } => C::SaveGodown,
+            Self::DeleteGodown { .. } => C::DeleteGodown,
             Self::CountStock { .. } => C::CountStock,
             Self::SaveGstBill { .. } | Self::SaveReviewedGstBill { .. } => C::SaveGstBill,
             Self::CancelGstBill { .. } | Self::DeleteGstBill { .. } => C::SetGstBillState,

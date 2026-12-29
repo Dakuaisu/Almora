@@ -420,9 +420,23 @@ fn stock_workbook_round_trips_receipts_dispatch_and_half_a_packet() {
     );
     let workbook = model.workbook(role).unwrap();
     let (_, stock) = workbook.split_once("ss:Name=\"Stock\"").unwrap();
-    assert_eq!(stock.matches("0 + 3pc").count(), 2);
+    // Bought 1 packet, sold 3 of its 6 pieces, 3 on hand: numbers, as in the HTML's sheet, and
+    // the same stock on both sheets.
+    let row = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| format!(r#"<Cell><Data ss:Type="Number">{value}</Data></Cell>"#))
+            .collect::<String>()
+    };
+    assert!(stock.contains(&row(&["1", "0.5", "0.5"])), "{stock}");
+    let (_, products) = workbook.split_once("ss:Name=\"Products\"").unwrap();
+    let (products, _) = products.split_once("</Worksheet>").unwrap();
+    assert!(products.contains(&(row(&["0.5"]) + "</Row>")), "{products}");
     shop.cancel_sale(role, id).unwrap();
     let model = export(&shop);
+    let workbook = model.workbook(role).unwrap();
+    let (_, stock) = workbook.split_once("ss:Name=\"Stock\"").unwrap();
+    assert!(stock.contains(&row(&["1", "0", "1"])), "{stock}");
     let exact = model.records(role).unwrap().products[0]
         .inventory
         .as_ref()

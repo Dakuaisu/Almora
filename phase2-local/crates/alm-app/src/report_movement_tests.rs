@@ -92,6 +92,46 @@ fn reports_render_exact_daily_monthly_and_dated_movements_through_commands() {
     assert!(selected.contains("value=\"2025-04-29\""), "{selected}");
 }
 
+/// A date picked is answered at once (L11158), by the movements alone: the box stays as typed.
+#[test]
+fn a_picked_date_draws_its_movements_without_a_button() {
+    let root = Root::new("report-movement-picked");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    *trial.authority.fixture_mut() = movement_fixture();
+    trial.render("reports").unwrap();
+    let state = Mutex::new(trial);
+    let page = action(&state, "register").unwrap();
+    assert!(page.contains(r#"<form class="row" data-action="reports_date" data-payload="terms" data-live="reports_date_live" data-target="reports-movement" data-flush><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><label>Date <input id="reports-date" class="inp" type="date" name="date" value="2025-04-30" required></label></form>"#), "{page}");
+    assert!(!page.contains(">Show</button>"), "{page}");
+    let pick = |date: &str| {
+        commands::reports_date_live(
+            State::for_test(&state, "reports_date_live").unwrap(),
+            ReportDate { date: date.into() },
+        )
+    };
+    let picked = pick("2025-05-01").unwrap();
+    assert!(
+        picked.starts_with(r#"<div id="reports-movement">"#) && picked.ends_with("</div>"),
+        "{picked}"
+    );
+    assert!(!picked.contains("data-live") && !picked.contains("screen-nav"));
+    assert!(picked.contains("<caption>Movement Register — 01-May-2025</caption>"));
+    assert_eq!(pick("2025-02-30"), Err("Pick a valid date.".to_owned()));
+    // What was picked is the page's date, also when the page is drawn again.
+    let page = state.lock().unwrap().draw("reports").unwrap();
+    assert!(
+        page.contains(r#"value="2025-05-01""#) && page.contains(&picked),
+        "{page}"
+    );
+    // A month as well.
+    action(&state, "monthly").unwrap();
+    let month = pick("2025-04").unwrap();
+    assert!(
+        month.contains("<caption>Monthly Movement — Apr 25</caption>"),
+        "{month}"
+    );
+}
+
 #[test]
 fn manager_cannot_open_or_invoke_movement_reports() {
     assert!(std::env::var_os("ALM_HOSTED_REST").is_none());

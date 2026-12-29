@@ -115,6 +115,7 @@ pub(crate) fn again(intent: &Intent) -> (Again, &'static str) {
         Intent::SetLoadingDefault { .. } => (State, "default loading charge"),
         Intent::SaveOpening { .. } => (State, "opening balance"),
         Intent::SaveGodown { .. } => (State, "godown row"),
+        Intent::DeleteGodown { .. } => (State, "removal of the godown row"),
         // The same count can be due again once the stock is back at the figure it started from.
         Intent::CountStock { .. } => (State, "stock count"),
         // With an ID the form sets what is there; without one it adds a row.
@@ -263,11 +264,9 @@ pub(crate) fn refused(error: &AuthorityError) -> String {
         }
         AuthorityError::NotSent => NOT_SENT_MSG.into(),
         AuthorityError::GatewayAuth => {
-            "The authority connection was refused by the gateway. Check the connection settings and try again.".into()
+            "The server's gateway refused the connection. Check the connection settings and try again.".into()
         }
-        AuthorityError::SignedOut => {
-            "The authority could not accept this session token. Try again.".into()
-        }
+        AuthorityError::SignedOut => "The server did not accept this sign-in. Try again.".into(),
     }
 }
 
@@ -633,6 +632,7 @@ impl Trial {
                 .is_err(),
             Intent::DeleteCrate { id } => self.posted.crate_template_id(role, *id).is_err(),
             Intent::DeleteSupplier { id } => self.listed_supplier(&id.to_string()).is_err(),
+            Intent::DeleteGodown { item } => self.posted.manual_godown_row(role, item).is_err(),
             Intent::CountStock {
                 product,
                 counted,
@@ -990,19 +990,21 @@ impl Trial {
         } else if !had_waiting && matches!(self.sync.status, SyncStatus::Offline { .. }) {
             return Err("No connection: could not check status. Try again when it is back.".into());
         }
-        self.message = if !none_saved && summary.still_unknown == 0 {
-            "Confirmed: the waiting action was already saved ✓".into()
+        if !none_saved && summary.still_unknown == 0 {
+            self.message = "Confirmed: the waiting action was already saved ✓".into();
         } else if !none_saved {
-            "Some waiting actions were saved; others are still not known yet.".into()
+            self.warn("Some waiting actions were saved; others are still not known yet.");
         } else if summary.still_unknown > 0 {
-            "Not known yet: the server has no record of this request yet.".into()
+            self.warn("Not known yet: the server has no record of this request yet.");
         } else if summary.rejected > 0 {
-            "A waiting request conflicted with another action on the server.".into()
+            self.warn("A waiting request conflicted with another action on the server.");
         } else if had_waiting {
-            "Some waiting requests could not be checked right now. Try again in a moment.".into()
+            self.warn(
+                "Some waiting requests could not be checked right now. Try again in a moment.",
+            );
         } else {
-            "No waiting requests to check.".into()
-        };
+            self.message = "No waiting requests to check.".into();
+        }
         Ok(())
     }
 
@@ -1154,10 +1156,7 @@ impl Trial {
             crate::device_log::record(
                 &self.device_root,
                 "sync",
-                &format!(
-                    "Rebuilt from the authority snapshot (checkpoint {})",
-                    fresh.checkpoint
-                ),
+                "Rebuilt from the server's full copy",
             );
         }
         Ok(())
@@ -1180,7 +1179,7 @@ impl Trial {
         };
         if matches!(pull, Err(AuthorityError::SignedOut)) {
             if let Err(error) = self.renew_session_token() {
-                self.message = error;
+                self.warn(error);
                 return None;
             }
             #[cfg(test)]
@@ -1561,7 +1560,7 @@ impl Trial {
                 auth: true,
                 message: Some(error),
             } => {
-                self.message = error;
+                self.warn(error);
                 Ok(())
             }
             PullDone::Problem {

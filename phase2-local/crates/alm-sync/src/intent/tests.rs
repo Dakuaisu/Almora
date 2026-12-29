@@ -144,6 +144,9 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             cases: " 9".into(),
             note: String::new(),
         },
+        Intent::DeleteGodown {
+            item: "Soda 5% = small".into(),
+        },
         Intent::CountStock {
             product: 2,
             counted: 37,

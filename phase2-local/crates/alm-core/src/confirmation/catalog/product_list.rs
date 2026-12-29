@@ -227,10 +227,29 @@ impl ConfirmationFixture {
         role: Role,
         query: &str,
     ) -> Result<Vec<ProductListRow>, ProductEntryError> {
+        self.suggestions(role, query, true)
+    }
+
+    /// As [`Self::product_suggestions`], by the item's name alone: the Godown's box (L10965).
+    pub fn item_suggestions(
+        &self,
+        role: Role,
+        query: &str,
+    ) -> Result<Vec<ProductListRow>, ProductEntryError> {
+        self.suggestions(role, query, false)
+    }
+
+    fn suggestions(
+        &self,
+        role: Role,
+        query: &str,
+        brands: bool,
+    ) -> Result<Vec<ProductListRow>, ProductEntryError> {
         let needle = query.trim().to_lowercase();
         let mut rows = self.product_list(role, "", None)?.rows;
         rows.retain(|row| {
-            row.item.to_lowercase().contains(&needle) || row.brand.to_lowercase().contains(&needle)
+            row.item.to_lowercase().contains(&needle)
+                || (brands && row.brand.to_lowercase().contains(&needle))
         });
         rows.truncate(40);
         Ok(rows)
@@ -409,6 +428,13 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("fizz"), ["Synthetic Soda"]);
+        // The Godown's box looks in the names alone.
+        let named = |q| fixture.item_suggestions(Role::Owner, q).unwrap().len();
+        assert_eq!([named("fizz"), named("SODA"), named("")], [0, 1, 2]);
+        assert_eq!(
+            fixture.item_suggestions(Role::Manager, ""),
+            Err(ProductEntryError::AccessDenied)
+        );
         assert_eq!(names("LIME"), ["Synthetic Lime"]);
         assert_eq!(names("").len(), 2);
         assert_eq!(

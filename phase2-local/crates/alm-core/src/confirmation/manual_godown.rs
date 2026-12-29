@@ -38,7 +38,11 @@ pub enum ManualGodownError {
     AccessDenied,
     ItemNameRequired,
     InvalidCases,
+    NotFound,
 }
+
+/// What a person reads when the row to remove has left the list already.
+pub const GODOWN_ROW_GONE: &str = "This item is not in the godown list any more.";
 
 fn gate(role: Role, capability: crate::permissions::Capability) -> Result<(), ManualGodownError> {
     crate::permissions::require(role, capability).map_err(|_| ManualGodownError::AccessDenied)
@@ -105,6 +109,21 @@ impl ConfirmationFixture {
         Ok(self.manual_godown.values().collect())
     }
 
+    /// The row of `item`, by its trimmed name in any letters, as it is saved.
+    ///
+    /// # Errors
+    /// Denies a role without the list; a name without a row is `NotFound`.
+    pub fn manual_godown_row(
+        &self,
+        role: Role,
+        item: &str,
+    ) -> Result<&ManualGodownRow, ManualGodownError> {
+        gate(role, crate::permissions::Capability::Godown)?;
+        self.manual_godown
+            .get(&item.trim().to_lowercase())
+            .ok_or(ManualGodownError::NotFound)
+    }
+
     /// Adds or updates a manual row by trimmed, case-insensitive name. A blank update note
     /// leaves the previous note intact. The synthetic form accepts only whole decimal cases.
     pub fn save_manual_godown(
@@ -140,6 +159,23 @@ impl ConfirmationFixture {
             }
         }
         Ok(())
+    }
+
+    /// The list's ✕ (`removeRec("godown", g.id)`, L11085), the Owner's alone: the row of that
+    /// name, in any letters, leaves the list. Billing stock is neither read nor changed.
+    ///
+    /// # Errors
+    /// Denies a Manager; a name without a row is `NotFound`.
+    pub fn delete_manual_godown(
+        &mut self,
+        role: Role,
+        item: &str,
+    ) -> Result<(), ManualGodownError> {
+        gate(role, crate::permissions::Capability::DeleteGodown)?;
+        self.manual_godown
+            .remove(&item.trim().to_lowercase())
+            .map(|_| ())
+            .ok_or(ManualGodownError::NotFound)
     }
 
     /// `renameProductRefs` (L748): the row that carries a renamed product's old name takes the
@@ -205,6 +241,41 @@ mod list_tests {
         assert_eq!(fixture.product_stock(ProductId::new(2)), Some(40));
         // DEC-034: a Manager keeps the manual list too.
         assert_eq!(fixture.manual_godown_list(Role::Manager, "SYNTH"), Ok(list));
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::{ManualGodownError, ManualGodownInput};
+    use crate::confirmation::demo_fixture::fixture;
+    use crate::{ProductId, Role};
+
+    #[test]
+    fn the_owner_removes_a_row_by_its_name_and_stock_stays() {
+        let mut fixture = fixture().unwrap();
+        for item in ["Synthetic Soda", "Ice"] {
+            let input = ManualGodownInput {
+                item,
+                cases: "4",
+                note: "",
+            };
+            fixture.save_manual_godown(Role::Manager, input).unwrap();
+        }
+        assert_eq!(
+            fixture.delete_manual_godown(Role::Manager, "Synthetic Soda"),
+            Err(ManualGodownError::AccessDenied)
+        );
+        fixture
+            .delete_manual_godown(Role::Owner, " synthetic SODA ")
+            .unwrap();
+        let list = fixture.manual_godown_list(Role::Owner, "").unwrap();
+        let rows: Vec<_> = list.rows.iter().map(|row| row.item.as_str()).collect();
+        assert_eq!(rows, ["Ice"]);
+        assert_eq!(fixture.product_stock(ProductId::new(2)), Some(40));
+        assert_eq!(
+            fixture.delete_manual_godown(Role::Owner, "Synthetic Soda"),
+            Err(ManualGodownError::NotFound)
+        );
     }
 }
 

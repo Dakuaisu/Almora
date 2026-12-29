@@ -40,12 +40,21 @@ impl Trial {
             .ok_or_else(|| "Tick at least one item.".into())
     }
 
+    /// The products whose item, or with `brands` also brand, holds `q`: ID, item and brand.
     fn catalog_item_rows(
         &self,
         role: alm_core::Role,
         q: &str,
+        brands: bool,
     ) -> Result<Vec<(u64, String, String)>, String> {
         Ok(match role {
+            alm_core::Role::Owner if !brands => self
+                .posted
+                .item_suggestions(role, q)
+                .map_err(refusal)?
+                .into_iter()
+                .map(|row| (row.product.value(), row.item, row.brand))
+                .collect(),
             alm_core::Role::Owner => self
                 .posted
                 .product_suggestions(role, q)
@@ -61,7 +70,7 @@ impl Trial {
                     .iter()
                     .filter(|p| {
                         p.item.to_lowercase().contains(&needle)
-                            || p.brand.to_lowercase().contains(&needle)
+                            || (brands && p.brand.to_lowercase().contains(&needle))
                     })
                     .take(40)
                     .map(|p| (p.id, p.item.clone(), p.brand.clone()))
@@ -84,7 +93,8 @@ impl Trial {
         } else {
             alm_core::permissions::Capability::Godown
         })?;
-        let rows = self.catalog_item_rows(role, q)?;
+        // The Godown's box looks in item names alone (L10965).
+        let rows = self.catalog_item_rows(role, q, submit.is_some())?;
         let fills: Vec<_> = rows
             .iter()
             .map(|(_, item, _)| [(field, item.as_str())])
@@ -116,7 +126,7 @@ impl Trial {
             return Err("Unknown field.".into());
         };
         let role = self.require(alm_core::permissions::Capability::Crates)?;
-        let rows = self.catalog_item_rows(role, q)?;
+        let rows = self.catalog_item_rows(role, q, true)?;
         let id_field = format!("product_{index}");
         let ids: Vec<String> = rows.iter().map(|(id, _, _)| id.to_string()).collect();
         let fills: Vec<_> = rows

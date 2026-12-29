@@ -327,8 +327,8 @@ mod import {
         assert_eq!(
             unexplained,
             [
-                "Numbering (shown, not issued): invoice: legacy next vs authority live series Some(\"1008\") Some(\"1\")",
-                "Numbering (shown, not issued): GST number: legacy next vs authority live series Some(\"3\") Some(\"1\")",
+                "Numbering (shown, not issued): invoice: next in the file vs next in this app Some(\"1008\") Some(\"1\")",
+                "Numbering (shown, not issued): GST number: next in the file vs next in this app Some(\"3\") Some(\"1\")",
             ]
         );
         let line = |section: &str, key: &str| {

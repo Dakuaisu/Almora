@@ -48,17 +48,18 @@ impl ConfirmationFixture {
             .map_err(|_| ConfirmationError::AccessDenied)?
             .rows;
         // Derive all recorded movements from the frozen stock register in one pass. An old
-        // book without that history still backs up exact current stock, with unknown movement totals.
+        // book without that history still backs up exact current stock, with unknown movement
+        // totals; with it, a product that never moved has none.
         let from = BillDate::new(1, 1, 1).map_err(|_| ConfirmationError::InvalidDraft)?;
         let through = BillDate::new(9999, 12, 31).map_err(|_| ConfirmationError::InvalidDraft)?;
         let all = super::MovementRange::new(from, through)
             .map_err(|_| ConfirmationError::InvalidDraft)?;
-        let movements: BTreeMap<_, _> = self
-            .open_piece_movement_range(role, all)
-            .into_iter()
-            .flatten()
-            .map(|row| (row.product.value(), (row.received, row.dispatched)))
-            .collect();
+        let movements: Option<BTreeMap<_, _>> =
+            self.open_piece_movement_range(role, all).ok().map(|rows| {
+                rows.into_iter()
+                    .map(|row| (row.product.value(), (row.received, row.dispatched)))
+                    .collect()
+            });
         let products = rows
             .into_iter()
             .map(|row| {
@@ -95,12 +96,14 @@ impl ConfirmationFixture {
                     sold: 0,
                     on_hand: row.on_hand,
                     inventory: self.product_stock_quantity(role, row.product).map(|qty| {
-                        let moved = movements.get(&row.product.value());
+                        let moved = movements
+                            .as_ref()
+                            .map(|all| all.get(&row.product.value()).copied().unwrap_or_default());
                         crate::synthetic_read_model::ArchivedInventory {
                             pack: qty.pack,
                             on_hand_pieces: qty.pieces,
-                            purchased_pieces: moved.map(|(received, _)| *received),
-                            sold_pieces: moved.map(|(_, sold)| *sold),
+                            purchased_pieces: moved.map(|(received, _)| received),
+                            sold_pieces: moved.map(|(_, sold)| sold),
                         }
                     }),
                 }

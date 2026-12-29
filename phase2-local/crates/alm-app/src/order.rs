@@ -79,6 +79,26 @@ impl Trial {
         ]))
     }
 
+    /// "📋 Copy Plan": the cart, or what is low while it is empty (`copyOrderPlan`, L10821).
+    pub(crate) fn order_copy_text(&mut self) -> Result<String, String> {
+        let role = self.require_owner()?;
+        let today = self.today()?;
+        let plan = self.planner()?.clone();
+        let mut text = None;
+        self.posted
+            .copy_order_plan(
+                role,
+                &plan,
+                today,
+                Some(&mut |copied: &str| {
+                    text = Some(copied.to_owned());
+                    Ok(())
+                }),
+            )
+            .map_err(refusal)?;
+        text.ok_or_else(|| "Nothing to copy.".into())
+    }
+
     /// "→ Create Purchase": the PO form over Purchases, with the cart's lines (L10546).
     pub(crate) fn order_checkout(&mut self) -> Result<(), String> {
         let today = self.today()?;
@@ -112,6 +132,19 @@ pub fn order_remove(state: State<'_, AppState>, id: IpcId) -> Result<String, Str
         trial.planner()?.remove_item(ProductId::new(id.value()));
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn order_clear(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "order", |trial| {
+        trial.planner()?.clear_cart();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn order_copy_text(state: State<'_, AppState>) -> Result<String, String> {
+    state.lock()?.order_copy_text()
 }
 
 #[tauri::command(async)]

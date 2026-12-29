@@ -157,7 +157,7 @@ impl crate::Trial {
         self.posting.invalidate();
         self.reviewed = None;
         self.entered = Some(entered);
-        self.message = format!("{error} The bill shows the current terms.");
+        self.warn(format!("{error} The bill shows the current terms."));
         Ok(())
     }
 
@@ -208,11 +208,7 @@ impl crate::Trial {
                     self.current = None;
                 }
                 self.open_saved_bill(draft);
-                self.message = format!(
-                    "Bill #{} confirmed {}.",
-                    receipt.invoice,
-                    self.authority_name()
-                );
+                self.message = format!("Bill #{} posted ✓", receipt.invoice);
                 Ok(Some(receipt.invoice))
             }
             Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_) => {
@@ -253,7 +249,7 @@ impl crate::Trial {
 
     /// The screen after a post: the saved bill, or, when the connection was lost after the
     /// authority took the bill and this device does not hold it yet, `previous` with the posted
-    /// message, so nobody enters the bill again.
+    /// message and a line that stays, so nobody enters the bill again.
     pub(crate) fn after_post(&mut self, previous: &str) -> Result<String, String> {
         if std::mem::take(&mut self.invoice_pending) {
             let role = self.role();
@@ -272,8 +268,7 @@ impl crate::Trial {
             }
             self.print_view = None;
             self.invoice_fresh = false;
-            self.message
-                .push_str(" The bill appears here when the connection is back.");
+            self.awaited = Some("The bill appears here when the connection is back.");
         }
         self.draw(previous)
     }

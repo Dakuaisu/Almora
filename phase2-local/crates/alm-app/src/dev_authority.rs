@@ -28,7 +28,14 @@ pub(crate) struct RestConfig {
     pub(crate) apikey: String,
 }
 
-const URL_RULE: &str = "Enter HTTPS authority and sign-in URLs (HTTP is allowed only on loopback).";
+const URL_RULE: &str = "Enter HTTPS server and sign-in URLs (HTTP is allowed only on loopback).";
+
+impl RestConfig {
+    /// A server on this computer: only a developer has one.
+    fn is_development(&self) -> bool {
+        self.url.starts_with("http://")
+    }
+}
 
 fn checked_base(input: &str) -> Result<tauri::Url, String> {
     if input.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -135,33 +142,37 @@ pub(crate) fn random_u64() -> u64 {
     first ^ hasher.finish().rotate_left(29)
 }
 
-/// The Settings card (Owner only).
+/// The Settings card (Owner only) that chooses the server, for development: a shop whose server
+/// is set up sees only what concerns its sign-in.
 pub(crate) fn card(
-    device_root: &Path,
+    config: Option<&RestConfig>,
     signed_in: Option<(&str, Role)>,
     not_remembered: bool,
 ) -> String {
-    let config = read(device_root).ok().flatten();
-    let mut status = match (&config, signed_in) {
-        (None, _) => "Using the built-in authority simulation.".to_owned(),
+    let remember = if not_remembered && signed_in.is_some() {
+        NOT_REMEMBERED
+    } else {
+        ""
+    };
+    if config.is_some_and(|c| !c.is_development()) {
+        return crate::views::notice(remember);
+    }
+    let status = match (config, signed_in) {
+        (None, _) => "Using the built-in simulation.".to_owned(),
         (Some(c), Some((email, role))) => format!(
-            "Using the REST authority at <b>{}</b>, signed in as <b>{}</b> ({}).",
+            "Using the server at <b>{}</b>, signed in as <b>{}</b> ({}).",
             esc(&c.url),
             esc(email),
             role_name(role)
         ),
-        (Some(c), None) => format!("Using the REST authority at <b>{}</b>.", esc(&c.url)),
+        (Some(c), None) => format!("Using the server at <b>{}</b>.", esc(&c.url)),
     };
-    if not_remembered && signed_in.is_some() {
-        status.push(' ');
-        status.push_str(NOT_REMEMBERED);
-    }
     let (url_input, code_input) = (crate::views::URL_INPUT, crate::views::CODE_INPUT);
-    let (url, auth) = config.map(|c| (c.url, c.auth)).unwrap_or_default();
+    let (url, auth) = config.map_or(("", ""), |c| (&c.url, &c.auth));
     format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🧪 Development authority (REST)</div><p class="help">Development only, this device only: send commands and pulls to a PostgREST URL instead of the built-in simulation; each person then signs in with their own account and their role comes from the authority. Never enter real credentials. {status}</p><form data-action="settings_rest" data-payload="terms"><div class="f2"><div><label>REST URL <input class="inp" name="url"{url_input} placeholder="http://127.0.0.1:3000" value="{}"></label></div><div><label>Sign-in (auth) URL <input class="inp" name="auth"{url_input} placeholder="http://127.0.0.1:9999" value="{}"></label></div></div><div class="field"><label>API key <input class="inp" name="apikey"{code_input} placeholder="public (anon) key"></label></div><div class="row"><button class="btn primary" type="submit">Use this REST authority</button><button class="btn" type="button" data-action="settings_rest_off">Use the built-in simulation</button></div></form></div>"#,
-        esc(&url),
-        esc(&auth)
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🧪 Development server</div><p class="help">Development only, this device only: work with a server instead of the built-in simulation; each person then signs in with their own account and their role comes from the server. Never enter real credentials. {status} {remember}</p><form data-action="settings_rest" data-payload="terms"><div class="f2"><div><label>Server (REST) URL <input class="inp" name="url"{url_input} placeholder="http://127.0.0.1:3000" value="{}"></label></div><div><label>Sign-in (auth) URL <input class="inp" name="auth"{url_input} placeholder="http://127.0.0.1:9999" value="{}"></label></div></div><div class="field"><label>API key <input class="inp" name="apikey"{code_input} placeholder="public (anon) key"></label></div><div class="row"><button class="btn primary" type="submit">Use this server</button><button class="btn" type="button" data-action="settings_rest_off">Use the built-in simulation</button></div></form></div>"#,
+        esc(url),
+        esc(auth)
     )
 }
 
@@ -177,8 +188,12 @@ const fn role_name(role: Role) -> &'static str {
 pub(crate) fn login_screen(config: &RestConfig, message: &str) -> String {
     let (email_input, password_input) = (crate::views::EMAIL_INPUT, crate::views::PASSWORD_INPUT);
     format!(
-        r#"<div class="card" style="max-width:420px;margin:24px auto"><div class="sectit">Sign in</div><p class="help">REST authority <b>{}</b> (development). Sign in with your own account; what you may do comes from the role the Owner gave it. This device keeps you signed in (in the system's credential store) until you sign out.</p>{}<form data-action="rest_login" data-payload="terms"><div class="field"><label>Email <input class="inp" name="email"{email_input} autocomplete="username" required></label></div><div class="field"><label>Password <input class="inp" name="password"{password_input} autocomplete="current-password" required></label></div><div class="row"><button class="btn primary" type="submit">Sign in</button></div></form></div>"#,
-        esc(&config.url),
+        r#"<div class="card" style="max-width:420px;margin:24px auto"><div class="sectit">Sign in</div><p class="help">{}Sign in with your own account; what you may do comes from the role the Owner gave it. This device keeps you signed in until you sign out.</p>{}<form data-action="rest_login" data-payload="terms"><div class="field"><label>Email <input class="inp" name="email"{email_input} autocomplete="username" required></label></div><div class="field"><label>Password <input class="inp" name="password"{password_input} autocomplete="current-password" required></label></div><div class="row"><button class="btn primary" type="submit">Sign in</button></div></form></div>"#,
+        if config.is_development() {
+            format!("Development server <b>{}</b>. ", esc(&config.url))
+        } else {
+            String::new()
+        },
         if message.is_empty() {
             String::new()
         } else {
@@ -349,13 +364,10 @@ impl Trial {
         }
     }
 
-    /// Where commands go, for confirmation messages.
-    pub(crate) const fn authority_name(&self) -> &'static str {
-        if self.rest.is_some() || self.rest_config.is_some() {
-            "by the REST authority (development)"
-        } else {
-            "in the local simulation"
-        }
+    /// This device works with the built-in simulation: only then do screens carry the lines meant
+    /// for development.
+    pub(crate) const fn simulated(&self) -> bool {
+        self.rest.is_none() && self.rest_config.is_none()
     }
 
     /// This device uses a REST authority and nobody is signed in: only the sign-in screen.
@@ -472,7 +484,7 @@ impl Trial {
             return Err("Enter each value on one line.".into());
         }
         std::fs::write(self.device_root.join(FILE), fields.join("\n") + "\n").map_err(text)?;
-        self.end_session("This device now uses the REST authority (development): sign in.");
+        self.end_session("This device now uses this server: sign in.");
         self.sync.reset_session();
         self.rest_config = read(&self.device_root)?;
         self.rest = None;
@@ -499,8 +511,7 @@ impl Trial {
                 .map_err(|error| format!("{error} {cleanup_message}"))?;
         }
         self.owner = true;
-        let result =
-            self.use_authority(None, "This device uses the built-in authority simulation.");
+        let result = self.use_authority(None, "This device uses the built-in simulation.");
         self.message = format!("{} {}", self.message, cleanup_message.trim());
         result.map_err(|error| format!("{error} {cleanup_message}"))
     }
@@ -535,7 +546,7 @@ impl Trial {
             .ok_or("This device uses the built-in simulation.")?;
         let Some(role) = session.role() else {
             let _ = session.sign_out();
-            return Err("This account has no role at the authority: ask the Owner.".into());
+            return Err("This account has no role yet: ask the Owner.".into());
         };
         let token = session
             .access_token()

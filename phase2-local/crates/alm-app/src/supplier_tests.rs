@@ -64,7 +64,7 @@ fn suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart() {
     assert!(html.contains(r#"<label>Name * <input class="inp" name="name" value="""#));
     assert!(html.contains(r#"<label>Mobile <input class="inp" name="mobile" inputmode="numeric""#));
     assert!(html.contains(r#"<label>Note / Area <input class="inp" name="note""#));
-    assert!(!html.contains("supplier_delete_open"), "Add has no Delete");
+    assert!(!html.contains(r#"value="delete""#), "Add has no Delete");
     assert_eq!(
         trial.supplier_save(form("new", "  ", "", "")),
         Err("Enter name".into())
@@ -107,9 +107,9 @@ fn suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart() {
     assert!(html.contains(r#"aria-label="Edit Supplier""#));
     assert!(html.contains(r#"name="name" value="Shree Agencies""#));
     assert!(html.contains(r#"name="mobile" inputmode="numeric" value="+91 98765-43210""#));
-    assert!(html.contains(&format!(
-        r#"style="margin-right:auto" data-action="supplier_delete_open" data-id="{shree}">Delete</button>"#
-    )));
+    assert!(html.contains(
+        r#"style="margin-right:auto" type="submit" name="intent" value="delete" formnovalidate>Delete</button>"#
+    ));
     assert_eq!(
         trial.supplier_save(form(&shree, "Synthetic Wholesale", "", "")),
         Err("Enter a new supplier name.".into())
@@ -136,7 +136,7 @@ fn suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart() {
     );
     assert!(html.contains("Purchase history stays, and any buy rates recorded under this name stay visible in the price comparison."));
     assert!(html.contains(&format!(
-        r#"<button class="btn" type="button" data-drop data-action="supplier_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-once data-action="supplier_delete" data-id="{shree}">Yes, continue</button>"#
+        r#"<button class="btn" type="button" data-drop data-action="supplier_delete_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-once data-action="supplier_delete" data-id="{shree}">Yes, continue</button>"#
     )));
     trial.supplier_delete(&shree).unwrap();
     let html = trial.render("suppliers").unwrap();
@@ -178,6 +178,37 @@ fn suppliers_add_edit_rename_and_delete_as_the_html_and_survive_a_restart() {
     );
 }
 
+/// Delete's question lies over Edit Supplier: Cancel shows the form again, as it was typed.
+#[test]
+fn cancel_on_deletes_question_is_edit_supplier_again() {
+    let root = Root::new("supplier-delete-cancel");
+    let trial = crate::Trial::open(&root.0, Some(day())).unwrap();
+    let depot = index(&trial, "Synthetic Depot");
+    let state = std::sync::Mutex::new(trial);
+    let cmd = |name| crate::ipc::State::for_test(&state, name).unwrap();
+    crate::suppliers::supplier_edit(cmd("supplier_edit"), depot.clone()).unwrap();
+    let asked = crate::suppliers::supplier_save(
+        cmd("supplier_save"),
+        serde_json::from_value(serde_json::json!({
+            "id": depot, "name": "Synthetic Depot", "mobile": "98 & 1", "note": "", "intent": "delete"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(asked.contains(r#"aria-label="Delete Synthetic Depot?""#));
+    assert!(!asked.contains(r#"aria-label="Edit Supplier""#));
+    let back = crate::suppliers::supplier_delete_close(cmd("supplier_delete_close")).unwrap();
+    assert!(!back.contains(r#"aria-label="Delete Synthetic Depot?""#));
+    assert!(back.contains(r#"aria-label="Edit Supplier" data-guard="supplier" data-dirty"#));
+    assert!(back.contains(r#"value="98 &amp; 1""#), "{back}");
+    // Answered with yes, the question and the form are both gone.
+    let mut trial = state.into_inner().unwrap();
+    trial.supplier_delete_open(&depot).unwrap();
+    trial.supplier_delete(&depot).unwrap();
+    let html = trial.render("suppliers").unwrap();
+    assert!(!html.contains("screen-modal"), "{html}");
+}
+
 #[test]
 fn a_manager_has_no_suppliers_and_cannot_change_one() {
     let root = Root::new("supplier-manager");
@@ -200,8 +231,8 @@ fn a_manager_has_no_suppliers_and_cannot_change_one() {
         "supplier_close",
         "supplier_whatsapp_url",
         "supplier_save",
-        "supplier_delete_open",
         "supplier_delete",
+        "supplier_delete_close",
     ] {
         let access = crate::session_policy::classify(command).unwrap();
         let crate::session_policy::Access::Gate(capability) = access else {

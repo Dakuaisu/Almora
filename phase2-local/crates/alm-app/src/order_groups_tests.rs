@@ -238,6 +238,71 @@ fn rows_sort_by_packets_and_add_all_takes_the_typed_quantities() {
     assert!(cart(&trial).contains(&(unpriced.value(), suggested)));
 }
 
+/// "📋 Copy Plan" (L10821), "🗑 Clear" (L10601) and "best: X @ ₹68.5" with its paise (L10776). A
+/// buy rate without a supplier's price is not in the copied lines, as in the HTML.
+#[test]
+fn the_plan_is_copied_the_cart_cleared_and_the_best_rate_keeps_its_paise() {
+    let root = Root::new("order-copy-clear");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let quote = [("product", "1"), ("s0", "68.5"), ("was_s0", "")]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    trial.supplier_quotes(quote.into()).unwrap();
+    // Nobody quotes the other product: the plan names no supplier or rate for it.
+    let none =
+        [("product", "2"), ("s0", ""), ("s1", "")].map(|(name, value)| (name.into(), value.into()));
+    trial.supplier_quotes(none.into()).unwrap();
+    let depot = trial
+        .posted
+        .purchase_suppliers(alm_core::Role::Owner)
+        .unwrap()[0]
+        .name
+        .clone();
+    trial.order.low_only = false;
+    let html = trial.render("order").unwrap();
+    assert!(
+        html.contains(&format!("best: {depot} @ ₹68.5</div>")),
+        "{html}"
+    );
+    assert!(html.contains(r#"<button type="button" class="btn" data-copy="order_copy_text" data-copied="Order plan copied ✓">📋 Copy Plan</button>"#), "{html}");
+    assert!(html.contains(r#"→ Create Purchase</button><button class="btn" type="button" data-action="order_clear">🗑 Clear</button>"#), "{html}");
+
+    let line = |product: &str, qty: &str| crate::order::Line {
+        product: product.into(),
+        qty: qty.into(),
+    };
+    trial.order_add_line(&line("1", "2")).unwrap();
+    trial.order_add_line(&line("2", "3")).unwrap();
+    let cart = trial.order.planner.as_ref().unwrap().cart().to_vec();
+    let total = trial
+        .order
+        .planner
+        .as_ref()
+        .unwrap()
+        .cart_total()
+        .unwrap()
+        .rounded_rupees();
+    assert!(cart[1].best_supplier.is_none() && !cart[1].unit_rate.is_zero());
+    assert_eq!(
+        trial.order_copy_text().unwrap(),
+        format!(
+            "*ALM Order Plan* (30-Apr-2025)\n\nSynthetic Lime — 2 pkt ({depot} ₹68.5)\nSynthetic Soda — 3 pkt\n\nTotal ₹{total}"
+        )
+    );
+
+    let state = std::sync::Mutex::new(trial);
+    let cmd = |name| crate::ipc::State::for_test(&state, name).unwrap();
+    let html = crate::order::order_clear(cmd("order_clear")).unwrap();
+    assert!(html.contains("🛒 Cart: 0 items · ₹0"), "{html}");
+    assert!(!html.contains(r#"<div class="sectit">Cart</div>"#));
+    // With an empty cart the plan is what is low.
+    let low = crate::order::order_copy_text(cmd("order_copy_text")).unwrap();
+    assert!(low.starts_with("*ALM Order Plan* (30-Apr-2025)\n\n") && !low.contains("Total"));
+    let mut trial = state.into_inner().unwrap();
+    trial.set_owner(false).unwrap();
+    assert!(trial.order_copy_text().is_err());
+    assert!(!trial.draw("order").unwrap().contains("order_copy_text"));
+}
+
 /// Item 11: both searches filter as they are typed, replacing only their list so the box
 /// keeps its focus and caret (L10653, L11344).
 #[test]

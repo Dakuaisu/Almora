@@ -36,7 +36,7 @@ fn report(
     for section in &r.sections {
         let _ = write!(
             html,
-            r#"<div class="sectit" style="margin-top:10px">{}</div><div class="tbl-wrap" style="max-height:30vh"><table aria-label="{0}"><thead><tr><th>Control</th><th>Legacy file</th><th>Authority</th><th>Result</th></tr></thead><tbody>"#,
+            r#"<div class="sectit" style="margin-top:10px">{}</div><div class="tbl-wrap" style="max-height:30vh"><table aria-label="{0}"><thead><tr><th>Control</th><th>Legacy file</th><th>This app</th><th>Result</th></tr></thead><tbody>"#,
             esc(section.name)
         );
         for line in &section.lines {
@@ -114,9 +114,19 @@ fn report(
     html.push_str("</tbody></table></div>");
 }
 
-pub fn legacy_card(files: &[(String, u64)], review: Option<(&str, LegacyStage<'_>)>) -> String {
-    let mut html = String::from(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">📥 Import legacy backup (rehearsal)</div><div class="help">Development rehearsal with synthetic files only. Choose an HTML backup file (<code>ALM_backup_…json</code>): it is copied into this app's <code>legacy-import</code> folder first (files already there are listed too). A dry run reads and migrates it as the HTML's restore does and shows the reconciliation first; nothing is imported until you confirm. The import is staged: it posts no sale and issues no invoice or GST number.</div><div class="row" style="margin:10px 0"><button class="btn" type="button" data-action="file_pick" data-q="legacy">📂 Choose a legacy file…</button></div><div class="tbl-wrap"><table><thead><tr><th>Legacy file</th><th class="num">Size</th><th class="num">Actions</th></tr></thead><tbody>"#,
+/// `simulated`: with the built-in simulation the import is only a rehearsal, which the card says.
+pub fn legacy_card(
+    files: &[(String, u64)],
+    review: Option<(&str, LegacyStage<'_>)>,
+    simulated: bool,
+) -> String {
+    let mut html = format!(
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">📥 Import legacy backup</div><div class="help">{}Choose an HTML backup file (<code>ALM_backup_…json</code>): it is copied into this app's <code>legacy-import</code> folder first (files already there are listed too). A dry run reads and migrates it as the HTML's restore does and shows the reconciliation first; nothing is imported until you confirm. The import is staged: it posts no sale and issues no invoice or GST number.</div><div class="row" style="margin:10px 0"><button class="btn" type="button" data-action="file_pick" data-q="legacy">📂 Choose a legacy file…</button></div><div class="tbl-wrap"><table><thead><tr><th>Legacy file</th><th class="num">Size</th><th class="num">Actions</th></tr></thead><tbody>"#,
+        if simulated {
+            "Development rehearsal with synthetic files only. "
+        } else {
+            ""
+        }
     );
     if files.is_empty() {
         html += r#"<tr><td colspan="3"><div class="empty">No legacy files in the legacy-import folder</div></td></tr>"#;
@@ -139,12 +149,12 @@ pub fn legacy_card(files: &[(String, u64)], review: Option<(&str, LegacyStage<'_
                 esc(name)
             );
             report(&mut html, r, None);
-            html.push_str(r#"<div class="row" style="justify-content:flex-end;margin-top:10px;gap:8px"><button class="btn" type="button" data-action="legacy_close">Cancel</button><details style="display:inline-block"><summary class="btn primary">Import into the authority…</summary><button class="btn sm danger" type="button" data-once data-action="legacy_import_confirm">Confirm import of this file</button></details></div></div>"#);
+            html.push_str(r#"<div class="row" style="justify-content:flex-end;margin-top:10px;gap:8px"><button class="btn" type="button" data-action="legacy_close">Cancel</button><details style="display:inline-block"><summary class="btn primary">Import this file…</summary><button class="btn sm danger" type="button" data-once data-action="legacy_import_confirm">Confirm import of this file</button></details></div></div>"#);
         }
         Some((name, LegacyStage::Imported(manifest, r, open))) => {
             let _ = write!(
                 html,
-                r#"<div class="card" style="margin-top:10px;border-left:3px solid var(--good)"><b>Imported: {} — manifest {}</b><div class="help">{} imported · {} already imported · {} quarantined</div><div class="sectit" style="margin-top:10px">Manifest</div><div class="tbl-wrap" style="max-height:30vh"><table aria-label="Import manifest"><thead><tr><th>Kind</th><th>Legacy ID</th><th>Authority ID</th><th>Status</th></tr></thead><tbody>"#,
+                r#"<div class="card" style="margin-top:10px;border-left:3px solid var(--good)"><b>Imported: {} — manifest {}</b><div class="help">{} imported · {} already imported · {} quarantined</div><div class="sectit" style="margin-top:10px">Manifest</div><div class="tbl-wrap" style="max-height:30vh"><table aria-label="Import manifest"><thead><tr><th>Kind</th><th>Legacy ID</th><th>New ID</th><th>Status</th></tr></thead><tbody>"#,
                 esc(name),
                 manifest.id,
                 manifest.count(EntryStatus::Imported),

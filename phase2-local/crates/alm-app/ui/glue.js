@@ -1,7 +1,8 @@
 // Transport only: send the clicked action and its fields to Rust, show the HTML it returns.
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
-// Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush,
-// data-leave), data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
+// Rust renders: <template id="screen-modal"> (data-dismiss), <template id="screen-toast"> (what
+// the last action did; data-kind), data-live forms (data-flush,
+// data-leave), data-search inputs, data-copy, data-set buttons (data-enter), data-upper and data-select boxes, data-focus,
 // data-keep, data-drop, data-once, data-list and data-leaving.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
@@ -315,6 +316,8 @@ async function show(pending, asked = typing, source, options = {}) {
     if (scrolled && again?.parentNode?.ariaLabel === title) again.scrollTop = scrolled;
     refusal?.remove?.();
     refusal = null;
+    const said = view.querySelector("#screen-toast");
+    if (said?.dataset?.kind) note(said.content.textContent, said.dataset.kind === "warn");
     unsent.clear();
     moveEdits();
     if (!options.force) enter(current === from && focusId);
@@ -417,8 +420,14 @@ function fields(form, submitter) {
 }
 
 async function copy(command, copied) {
+  let text;
   try {
-    const text = await invoke(command);
+    text = await invoke(command);
+  } catch (error) {
+    // Nothing to copy, in Rust's words.
+    return note(String(error), true);
+  }
+  try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
     } else {
@@ -486,6 +495,10 @@ async function perform(element, submitter) {
     return;
   }
   if (action === "print") {
+    // A button that names the page to print (data-tab) shows it first and prints it at once, as
+    // the HTML's print window does; what Rust refuses to draw is not printed.
+    if (data.tab && !(await run("screen", { tab: data.tab }, element))) return;
+    if (data.said) note(data.said);
     // Neither WKWebView nor Android's WebView implements window.print(): desktop asks Rust to
     // open the native dialog, Android uses the app's Kotlin print bridge. Both offer Save as PDF.
     return window.AlmAndroid
@@ -555,7 +568,7 @@ async function perform(element, submitter) {
         if (chat) await openLink(chat);
         return note((data.saved || "Bill image saved") + (chat ? " — attach it in the WhatsApp chat that opened" : ""));
       }
-      return note("Saved " + path);
+      return note(data.saved || "Saved " + path);
     } catch (error) {
       if (data.fallback) {
         // No image could be made: the bill or order goes as text, as waInvoice's last branch.
@@ -1010,9 +1023,9 @@ function sendEdits(source) {
 }
 
 // A data-set button fills named fields of its form with the values Rust rendered (a query
-// string) and sends that form's live update at once.
+// string) and sends that form's live update at once. The field data-enter names is typed in next.
 function setFields(button) {
-  const form = button.closest("form");
+  const form = button.form ?? button.closest("form");
   if (!form) return;
   const refused = edits.get(form);
   if (refused?.refused) {
@@ -1026,6 +1039,7 @@ function setFields(button) {
     box.value = value;
     first = first || box;
   }
+  if (button.dataset.enter) focusBox(form.elements.namedItem(button.dataset.enter));
   if (!first || !form.dataset.live) return;
   return liveNow(form, first);
 }

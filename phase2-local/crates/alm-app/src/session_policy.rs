@@ -91,7 +91,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "cash_edit" => C::EditCashDay,
         "cash_delete" | "cash_delete_close" => C::DeleteCashDay,
         "dash_period" | "dash_detail" | "dash_detail_close" => C::Dashboard,
-        "reports_movement" | "reports_date" => C::Reports,
+        "reports_movement" | "reports_date" | "reports_date_live" => C::Reports,
         "reorder_copy_text" => C::Reorder,
         "rate_copy_text" | "rate_whatsapp_url" | "rate_brand" | "rate_group" | "rate_search"
         | "rate_toggle" | "rate_shown" | "rate_search_live" => C::RateList,
@@ -99,6 +99,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
             C::Godown
         }
         "godown_save" => C::SaveGodown,
+        "godown_delete" | "godown_delete_close" => C::DeleteGodown,
         "gst_item_search"
         | "gst_new"
         | "gst_edit"
@@ -130,12 +131,11 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "supplier_save" | "price_supplier_ask" | "price_supplier_close" | "price_supplier_add" => {
             C::AddSupplier
         }
-        "supplier_delete_open" | "supplier_delete" => C::DeleteSupplier,
+        "supplier_delete" | "supplier_delete_close" => C::DeleteSupplier,
         "compare_open" | "compare_close" | "supplier_quotes" => C::SetSupplierPrices,
-        "order_add" | "order_qty" | "order_remove" | "order_low" | "order_mode"
-        | "order_search" | "order_search_live" | "order_typed" | "order_checkout" => {
-            C::OrderPlanner
-        }
+        "order_add" | "order_qty" | "order_remove" | "order_clear" | "order_copy_text"
+        | "order_low" | "order_mode" | "order_search" | "order_search_live" | "order_typed"
+        | "order_checkout" => C::OrderPlanner,
         "po_new" | "po_edit" | "po_form" | "po_form_close" | "po_item_search"
         | "po_supplier_search" => C::SavePurchaseOrder,
         "po_view" | "po_receive" | "po_dialog_close" => C::Purchases,

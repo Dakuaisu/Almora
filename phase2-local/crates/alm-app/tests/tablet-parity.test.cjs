@@ -245,7 +245,7 @@ for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape
 // its text; the bar scrolls when they do not all fit.
 const actionsFixture = `
   <template id="screen-nav" data-title="Rate List" data-subtitle="Tick the brands and items you want, then print or send"></template>
-  <template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">🖨️ Print</button><button type="button" class="btn" data-action="screen" data-tab="rateprint">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>
+  <template id="screen-actions"><button type="button" class="btn" data-copy="rate_copy_text">📋 Copy</button><button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List">🖨️ Print</button><button type="button" class="btn" data-action="print" data-tab="rateprint" data-title="Rate List" data-said="In the dialog, choose 'Save as PDF'">📄 Save PDF</button><button type="button" class="btn wa" data-action="open_url" data-command="rate_whatsapp_url">💬 WhatsApp</button></template>
 `;
 const measureActions = `
   setTimeout(() => {
@@ -315,6 +315,110 @@ for (const [orientation, width, height] of [["portrait", 800, 1224], ["landscape
           || c.box.bottom <= o.box.top + 0.5 || o.box.bottom <= c.box.top + 0.5;
         assert.ok(apart, `${c.id} and ${o.id} overlap`);
       });
+    });
+  });
+}
+
+// A name that opens something: the HTML's `<a class="list-link">` is a button here. Beside it is
+// the same class on a link, as the HTML draws it.
+const linkFixture = (theme) => `
+  <template id="screen-nav" data-title="Customers" data-subtitle="Tablet test"></template>
+  <template id="screen-theme" data-theme="${theme}" data-privacy="off"></template>
+  <div class="card"><table><tbody><tr>
+    <td id="as-button"><button type="button" class="list-link" data-action="customer_open" data-id="c1">Synthetic Customer</button></td>
+    <td id="as-link"><a class="list-link">Synthetic Customer</a></td>
+  </tr></tbody></table></div>
+`;
+const measureLink = `
+  setTimeout(() => {
+    const look = (id) => {
+      const element = document.querySelector(id + " .list-link");
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      return {color: style.color, back: style.backgroundColor, image: style.backgroundImage, border: style.borderTopWidth,
+        weight: style.fontWeight, size: style.fontSize, family: style.fontFamily, shadow: style.boxShadow,
+        width: box.width, height: box.height};
+    };
+    document.getElementById("results").textContent = btoa(unescape(encodeURIComponent(JSON.stringify({
+      button: look("#as-button"), link: look("#as-link"),
+      card: getComputedStyle(document.querySelector(".card")).backgroundColor,
+    }))));
+  }, 100);
+`;
+const luminance = (color) => {
+  const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((part) => {
+    const c = Number(part) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (one, other) => {
+  const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+  return (high + 0.05) / (low + 0.05);
+};
+
+for (const theme of ["light", "dark"]) {
+  test(`a name that opens something looks like the HTML's link (${theme}) and keeps its size for a finger`, { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+    const { button, link, card } = inspect(1280, 800, linkFixture(theme), measureLink);
+    assert.equal(button.border, "0px");
+    assert.equal(button.back, "rgba(0, 0, 0, 0)");
+    assert.equal(button.image, "none");
+    assert.equal(button.shadow, "none");
+    for (const part of ["color", "weight", "size", "family"]) assert.equal(button[part], link[part], part);
+    assert.ok(contrast(button.color, card) >= 4.5, `${button.color} on ${card}`);
+    assert.ok(button.width >= 48 && button.height >= 48, `${button.width}x${button.height}`);
+  });
+}
+
+// "Match device" on Settings (views/settings.rs): the page holds both sentences and shows the one
+// that is true of the device.
+const deviceFixture = `
+  <template id="screen-nav" data-title="Settings" data-subtitle="Tablet test"></template>
+  <div class="help"><span class="when-light">light</span><span class="when-dark">dark</span></div>
+`;
+const measureDevice = `
+  setTimeout(() => {
+    document.getElementById("results").textContent = btoa(JSON.stringify({
+      device: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      shown: [...document.querySelectorAll(".help span")].filter((s) => s.getBoundingClientRect().width > 0).map((s) => s.textContent),
+    }));
+  }, 100);
+`;
+test("the theme that matches the device names the device's own setting alone", { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+  const { device, shown } = inspect(1280, 800, deviceFixture, measureDevice);
+  assert.deepEqual(shown, [device]);
+});
+
+// The Dashboard's trend (views/dashboard/charts.rs) with the places the core gives its dates: 14
+// days between 46 and 538 of 560, every second one and the last named.
+const trendDates = Array.from({ length: 14 }, (_, i) => [46 + (492 * i) / 13, `${16 + i}-Dec`])
+  .filter((_, i) => i % 2 === 0 || i === 13);
+const trendFixture = `
+  <template id="screen-nav" data-title="Dashboard" data-subtitle="Tablet test"></template>
+  <div class="split" style="margin-top:16px"><div class="card"><div class="sectit">Sales — last 14 days</div><svg class="chart" viewBox="0 0 560 230" width="100%" height="230" role="img" xmlns="http://www.w3.org/2000/svg" font-size="11" font-family="Segoe UI, sans-serif">${
+    trendDates.map(([x, date]) => `<text class="date" x="${x.toFixed(1)}" y="223" text-anchor="middle" fill="var(--mut)">${date}</text>`).join("")
+  }</svg></div><div class="card"></div></div>
+`;
+const measureTrend = `
+  setTimeout(() => {
+    const box = (element) => {
+      const r = element.getBoundingClientRect();
+      return {left: r.left, right: r.right};
+    };
+    document.getElementById("results").textContent = btoa(JSON.stringify({
+      chart: box(document.querySelector("svg.chart")),
+      dates: [...document.querySelectorAll("text.date")].map((text) => ({text: text.textContent, ...box(text)})),
+    }));
+  }, 100);
+`;
+
+for (const [orientation, width, height] of [["portrait", 800, 1280], ["landscape", 1280, 800]]) {
+  test(`tablet ${orientation}: the trend chart shows every date whole and apart`, { skip: !browser && "Chrome/Chromium is not installed" }, () => {
+    const { chart, dates } = inspect(width, height, trendFixture, measureTrend);
+    assert.equal(dates.at(-1).text, "29-Dec");
+    dates.forEach((date, i) => {
+      assert.ok(date.left >= chart.left && date.right <= chart.right, `${date.text} is cut off`);
+      if (i) assert.ok(dates[i - 1].right < date.left, `${dates[i - 1].text} and ${date.text} touch`);
     });
   });
 }

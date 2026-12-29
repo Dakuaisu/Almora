@@ -112,7 +112,8 @@ fn profile_card(view: &SettingsView<'_>) -> String {
 pub fn settings_screen(view: &SettingsView<'_>) -> String {
     let local = scope_note(SettingScope::DeviceLocal);
     let system = if view.theme == Theme::System {
-        " Following this device's light or dark setting."
+        // The page shows the one that is true now (app.css), as the palette follows the device.
+        r#"<span class="when-light"> Your device is currently set to light.</span><span class="when-dark"> Your device is currently set to dark.</span>"#
     } else {
         ""
     };

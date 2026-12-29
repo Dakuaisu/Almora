@@ -43,6 +43,16 @@ fn brand(name: &str) -> &str {
     if name.is_empty() { "Other" } else { name }
 }
 
+/// `"×" + (p.packetQty || "")` (L11516): a product without Pcs/Packet, kept as one piece, prints
+/// the sign alone.
+fn pieces(pack: u32) -> String {
+    if pack > 1 {
+        format!("×{pack}")
+    } else {
+        "×".to_owned()
+    }
+}
+
 impl RateListSelection {
     /// `rateSync`: ticks products seen for the first time.
     fn sync(&mut self, rows: &[RateRow]) {
@@ -196,7 +206,7 @@ impl ConfirmationFixture {
             if selection.selected.contains(&id.value()) {
                 groups.entry(brand).or_default().push(RateItem {
                     item,
-                    pack: format!("{} {} ×{pack}", label.pack_size, label.uom),
+                    pack: format!("{} {} {}", label.pack_size, label.uom, pieces(pack)),
                     mrp: label.piece_rate(),
                     rate,
                 });
@@ -268,8 +278,10 @@ pub fn rate_list_html_from_records(
             .push(RateItem {
                 item: product.item.clone(),
                 pack: format!(
-                    "{} {} ×{}",
-                    product.pack, product.uom, product.packet_quantity
+                    "{} {} {}",
+                    product.pack,
+                    product.uom,
+                    pieces(product.packet_quantity)
                 ),
                 mrp: Some(Money::from_minor_units(product.mrp_minor))
                     .filter(|mrp| mrp.minor_units() > 0),
@@ -406,6 +418,9 @@ mod tests {
             "RATE LIST  <span style=\"font-weight:400;color:#888\">(21-Feb-2025)</span>"
         ));
         assert!(html.contains("font-weight:700\">₹62.5</td>"));
+        // Pcs/Packet not set: the sign alone, as `p.packetQty || ""` prints it.
+        assert!(html.contains(">600 ml Crate ×</td>"), "{html}");
+        assert_eq!([super::pieces(1), super::pieces(24)], ["×", "×24"]);
         selection.query = "soda".into();
         fixture
             .rate_list_group_toggle(Role::Owner, &mut selection, "Fizz Co")

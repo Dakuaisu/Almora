@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
+use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::confirmation::{ConfirmationFixture, DailyPieceMovementRow, PieceMovementError};
 use alm_core::{BillDate, Role};
 
@@ -10,6 +11,7 @@ use crate::gst_print::esc;
 
 pub struct ReportsView<'a> {
     pub fixture: &'a ConfirmationFixture,
+    pub directory: &'a BillingDirectory,
     pub book: &'a ManualCashBook,
     pub role: Role,
     pub today: BillDate,
@@ -38,7 +40,14 @@ pub fn reports_page(view: &ReportsView<'_>) -> Result<String, String> {
     }
     html.push_str("</div>");
     if view.state.mode == MovementMode::Overview {
-        match reports_screen(view.fixture, view.book, view.role, view.today) {
+        let overview = reports_screen(
+            view.fixture,
+            view.directory,
+            view.book,
+            view.role,
+            view.today,
+        );
+        match overview {
             Ok(content) => html.push_str(&content),
             Err(error) => {
                 let _ = write!(
@@ -50,29 +59,40 @@ pub fn reports_page(view: &ReportsView<'_>) -> Result<String, String> {
         }
         return Ok(html);
     }
-    html.push_str(&movement(view)?);
-    Ok(html)
-}
-
-fn movement(view: &ReportsView<'_>) -> Result<String, String> {
     let selected = view.state.selected(view.today);
-    let monthly = view.state.mode == MovementMode::Monthly;
-    let register = view.state.mode == MovementMode::Register;
-    let (year, month, _) = selected.parts();
-    let (kind, value, label) = if monthly {
+    let (kind, value, label) = if view.state.mode == MovementMode::Monthly {
+        let (year, month, _) = selected.parts();
         ("month", format!("{year:04}-{month:02}"), "Month")
     } else {
         ("date", selected.to_string(), "Date")
     };
-    let title = match view.state.mode {
-        MovementMode::Daily => "Daily Movement",
-        MovementMode::Monthly => "Monthly Movement",
-        MovementMode::Register => "Movement Register",
-        MovementMode::Overview => return Err("Choose a movement report first.".into()),
-    };
-    let mut html = format!(
-        r#"<div class="card"><div class="sectit">{title}</div><div class="help">Billing stock movements; quantities use each product's current pack size.</div><div class="row" style="margin:12px 0"><button class="btn" type="button" data-action="reports_movement" data-q="prev">← Prev</button><form class="row" data-action="reports_date" data-payload="terms"><label>{label} <input class="inp" type="{kind}" name="date" value="{value}" required></label><button class="btn" type="submit">Show</button></form><button class="btn" type="button" data-action="reports_movement" data-q="next">Next →</button><button class="btn" type="button" data-action="reports_movement" data-q="today">Today</button></div>"#
+    // The date as it is picked draws the movements below it alone, so a date typed part by part
+    // keeps its box.
+    let _ = write!(
+        html,
+        r#"<div class="card"><div class="sectit">{}</div><div class="help">Billing stock movements; quantities use each product's current pack size.</div><div class="row" style="margin:12px 0"><button class="btn" type="button" data-action="reports_movement" data-q="prev">← Prev</button><form class="row" data-action="reports_date" data-payload="terms" data-live="reports_date_live" data-target="reports-movement" data-flush><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><label>{label} <input id="reports-date" class="inp" type="{kind}" name="date" value="{value}" required></label></form><button class="btn" type="button" data-action="reports_movement" data-q="next">Next →</button><button class="btn" type="button" data-action="reports_movement" data-q="today">Today</button></div>{}</div>"#,
+        title(view.state.mode)?,
+        movement(view)?
     );
+    Ok(html)
+}
+
+fn title(mode: MovementMode) -> Result<&'static str, String> {
+    match mode {
+        MovementMode::Daily => Ok("Daily Movement"),
+        MovementMode::Monthly => Ok("Monthly Movement"),
+        MovementMode::Register => Ok("Movement Register"),
+        MovementMode::Overview => Err("Choose a movement report first.".into()),
+    }
+}
+
+/// The movements of the chosen day or month alone, drawn again as the date is picked.
+pub fn movement(view: &ReportsView<'_>) -> Result<String, String> {
+    let selected = view.state.selected(view.today);
+    let monthly = view.state.mode == MovementMode::Monthly;
+    let register = view.state.mode == MovementMode::Register;
+    let title = title(view.state.mode)?;
+    let mut html = String::from(r#"<div id="reports-movement">"#);
     let range = view.state.range(view.today)?;
     let mut rows = match view.fixture.open_piece_movement_range(view.role, range) {
         Ok(rows) => rows,
@@ -115,7 +135,8 @@ fn movement(view: &ReportsView<'_>) -> Result<String, String> {
             .unwrap_or(usize::MAX)
     });
     let period = if monthly {
-        alm_core::month_label(year, month).unwrap_or(value)
+        let (year, month, _) = selected.parts();
+        alm_core::month_label(year, month).unwrap_or_else(|| format!("{year:04}-{month:02}"))
     } else {
         selected.display()
     };

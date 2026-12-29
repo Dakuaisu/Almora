@@ -158,16 +158,22 @@ pub(crate) fn payment_block(
     )
 }
 
+/// `simulated`: the bill goes to the built-in simulation, which the card says.
 pub fn posting_review(
     today: alm_core::BillDate,
-    authority: &str,
+    simulated: bool,
     posting: Option<&alm_core::confirmation::owner_billing::PostingReview>,
     saved: Option<&ProvisionalDraft>,
     payment: Option<super::PaymentView>,
     entered: Option<super::EnteredPayment>,
 ) -> String {
     let mut html = format!(
-        r#"<div class="card"><h3>Owner posting</h3><p class="help">Development only. Owner prices can differ from the provisional draft. Confirming sends the sale through this device's outbox to be posted {authority}; posted sales are shown from this device's projection.</p>"#,
+        r#"<div class="card"><h3>Owner posting</h3><p class="help">{}The Owner's prices can differ from the draft. Confirming posts the bill: stock and the customer's balance change with it.</p>"#,
+        if simulated {
+            "Development only: posts in the local simulation. "
+        } else {
+            ""
+        }
     );
     let Some(saved) = saved else {
         return html + "<p>Save or reopen the Manager draft first.</p></div>";

@@ -7,7 +7,7 @@ use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::order_planner::{OrderPlanRow, OrderPlanner, OrderPlannerError};
 
 use super::{denied, money_r};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::{esc, fmt_rupees, indian_digits};
 use crate::quantity_display::stock_label;
 
 #[derive(Clone, Debug)]
@@ -110,7 +110,7 @@ pub fn order_screen(
     }
     let cart = planner.cart();
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="font-weight:800">🛒 Cart: {} item{} · {}</div><div style="flex:1"></div><button class="btn primary" data-action="order_checkout">→ Create Purchase</button></div>"#,
+        r#"<div class="card" style="margin-bottom:12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="font-weight:800">🛒 Cart: {} item{} · {}</div><div style="flex:1"></div><button class="btn primary" data-action="order_checkout">→ Create Purchase</button><button class="btn" type="button" data-action="order_clear">🗑 Clear</button></div>"#,
         cart.len(),
         if cart.len() == 1 { "" } else { "s" },
         money_r(planner.cart_total()?)
@@ -185,7 +185,7 @@ pub fn order_groups_html(
             // By Brand: the best supplier and rate under the name, else the brand.
             let sub = match (&row.best_supplier, state.by_supplier) {
                 (Some(best), false) => {
-                    format!("best: {} @ {}", esc(&best.name), money_r(row.unit_rate))
+                    format!("best: {} @ ₹{}", esc(&best.name), fmt_rupees(row.unit_rate))
                 }
                 _ => esc(brand),
             };

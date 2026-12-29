@@ -68,6 +68,8 @@ pub struct LineChart {
     pub width: u32,
     pub height: u32,
     pub grid: Vec<(f64, String)>,
+    /// Where the grid lines end, under the last point.
+    pub right: f64,
     pub points: Vec<ChartPoint>,
     pub baseline: f64,
     pub x_labels: Vec<(f64, String)>,
@@ -180,7 +182,54 @@ fn packet_delta(current: PacketRatio, prior: PacketRatio) -> Result<Delta, Dashb
     })
 }
 
+/// `topProducts`: the `count` products with the most packets, largest first.
+fn top_products(
+    mut products: Vec<(String, PacketRatio, i64)>,
+    count: usize,
+) -> Result<Vec<TopProduct>, DashboardError> {
+    products.sort_by_key(|row| std::cmp::Reverse(row.1));
+    products.truncate(count);
+    let first = products.first().map_or(PacketRatio::ZERO, |row| row.1);
+    products
+        .into_iter()
+        .map(|(item, exact_packets, amount)| {
+            Ok(TopProduct {
+                bar_percent: if first == PacketRatio::ZERO {
+                    0
+                } else {
+                    ratio_percent(exact_packets, first)?
+                },
+                item,
+                packets: u64::try_from(exact_packets.numerator() / exact_packets.denominator())
+                    .map_err(|_| DashboardError::Overflow)?,
+                exact_packets,
+                amount: Money::from_minor_units(amount),
+            })
+        })
+        .collect()
+}
+
 impl ConfirmationFixture {
+    /// Reports' "Top Products (all time)": the eight products with the most packets over every
+    /// bill that stands, counted as the Dashboard counts a period's. Owner-only.
+    ///
+    /// # Errors
+    /// Denies Managers and rejects records the Dashboard does not support.
+    pub fn top_products_ever(&self, role: Role) -> Result<Vec<TopProduct>, DashboardError> {
+        if role != Role::Owner {
+            return Err(DashboardError::AccessDenied);
+        }
+        let day = |year, month, day| {
+            BillDate::new(year, month, day).map_err(|_| DashboardError::DateOutOfRange)
+        };
+        let ever = DashboardWindow {
+            start: day(1, 1, 1)?,
+            end: day(9999, 12, 31)?,
+        };
+        let sold = self.insight_window(ever, Money::from_minor_units(0))?;
+        top_products(sold.products, 8)
+    }
+
     /// The Dashboard's extras for the selected period. Owner-only, like the Dashboard.
     ///
     /// # Errors
@@ -224,27 +273,7 @@ impl ConfirmationFixture {
             }
             _ => None,
         };
-        let mut top_products = cur.products.clone();
-        top_products.sort_by_key(|row| std::cmp::Reverse(row.1));
-        top_products.truncate(6);
-        let first = top_products.first().map_or(PacketRatio::ZERO, |row| row.1);
-        let top_products = top_products
-            .into_iter()
-            .map(|(item, exact_packets, amount)| {
-                Ok(TopProduct {
-                    bar_percent: if first == PacketRatio::ZERO {
-                        0
-                    } else {
-                        ratio_percent(exact_packets, first)?
-                    },
-                    item,
-                    packets: u64::try_from(exact_packets.numerator() / exact_packets.denominator())
-                        .map_err(|_| DashboardError::Overflow)?,
-                    exact_packets,
-                    amount: Money::from_minor_units(amount),
-                })
-            })
-            .collect::<Result<Vec<_>, DashboardError>>()?;
+        let top_products = top_products(cur.products.clone(), 6)?;
         let mut top_customers = cur.customers.clone();
         top_customers.sort_by_key(|row| std::cmp::Reverse(row.1));
         top_customers.truncate(6);
@@ -410,7 +439,8 @@ fn nice_max(paise: i64) -> i64 {
 #[allow(clippy::cast_precision_loss)]
 fn line_chart(labels: &[String], data: &[i64]) -> LineChart {
     let (width, height) = (560_u32, 230_u32);
-    let (l, r, t, b) = (46.0, 12.0, 14.0, 24.0);
+    // The last date stands centred under the last point: the right margin holds half of it.
+    let (l, r, t, b) = (46.0, 22.0, 14.0, 24.0);
     let iw = f64::from(width) - l - r;
     let ih = f64::from(height) - t - b;
     let max = nice_max(data.iter().copied().max().unwrap_or(0));
@@ -447,6 +477,7 @@ fn line_chart(labels: &[String], data: &[i64]) -> LineChart {
         width,
         height,
         grid,
+        right: l + iw,
         points,
         baseline: t + ih,
         x_labels,
@@ -523,7 +554,22 @@ fn donut(mix: [i64; 3]) -> Option<Donut> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Delta, nice_max};
+    use super::{Delta, line_chart, nice_max};
+
+    #[test]
+    fn the_trend_keeps_its_last_date_inside_and_apart_from_the_one_before() {
+        // A date such as "29-Dec" is 36 units wide in the chart's 11 px type, and is centred.
+        const DATE: f64 = 36.0;
+        let labels: Vec<String> = (16..30).map(|day| format!("{day}-Dec")).collect();
+        let chart = line_chart(&labels, &[0; 14]);
+        let (last, text) = chart.x_labels.last().unwrap();
+        assert_eq!(text, "29-Dec");
+        assert!(last + DATE / 2.0 <= f64::from(chart.width), "{last}");
+        assert!((chart.right - last).abs() < 1e-9 && (chart.right - 538.0).abs() < 1e-9);
+        for pair in chart.x_labels.windows(2) {
+            assert!(pair[1].0 - pair[0].0 >= DATE, "{pair:?}");
+        }
+    }
 
     #[test]
     fn delta_chip_follows_the_html_thresholds() {

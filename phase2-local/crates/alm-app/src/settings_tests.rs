@@ -98,7 +98,7 @@ fn settings_port_every_html_card_and_profile_field() {
         .unwrap();
     let html = trial.render("settings").unwrap();
     assert!(html.contains(r#"data-theme="system""#));
-    assert!(html.contains("Following this device's light or dark setting."));
+    assert!(html.contains(r#"<span class="when-light"> Your device is currently set to light.</span><span class="when-dark"> Your device is currently set to dark.</span>"#));
     drop(trial);
     let reopened = Trial::open(&root.0, None).unwrap();
     assert_eq!(reopened.prefs.theme(), Theme::System);

@@ -119,6 +119,11 @@ impl OrderPlanner {
         self.cart.len() != len
     }
 
+    /// "🗑 Clear": the cart is empty again; the rows stay.
+    pub fn clear_cart(&mut self) {
+        self.cart.clear();
+    }
+
     pub fn cart_total(&self) -> Result<Money, OrderPlannerError> {
         self.cart
             .iter()

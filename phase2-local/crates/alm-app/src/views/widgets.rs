@@ -176,15 +176,19 @@ fn query_escape(text: &str) -> String {
     out
 }
 
+/// Form fields with their values as a query string, for `data-fill` and `data-set`.
+pub(super) fn field_values(fields: &[(&str, &str)]) -> String {
+    fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", query_escape(name), query_escape(value)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 pub fn search_options(options: &[SearchOption<'_>]) -> String {
     let mut html = String::new();
     for option in options {
-        let fill = option
-            .fill
-            .iter()
-            .map(|(name, value)| format!("{}={}", query_escape(name), query_escape(value)))
-            .collect::<Vec<_>>()
-            .join("&");
+        let fill = field_values(option.fill);
         let submit = option.submit.map_or_else(String::new, |intent| {
             format!(r#" data-submit="{}""#, esc(intent))
         });
@@ -234,19 +238,39 @@ pub fn denied(screen: &str) -> String {
     )
 }
 
+/// `tableWrap`'s row for a table with nothing in it (L2287).
+pub fn empty_row(columns: usize, text: &str) -> String {
+    format!(
+        r#"<tr><td colspan="{columns}"><div class="empty"><div class="big">📭</div>{text}</div></td></tr>"#
+    )
+}
+
 pub fn money_r(money: Money) -> String {
     let rounded = money.rounded_rupees();
     let sign = if rounded < 0 { "-" } else { "" };
     format!("₹{sign}{}", indian_digits(rounded.unsigned_abs()))
 }
 
+/// What an action did, for the glue to show over the page as the HTML's `toast` (L1407), in amber
+/// when it `warns`.
+pub fn toast(message: &str, warns: bool) -> String {
+    if message.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"<template id="screen-toast" data-kind="{}">{}</template>"#,
+        if warns { "warn" } else { "good" },
+        esc(message)
+    )
+}
+
+/// What a person must still see later: it stays at the top of every page.
 pub fn notice(message: &str) -> String {
     if message.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<div class=\"help no-print\" style=\"margin-bottom:10px\">{}</div>",
-            esc(message)
-        )
+        return String::new();
     }
+    format!(
+        r#"<div class="card no-print" role="status" style="margin-bottom:10px;border-left:3px solid var(--warn)">{}</div>"#,
+        esc(message)
+    )
 }

@@ -101,6 +101,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::SaveCustomer(_)
         | Intent::DeleteCustomer { .. }
         | Intent::SaveGodown { .. }
+        | Intent::DeleteGodown { .. }
         | Intent::CountStock { .. }
         | Intent::SaveGstBill { .. }
         | Intent::SaveReviewedGstBill { .. }

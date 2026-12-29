@@ -21,6 +21,17 @@ impl Trial {
         )
     }
 
+    pub(crate) fn reports_view(&self, role: Role) -> Result<views::ReportsView<'_>, String> {
+        Ok(views::ReportsView {
+            fixture: &self.posted,
+            directory: &self.directory,
+            book: self.posted.cashbook(),
+            role,
+            today: self.today()?,
+            state: &self.reports,
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn render(&mut self, tab: &str) -> Result<String, String> {
         self.refresh()?;
@@ -31,6 +42,7 @@ impl Trial {
         let tab = if tab == "draft" { "bill" } else { tab };
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
             self.sync.drawn_locked = false;
+            self.warns = false;
             return Ok(views::tabs(tab, self.role())
                 + &views::session_header(
                     None,
@@ -167,8 +179,10 @@ impl Trial {
                     )
                     .map_err(refusal)?
             }
-            "godown" => views::godown_screen(&self.posted, self.role(), &self.godown_query)
-                .map_err(refusal)?,
+            "godown" => {
+                views::godown_screen(&self.posted, self.role(), &self.godown_query, &self.godown)
+                    .map_err(refusal)?
+            }
             "gstsales" => {
                 if let Some(form) = &self.gst_form {
                     header = Some(views::Header {
@@ -217,18 +231,14 @@ impl Trial {
             }
             "ratelist" => {
                 let (today, role) = (self.today()?, self.role());
-                let [name, ..] = self.shop.business_profile(role).map_err(refusal)?.header();
-                views::ratelist_screen(&self.posted, role, &mut self.rates, name, today)
+                let profile = self.shop.business_profile(role).map_err(refusal)?;
+                let [name, tagline, _, mobile] = profile.header();
+                let header = (name, tagline, mobile);
+                views::ratelist_screen(&self.posted, role, &mut self.rates, header, today)
                     .map_err(refusal)?
             }
             "reports" => match self.require(alm_core::permissions::Capability::Reports) {
-                Ok(role) => views::reports_page(&views::ReportsView {
-                    fixture: &self.posted,
-                    book: self.posted.cashbook(),
-                    role,
-                    today: self.today()?,
-                    state: &self.reports,
-                })?,
+                Ok(role) => views::reports_page(&self.reports_view(role)?)?,
                 Err(_) => views::denied("Reports"),
             },
             "settings" => {
@@ -283,12 +293,12 @@ impl Trial {
                         )
                     });
                     views::backup_section(&self.backups(), restored.as_ref().map(|(n, s)| (*n, s)))
-                        + &views::legacy_card(&self.legacy_files(), legacy)
+                        + &views::legacy_card(&self.legacy_files(), legacy, self.simulated())
                         + &if self.rehearsal.is_some() {
                             String::new()
                         } else {
                             crate::dev_authority::card(
-                                &self.device_root,
+                                self.rest_config.as_ref(),
                                 self.signed_in(),
                                 self.not_remembered,
                             )
@@ -366,7 +376,7 @@ impl Trial {
                 if self.owner {
                     html += &views::posting_review(
                         self.today()?,
-                        self.authority_name(),
+                        self.simulated(),
                         self.posting.pending(role),
                         self.current
                             .as_ref()
@@ -394,7 +404,7 @@ impl Trial {
                     "Rate List",
                     "Rate list for the ticked items.",
                     true,
-                    "",
+                    r#"<button class="btn" type="button" data-action="screen" data-tab="ratelist">Close</button>"#,
                 )
             }
             "gst" if !self.owner => views::denied("GST invoice"),
@@ -488,7 +498,10 @@ impl Trial {
         if let Ok(day) = self.today() {
             self.drawn_today = Some(day);
         }
-        let message = std::mem::take(&mut self.message);
+        let said = views::toast(
+            &std::mem::take(&mut self.message),
+            std::mem::take(&mut self.warns),
+        ) + &views::notice(self.awaited_line());
         let account = self
             .session
             .as_ref()
@@ -503,7 +516,7 @@ impl Trial {
                 self.utc_offset_minutes,
                 !self.revoked && !self.signed_out(),
             ),
-            views::notice(&message),
+            said,
             self.theme_template(),
         ))
     }

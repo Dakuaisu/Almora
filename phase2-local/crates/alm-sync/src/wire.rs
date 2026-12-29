@@ -296,6 +296,7 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             "save_godown",
             json!({"item": item, "cases": cases, "note": note}),
         ),
+        Intent::DeleteGodown { item } => ("delete_godown", json!({"item": item})),
         Intent::CountStock {
             product,
             counted,

@@ -238,7 +238,7 @@ fn an_unknown_outcome_is_never_sent_under_a_new_request() {
     let entries = trial.outbox.entries().unwrap();
     assert_eq!(entries.len(), 1, "one request ID before retrying");
     let page = trial.render("review").unwrap();
-    assert!(page.contains("Outcome unknown: check status / retry with the same request"));
+    assert!(page.contains("Outcome unknown: the bill may or may not be saved"));
     assert!(page.contains(&format!(r#"data-q="{}""#, entries[0].request_id)));
     // Confirming again retries the same stored request ID (never minting a second one) and
     // resolves cleanly without recording a second bill.
@@ -344,7 +344,7 @@ fn a_revocation_seen_on_pull_purges_the_account_and_blocks_every_command() {
     let (root, mut trial) = owner_with_history("device-revoke");
     trial.authority.set_granted(None);
     let page = trial.render("sales").unwrap();
-    assert!(page.contains("revoked"), "{page}");
+    assert!(page.contains("access was removed"), "{page}");
     assert!(!page.contains('₹'), "{page}");
     assert!(trial.require_owner().is_err());
     // DEC-034: cancelling is a Manager command now; restoring stays the Owner's.
@@ -622,7 +622,7 @@ fn rebuilds_and_revocations_are_logged_as_this_devices_sync_entries() {
     let device = trial.device_id.clone();
     let rebuilt = html
         .find(&format!(
-            r#"<td class="muted" title="account this device">{device}</td><td>sync</td><td>Rebuilt from the authority snapshot (checkpoint "#
+            r#"<td class="muted" title="account this device">{device}</td><td>sync</td><td>Rebuilt from the server's full copy"#
         ))
         .unwrap_or_else(|| panic!("{html}"));
     let posted = html.find("<td>bill-save</td>").unwrap();
@@ -636,9 +636,9 @@ fn rebuilds_and_revocations_are_logged_as_this_devices_sync_entries() {
     trial.switch_account("trial-b").unwrap();
     let html = trial.render("settings").unwrap();
     let stopped = html
-        .find("<td>sync</td><td>Authority sync stopped: access revoked</td>")
+        .find("<td>sync</td><td>Sync stopped: this account's access was removed</td>")
         .unwrap_or_else(|| panic!("{html}"));
-    assert!(stopped < html.find("Rebuilt from the authority snapshot").unwrap());
+    assert!(stopped < html.find("Rebuilt from the server's full copy").unwrap());
     // A Manager sees no log.
     trial.set_owner(false).unwrap();
     assert!(!trial.render("settings").unwrap().contains("<td>sync</td>"));

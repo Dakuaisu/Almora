@@ -562,10 +562,7 @@ impl Trial {
                 }
                 self.drafts.save_draft(draft.clone()).map_err(text)?;
                 self.bill_rows.let_go();
-                self.message = format!(
-                    "Saved draft {}: PROVISIONAL, NOT POSTED.",
-                    draft.id().value()
-                );
+                self.message = format!("Draft #{} saved ✓ Not posted yet.", draft.id().value());
                 true
             }
         };

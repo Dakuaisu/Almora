@@ -328,6 +328,52 @@ fn a_typed_price_sent_at_once_is_kept_and_a_typed_over_item_is_not_the_picked_on
     );
 }
 
+/// `+priceIn.value || Math.round(suggestedPrice())` (HTML L10312): a price that is no number is
+/// the suggestion. One below zero, or with part of a paisa, is a number and is refused.
+#[test]
+fn a_price_that_is_no_number_is_the_suggestion() {
+    let root = Root::new("crate-builder-bad-price");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    new_bill(&mut trial);
+    let build = |trial: &mut Trial, price: &str| {
+        trial.bill_crate_build(None).unwrap();
+        trial.bill_crate_builder(map(&[
+            ("product_q_0", "Synthetic Lime"),
+            ("product_0", "1"),
+            ("qty_0", "6"),
+            ("unit_0", "Piece"),
+            ("product_q_1", "Synthetic Soda"),
+            ("product_1", "2"),
+            ("qty_1", "00"),
+            ("unit_1", "Case"),
+            ("price", price),
+            ("intent", "save"),
+        ]))
+    };
+    for price in ["", "0", "abc", "₹250"] {
+        build(&mut trial, price).unwrap();
+    }
+    let rates: Vec<_> = trial
+        .current
+        .as_ref()
+        .unwrap()
+        .0
+        .crate_rows()
+        .iter()
+        .map(|row| row.rate().unwrap())
+        .collect();
+    assert_eq!(rates.len(), 4);
+    assert!(rates[0].minor_units() > 0);
+    assert!(rates.iter().all(|rate| *rate == rates[0]), "{rates:?}");
+    for price in ["-5", "12.345"] {
+        assert_eq!(
+            build(&mut trial, price),
+            Err("Enter the crate price in rupees.".into()),
+            "{price}"
+        );
+    }
+}
+
 /// Item 13: Edit Bill is the same form as New Bill (`buildBillForm` L3603, L3765, L4179): it
 /// builds a crate, and a crate row's "✎ edit" opens it again. A crate changed only in price stays
 /// the posted crate; one with other contents goes as a new row (`keep: None`).

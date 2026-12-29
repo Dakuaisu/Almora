@@ -85,6 +85,7 @@ impl Trial {
         self.invoice_from = None;
         self.invoice_pending = false;
         self.invoice_stale = None;
+        self.awaited = None;
         self.entered = None;
         self.legacy = None;
         self.stock = Default::default();
@@ -96,22 +97,30 @@ impl Trial {
         self.rates = Default::default();
         self.reports = Default::default();
         self.godown_query.clear();
+        self.godown = Default::default();
         self.dash_period = alm_core::confirmation::DashboardPeriod::Month;
         self.gst_view = crate::trial::TRIAL_BILL;
     }
 
     /// The "as of" line for projected screens and any unresolved intents, with their actions.
     pub(crate) fn freshness(&self, stored: &StoredProjection) -> Result<String, String> {
+        let as_of = if stored.as_of_ms == 0 {
+            "not received yet".to_owned()
+        } else {
+            as_of_text(stored.as_of_ms)
+        };
+        let line = if self.simulated() {
+            format!(
+                "Posted data {as_of} · checkpoint {} · account {}",
+                stored.checkpoint, self.account
+            )
+        } else {
+            format!("Data {as_of}")
+        };
         let mut html = format!(
-            r#"<div class="help no-print" data-freshness="{}">Posted data {} · checkpoint {} · account {}</div>"#,
+            r#"<div class="help no-print" data-freshness="{}">{}</div>"#,
             stored.checkpoint,
-            if stored.as_of_ms == 0 {
-                "not received yet".to_owned()
-            } else {
-                as_of_text(stored.as_of_ms)
-            },
-            stored.checkpoint,
-            crate::gst_print::esc(&self.account)
+            crate::gst_print::esc(&line)
         );
         // DEC-034: the Owner and a Manager check and retry this account's own requests.
         if alm_core::permissions::allows(
@@ -119,10 +128,10 @@ impl Trial {
             alm_core::permissions::Capability::RequestStatus,
         ) {
             for entry in self.outbox.unresolved().map_err(text)? {
+                let what = Intent::parse(&entry.intent).map_or("last action", |i| again(&i).1);
                 html += &format!(
-                    r#"<div class="card" role="status" style="margin:8px 0;border-left:3px solid var(--warn)"><b>Outcome unknown: check status / retry with the same request</b> · request {0}<div class="help">{1}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-action="outbox_check">Check status</button><button class="btn sm" data-once data-action="outbox_retry" data-q="{0}">Retry the same request</button></div></div>"#,
-                    crate::gst_print::esc(&entry.request_id),
-                    crate::gst_print::esc(&entry.intent)
+                    r#"<div class="card" role="status" style="margin:8px 0;border-left:3px solid var(--warn)"><b>Outcome unknown: the {what} may or may not be saved</b><div class="help">The connection was lost before the server answered. Check its status, or send it again: it is saved only once.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-action="outbox_check">Check status</button><button class="btn sm" data-once data-action="outbox_retry" data-q="{0}">Send again</button></div></div>"#,
+                    crate::gst_print::esc(&entry.request_id)
                 );
             }
         }

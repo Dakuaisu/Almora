@@ -12,7 +12,7 @@ use alm_core::confirmation::{
 };
 use alm_core::{BillDate, Role};
 
-use super::{denied, money_r};
+use super::{denied, empty_row, money_r};
 use crate::gst_print::esc;
 use crate::quantity_display::packet_ratio;
 use crate::refusal;
@@ -73,13 +73,6 @@ pub const fn period_labels(period: DashboardPeriod) -> (&'static str, &'static s
         DashboardPeriod::Week => ("last 7 days", "previous 7 days"),
         DashboardPeriod::Month => ("this month", "last month"),
     }
-}
-
-/// `tableWrap`'s row for a table with nothing in it (L2287).
-fn empty_row(columns: u8, text: &str) -> String {
-    format!(
-        r#"<tr><td colspan="{columns}"><div class="empty"><div class="big">📭</div>{text}</div></td></tr>"#
-    )
 }
 
 fn whatsapp(id: &str, mobile: &str) -> String {

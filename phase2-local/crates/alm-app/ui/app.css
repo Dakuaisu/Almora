@@ -39,6 +39,11 @@
 }
 /* A card that opens a list is a button, laid out as the cards beside it. */
 button.kpi { display: flex; flex-direction: column; font: inherit; text-align: left; }
+/* A name that opens something is a button here, drawn as the HTML's link. */
+button.list-link { border: 0; padding: 0; background: none; font: inherit; font-weight: 500; text-align: left; }
+/* What the page says of the device's own setting, which only the page knows. */
+@media (prefers-color-scheme: dark) { .when-light { display: none; } }
+@media not (prefers-color-scheme: dark) { .when-dark { display: none; } }
 #app :is(button, summary, input, select, textarea, a[href], [tabindex]):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;

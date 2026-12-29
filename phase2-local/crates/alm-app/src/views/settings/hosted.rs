@@ -6,7 +6,7 @@ use crate::gst_print::esc;
 pub fn data_safety_card() -> String {
     let dot = r#"<span style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:9px;vertical-align:middle;background:var(--good)"></span>"#;
     format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🛟 Data Safety — your data is saved in multiple places</div><div style="display:grid;gap:8px;font-size:13px"><div>{dot}This device — app database (SQLite drafts, outbox and projection) <b class="pos">✓ active</b></div><div>{dot}Full backups in this app's data folder <b class="pos">✓ available</b></div></div></div>"#
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🛟 Data Safety — your data is saved in multiple places</div><div style="display:grid;gap:8px;font-size:13px"><div>{dot}This device — the app's own database (drafts, waiting actions and the shop's data) <b class="pos">✓ active</b></div><div>{dot}Full backups in this app's data folder <b class="pos">✓ available</b></div></div></div>"#
     )
 }
 
@@ -22,7 +22,7 @@ pub fn activity_card(
     }
     let shown: Vec<_> = rows.iter().rev().take(200).collect();
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🕒 Activity Log</div><div class="help" style="margin-bottom:8px">Last {} recorded actions (bills, payments, goods received, adjustments, sync…). Newest first — this log is permanent; the authority records each action with the device and account it came from, and sync entries come from this device.</div><div class="tbl-wrap" style="max-height:40vh"><table aria-label="Activity log"><thead><tr><th>When</th><th>Device</th><th>Action</th><th>Details</th></tr></thead><tbody>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🕒 Activity Log</div><div class="help" style="margin-bottom:8px">Last {} recorded actions (bills, payments, goods received, adjustments, sync…). Newest first — this log is permanent; the server records each action with the device and account it came from, and sync entries come from this device.</div><div class="tbl-wrap" style="max-height:40vh"><table aria-label="Activity log"><thead><tr><th>When</th><th>Device</th><th>Action</th><th>Details</th></tr></thead><tbody>"#,
         shown.len()
     );
     if shown.is_empty() {

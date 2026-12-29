@@ -1105,21 +1105,176 @@ fn reports_render_core_months_and_dead_stock_and_deny_the_manager() {
     let cutoff = dead_stock_cutoff(today).unwrap();
     assert_eq!(cutoff, alm_core::BillDate::new(2025, 5, 16).unwrap());
     let dead = fixture.dead_stock_report(Role::Owner, cutoff).unwrap();
-    let html = views::reports_screen(&fixture, &book, Role::Owner, today).unwrap();
+    let html = views::reports_screen(&fixture, &directory(), &book, Role::Owner, today).unwrap();
     assert!(html.contains(r#"<tr><td>Apr 25</td><td class="num">1</td><td class="num">₹121</td><td class="num pos">₹51</td>"#), "{html}");
     assert!(html.contains("<th class=\"num\">Other Expenses</th><th class=\"num\">Net</th>"));
     assert!(html.contains(&format!(
         r#"<td class="num neg">{}</td>"#,
         money_r(april.other_expenses().unwrap())
     )));
-    assert!(html.contains("Last sold before 16-May-2025."));
+    // The HTML's months run from the oldest, and its stock figures carry no unit or cutoff line.
+    let at = |month: &str| html.find(&format!("<tr><td>{month}</td>")).expect(month);
+    assert!(at("Jan 25") < at("Apr 25") && at("Apr 25") < at("Jun 25"));
+    assert!(!html.contains("Last sold before") && !html.contains(" pkt</td>"));
+    assert!(!dead.is_empty());
     for row in dead {
+        let stock = fixture
+            .product_stock_quantity(Role::Owner, row.product)
+            .unwrap();
+        let line = format!(
+            r#"<tr><td>{}</td><td class="num">{}</td>"#,
+            row.item.unwrap(),
+            crate::quantity_display::stock_label(stock.pieces, stock.pack.into())
+        );
+        assert!(html.contains(&line), "{line}: {html}");
         assert!(html.contains(&money_r(row.locked_value)));
     }
     assert!(html.contains("<td class=\"muted\">30-Apr-2025</td>"));
-    let manager = views::reports_screen(&fixture, &book, Role::Manager, today).unwrap();
+    let manager =
+        views::reports_screen(&fixture, &directory(), &book, Role::Manager, today).unwrap();
     assert!(manager.contains("role=\"alert\""));
     assert!(!manager.contains('₹'));
+}
+
+/// The lists of Reports are the ones other screens show: the Dashboard's products and customers
+/// where its period holds every bill, the Customers screen's dues, the Suppliers screen's totals.
+#[test]
+fn reports_lists_add_up_to_the_other_screens() {
+    use alm_core::confirmation::manual_cashbook::ManualCashBook;
+    use alm_core::confirmation::{
+        DashboardPeriod, PurchaseDraft, PurchaseLine, PurchaseSupplier, ReceiveLine, ReceiveRequest,
+    };
+    let mut fixture = books();
+    let day = alm_core::BillDate::new(2025, 4, 30).unwrap();
+    let order = fixture
+        .save_purchase_order(
+            Role::Owner,
+            &PurchaseDraft {
+                supplier: Some(PurchaseSupplier {
+                    id: None,
+                    name: "Depot <1>".into(),
+                }),
+                date: Some(day),
+                note: String::new(),
+                items: vec![PurchaseLine {
+                    item: "Synthetic Soda".into(),
+                    product_id: Some(alm_core::ProductId::new(2)),
+                    ordered: std::num::NonZeroU32::new(5).unwrap(),
+                    rate: Money::from_minor_units(3_050),
+                }],
+            },
+        )
+        .unwrap();
+    fixture
+        .receive_purchase_order(ReceiveRequest {
+            role: Role::Owner,
+            id: order,
+            date: Some(day),
+            today: day,
+            lines: &[ReceiveLine {
+                quantity: 3,
+                rate: Money::from_minor_units(3_050),
+            }],
+        })
+        .unwrap();
+    let html = views::reports_screen(
+        &fixture,
+        &directory(),
+        &ManualCashBook::default(),
+        Role::Owner,
+        day,
+    )
+    .unwrap();
+    let card = |title: &str| {
+        let from = html
+            .find(&format!(r#"<div class="sectit">{title}</div>"#))
+            .unwrap_or_else(|| panic!("{title}: {html}"));
+        let rest = &html[from..];
+        rest[..rest.find("</table>").unwrap()].to_owned()
+    };
+    let insights = fixture
+        .dashboard_insights(Role::Owner, day, DashboardPeriod::Month)
+        .unwrap();
+    let products = card("Top Products (all time)");
+    assert!(
+        products.contains(r#"<th>Product</th><th class="num">Pkt</th><th class="num">Value</th>"#)
+    );
+    assert!(!insights.top_products.is_empty());
+    assert_eq!(
+        products.matches("<tr><td>").count(),
+        insights.top_products.len()
+    );
+    for row in &insights.top_products {
+        let line = format!(
+            r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
+            row.item,
+            crate::quantity_display::packet_ratio(row.exact_packets),
+            money_r(row.amount)
+        );
+        assert!(products.contains(&line), "{line}: {products}");
+    }
+    let customers = card("Top Customers (all time)");
+    assert_eq!(
+        customers.matches("<tr><td>").count(),
+        insights.top_customers.len()
+    );
+    for (name, total) in &insights.top_customers {
+        let line = format!(
+            r#"<tr><td>{name}</td><td class="num">{}</td></tr>"#,
+            money_r(*total)
+        );
+        assert!(customers.contains(&line), "{line}: {customers}");
+    }
+    let due = card("Outstanding Customers");
+    assert!(due.contains(r#"Total receivable: <b class="neg">₹321</b> from 2 customers"#));
+    let (first, second) = (
+        due.find("₹251</td>").unwrap(),
+        due.find("₹70</td>").unwrap(),
+    );
+    assert!(first < second, "the largest first: {due}");
+    let suppliers = card("Supplier-wise Purchases");
+    let bought = fixture
+        .supplier_book(Role::Owner)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "Depot <1>")
+        .unwrap()
+        .bought;
+    assert_eq!(bought.minor_units(), 3 * 3_050);
+    assert!(
+        suppliers.contains(&format!(
+            r#"<tr><td>Depot &lt;1&gt;</td><td class="num">{}</td></tr>"#,
+            money_r(bought)
+        )),
+        "{suppliers}"
+    );
+}
+
+/// A shop with nothing sold, owed or bought says so in each card.
+#[test]
+fn empty_reports_lists_say_so() {
+    use alm_core::confirmation::manual_cashbook::ManualCashBook;
+    let fixture = fixture().unwrap();
+    let html = views::reports_screen(
+        &fixture,
+        &directory(),
+        &ManualCashBook::default(),
+        Role::Owner,
+        day(),
+    )
+    .unwrap();
+    for (columns, words) in [
+        (2, "Nothing here yet"),
+        (3, "Nothing here yet"),
+        (2, "All clear 🎉"),
+        (2, "No purchases yet"),
+    ] {
+        let row = format!(
+            r#"<tr><td colspan="{columns}"><div class="empty"><div class="big">📭</div>{words}</div></td></tr>"#
+        );
+        assert!(html.contains(&row), "{row}: {html}");
+    }
+    assert!(html.contains(r#"<b class="neg">₹0</b> from 0 customers"#));
 }
 
 #[test]
@@ -1741,7 +1896,7 @@ fn structured_exports_follow_the_read_model_and_deny_the_manager() {
     crate::billing_tests::posted(&mut trial.authority);
     trial.refresh().unwrap();
     let (name, csv) = trial.export(Export::SalesCsv).unwrap();
-    assert_eq!(name, "ALM-sales-2025-04-30.csv");
+    assert_eq!(name, "ALM_sales_2025-04-30.csv");
     let mut lines = csv.lines();
     assert_eq!(
         lines.next(),
@@ -1754,8 +1909,25 @@ fn structured_exports_follow_the_read_model_and_deny_the_manager() {
         "{row}"
     );
     let (name, xls) = trial.export(Export::Workbook).unwrap();
-    assert_eq!(name, "ALM-2025-04-30.xls");
+    assert_eq!(name, "ALM_export_2025-04-30.xls");
     assert!(xls.starts_with("<?xml version=\"1.0\"?>") && xls.contains("Synthetic Lime"));
+    // Balances are whole rupees, as every screen shows them.
+    let (_, customers) = xls.split_once("ss:Name=\"Customers\"").unwrap();
+    let (customers, _) = customers.split_once("</Worksheet>").unwrap();
+    let balances: Vec<_> = customers
+        .split("<Data ss:Type=\"Number\">")
+        .skip(1)
+        .map(|cell| cell.split_once('<').unwrap().0)
+        .collect();
+    assert_eq!(balances, ["101", "0"], "{customers}");
+    let page = trial.render("settings").unwrap() + &trial.render("reports").unwrap();
+    for (kind, said, count) in [
+        ("csv", "Sales CSV downloaded ✓", 2),
+        ("xls", "Excel exported ✓", 1),
+    ] {
+        let button = format!(r#"data-command="export_file" data-q="{kind}" data-saved="{said}""#);
+        assert_eq!(page.matches(&button).count(), count, "{button}");
+    }
     let path = trial.save_output(&name, xls.as_bytes()).unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), xls);
     trial.set_owner(false).unwrap();
@@ -2118,7 +2290,7 @@ fn an_owner_imports_a_legacy_backup_only_after_a_dry_run_and_a_confirmation() {
     );
     assert!(html.contains("unresolved reference customer c_gone"));
     assert!(
-        html.contains("UNEXPLAINED: the authority's live series"),
+        html.contains("UNEXPLAINED: this app's next number was already used in the file"),
         "{html}"
     );
     assert!(html.contains(r#"data-action="legacy_import_confirm""#));

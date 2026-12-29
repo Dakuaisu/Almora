@@ -111,7 +111,8 @@ pub use image_handoff::{
     InvoiceImageAttempts, ShareRejected, TextHandoffIntent,
 };
 pub use manual_godown::{
-    GodownCases, ManualGodownError, ManualGodownInput, ManualGodownList, ManualGodownRow,
+    GODOWN_ROW_GONE, GodownCases, ManualGodownError, ManualGodownInput, ManualGodownList,
+    ManualGodownRow,
 };
 pub use payment::{
     PaymentMode, ProposedPayment, WALK_IN, WALK_IN_CASH_OR_ONLINE, WALK_IN_ITEMS_ONLY,

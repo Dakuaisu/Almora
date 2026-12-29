@@ -1,7 +1,8 @@
 use std::fmt::Write;
 
+use super::Product;
 use super::storage::{Error, ReadModel};
-use crate::Role;
+use crate::{Money, Role};
 
 fn money(minor: i64) -> String {
     let magnitude = minor.unsigned_abs();
@@ -65,20 +66,47 @@ fn number(value: impl ToString) -> Cell {
     Cell::Number(value.to_string())
 }
 
+/// Pieces as packets for a sheet to count with: exact to the millionth, so the loose pieces can
+/// be read back from it. "—" where an old book does not know.
 fn packet_quantity(pieces: Option<i64>, pack: std::num::NonZeroU32) -> Cell {
+    const MILLIONTHS: u128 = 1_000_000;
     let Some(pieces) = pieces else {
         return text("—");
     };
-    let pack = i64::from(pack.get());
-    if pieces % pack == 0 {
-        number(pieces / pack)
-    } else {
-        text(format!(
-            "{} + {}pc",
-            pieces.div_euclid(pack),
-            pieces.rem_euclid(pack)
-        ))
+    let pack = u128::from(pack.get());
+    let scaled = (u128::from(pieces.unsigned_abs()) * MILLIONTHS * 2 + pack) / (pack * 2);
+    let sign = if pieces < 0 && scaled > 0 { "-" } else { "" };
+    let (whole, fraction) = (scaled / MILLIONTHS, scaled % MILLIONTHS);
+    if fraction == 0 {
+        return number(format!("{sign}{whole}"));
     }
+    let fraction = format!("{fraction:06}");
+    number(format!("{sign}{whole}.{}", fraction.trim_end_matches('0')))
+}
+
+#[cfg(test)]
+#[test]
+fn a_sheet_holds_packets_as_numbers_below_zero_too() {
+    let shown =
+        |pieces, pack| match packet_quantity(pieces, std::num::NonZeroU32::new(pack).unwrap()) {
+            Cell::Number(value) => value,
+            Cell::Text(value) => format!("text {value}"),
+        };
+    assert_eq!(shown(Some(26), 6), "4.333333");
+    assert_eq!(shown(Some(27), 6), "4.5");
+    assert_eq!(shown(Some(24), 6), "4");
+    assert_eq!(shown(Some(0), 6), "0");
+    assert_eq!(shown(Some(-22), 6), "-3.666667");
+    assert_eq!(shown(Some(-12), 6), "-2");
+    assert_eq!(shown(Some(5), 24), "0.208333");
+    assert_eq!(shown(None, 6), "text —");
+}
+
+fn on_hand(product: &Product) -> Cell {
+    product.inventory.as_ref().map_or_else(
+        || number(product.on_hand),
+        |exact| packet_quantity(Some(exact.on_hand_pieces), exact.pack),
+    )
 }
 
 fn sheet(name: &str, headers: &[&str], rows: Vec<Vec<Cell>>) -> String {
@@ -174,7 +202,7 @@ impl ReadModel {
                     number(money(p.mrp_minor)),
                     number(money(p.buy_minor)),
                     number(money(p.sell_minor)),
-                    number(p.on_hand),
+                    on_hand(p),
                 ]
             })
             .collect();
@@ -193,7 +221,8 @@ impl ReadModel {
                     text(&c.name),
                     text(&c.mobile),
                     text(&c.address),
-                    number(money(c.balance_minor)),
+                    // Whole rupees, as every screen shows a balance (`custBalanceMap`, L1125).
+                    number(Money::from_minor_units(c.balance_minor).rounded_rupees()),
                 ]
             })
             .collect();
@@ -242,17 +271,16 @@ impl ReadModel {
             .products
             .iter()
             .map(|p| {
-                let (bought, sold, on_hand) = if let Some(exact) = &p.inventory {
+                let (bought, sold) = if let Some(exact) = &p.inventory {
                     (
                         packet_quantity(exact.purchased_pieces, exact.pack),
                         packet_quantity(exact.sold_pieces, exact.pack),
-                        packet_quantity(Some(exact.on_hand_pieces), exact.pack),
                     )
                 } else {
                     let legacy = |qty| if qty == 0 { text("—") } else { number(qty) };
-                    (legacy(p.purchased), legacy(p.sold), number(p.on_hand))
+                    (legacy(p.purchased), legacy(p.sold))
                 };
-                vec![text(&p.item), bought, sold, on_hand, number(p.reorder)]
+                vec![text(&p.item), bought, sold, on_hand(p), number(p.reorder)]
             })
             .collect();
         output.push_str(&sheet(
