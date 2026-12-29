@@ -7,6 +7,7 @@ use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 #[derive(serde::Deserialize)]
 pub struct Filter {
     q: String,
+    #[serde(default)]
     brand: String,
 }
 
@@ -338,6 +339,16 @@ pub fn products_filter(state: State<'_, AppState>, terms: Filter) -> Result<Stri
         trial.products.query = terms.q;
         trial.products.brand = (!terms.brand.is_empty()).then_some(terms.brand);
         Ok(())
+    })
+}
+
+/// The search as it is typed: the list alone, of the brand picked.
+#[tauri::command(async)]
+pub fn products_filter_live(state: State<'_, AppState>, terms: Filter) -> Result<String, String> {
+    crate::with_html(&state, |trial| {
+        let role = trial.require_owner()?;
+        trial.products.query = terms.q;
+        crate::views::products_list(&trial.posted, role, &trial.products).map_err(refusal)
     })
 }
 

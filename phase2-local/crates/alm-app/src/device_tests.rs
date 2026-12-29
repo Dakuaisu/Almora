@@ -748,7 +748,7 @@ fn a_manager_picks_customers_from_the_names_its_device_pulled() {
         trial
             .bill_header(select("batch1-customer").typed("Synthetic Customer"))
             .unwrap_err(),
-        "Select a connected customer."
+        crate::refusals::NO_CUSTOMER
     );
 }
 

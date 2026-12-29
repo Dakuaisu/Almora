@@ -95,6 +95,7 @@ fn every_registered_command_uses_the_guarded_state() {
     let sources = [
         include_str!("commands.rs"),
         include_str!("bill_entry/commands.rs"),
+        include_str!("bill_entry/blank_rows.rs"),
         include_str!("bill_entry/crate_row.rs"),
         include_str!("dev_authority.rs"),
         include_str!("device/account.rs"),

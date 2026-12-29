@@ -29,6 +29,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_add"
         | "bill_quantity"
         | "bill_remove"
+        | "bill_row_add"
+        | "bill_row_remove"
+        | "bill_row_typed"
         | "bill_open"
         | "bill_live"
         | "bill_customer_search"
@@ -52,7 +55,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "settings_rest" | "settings_rest_off" => C::AuthorityConnection,
         "outbox_check" | "outbox_retry" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,
-        "sales_filter" => C::Sales,
+        "sales_filter" | "sales_filter_live" | "sales_detail" | "sales_detail_close" => C::Sales,
         "sale_cancel_open" | "sale_cancel" | "sale_cancel_close" => C::CancelSale,
         "sale_restore_open" | "sale_restore" | "sale_restore_close" => C::RestoreSale,
         "sale_edit_open"
@@ -79,7 +82,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "receipt_open"
         | "receipt_close"
         | "receipt_live" => C::RecordReceipt,
-        "customers_filter" | "customer_close" => C::Customers,
+        "customers_filter" | "customers_filter_live" | "customer_close" => C::Customers,
         "customer_edit" | "customer_save" => C::SaveCustomer,
         "customer_delete" | "customer_delete_close" => C::DeleteCustomer,
         "customer_open" => C::CustomerLedger,
@@ -90,7 +93,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "reorder_copy_text" => C::Reorder,
         "rate_copy_text" | "rate_whatsapp_url" | "rate_brand" | "rate_group" | "rate_search"
         | "rate_toggle" | "rate_shown" | "rate_search_live" => C::RateList,
-        "godown_copy_text" | "godown_item_search" | "godown_filter" => C::Godown,
+        "godown_copy_text" | "godown_item_search" | "godown_filter" | "godown_filter_live" => {
+            C::Godown
+        }
         "godown_save" => C::SaveGodown,
         "gst_item_search"
         | "gst_new"
@@ -106,11 +111,17 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "gst_view"
         | "gst_customer_search"
         | "share_text" => C::GstSales,
-        "stock_filter" => C::Stock,
+        "stock_filter" | "stock_filter_live" => C::Stock,
         "stock_lots" | "stock_lots_close" | "stock_log" | "stock_log_close" => C::StockLots,
         "stock_count" | "stock_adjust" | "stock_adjust_close" => C::CountStock,
-        "products_filter" | "product_new" | "product_edit" | "product_save" | "product_close"
-        | "product_delete" | "product_preview" => C::Products,
+        "products_filter"
+        | "products_filter_live"
+        | "product_new"
+        | "product_edit"
+        | "product_save"
+        | "product_close"
+        | "product_delete"
+        | "product_preview" => C::Products,
         "supplier_edit" | "supplier_close" | "supplier_whatsapp_url" => C::Suppliers,
         "supplier_save" => C::AddSupplier,
         "supplier_delete_open" | "supplier_delete" => C::DeleteSupplier,

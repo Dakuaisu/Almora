@@ -61,6 +61,7 @@ fn post(trial: &mut Trial, paid: &str) -> DraftId {
 fn reminders_go_to_the_customer_from_customers_the_ledger_and_the_dashboard() {
     let root = Root::new("wa-reminders");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    crate::second_audit_tests::synthetic_shop(&mut trial);
     post(&mut trial, "0");
     mobile(&mut trial, "");
     let html = trial.render("customers").unwrap();
@@ -166,6 +167,7 @@ fn reminders_go_to_the_customer_from_customers_the_ledger_and_the_dashboard() {
 fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting() {
     let root = Root::new("wa-bill");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    crate::second_audit_tests::synthetic_shop(&mut trial);
     mobile(&mut trial, "9876543210");
     let id = post(&mut trial, "41");
     // The saved bill opens straight after posting, with Next Bill.
@@ -200,10 +202,11 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
     }
     assert_eq!(url, expected);
 
-    // Sales: View, the image and WA for any bill; Close goes back where it came from.
+    // Sales: View, Edit, WA and Cancel, as the HTML's row (L6142-6161); the image is in the bill.
+    // Close goes back where it came from.
     let sales = trial.render("sales").unwrap();
     assert!(sales.contains(&format!(
-        r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">View</button> <button class="btn sm" data-action="share_file" data-command="bill_image_share" data-id="{id}">🖼 Image</button> <button class="btn sm wa" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}" data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">WA</button>"#
+        r#"<button class="btn sm" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">View</button> <button class="btn sm" data-action="sale_edit_open" data-id="{id}">✎ Edit</button> <button class="btn sm wa" type="button" data-action="share_file" data-command="bill_image_share" data-id="{id}" data-chat="bill_chat_url" data-fallback="bill_whatsapp_url">WA</button> <button class="btn sm danger" data-action="sale_cancel_open" data-id="{id}">🚫 Cancel</button></td>"#
     )), "{sales}");
     trial.print_view = Some(id.to_string());
     trial.invoice_fresh = false;
@@ -258,6 +261,7 @@ fn a_bill_goes_to_its_customer_as_text_beside_the_image_and_opens_after_posting(
 fn a_purchase_order_goes_to_its_supplier_as_a_picture_or_the_html_text() {
     let root = Root::new("wa-po");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    crate::second_audit_tests::synthetic_shop(&mut trial);
     let order = |trial: &mut Trial, supplier: &str| {
         trial
             .send(&Intent::SavePurchaseOrder(PurchaseOrderTerms {
@@ -612,8 +616,8 @@ fn a_listed_customers_other_balances_are_whole_rupees() {
     // ₹241 billed, ₹240.70 paid.
     post(&mut trial, "240.70");
     let sales = trial.render("sales").unwrap();
-    assert!(sales.contains(r#"<td class="num ">—</td>"#), "{sales}");
-    assert!(!sales.contains(r#"<td class="num neg">₹0</td>"#));
+    assert!(sales.contains(r#"<td class="num " title="Customer's current balance (all bills &amp; payments)">—</td>"#), "{sales}");
+    assert!(!sales.contains(">₹0</td>"));
 
     // New Bill for the customer: the note, the totals and the lists.
     trial.current = None;

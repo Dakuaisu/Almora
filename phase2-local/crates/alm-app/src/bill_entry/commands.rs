@@ -46,10 +46,7 @@ pub fn bill_header_live(state: State<'_, AppState>, header: HeaderTyped) -> Resu
 
 #[tauri::command(async)]
 pub fn bill_add(state: State<'_, AppState>, line: Line) -> Result<String, String> {
-    with(&state, "bill", |trial| {
-        let (product, quantity) = line.picked()?;
-        trial.bill_add(product, quantity)
-    })
+    with(&state, "bill", |trial| trial.bill_row_pick(&line))
 }
 
 #[tauri::command(async)]

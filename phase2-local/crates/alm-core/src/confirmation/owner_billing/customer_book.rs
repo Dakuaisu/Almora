@@ -154,6 +154,7 @@ impl BillingDirectory {
                 });
             }
         }
+        // The order the rows are sent in; a list on a screen sorts them again for reading.
         rows.sort_by(|a, b| a.customer.name.cmp(&b.customer.name));
         Ok(CustomerBook {
             rows,

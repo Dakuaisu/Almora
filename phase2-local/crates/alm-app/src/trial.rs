@@ -10,7 +10,7 @@ use alm_core::{BillDate, DraftId, LocalSales, Money, ProvisionalDraft, Role};
 use alm_store::{GstBillDatabase, ManagerDraftStore, Outbox, ProjectionStore, SqliteSales};
 use alm_sync::{LocalAuthority, SaleIntent};
 
-use crate::{gst_print, refusal, text, views};
+use crate::{refusal, text, views};
 
 /// The synthetic account a fresh start uses; `switch_account` selects another.
 pub(crate) const ACCOUNT: &str = "trial";
@@ -19,7 +19,9 @@ pub(crate) const ACCOUNTS: &[&str] = &[ACCOUNT, "trial-b"];
 /// The development authority simulation's journal, shared by every account on this device
 /// (it stands in for the hosted server, not for any account's device tables).
 const AUTHORITY_JOURNAL: &str = "simulated-authority/journal.txt";
-pub(crate) const SELLER: gst_print::Seller<'static> = gst_print::Seller {
+/// The tests' shop; the app itself names only the shop in Settings.
+#[cfg(test)]
+pub(crate) const SELLER: crate::gst_print::Seller<'static> = crate::gst_print::Seller {
     name: "ALM Enterprises (synthetic)",
     address: "Synthetic Market Road, Lucknow",
     fssai: "",
@@ -80,6 +82,8 @@ pub(crate) struct Trial {
     pub(crate) current: Option<(ProvisionalDraft, bool)>,
     /// 1-based line number on New Bill whose quantity box takes focus on the next draw only.
     pub(crate) bill_focus_line: Option<usize>,
+    /// New Bill's rows without an item.
+    pub(crate) bill_rows: crate::bill_entry::blank_rows::BlankRows,
     pub(crate) owner: bool,
     /// Development only: the REST authority this device sends to while a person is signed in
     /// to it; the local simulation otherwise.
@@ -110,7 +114,7 @@ pub(crate) struct Trial {
     /// The open Cash Book form's notes, as last typed.
     pub(crate) cash_notes: alm_core::confirmation::manual_cashbook::CashDayNotes,
     pub(crate) dash_period: alm_core::confirmation::DashboardPeriod,
-    /// The list a Dashboard card opened, if any.
+    /// The list a card of the Dashboard or of Sales opened over its screen, if any.
     pub(crate) dash_detail: Option<views::DashDetail>,
     pub(crate) reports: views::ReportsState,
     pub(crate) stock: views::StockState,
@@ -277,6 +281,7 @@ impl Trial {
             reviewed: None,
             current: None,
             bill_focus_line: None,
+            bill_rows: Default::default(),
             owner: role == Role::Owner,
             revoked: false,
             sync: crate::device::SyncState::new(),

@@ -123,8 +123,8 @@ const billFixture = `
     <div class="card"><div class="bill-items" style="margin-top:12px">
       <div id="bill-labels" class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>
       <form id="piece-line" class="bill-line"><input type="hidden" name="line" value="1"><b>Synthetic Six Pack</b><input class="inp num" value="12.5" readonly tabindex="-1" aria-label="MRP for item 1" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">6</span><select class="inp" name="unit" aria-label="Unit for item 1" style="padding:9px 4px"><option value="Packet">Packet</option><option value="Piece" selected>Piece</option></select><input class="inp num" name="rate" inputmode="decimal" value="12345.00" aria-label="Rate for item 1"><input class="inp num" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" required><span class="num"><b>₹12,345.00</b></span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" aria-label="Remove item 1">×</button></span></form>
-      <form id="bill-item" class="bill-line"><div class="autobox"><input class="inp" placeholder="Type item…" aria-label="Item"><button class="btn sm" type="button">Browse</button></div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" value="1" aria-label="New item quantity"><span class="num muted">—</span><span></span></form>
-    </div></div>
+      <form id="bill-item-1" class="bill-line"><input type="hidden" name="row" value="1"><div class="autobox"><input class="inp" placeholder="Type item…" aria-label="Item"><input type="hidden" name="product" value=""><button class="btn sm" type="button">Browse</button></div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" value="" placeholder="crates" aria-label="New item quantity"><span class="num muted">—</span><span class="row" style="gap:4px"><button type="submit" hidden aria-hidden="true" tabindex="-1"></button><button class="x" type="button" aria-label="Remove blank row">×</button></span></form>
+    </div><div class="row" style="margin-top:8px"><button type="button" class="btn sm">＋ Add Item</button> <button type="button" class="btn sm">📦 Add Crate</button></div></div>
     <div class="card"><div class="row" style="justify-content:flex-end"><button id="save-bill" class="btn primary" type="button">Save Bill as Draft</button></div></div>
   </div></div></div>
 `;
@@ -148,7 +148,7 @@ const measureBill = `
       viewport: [innerWidth, innerHeight],
       view: {client: view.clientWidth, content: view.scrollWidth, box: box(view)},
       card: box(line.closest(".card")),
-      rows: [shown(document.getElementById("bill-labels")), shown(line)],
+      rows: [shown(document.getElementById("bill-labels")), shown(line), shown(document.getElementById("bill-item-1"))],
       controls: [...line.querySelectorAll("input:not([type=hidden]), select, button")].map(box),
       actions: [...line.querySelectorAll("button")].map(box),
       line: box(line),

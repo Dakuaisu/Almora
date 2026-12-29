@@ -86,7 +86,7 @@ impl crate::Trial {
             .map(|line| line.unit_price)
             .collect();
         self.reviewed = Some(SaleIntent {
-            date: draft.bill_date().ok_or("Enter a valid bill date.")?,
+            date: draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?,
             paid: Money::parse_rupees(&terms.paid).map_err(refusal)?,
             draft,
             prices,
@@ -331,7 +331,7 @@ impl crate::Trial {
             return Ok(None);
         }
         let sale = SaleIntent {
-            date: draft.bill_date().ok_or("Enter a valid bill date.")?,
+            date: draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?,
             paid,
             draft,
             prices,
@@ -409,6 +409,28 @@ pub fn sales_filter(
         trial.require(alm_core::permissions::Capability::Sales)?;
         trial.sales_filter = filter;
         Ok(())
+    })
+}
+
+/// The search as it is typed, or a date as it is changed: the cards and the list alone.
+#[tauri::command(async)]
+pub fn sales_filter_live(
+    state: State<'_, AppState>,
+    terms: views::SalesFilter,
+) -> Result<String, String> {
+    let filter = terms.checked().map_err(refusal)?;
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::Sales)?;
+        trial.sales_filter = filter;
+        let rows = trial.screen_rows(trial.held_stored());
+        views::sales_list(
+            rows,
+            &trial.posted,
+            role,
+            &trial.sales_filter,
+            trial.today()?,
+        )
+        .map_err(refusal)
     })
 }
 

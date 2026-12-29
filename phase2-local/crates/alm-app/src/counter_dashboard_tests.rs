@@ -95,12 +95,12 @@ fn order(trial: &mut Trial) {
         .unwrap();
 }
 
-fn cmd<'a>(state: &'a AppState, name: &str) -> State<'a, AppState> {
+pub(crate) fn cmd<'a>(state: &'a AppState, name: &str) -> State<'a, AppState> {
     State::for_test(state, name).unwrap()
 }
 
 /// The dialog a page holds, or nothing.
-fn dialog(html: &str) -> &str {
+pub(crate) fn dialog(html: &str) -> &str {
     html.split_once(r#"<template id="screen-modal">"#)
         .map_or("", |(_, rest)| rest.split_once("</template>").unwrap().0)
 }
@@ -249,7 +249,7 @@ fn the_dashboard_names_the_shop_and_the_period() {
 }
 
 /// Two bills and a payment today, one bill yesterday.
-fn busy_shop(root: &Root) -> Trial {
+pub(crate) fn busy_shop(root: &Root) -> Trial {
     let mut trial = shop(root, at(12, 0));
     let sales = [
         (

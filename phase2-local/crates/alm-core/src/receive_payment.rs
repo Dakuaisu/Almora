@@ -28,7 +28,7 @@ impl SaveError {
     }
 }
 
-/// Focused-input model; sorting is Rust string ordering, not browser collation.
+/// Focused-input model; the suggestions come by name.
 #[derive(Default)]
 pub struct ReceivePayment<'a> {
     pub text: &'a str,
@@ -59,7 +59,7 @@ impl<'a> ReceivePayment<'a> {
             .filter(|customer| customer.name.to_lowercase().contains(&query))
             .collect();
         self.suggestions
-            .sort_by(|left, right| left.name.cmp(&right.name));
+            .sort_by(|left, right| crate::compare_names(&left.name, &right.name));
         self.suggestions.truncate(40);
         let mut exact = customers.iter().filter(|customer| customer.name == trimmed);
         self.chosen = match (exact.next(), exact.next()) {

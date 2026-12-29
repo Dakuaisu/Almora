@@ -2,7 +2,7 @@
 // No prices, totals, validation or state live here. Generic behaviours, all driven by markup
 // Rust renders: <template id="screen-modal"> (data-dismiss), data-live forms (data-flush),
 // data-search inputs, data-copy, data-set buttons, data-upper and data-select boxes, data-focus,
-// data-keep, data-drop and data-once.
+// data-keep, data-drop, data-once, data-list and data-leaving.
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -232,6 +232,20 @@ async function syncNow(manual = false) {
   }
 }
 
+// The value of data-list names what a list shows (its search). Drawn again under the same name it
+// keeps its place; under another it starts at its top.
+const lists = () => [...(view.querySelectorAll?.("[data-list]") ?? [])];
+function listPlaces() {
+  const places = lists().map((list) => [list.dataset.list, list.scrollTop, list.scrollLeft]);
+  return () => {
+    for (const list of lists()) {
+      const [, top, left] = places.find(([name]) => name === list.dataset.list) ?? [null, 0, 0];
+      list.scrollTop = top;
+      list.scrollLeft = left;
+    }
+  };
+}
+
 // Shows a screen Rust rendered (or the error it refused with).
 async function show(pending, asked = typing, source, options = {}) {
   try {
@@ -245,6 +259,7 @@ async function show(pending, asked = typing, source, options = {}) {
     const hadModal = Boolean(overlay?.classList.contains("show"));
     const innerScroll = [...(view.querySelectorAll?.(".tbl-wrap, #rate-picker") ?? [])]
       .map((el) => [el.scrollTop, el.scrollLeft]);
+    const keepPlaces = listPlaces();
     const dialog = mount?.querySelector(".modal .body");
     const [title, scrolled] = [dialog?.parentNode?.ariaLabel, dialog?.scrollTop];
     collapseSearch();
@@ -292,6 +307,7 @@ async function show(pending, asked = typing, source, options = {}) {
         nextInner[i].scrollLeft = innerScroll[i][1];
       }
     }
+    if (current === from) keepPlaces();
     const again = mount?.querySelector(".modal .body");
     if (scrolled && again?.parentNode?.ariaLabel === title) again.scrollTop = scrolled;
     refusal?.remove?.();
@@ -300,6 +316,10 @@ async function show(pending, asked = typing, source, options = {}) {
     moveEdits();
     if (!options.force) enter(current === from && focusId);
     for (const typed of late) putBack(typed);
+    // A row Rust lets go of (data-leaving) stays only if something typed meanwhile is back in it.
+    for (const row of view.querySelectorAll?.("[data-leaving]") ?? []) {
+      if (![...unsent.keys()].some((id) => row.contains(document.getElementById(id)))) row.remove();
+    }
     return true;
   } catch (error) {
     const { id, text } = refusalOf(error);
@@ -318,8 +338,18 @@ async function show(pending, asked = typing, source, options = {}) {
 function enter(focusId) {
   const root = overlay?.classList.contains("show") ? mount : view;
   const left = focusId ? document.getElementById(focusId) : null;
-  const box = root?.querySelector("[data-focus]") ?? (root?.contains?.(left) ? left : null);
-  box?.focus?.();
+  const next = root?.querySelector("[data-focus]");
+  if (next) next.focus?.();
+  else if (root?.contains?.(left)) refocus(left);
+}
+
+// A suggestion list opens when its box is entered (the HTML's `autocomplete`, L1646), not when
+// the page itself puts the focus back.
+let putting = false;
+function refocus(box) {
+  putting = true;
+  box.focus?.();
+  putting = false;
 }
 
 // A page with #printable prints as the HTML's print windows do: the app's styles are for the
@@ -695,10 +725,12 @@ function drawParts(parts, html) {
   const { id: focusId, value: text, selectionStart: start, selectionEnd: end } = focused ?? {};
   const searching = openSearch && openSearch.input === focused;
   const kept = [...unsent].filter(([id]) => parts.some(([old]) => old.contains?.(document.getElementById(id))));
+  const keepPlaces = listPlaces();
   for (const [old, part] of parts) {
     if (part) old.replaceWith(part);
     else old.outerHTML = html;
   }
+  keepPlaces();
   for (const [id, typed] of kept) {
     const box = document.getElementById(id);
     if (box) box.value = typed.text;
@@ -717,7 +749,7 @@ function drawParts(parts, html) {
       if (again.value === text) again.value = shown;
     });
   }
-  again.focus();
+  refocus(again);
   // A box entered with Tab is selected whole, so that typing replaces it.
   select(again, start, text && start === 0 && end === text.length ? again.value.length : end);
   if (searching) startSearch(again);
@@ -758,7 +790,7 @@ function putBack({ id, text, start, end, others, focused }) {
   if (!box || otherFields(box) !== others) return;
   box.value = text;
   if (focused && (!overlay?.classList.contains("show") || overlay?.contains?.(box))) {
-    box.focus();
+    refocus(box);
     select(box, start, end);
     if (box.dataset?.search) startSearch(box);
   }
@@ -849,7 +881,7 @@ function pick(option) {
   if (!search || !search.list.contains(option)) return;
   if (search.input.value !== search.query) return collapseSearch();
   const form = option.closest("form");
-  if (document.activeElement === option) search.input.focus();
+  if (document.activeElement === option) refocus(search.input);
   collapseSearch();
   const hidden = [];
   for (const [name, value] of new URLSearchParams(option.dataset.fill)) {
@@ -985,7 +1017,7 @@ function onSearchKey(event) {
   if ((event.key === "Escape" || event.key === "Tab") && search) {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (search.list.contains(event.target)) search.input.focus();
+      if (search.list.contains(event.target)) refocus(search.input);
     }
     return collapseSearch();
   }
@@ -998,7 +1030,7 @@ function onSearchKey(event) {
   const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
   if (!direction) return;
   event.preventDefault();
-  if (event.target !== input) input.focus();
+  if (event.target !== input) refocus(input);
   if (!search?.list.children.length || search.query !== input.value) {
     return startSearch(input, { direction });
   }
@@ -1103,8 +1135,9 @@ app.addEventListener("mousedown", (event) => {
 });
 app.addEventListener("focusout", onFocusOut);
 // The HTML's rate and quantity boxes select what they hold when entered (L3718).
-app.addEventListener("focusin", (event) => {
-  if (event.target.dataset?.select !== undefined) event.target.select?.();
+app.addEventListener("focusin", ({ target: box }) => {
+  if (box.dataset?.select !== undefined) box.select?.();
+  if (box.dataset?.search && !putting && openSearch?.input !== box) startSearch(box);
 });
 document.addEventListener("compositionstart", (event) => {
   const mode = event.target.getAttribute?.("inputmode");

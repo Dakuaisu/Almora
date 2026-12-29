@@ -9,6 +9,7 @@ pub mod draft_entry;
 mod draft_store;
 mod drafts;
 pub mod legacy;
+mod name_order;
 pub mod permissions;
 pub mod preferences;
 pub mod projection;
@@ -26,6 +27,7 @@ pub use drafts::{
     CrateComponent, CrateRow, DraftCustomer, DraftCustomerId, DraftId, DraftLine, InvalidDraftId,
     ProductId, ProvisionalDraft, SaleUnit,
 };
+pub use name_order::compare_names;
 
 /// Amount in minor currency units; a profit may be negative.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

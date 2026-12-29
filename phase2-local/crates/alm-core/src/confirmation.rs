@@ -84,8 +84,8 @@ pub use customer_accounts::{
 pub use customer_ageing::{AgeingBucket, AgeingReport, AgeingRow};
 pub use customer_opening::{OpeningBalance, OpeningLedger, OpeningLedgerEntry, OpeningLedgerKind};
 pub use dashboard::{
-    ChartPoint, CollectedNote, CollectedRow, DashboardInsights, Delta, Donut, DonutSlice,
-    LineChart, ProfitBreakdown, ProfitRow, TopProduct,
+    ChartPoint, CollectedBreakdown, CollectedNote, CollectedRow, DashboardInsights, Delta, Donut,
+    DonutSlice, LineChart, ProfitBreakdown, ProfitRow, TopProduct,
 };
 pub use dashboard::{
     Dashboard, DashboardDetail, DashboardError, DashboardPeriod, DashboardReceiptId,

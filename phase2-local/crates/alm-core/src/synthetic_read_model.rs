@@ -136,16 +136,16 @@ impl BusinessProfile {
         crate::Money::from_minor_units(self.loading_charge_minor)
     }
 
-    /// The seller header (name, tagline, address, mobile): each saved field, or the given
-    /// fallback while the field is blank.
-    pub fn header<'a>(&'a self, fallback: [&'a str; 4]) -> [&'a str; 4] {
-        let pick = |own: &'a str, other: &'a str| if own.trim().is_empty() { other } else { own };
-        [
-            pick(&self.name, fallback[0]),
-            pick(&self.tagline, fallback[1]),
-            pick(&self.address, fallback[2]),
-            pick(&self.mobile, fallback[3]),
-        ]
+    /// The seller header (name, tagline, address, mobile) as saved: a blank field stays blank, so
+    /// nothing goes out under another shop's name (L4282-4286, L4462).
+    pub fn header(&self) -> [&str; 4] {
+        [&self.name, &self.tagline, &self.address, &self.mobile].map(|own| {
+            if own.trim().is_empty() {
+                ""
+            } else {
+                own.as_str()
+            }
+        })
     }
 
     pub fn estimate_lines(&self) -> Vec<String> {
@@ -377,13 +377,10 @@ mod settings_tests {
         assert_eq!(saved.loading_charge().minor_units(), 150);
         assert_eq!(saved.shows(), (false, true));
         assert_eq!(
-            saved.header(["a", "b", "c", "d"]),
+            saved.header(),
             ["ALM Test", "Cold drinks", "Line 1\nLine 2", "9000000000"]
         );
-        assert_eq!(
-            BusinessProfile::default().header(["a", "b", "c", "d"]),
-            ["a", "b", "c", "d"]
-        );
+        assert_eq!(BusinessProfile::default().header(), ["", "", "", ""]);
         let json = serde_json::to_string(&saved).unwrap();
         let back: BusinessProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, saved);

@@ -4,6 +4,9 @@
 
 /// The HTML's toast for a bill or form row without an item or quantity (`saveBill`).
 pub(crate) const NO_ITEM: &str = "Add at least one item with quantity";
+/// The HTML's toasts for a bill without a customer or a date (`saveBill`).
+pub(crate) const NO_CUSTOMER: &str = "Choose a customer (or 'Local - Neighbor')";
+pub(crate) const NO_BILL_DATE: &str = "Pick the bill date";
 /// The HTML's toast for a missing or invalid amount; also what a refused amount reads as.
 pub(crate) const ENTER_AMOUNT: &str = "Enter amount";
 pub(crate) const PAYMENT_MODE: &str = "Choose the Payment Mode: Cash, Online or Credit.";
@@ -21,7 +24,7 @@ fn wording(token: &str) -> Option<&'static str> {
         "MissingCustomerName" | "MissingCustomer" | "PickCustomer" | "Customer" => {
             "Pick a customer"
         }
-        "MissingBillDate" | "Date" => "Pick the bill date",
+        "MissingBillDate" | "Date" => NO_BILL_DATE,
         "MissingDate" | "MissingSaleDate" | "DateOutOfRange" => "Pick the date",
         "InvalidGstin" => "GSTIN must be exactly 15 characters",
         "InvalidEway" => "E-Way Bill number must be 12 digits",
@@ -159,7 +162,7 @@ fn reason(text: &str) -> Option<&'static str> {
     } else if text.contains("order date") {
         "Pick the order date"
     } else if text.contains("date") {
-        "Pick the bill date"
+        NO_BILL_DATE
     } else if text.contains("stale") {
         "Prices, stock or the bill changed since this was reviewed — review it again."
     } else if text.contains("posted") {

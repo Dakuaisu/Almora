@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
-use alm_core::confirmation::{ConfirmationFixture, StockCounts, StockLotsError, StockStatus};
-use alm_core::projection::{ProjectedStock, ProjectionSnapshot};
+use alm_core::confirmation::{
+    ConfirmationError, ConfirmationFixture, StockCounts, StockLotsError, StockStatus,
+};
+use alm_core::projection::{ProjectedStock, ProjectionSnapshot, StockView};
 use alm_core::{ProductId, Role};
 
+use super::widgets::live_search;
 use super::{denied, kpi, money_r};
 use crate::gst_print::{esc, indian_digits};
 use crate::quantity_display::{packet_ratio, signed_packets, stock_label};
@@ -140,26 +143,27 @@ pub fn stock_screen(
         "🛑",
     );
     let pill = if state.low_only { "pill on" } else { "pill" };
+    html += "</div>";
+    html += &live_search(
+        "stock",
+        [r#" style="margin-bottom:12px""#, "flex:1"],
+        "Search item…",
+        "Search item",
+        &state.query,
+    );
     let _ = write!(
         html,
-        r#"</div><form class="row" style="margin-bottom:12px" data-action="stock_filter" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search item…" aria-label="Search item" value="{}"></div><button class="btn" type="submit" name="low" value="keep">Search</button><button class="{pill}" type="submit" name="low" value="toggle">⚠️ Low/Out only</button></form>"#,
-        esc(&state.query)
+        r#"<button class="{pill}" type="submit" name="low" value="toggle">⚠️ Low/Out only</button></form>"#
     );
-    html += r#"<div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Item</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Fridge</th><th class="num">On Hand</th><th class="num">Reorder</th><th>Status</th><th class="num">Actions</th></tr></thead><tbody>"#;
-    if list.rows.is_empty() {
-        html += r#"<tr><td colspan="8"><div class="empty">🏬<br>No items</div></td></tr>"#;
-    }
-    for (row, status) in &list.rows {
-        let quantity = fixture
-            .product_stock_quantity(role, ProductId::new(row.product))
-            .map_or_else(
-                || "—".to_owned(),
-                |stock| stock_label(stock.pieces, stock.pack.into()),
-            );
-        let counted = counts.get(&row.product).copied().unwrap_or_default();
-        html += &stock_row((row, *status), role, &quantity, counted);
-    }
-    html += "</tbody></table></div>";
+    html += &rows(&list, fixture, role, state, counts);
+    // A dialog is of a product the search may have left out meanwhile.
+    let name = |id: ProductId| {
+        projected
+            .stock
+            .iter()
+            .find(|row| row.product == id.value())
+            .map_or("Product", |row| row.item.as_str())
+    };
     if state.log
         && role == Role::Owner
         && let Some(owner) = &projected.owner
@@ -168,11 +172,6 @@ pub fn stock_screen(
     }
     if let Some(id) = state.lots {
         let lots = fixture.open_stock_lots(role, id)?;
-        let name = list
-            .rows
-            .iter()
-            .find(|(row, _)| row.product == id.value())
-            .map_or("Product", |(row, _)| row.item.as_str());
         // showLots (L1339-1395): an old lot's source and first pieces are "—".
         let mut body = String::from(
             r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). Each new bill freezes its cost from these lots — e.g. 10 left @ ₹480 then 10 received @ ₹460: the next 10 sold cost ₹480 each, the following ones ₹460.</div><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th>Received</th><th>From</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
@@ -210,16 +209,56 @@ pub fn stock_screen(
         );
         html += &super::modal(
             "📅",
-            &format!("Stock Lots — {name}"),
+            &format!("Stock Lots — {}", name(id)),
             "stock_lots_close",
             true,
             &body,
         );
     }
     if let Some(id) = state.adjust {
-        html += &adjust(fixture, role, &list.rows, id)?;
+        html += &adjust(fixture, role, name(id), id)?;
     }
     Ok(html)
+}
+
+/// The list alone, drawn again as the search is typed.
+pub fn stock_list(
+    projected: &ProjectionSnapshot,
+    fixture: &ConfirmationFixture,
+    role: Role,
+    state: &StockState,
+    counts: &BTreeMap<u64, StockCounts>,
+) -> Result<String, ConfirmationError> {
+    let list = projected.stock_view_with_inventory(fixture, role, &state.query, state.low_only)?;
+    Ok(rows(&list, fixture, role, state, counts))
+}
+
+fn rows(
+    list: &StockView<'_>,
+    fixture: &ConfirmationFixture,
+    role: Role,
+    state: &StockState,
+    counts: &BTreeMap<u64, StockCounts>,
+) -> String {
+    let mut html = format!(
+        r#"<div id="stock-list" class="tbl-wrap" style="max-height:56vh" data-list="{} {}"><table><thead><tr><th>Item</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Fridge</th><th class="num">On Hand</th><th class="num">Reorder</th><th>Status</th><th class="num">Actions</th></tr></thead><tbody>"#,
+        state.low_only,
+        esc(&state.query)
+    );
+    if list.rows.is_empty() {
+        html += r#"<tr><td colspan="8"><div class="empty">🏬<br>No items</div></td></tr>"#;
+    }
+    for (row, status) in &list.rows {
+        let quantity = fixture
+            .product_stock_quantity(role, ProductId::new(row.product))
+            .map_or_else(
+                || "—".to_owned(),
+                |stock| stock_label(stock.pieces, stock.pack.into()),
+            );
+        let counted = counts.get(&row.product).copied().unwrap_or_default();
+        html += &stock_row((row, *status), role, &quantity, counted);
+    }
+    html + "</tbody></table></div>"
 }
 
 fn stock_row(
@@ -257,17 +296,13 @@ fn stock_row(
 fn adjust(
     fixture: &ConfirmationFixture,
     role: Role,
-    rows: &[(&alm_core::projection::ProjectedStock, StockStatus)],
+    name: &str,
     id: ProductId,
 ) -> Result<String, StockLotsError> {
     let count = fixture
         .open_physical_count(role, id)
         .map_err(|_| StockLotsError::ProductNotFound)?;
     let pack = NonZeroU64::new(u64::from(count.pack)).ok_or(StockLotsError::ProductNotFound)?;
-    let name = rows
-        .iter()
-        .find(|(row, _)| row.product == id.value())
-        .map_or("Product", |(row, _)| row.item.as_str());
     let mut reasons = String::new();
     for (code, label) in [
         ("count", "Count correction"),

@@ -8,9 +8,10 @@ use alm_core::confirmation::owner_billing::{BalanceSide, BillingDirectory, Custo
 use alm_core::confirmation::{
     ConfirmationError, ConfirmationFixture, CustomerLedgerKind, OpeningLedgerKind, ReceiptMode,
 };
-use alm_core::projection::ProjectionSnapshot;
+use alm_core::projection::{CustomerView, ProjectionSnapshot};
 use alm_core::{DraftCustomerId, Money, Role};
 
+use super::widgets::live_search;
 use super::{denied, kpi, money_r};
 use crate::gst_print::esc;
 
@@ -75,7 +76,7 @@ impl CustomersState {
     fn filter(&self) -> CustomerFilter {
         if self.due_only {
             CustomerFilter::Due
-        } else if self.query.trim().is_empty() {
+        } else if self.query.is_empty() {
             CustomerFilter::All
         } else {
             CustomerFilter::Name(self.query.clone())
@@ -127,12 +128,49 @@ pub fn customers_screen(
         "on file",
         "👥",
     );
-    let _ = write!(
-        html,
-        r#"</div><form class="row" style="margin-bottom:12px" data-action="customers_filter" data-payload="terms"><div class="search" style="flex:1"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search customers…" aria-label="Search customers by name or mobile" value="{}"></div><button class="btn" type="submit" name="mode" value="search">Search</button><button class="pill" type="submit" name="mode" value="due">Only Due</button><button class="pill" type="submit" name="mode" value="all">All</button></form>"#,
+    html += "</div>";
+    html += &live_search(
+        "customers",
+        [r#" style="margin-bottom:12px""#, "flex:1"],
+        "Search customers…",
+        "Search customers by name or mobile",
+        &state.query,
+    );
+    html += r#"<button class="pill" type="submit" name="mode" value="due">Only Due</button><button class="pill" type="submit" name="mode" value="all">All</button></form>"#;
+    html += &list(&book, role, state);
+    if let (Some(form), Some(id)) = (&state.form, &state.delete) {
+        html += &super::confirm_dialog(
+            &format!("Delete {}?", form.opened_name),
+            "Their sales history stays but contact is removed.",
+            "customer_delete_close",
+            &format!(r#"data-action="customer_delete" data-id="{}""#, esc(id)),
+        );
+    } else if let Some(form) = &state.form {
+        html += &customer_form(form, role);
+    }
+    if let Some(open) = &state.open {
+        let over = ("customers", "customer_close");
+        html += &customer_ledger(projected, fixture, directory, role, open, over)?;
+    }
+    Ok(html)
+}
+
+/// The list alone, drawn again as the search is typed.
+pub fn customers_list(
+    projected: &ProjectionSnapshot,
+    role: Role,
+    state: &CustomersState,
+) -> Result<String, ConfirmationError> {
+    let book = projected.customer_view(role, &state.filter())?;
+    Ok(list(&book, role, state))
+}
+
+fn list(book: &CustomerView<'_>, role: Role, state: &CustomersState) -> String {
+    let mut html = format!(
+        r#"<div id="customers-list" class="tbl-wrap" style="max-height:56vh" data-list="{} {}"><table><thead><tr><th>Name</th><th>Mobile</th><th>Address</th><th class="num">Balance</th><th class="num">Actions</th></tr></thead><tbody>"#,
+        state.due_only,
         esc(&state.query)
     );
-    html += r#"<div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Name</th><th>Mobile</th><th>Address</th><th class="num">Balance</th><th class="num">Actions</th></tr></thead><tbody>"#;
     if book.rows.is_empty() {
         html += r#"<tr><td colspan="5"><div class="empty">👥<br>No customers</div></td></tr>"#;
     }
@@ -179,22 +217,7 @@ pub fn customers_screen(
             address = esc(&customer.address()),
         );
     }
-    html += "</tbody></table></div>";
-    if let (Some(form), Some(id)) = (&state.form, &state.delete) {
-        html += &super::confirm_dialog(
-            &format!("Delete {}?", form.opened_name),
-            "Their sales history stays but contact is removed.",
-            "customer_delete_close",
-            &format!(r#"data-action="customer_delete" data-id="{}""#, esc(id)),
-        );
-    } else if let Some(form) = &state.form {
-        html += &customer_form(form, role);
-    }
-    if let Some(open) = &state.open {
-        let over = ("customers", "customer_close");
-        html += &customer_ledger(projected, fixture, directory, role, open, over)?;
-    }
-    Ok(html)
+    html + "</tbody></table></div>"
 }
 
 /// `openCustomer`: the customer's ledger over the screen `from`, which `close` returns to.

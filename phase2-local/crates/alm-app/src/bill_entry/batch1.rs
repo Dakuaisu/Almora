@@ -106,7 +106,7 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
     let sales = trial.render("sales").unwrap();
     assert!(sales.contains("<b>#1</b>"));
     assert!(
-        sales.contains(r#"<td class="num">₹241</td><td class="num neg">₹191</td>"#),
+        sales.contains(r#"<td class="num">₹241</td><td class="num neg" title="Customer's current balance (all bills &amp; payments)">₹191</td>"#),
         "{sales}"
     );
 

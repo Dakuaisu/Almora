@@ -620,6 +620,80 @@ fn editing_a_posted_bill_leaves_the_new_bill_draft_untouched() {
     assert_eq!(trial.current, building);
 }
 
+/// `saveBill` (L4026-4038): the items, then the customer, then the date.
+#[test]
+fn edit_bill_asks_for_the_items_then_the_customer_then_the_date() {
+    let root = Root::new("edit-order");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let id = post(&mut trial, 2, "50");
+    let bill = id.to_string();
+    trial.sale_edit_open(id).unwrap();
+    let mut ask = |intent: &str, customer: &str, date: &str| {
+        trial.sale_edit_save(map(&[
+            ("id", &bill),
+            ("intent", intent),
+            ("customer", ""),
+            ("customer_q", customer),
+            ("date", date),
+        ]))
+    };
+    let no_customer = "Select a listed customer.";
+    let no_date = "FIELD\tedit-date\tPick the bill date";
+    assert_eq!(ask("save", "Bina", "").unwrap_err(), no_customer);
+    assert_eq!(ask("save", "Synthetic Customer", "").unwrap_err(), no_date);
+    ask("remove:0", "Synthetic Customer", DATE).unwrap();
+    for (customer, date) in [("Bina", ""), ("Synthetic Customer", DATE)] {
+        assert_eq!(
+            ask("save", customer, date).unwrap_err(),
+            crate::refusals::NO_ITEM
+        );
+    }
+}
+
+/// `showCustBal` (L3506-3515) in Edit Bill: the phone, the old balance without this bill and
+/// the customers of the same name; both roles see it.
+#[test]
+fn edit_bill_notes_the_customers_phone_old_balance_and_namesakes() {
+    let root = Root::new("edit-note");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    post(&mut trial, 2, "50");
+    let id = post(&mut trial, 1, "0");
+    for owner in [true, false] {
+        trial.set_owner(owner).unwrap();
+        trial.render("sales").unwrap();
+        // A second customer of the name, as legacy data can hold (the authority adds none).
+        let mut twin = trial.directory.customers[0].clone();
+        assert_eq!(twin.id, CUSTOMER);
+        twin.id = "twin-customer".into();
+        let twin_id = alm_core::DraftCustomerId::new(twin.id.clone());
+        let held = &mut trial.posted.fixture;
+        held.register_customer(Role::Owner, &twin_id).unwrap();
+        trial.directory.customers.push(twin);
+        trial.sale_edit_open(id).unwrap();
+        let note = |html: &str| -> String {
+            let note = html
+                .split_once(r#"<div class="help" id="edit-note">"#)
+                .unwrap()
+                .1;
+            let note = note.split_once("</div>").unwrap().0;
+            // A phone has its picture before it.
+            note.split_once("</svg>")
+                .map_or_else(|| note.to_owned(), |(_, phone)| format!("☎{phone}"))
+        };
+        let listed = r#"☎ 90000 00001 · <b class="neg">Old balance: ₹191</b> · <b class="neg">2 customers have this name — check the mobile</b>"#;
+        assert_eq!(note(&trial.draw("sales").unwrap()), listed, "owner {owner}");
+        let mut typed = |name: &str, id: &str| {
+            let body = trial
+                .sale_edit_live(&map(&[("customer", id), ("customer_q", name)]))
+                .unwrap();
+            note(&body)
+        };
+        assert_eq!(typed("Bina", ""), "New / cash customer (not in list)");
+        assert_eq!(typed("Synthetic Market", MARKET), "No old balance");
+        assert_eq!(typed("Synthetic Customer", CUSTOMER), listed);
+    }
+}
+
 /// Review 5: a name typed over the bill's customer names the customer Save keeps; a name that
 /// names no one stays in the box, and Save refuses it.
 #[test]

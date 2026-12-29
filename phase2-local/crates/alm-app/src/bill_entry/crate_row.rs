@@ -79,7 +79,9 @@ impl Trial {
         self.edit_bill(|draft| {
             draft.add_crate_row(row);
             Ok(true)
-        })
+        })?;
+        self.bill_rows.give_place();
+        Ok(())
     }
 
     #[cfg(test)]
@@ -199,9 +201,9 @@ impl Trial {
             if alm_core::confirmation::is_walk_in(draft.customer()) {
                 return Err(alm_core::confirmation::WALK_IN_ITEMS_ONLY.into());
             }
-            return Err("Select a connected customer.".into());
+            return Err(crate::refusals::NO_CUSTOMER.into());
         };
-        let date = draft.bill_date().ok_or("Enter a valid bill date.")?;
+        let date = draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?;
         let paid = Money::parse_rupees(if paid.trim().is_empty() {
             "0"
         } else {

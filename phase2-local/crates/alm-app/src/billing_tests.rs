@@ -284,7 +284,7 @@ fn sales_balance_column_shows_the_core_balance_side() {
     )
     .unwrap();
     // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
-    assert!(html.contains(r#"<span class="tag cash">Cash</span></td><td class="num">₹121</td><td class="num neg">₹101</td>"#), "{html}");
+    assert!(html.contains(r#"<span class="tag cash">Cash</span></td><td class="num">₹121</td><td class="num neg" title="This bill's balance (guest / not in customer list)">₹101</td>"#), "{html}");
     crate::receipts::save(
         &mut fixture,
         &directory(),
@@ -309,7 +309,7 @@ fn sales_balance_column_shows_the_core_balance_side() {
     )
     .unwrap();
     assert!(
-        html.contains(r#"<td class="num pos">₹50 adv</td>"#),
+        html.contains(r#"<td class="num pos" title="This bill's balance (guest / not in customer list)">₹50 adv</td>"#),
         "{html}"
     );
 }

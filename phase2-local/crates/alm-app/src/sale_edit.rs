@@ -212,7 +212,7 @@ impl Trial {
                 Ok(date) => next.edit.date = date,
                 Err(_) => fail(
                     strict,
-                    &crate::field_error("edit-date", "Enter a valid bill date."),
+                    &crate::field_error("edit-date", crate::refusals::NO_BILL_DATE),
                 )?,
             }
         }
@@ -390,9 +390,6 @@ impl Trial {
                 "Enter the loading charge in rupees per packet.",
             )
         })?;
-        if edit.lines.is_empty() && edit.crates.is_empty() {
-            return Err("Add at least one item with quantity".into());
-        }
         Ok((copy.id, edit))
     }
 
@@ -424,6 +421,11 @@ impl Trial {
             _ => None,
         };
         let saving = intent == "save";
+        // `saveBill` asks for the items before the customer and the date (L4026-4038).
+        let bill = &self.sale_edit_copy()?.edit;
+        if saving && bill.lines.is_empty() && bill.crates.is_empty() {
+            return Err(crate::refusals::NO_ITEM.into());
+        }
         self.sale_edit_apply(&terms, saving, skip)?;
         let copy = self.sale_edit_copy()?;
         match intent.split_once(':') {
@@ -557,6 +559,7 @@ impl Trial {
         self.sale_edit_reprice();
         let focus_line = self.sale_edit_copy()?.focus_line.take();
         let old = self.sale_edit_old_balance();
+        let note = self.sale_edit_note(old);
         let crates = self.bill_crates();
         let copy = self.sale_edit_copy()?.clone();
         Ok(views::sale_edit_form(&views::SaleEditView {
@@ -566,6 +569,7 @@ impl Trial {
             role,
             copy: &copy,
             old,
+            note,
             crates: &crates,
             focus_line,
         }))
@@ -586,6 +590,7 @@ impl Trial {
         self.sale_edit_copy()?;
         self.sale_edit_reprice();
         let old = self.sale_edit_old_balance();
+        let note = self.sale_edit_note(old);
         let crates = self.bill_crates();
         let copy = self.sale_edit_copy()?.clone();
         Ok(views::sale_edit_body(&views::SaleEditView {
@@ -595,6 +600,7 @@ impl Trial {
             role,
             copy: &copy,
             old,
+            note,
             crates: &crates,
             focus_line: None,
         }))
@@ -620,6 +626,15 @@ impl Trial {
         } else {
             balance
         }))
+    }
+
+    fn sale_edit_note(&self, old: Option<Money>) -> Option<views::BillCustomerNote> {
+        match (&self.bill_edit.as_ref()?.edit.customer, old) {
+            (DraftCustomer::Selected { id, name }, Some(old)) => {
+                Some(self.customer_note(id.value(), name, old))
+            }
+            _ => None,
+        }
     }
 
     /// Listed customers only: an edit never turns a bill into a walk-in (DEC-038).
@@ -668,30 +683,7 @@ impl Trial {
     }
 
     pub(crate) fn sale_edit_item_search(&self, q: &str) -> String {
-        let found = match self.manager_catalog() {
-            Some(catalog) => {
-                alm_core::confirmation::owner_billing::BillingDirectory::search_catalog(catalog, q)
-            }
-            None => self.directory.search_products(self.drafting(), q),
-        };
-        let ids: Vec<String> = found.iter().map(|(id, _)| id.to_string()).collect();
-        let fills: Vec<_> = found
-            .iter()
-            .zip(&ids)
-            .map(|((_, name), id)| [("add_product", id.as_str()), ("add_q", *name)])
-            .collect();
-        views::search_options(
-            &found
-                .iter()
-                .zip(&fills)
-                .map(|((_, name), fill)| views::SearchOption {
-                    fill,
-                    label: name,
-                    sub: "",
-                    submit: Some("add"),
-                })
-                .collect::<Vec<_>>(),
-        )
+        self.bill_item_options(q, ["add_product", "add_q"])
     }
 
     /// Cancel opens the HTML's dialog, which asks for an optional Reason.

@@ -59,13 +59,13 @@ impl ConfirmationFixture {
         role: Role,
         query: &str,
     ) -> Result<ManualGodownList<'_>, ManualGodownError> {
-        let needle = query.trim().to_lowercase();
+        let needle = query.to_lowercase();
         let mut rows: Vec<_> = self
             .open_manual_godown(role)?
             .into_iter()
             .filter(|row| row.item.to_lowercase().contains(&needle))
             .collect();
-        rows.sort_by(|a, b| a.item.cmp(&b.item));
+        rows.sort_by(|a, b| crate::compare_names(&a.item, &b.item));
         let total_cases = rows.iter().map(|row| u64::from(row.cases.get())).sum();
         Ok(ManualGodownList { rows, total_cases })
     }
@@ -170,8 +170,13 @@ mod list_tests {
         }
         let list = fixture.manual_godown_list(Role::Owner, "SYNTH").unwrap();
         let rows: Vec<_> = list.rows.iter().map(|row| row.item.as_str()).collect();
-        assert_eq!(rows, ["Synthetic Soda", "synthetic lime"]);
+        assert_eq!(rows, ["synthetic lime", "Synthetic Soda"]);
         assert_eq!(list.total_cases, 11);
+        // The search is used as typed: a space at its end is looked for too.
+        let typed = fixture.manual_godown_list(Role::Owner, "synthetic ");
+        assert_eq!(typed.unwrap().rows.len(), 2);
+        let typed = fixture.manual_godown_list(Role::Owner, "ice ");
+        assert!(typed.unwrap().rows.is_empty());
         assert_eq!(fixture.product_stock(ProductId::new(2)), Some(40));
         // DEC-034: a Manager keeps the manual list too.
         assert_eq!(fixture.manual_godown_list(Role::Manager, "SYNTH"), Ok(list));

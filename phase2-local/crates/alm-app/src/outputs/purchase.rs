@@ -28,6 +28,7 @@ impl Trial {
     pub(crate) fn archived_orders(&self) -> Result<Vec<ArchivedPurchaseOrder>, String> {
         let role = self.require_owner()?;
         let displays = self.purchase_displays();
+        let business = business_of(self.shop.business_profile(role).map_err(refusal)?);
         let orders = self.posted.purchase_orders(role).map_err(refusal)?;
         let mut archived = Vec::new();
         for row in self.posted.purchase_order_list(role).map_err(refusal)?.rows {
@@ -46,7 +47,7 @@ impl Trial {
                         order,
                         number: row.selection.number,
                         view: &view,
-                        business: business(),
+                        business,
                         products: &displays,
                     },
                 )
@@ -89,24 +90,14 @@ impl Trial {
     }
 }
 
-/// The printed order's shop details from Settings' Business Profile (`DB.meta`), each blank
-/// field falling back to the synthetic seller.
+/// The printed order's shop details from Settings' Business Profile (`DB.meta`).
 pub(crate) fn business_of(
     profile: &alm_core::synthetic_read_model::BusinessProfile,
 ) -> PurchaseBusiness<'_> {
-    let [name, _, address, mobile] =
-        profile.header([crate::SELLER.name, "", crate::SELLER.address, ""]);
+    let [name, _, address, mobile] = profile.header();
     PurchaseBusiness {
         name,
         address,
         mobile,
-    }
-}
-
-pub(crate) const fn business() -> PurchaseBusiness<'static> {
-    PurchaseBusiness {
-        name: crate::SELLER.name,
-        address: crate::SELLER.address,
-        mobile: "",
     }
 }

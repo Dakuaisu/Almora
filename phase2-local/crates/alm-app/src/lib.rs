@@ -53,6 +53,8 @@ mod image;
 mod ipc;
 mod legacy_import;
 #[cfg(test)]
+mod lists_tests;
+#[cfg(test)]
 mod manager_tests;
 mod navigation;
 #[cfg(test)]
@@ -131,9 +133,9 @@ use alm_core::{BillDate, DraftId, ProvisionalDraft, Role};
 use alm_core::{DraftCustomer, DraftLine, ProductId};
 use tauri::Manager;
 
+pub(crate) use trial::{AppState, Trial};
 #[cfg(test)]
-pub(crate) use trial::TRIAL_BILL;
-pub(crate) use trial::{AppState, SELLER, Trial};
+pub(crate) use trial::{SELLER, TRIAL_BILL};
 
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -304,6 +306,9 @@ pub fn run() {
                 bill_entry::commands::bill_add,
                 bill_entry::commands::bill_quantity,
                 bill_entry::commands::bill_remove,
+                bill_entry::blank_rows::bill_row_add,
+                bill_entry::blank_rows::bill_row_remove,
+                bill_entry::blank_rows::bill_row_typed,
                 bill_entry::commands::bill_open,
                 bill_entry::commands::bill_new,
                 bill_entry::commands::bill_new_discard,
@@ -337,6 +342,7 @@ pub fn run() {
                 billing::sale_prepare,
                 billing::sale_confirm,
                 billing::sales_filter,
+                billing::sales_filter_live,
                 billing::sale_cancel_open,
                 billing::sale_cancel,
                 billing::sale_cancel_close,
@@ -374,6 +380,7 @@ pub fn run() {
                 receipts::receipt_close,
                 receipts::receipt_live,
                 customers::customers_filter,
+                customers::customers_filter_live,
                 customers::customer_open,
                 customers::customer_close,
                 customers::customer_edit,
@@ -388,6 +395,8 @@ pub fn run() {
                 commands::dash_period,
                 commands::dash_detail,
                 commands::dash_detail_close,
+                commands::sales_detail,
+                commands::sales_detail_close,
                 commands::reports_movement,
                 commands::reports_date,
                 copy::reorder_copy_text,
@@ -399,6 +408,7 @@ pub fn run() {
                 copy::godown_item_search,
                 copy::crate_item_search,
                 stock::stock_filter,
+                stock::stock_filter_live,
                 stock::stock_lots,
                 stock::stock_lots_close,
                 stock::stock_log,
@@ -408,6 +418,7 @@ pub fn run() {
                 stock::stock_adjust_close,
                 godown::godown_save,
                 godown::godown_filter,
+                godown::godown_filter_live,
                 gst_sales::gst_new,
                 gst_sales::gst_edit,
                 gst_sales::gst_submit,
@@ -421,6 +432,7 @@ pub fn run() {
                 gst_sales::gst_view,
                 gst_sales::gst_customer_search,
                 products::products_filter,
+                products::products_filter_live,
                 products::product_new,
                 products::product_edit,
                 products::product_save,

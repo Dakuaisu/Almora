@@ -6,6 +6,7 @@ use crate::{AppState, ipc::IpcId, refusal, with};
 #[derive(serde::Deserialize)]
 pub struct Filter {
     q: String,
+    #[serde(default)]
     low: String,
 }
 
@@ -18,6 +19,18 @@ pub fn stock_filter(state: State<'_, AppState>, terms: Filter) -> Result<String,
             trial.stock.low_only = !trial.stock.low_only;
         }
         Ok(())
+    })
+}
+
+/// The search as it is typed: the list alone, still low or out only when that is on.
+#[tauri::command(async)]
+pub fn stock_filter_live(state: State<'_, AppState>, terms: Filter) -> Result<String, String> {
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::Stock)?;
+        trial.stock.query = terms.q;
+        let rows = trial.screen_rows(trial.held_stored());
+        let counts = trial.posted.stock_counts(role).map_err(refusal)?;
+        crate::views::stock_list(rows, &trial.posted, role, &trial.stock, &counts).map_err(refusal)
     })
 }
 

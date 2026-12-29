@@ -128,7 +128,7 @@ fn edited_bill_conflicting_request_and_latest_estimate_balance_reconcile() {
     );
     let sales = trial.render("sales").unwrap();
     // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
-    assert!(sales.contains(r#"<td class="muted">2 items · 5 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹429</td><td class="num neg">₹378</td>"#), "{sales}");
+    assert!(sales.contains(r#"<td class="muted">2 items · 5 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹429</td><td class="num neg" title="Customer's current balance (all bills &amp; payments)">₹378</td>"#), "{sales}");
     let close = trial
         .authority
         .cashbook_day_close(Role::Owner, date(BILL_DAY))
@@ -298,7 +298,7 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
     );
     let sales = trial.render("sales").unwrap();
     // DEC-040: the tag is the bill's Payment Mode (cash), not what is still due.
-    assert!(sales.contains(r#"<td class="muted">1 items · 3 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹354</td><td class="num neg">₹304</td>"#), "{sales}");
+    assert!(sales.contains(r#"<td class="muted">1 items · 3 pkt</td><td><span class="tag cash">Cash</span></td><td class="num">₹354</td><td class="num neg" title="Customer's current balance (all bills &amp; payments)">₹304</td>"#), "{sales}");
     trial.customers.open = Some(CUSTOMER.into());
     let customers = trial.render("customers").unwrap();
     assert!(customers.contains("\" data-from=\"customers\">Bill #1 (1 items)</button></td><td class=\"num\">₹354</td><td class=\"num pos\">₹50</td><td class=\"num neg\">₹304</td>"), "{customers}");

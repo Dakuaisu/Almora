@@ -34,6 +34,8 @@
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
+/* A card that opens a list is a button, laid out as the cards beside it. */
+button.kpi { display: flex; flex-direction: column; font: inherit; text-align: left; }
 #app :is(button, summary, input, select, textarea, a[href], [tabindex]):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;

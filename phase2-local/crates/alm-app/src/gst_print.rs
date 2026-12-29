@@ -19,17 +19,14 @@ pub struct Seller<'a> {
 }
 
 impl<'a> Seller<'a> {
-    /// Settings' Business Profile, each blank field falling back to the synthetic seller.
+    /// Settings' Business Profile.
     pub fn of(profile: &'a alm_core::synthetic_read_model::BusinessProfile) -> Self {
-        let pick = |own: &'a str, other: &'static str| {
-            if own.trim().is_empty() { other } else { own }
-        };
-        let synthetic = crate::SELLER;
+        let [name, _, address, _] = profile.header();
         Self {
-            name: pick(&profile.name, synthetic.name),
-            address: pick(&profile.address, synthetic.address),
-            fssai: pick(&profile.fssai, synthetic.fssai),
-            gstin: pick(&profile.gstin, synthetic.gstin),
+            name,
+            address,
+            fssai: &profile.fssai,
+            gstin: &profile.gstin,
         }
     }
 }

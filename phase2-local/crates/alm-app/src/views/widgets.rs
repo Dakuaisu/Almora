@@ -6,14 +6,54 @@ use alm_core::Money;
 
 /// KPI card markup from the HTML's kpi() (L2986–3001); ₹ values get the privacy class.
 pub fn kpi(class: &str, label: &str, value: &str, sub: &str, icon: &str) -> String {
+    let (class, lines) = kpi_lines(class, label, value, sub, icon);
+    format!(r#"<div class="{class}">{lines}</div>"#)
+}
+
+/// A [`kpi`] card that opens the list behind its number: `title`, and the attributes of the
+/// command it presses.
+pub fn kpi_tap(
+    class: &str,
+    (label, value, sub, icon): (&str, &str, &str, &str),
+    title: &str,
+    opens: &str,
+) -> String {
+    let (class, lines) = kpi_lines(class, label, value, sub, icon);
+    format!(
+        r#"<button class="{class} tap" type="button" title="{}" {opens}>{lines}</button>"#,
+        esc(title)
+    )
+}
+
+fn kpi_lines(class: &str, label: &str, value: &str, sub: &str, icon: &str) -> (String, String) {
     let private = if value.starts_with('₹') {
         " privcard"
     } else {
         ""
     };
+    (
+        format!("kpi {class}{private}"),
+        format!(
+            r#"<div class="ic">{icon}</div><div class="label">{label}</div><div class="val">{value}</div><div class="sub">{}</div>"#,
+            esc(sub)
+        ),
+    )
+}
+
+/// The search row over a list, sent as it is typed: `<name>_filter_live` answers with the list
+/// (`<name>-list`) alone, so the box keeps its focus, its caret and a word being composed. As the
+/// HTML's boxes stand in no form, Enter does nothing. The row stays open for its other controls:
+/// the caller ends it with `</form>`.
+pub(super) fn live_search(
+    name: &str,
+    [row, search]: [&str; 2],
+    placeholder: &str,
+    label: &str,
+    query: &str,
+) -> String {
     format!(
-        r#"<div class="kpi {class}{private}"><div class="ic">{icon}</div><div class="label">{label}</div><div class="val">{value}</div><div class="sub">{}</div></div>"#,
-        esc(sub)
+        r#"<form class="row"{row} data-action="{name}_filter" data-payload="terms" data-live="{name}_filter_live" data-target="{name}-list" data-flush><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><div class="search" style="{search}"><span class="si">🔍</span><input id="{name}-search" class="inp" name="q" placeholder="{placeholder}" aria-label="{label}" value="{}" autocomplete="off"></div>"#,
+        esc(query)
     )
 }
 
@@ -103,6 +143,16 @@ pub(super) fn search_popup(id: &str, subject: &str) -> String {
     format!(
         r#"<button class="btn sm" type="button" data-search-open aria-label="Browse {subject} suggestions" aria-controls="{id}" aria-expanded="false" aria-haspopup="listbox">Browse</button><div class="autolist" id="{id}" role="listbox" aria-label="{subject} suggestions"></div>"#
     )
+}
+
+/// A bill line's Pcs/Pkt, "—" for a product without one (L3698): the authority stores a packet
+/// of one piece as no figure.
+pub(super) fn pack_label(pack: u32) -> String {
+    if pack > 1 {
+        crate::quantity_display::indian_digits(pack.into())
+    } else {
+        "—".to_owned()
+    }
 }
 
 /// One autocomplete option (`.autolist` row): picking it fills the named form fields and, with

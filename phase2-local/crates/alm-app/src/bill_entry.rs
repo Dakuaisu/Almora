@@ -92,9 +92,14 @@ impl HeaderTyped {
     }
 }
 
-/// The item row's form: the picked product's ID (blank until an item is picked) and quantity.
+/// A blank row's form: its number, the item box, the picked product's ID (blank until an item is
+/// picked) and the quantity.
 #[derive(serde::Deserialize)]
 pub struct Line {
+    #[serde(default)]
+    row: String,
+    #[serde(default)]
+    product_q: String,
     #[serde(default)]
     product: String,
     #[serde(default)]
@@ -102,7 +107,25 @@ pub struct Line {
 }
 
 impl Line {
-    /// The picked product and its quantity; an empty row is refused in the HTML's words.
+    fn of(row: &blank_rows::BlankRow) -> Self {
+        Self {
+            row: row.number.to_string(),
+            product_q: row.item.clone(),
+            product: row.product.clone(),
+            quantity: row.quantity.clone(),
+        }
+    }
+
+    fn number(&self) -> Option<u64> {
+        self.row.trim().parse().ok()
+    }
+
+    fn wrong_quantity(&self, message: &str) -> String {
+        crate::field_error(&format!("bill-item-qty-{}", self.row.trim()), message)
+    }
+
+    /// The picked product and its quantity, 1 when none is typed (L4000); a row without an item
+    /// is refused in the HTML's words.
     pub(crate) fn picked(&self) -> Result<(ProductId, NonZeroU32), String> {
         let product = self
             .product
@@ -110,7 +133,11 @@ impl Line {
             .parse()
             .map(ProductId::new)
             .map_err(|_| crate::refusals::NO_ITEM.to_owned())?;
-        Ok((product, quantity(&self.quantity)?))
+        let quantity = match self.quantity.trim() {
+            "" => NonZeroU32::MIN,
+            text => quantity(text).map_err(|message| self.wrong_quantity(&message))?,
+        };
+        Ok((product, quantity))
     }
 }
 
@@ -270,6 +297,12 @@ impl Trial {
             .collect();
         let crates = self.bill_crates();
         let focus_line = self.bill_focus_line.take();
+        let focus_row = self.bill_rows.take_focus();
+        if let Some((draft, _)) = &self.current
+            && !has_rows(draft)
+        {
+            self.bill_rows.at_least_one();
+        }
         let (posts_at, shown_prices) = {
             let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
             let priced = (self.role() == alm_core::Role::Manager && *saved)
@@ -297,24 +330,12 @@ impl Trial {
         let customer_note = if self.manager_customers().is_none()
             && let alm_core::DraftCustomer::Selected { id, name } = draft.customer()
         {
-            let mobile = self
-                .directory
-                .customer(self.drafting(), id.value())
-                .map_or_else(|_| String::new(), |c| c.mobile);
-            let twins = self
-                .directory
-                .customers(self.drafting())
-                .filter(|c| c.name == *name)
-                .count();
-            Some(views::BillCustomerNote {
-                mobile,
-                balance: self.customer_balance_for_picker(id.value()),
-                twins,
-            })
+            let balance = self.customer_balance_for_picker(id.value());
+            Some(self.customer_note(id.value(), name, balance))
         } else {
             None
         };
-        Ok(views::bill_screen(&views::BillView {
+        let html = views::bill_screen(&views::BillView {
             authority: self.drafting(),
             directory: &self.directory,
             draft,
@@ -328,7 +349,32 @@ impl Trial {
             customer_note,
             entered: self.entered,
             focus_line,
-        }) + &self.crate_builder_modal(false)?)
+            rows: self.bill_rows.rows(),
+            focus_row,
+        });
+        self.bill_rows.drawn();
+        Ok(html + &self.crate_builder_modal(false)?)
+    }
+
+    /// A chosen customer's mobile, `balance` and the customers of the same name (`showCustBal`).
+    pub(crate) fn customer_note(
+        &self,
+        id: &str,
+        name: &str,
+        balance: alm_core::Money,
+    ) -> views::BillCustomerNote {
+        views::BillCustomerNote {
+            mobile: self
+                .directory
+                .customer(self.drafting(), id)
+                .map_or_else(|_| String::new(), |c| c.mobile),
+            balance,
+            twins: self
+                .directory
+                .customers(self.drafting())
+                .filter(|c| c.name == name)
+                .count(),
+        }
     }
 
     /// Live row edit: applies the row like `bill_quantity` and returns `#bill-body`.
@@ -401,6 +447,8 @@ impl Trial {
             customer_note: None,
             entered: self.entered,
             focus_line: None,
+            rows: self.bill_rows.rows(),
+            focus_row: None,
         }) + views::bill_status(*saved))
     }
     pub(super) fn fresh_bill(&mut self, saved_ids: &[DraftId]) -> Result<(), String> {
@@ -430,6 +478,7 @@ impl Trial {
         self.bill_auto_date = Some(date);
         self.shown_post_prices = None;
         self.bill_focus_line = None;
+        self.bill_rows.clear();
         self.posting.invalidate();
         Ok(())
     }
@@ -455,13 +504,31 @@ impl Trial {
             return Err(crate::trial::REVOKED.into());
         }
         self.follow_rename()?;
-        let customer = self
-            .box_customer(&header.customer, header.customer_q.as_deref(), true)
-            .ok_or("Select a connected customer.")?;
+        let saving = matches!(header.intent, Intent::Save);
+        if saving {
+            self.bill_rows_fill()?;
+            // `saveBill` (L4026-4038) asks for the items, the customer and the date, in this order.
+            if !self
+                .current
+                .as_ref()
+                .is_some_and(|(draft, _)| has_rows(draft))
+            {
+                return Err(crate::refusals::NO_ITEM.into());
+            }
+        }
+        let typed = header.customer_q.as_deref();
+        let customer = match self.box_customer(&header.customer, typed, true) {
+            Some(customer) => customer,
+            // The date and the loading charge may be set before a customer is chosen.
+            None if !saving && typed.unwrap_or(&header.customer).trim().is_empty() => {
+                alm_core::DraftCustomer::Unassigned
+            }
+            None => return Err(crate::refusals::NO_CUSTOMER.into()),
+        };
         let date = header
             .date
             .parse()
-            .map_err(|_| crate::field_error("bill-date", "Enter a valid bill date."))?;
+            .map_err(|_| crate::field_error("bill-date", crate::refusals::NO_BILL_DATE))?;
         let (current, saved) = self.current.as_ref().ok_or("No draft is open.")?;
         let loading = match header.loading.as_deref().map(str::trim) {
             None => current.loading_rate(),
@@ -487,9 +554,6 @@ impl Trial {
         let saved = match header.intent {
             Intent::Select => *saved && !changed,
             Intent::Save => {
-                if draft.lines().is_empty() && draft.crate_rows().is_empty() {
-                    return Err("Add at least one item before saving.".into());
-                }
                 if !draft.lines().is_empty() {
                     let catalog = self.manager_catalog();
                     self.directory
@@ -497,6 +561,7 @@ impl Trial {
                         .map_err(|error| crate::refusals::pricing(&error))?;
                 }
                 self.drafts.save_draft(draft.clone()).map_err(text)?;
+                self.bill_rows.let_go();
                 self.message = format!(
                     "Saved draft {}: PROVISIONAL, NOT POSTED.",
                     draft.id().value()
@@ -551,6 +616,7 @@ impl Trial {
         self.bill_auto_date = None;
         self.shown_post_prices = None;
         self.bill_focus_line = None;
+        self.bill_rows.clear();
         self.posting.invalidate();
         self.follow_rename()?;
         Ok(())
@@ -565,6 +631,10 @@ pub(crate) struct BillQuestion {
     pub(crate) customer: Option<String>,
 }
 
+pub(crate) fn has_rows(draft: &ProvisionalDraft) -> bool {
+    !draft.lines().is_empty() || !draft.crate_rows().is_empty()
+}
+
 /// `draftHasWork` (L3369-3371): a line, a crate, a customer or a note.
 pub(crate) fn has_work(draft: &ProvisionalDraft) -> bool {
     let named = match draft.customer() {
@@ -573,10 +643,7 @@ pub(crate) fn has_work(draft: &ProvisionalDraft) -> bool {
             !name.trim().is_empty()
         }
     };
-    !draft.lines().is_empty()
-        || !draft.crate_rows().is_empty()
-        || named
-        || !draft.note().trim().is_empty()
+    has_rows(draft) || named || !draft.note().trim().is_empty()
 }
 
 impl Trial {
@@ -607,10 +674,11 @@ impl Trial {
             self.customers.open = None;
         }
         self.dash_detail = None;
+        // What is typed in a row with no item picked counts as work too.
         let unsaved = self
             .current
             .as_ref()
-            .is_some_and(|(draft, saved)| !*saved && has_work(draft));
+            .is_some_and(|(draft, saved)| !*saved && has_work(draft) || self.bill_rows.typed());
         if unsaved {
             self.bill_question = Some(BillQuestion {
                 from,
@@ -669,9 +737,12 @@ pub(super) fn quantity(raw: &str) -> Result<NonZeroU32, String> {
 mod batch1;
 #[cfg(test)]
 mod batch1_edit;
+pub mod blank_rows;
 pub mod commands;
 pub mod crate_builder;
 pub mod crate_row;
+#[cfg(test)]
+mod form_tests;
 mod search;
 #[cfg(test)]
 mod tests;

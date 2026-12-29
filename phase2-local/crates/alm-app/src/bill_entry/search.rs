@@ -1,8 +1,11 @@
 //! New Bill customer and item suggestions, and the customer a bill's customer box names.
+use std::num::NonZeroU64;
+
 use alm_core::confirmation::WALK_IN;
 use alm_core::confirmation::owner_billing::BillingDirectory;
-use alm_core::{DraftCustomer, DraftCustomerId, Money};
+use alm_core::{DraftCustomer, DraftCustomerId, Money, ProductId};
 
+use crate::quantity_display::stock_label;
 use crate::{Trial, views};
 
 pub(crate) use crate::views::WALK_IN_CHOICE;
@@ -170,28 +173,54 @@ impl Trial {
     }
 
     pub(crate) fn bill_item_search(&self, q: &str) -> String {
+        self.bill_item_options(q, ["product", "product_q"])
+    }
+
+    /// The items a bill may sell, for New Bill and Edit Bill: a pick fills the named product and
+    /// name fields.
+    pub(crate) fn bill_item_options(&self, q: &str, [product, name]: [&str; 2]) -> String {
         let found = match self.manager_catalog() {
             Some(catalog) => BillingDirectory::search_catalog(catalog, q),
             None => self.directory.search_products(self.drafting(), q),
         };
-        let ids: Vec<String> = found.iter().map(|(id, _)| id.to_string()).collect();
+        let texts: Vec<(String, String)> = found
+            .iter()
+            .map(|(id, _)| (id.to_string(), self.item_note(*id)))
+            .collect();
         let fills: Vec<_> = found
             .iter()
-            .zip(&ids)
-            .map(|((_, name), id)| [("product", id.as_str()), ("product_q", *name)])
+            .zip(&texts)
+            .map(|((_, item), (id, _))| [(product, id.as_str()), (name, *item)])
             .collect();
         views::search_options(
             &found
                 .iter()
+                .zip(&texts)
                 .zip(&fills)
-                .map(|((_, name), fill)| views::SearchOption {
+                .map(|(((_, item), (_, sub)), fill)| views::SearchOption {
                     fill,
-                    label: name,
-                    sub: "",
+                    label: item,
+                    sub,
                     // The HTML's pick fills the line at once; here it adds the line.
                     submit: Some("add"),
                 })
                 .collect::<Vec<_>>(),
+        )
+    }
+
+    /// "company · stock 12" (L3669); stock may be below zero (DEC-041), and a Manager sees it
+    /// (DEC-034).
+    fn item_note(&self, id: ProductId) -> String {
+        let row = (self.screen_rows(self.held_stored()).stock.iter())
+            .find(|row| row.product == id.value());
+        // A Manager's device without its book holds whole packets only.
+        let stock = (self.posted.product_stock_quantity(self.role(), id))
+            .map(|stock| stock_label(stock.pieces, stock.pack.into()))
+            .or_else(|| row.map(|row| stock_label(row.on_hand, NonZeroU64::MIN)));
+        let company = row.map_or("", |row| row.brand.as_str());
+        stock.map_or_else(
+            || company.to_owned(),
+            |stock| format!("{company} · stock {stock}"),
         )
     }
 }

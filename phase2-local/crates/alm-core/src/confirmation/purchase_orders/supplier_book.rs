@@ -78,7 +78,7 @@ impl ConfirmationFixture {
                 bought: Money::from_minor_units(bought),
             });
         }
-        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        rows.sort_by(|a, b| crate::compare_names(&a.name, &b.name));
         Ok(rows)
     }
 }

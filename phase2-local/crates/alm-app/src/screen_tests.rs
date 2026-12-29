@@ -1997,7 +1997,7 @@ fn every_search_list_has_a_labelled_opener_and_native_option_buttons() {
     };
     let bill = trial.render("bill").unwrap();
     assert_widget(&bill, "bill-customer-list", "Customer");
-    assert_widget(&bill, "bill-item-list", "Item");
+    assert_widget(&bill, "bill-item-list-1", "Item");
     trial.receipt_open("counter", None).unwrap();
     let receipt = trial.render("counter").unwrap();
     assert_widget(&receipt, "receipt-customer-list", "Customer");

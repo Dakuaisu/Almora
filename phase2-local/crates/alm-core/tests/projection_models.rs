@@ -223,6 +223,95 @@ fn customer_totals_only_due_and_sides_use_whole_rupees_for_both_roles() {
     }
 }
 
+/// Customers, their suggestions and the suppliers by name as the browser sorts them, and the
+/// items under each brand of the rate list. What the server is sent keeps its own order.
+#[test]
+fn lists_by_name_have_the_browsers_order_and_look_for_what_was_typed() {
+    use alm_core::Money;
+    use alm_core::confirmation::owner_billing::{BillingDirectory, CustomerContact};
+    use alm_core::confirmation::rate_list::RateListSelection;
+    use alm_core::confirmation::{
+        ProductPriceInput, PurchaseDraft, PurchaseLine, PurchaseSupplier,
+    };
+    let (mut f, mut dir) = (fixture().unwrap(), directory());
+    let day = BillDate::new(2025, 4, 30).unwrap();
+    for (index, name) in ["Zed Store", "zed", "राम", "apple mart", "Zed 2"]
+        .into_iter()
+        .enumerate()
+    {
+        let contact = CustomerContact {
+            name: name.into(),
+            mobile: format!("98 {index}"),
+            ..CustomerContact::default()
+        };
+        dir.save_customer(&mut f, Role::Owner, &contact).unwrap();
+        let line = PurchaseLine {
+            item: "Synthetic Lime".into(),
+            product_id: Some(ProductId::new(1)),
+            ordered: NonZeroU32::MIN,
+            rate: Money::from_minor_units(100),
+        };
+        let order = PurchaseDraft {
+            supplier: Some(PurchaseSupplier {
+                id: None,
+                name: name.into(),
+            }),
+            date: Some(day),
+            note: String::new(),
+            items: vec![line],
+        };
+        f.save_purchase_order(Role::Owner, &order).unwrap();
+        let id = f.next_product_id(Role::Owner).unwrap();
+        let mut entry = f.begin_product_entry(Role::Owner, id).unwrap();
+        entry.item = name.into();
+        entry
+            .apply_price(ProductPriceInput::Sell(Money::from_minor_units(100)))
+            .unwrap();
+        f.save_product_entry(Role::Owner, &entry).unwrap();
+    }
+    let in_order = ["apple mart", "zed", "Zed 2", "Zed Store", "राम"];
+    let added = |names: Vec<&str>| -> Vec<String> {
+        names
+            .into_iter()
+            .filter(|name| in_order.contains(name))
+            .map(str::to_owned)
+            .collect()
+    };
+    for role in [Role::Owner, Role::Manager] {
+        let snapshot = f
+            .projection(role, &dir, &ManualCashBook::default())
+            .unwrap();
+        let shown = |filter| -> Vec<String> {
+            let view = snapshot.customer_view(role, &filter).unwrap();
+            added(view.rows.iter().map(|(c, _)| c.name.as_str()).collect())
+        };
+        let name = |text: &str| CustomerFilter::Name(text.into());
+        assert_eq!(shown(CustomerFilter::All), in_order, "{role:?}");
+        // As typed, spaces and all, by name or by mobile.
+        assert_eq!(shown(name("ZED ")), ["Zed 2", "Zed Store"], "{role:?}");
+        assert_eq!(shown(name(" 4")), ["Zed 2"], "{role:?}");
+        assert!(shown(name("mart ")).is_empty(), "{role:?}");
+        let names = BillingDirectory::search_customer_names(&snapshot.customer_names, "");
+        if role == Role::Manager {
+            let names = names.iter().map(|row| row.name.as_str()).collect();
+            assert_eq!(added(names), in_order);
+        }
+    }
+    let found = dir.search_customers(&f, "");
+    assert_eq!(
+        added(found.iter().map(|c| c.name.as_str()).collect()),
+        in_order
+    );
+    let suppliers = f.supplier_book(Role::Owner).unwrap();
+    let names = suppliers.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(added(names), in_order);
+    let rates = f
+        .rate_list_rows(Role::Owner, &mut RateListSelection::default())
+        .unwrap();
+    let items = rates.iter().map(|row| row.item.as_str()).collect();
+    assert_eq!(added(items), in_order);
+}
+
 fn sides_of(
     book: &alm_core::confirmation::owner_billing::CustomerBook,
 ) -> Vec<(

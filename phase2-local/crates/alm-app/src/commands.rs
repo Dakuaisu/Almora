@@ -64,6 +64,31 @@ pub fn dash_detail_close(state: State<'_, AppState>) -> Result<String, String> {
     })
 }
 
+/// Opens the list a card of Sales shows; Profit is the Owner's.
+#[tauri::command(async)]
+pub fn sales_detail(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    use crate::views::DashDetail;
+    let detail = DashDetail::parse(&q)
+        .filter(|detail| matches!(detail, DashDetail::Profit | DashDetail::Collected))
+        .ok_or("Unknown list.")?;
+    with(&state, "sales", |trial| {
+        trial.require(alm_core::permissions::Capability::Sales)?;
+        if detail == DashDetail::Profit {
+            trial.require_owner()?;
+        }
+        trial.dash_detail = Some(detail);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn sales_detail_close(state: State<'_, AppState>) -> Result<String, String> {
+    with(&state, "sales", |trial| {
+        trial.dash_detail = None;
+        Ok(())
+    })
+}
+
 #[tauri::command(async)]
 pub fn dash_period(state: State<'_, AppState>, period: String) -> Result<String, String> {
     use alm_core::confirmation::DashboardPeriod;

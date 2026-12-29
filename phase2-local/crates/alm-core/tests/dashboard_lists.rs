@@ -4,6 +4,7 @@
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::demo_fixture::{CUSTOMER, customer_id, directory, fixture};
+use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::confirmation::owner_billing::{
     BillingDirectory, CustomerFilter, DirectoryCustomer, ReceiptTerms, SaleTerms,
     post_saved_sale_at, save_receipt_at,
@@ -12,7 +13,7 @@ use alm_core::confirmation::{
     AgeingReport, BillEdit, CollectedNote, ConfirmationFixture, CustomerReceiptInput,
     DashboardError, DashboardPeriod, EditedCrate, EditedLine, OpeningBalance, PaymentMode,
     ProductPriceInput, PurchaseDraft, PurchaseLine, PurchaseSupplier, ReceiptMode, ReceiveLine,
-    ReceiveRequest,
+    ReceiveRequest, SalesPeriod,
 };
 use alm_core::{
     BillDate, CrateComponent, CrateRow, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money,
@@ -351,6 +352,76 @@ fn the_collected_list_adds_up_to_the_card_newest_first() {
         shop.collected_breakdown(Role::Manager, day(), TODAY),
         Err(DashboardError::AccessDenied)
     );
+}
+
+#[test]
+fn the_sales_lists_add_up_to_the_sales_cards_with_the_dates_and_the_search() {
+    let mut shop = fixture().unwrap();
+    with_six(&mut shop);
+    let (today, before) = ("2025-04-30", "2025-04-29");
+    let lime = bill(1, vec![DraftLine::new(LIME, n(2))]);
+    post(&mut shop, lime, 1_000, before, ("100", PaymentMode::Credit));
+    let soda = bill(
+        2,
+        vec![DraftLine::new(SODA, n(3)), DraftLine::new(SIX, n(1))],
+    );
+    post(&mut shop, soda, 2_000, today, ("0", PaymentMode::Credit));
+    let other = bill(3, vec![DraftLine::new(LIME, n(1))]).with_customer(market());
+    post(&mut shop, other, 3_000, today, ("120", PaymentMode::Online));
+    let gone = bill(4, vec![DraftLine::new(LIME, n(5))]);
+    post(&mut shop, gone, 4_000, today, ("70", PaymentMode::Credit));
+    shop.cancel_sale(OWNER, DraftId::new(4)).unwrap();
+    for (amount, date, ms) in [("30", today, 5_000), ("7", before, 6_000)] {
+        let terms = ReceiptTerms {
+            date,
+            amount,
+            mode: ReceiptMode::Online,
+            note: "",
+        };
+        let to = "batch1-market";
+        save_receipt_at(&mut shop, &directory(), OWNER, to, terms, ms).unwrap();
+    }
+    let cashbook = ManualCashBook::default();
+    let screen = shop.projection(OWNER, &directory(), &cashbook).unwrap();
+    let from = |date: &str| SalesPeriod::Custom((date.parse().ok(), None));
+    for (period, search, collected, items) in [
+        (SalesPeriod::All, "", 25_700, 3),
+        (SalesPeriod::Today, "", 15_000, 3),
+        (from(before), "market", 15_700, 1),
+        // An item's name finds its bills, never a payment.
+        (SalesPeriod::All, "LIME", 22_000, 1),
+        // As typed: no customer or item has this space at its end.
+        (SalesPeriod::All, "lime ", 0, 0),
+    ] {
+        let card = screen.sales_view(OWNER, day(), period, search).unwrap();
+        let list = shop
+            .sales_collected_breakdown(OWNER, day(), period, search)
+            .unwrap();
+        let sum: i64 = list.rows.iter().map(|row| row.amount.minor_units()).sum();
+        assert_eq!((sum, list.total), (collected, rs(collected)), "{search}");
+        assert_eq!(card.total_collected, list.total, "{search}");
+        assert_eq!(
+            list.cash.minor_units() + list.online.minor_units(),
+            collected
+        );
+        // A Manager's Sales has the same card and list.
+        assert_eq!(
+            shop.sales_collected_breakdown(Role::Manager, day(), period, search),
+            Ok(list)
+        );
+        let list = shop
+            .sales_profit_breakdown(OWNER, day(), period, search)
+            .unwrap()
+            .unwrap();
+        let sum: i64 = list.rows.iter().map(|row| row.profit.minor_units()).sum();
+        assert_eq!(rs(sum), list.total.profit, "{search}");
+        assert_eq!(card.profit, Some(list.total.profit), "{search}");
+        assert_eq!(list.rows.len(), items, "{search}");
+        assert_eq!(
+            shop.sales_profit_breakdown(Role::Manager, day(), period, search),
+            Err(DashboardError::AccessDenied)
+        );
+    }
 }
 
 #[test]

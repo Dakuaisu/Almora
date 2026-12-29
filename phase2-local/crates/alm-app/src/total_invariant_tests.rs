@@ -53,7 +53,7 @@ fn totals_row(html: &str, label: &str) -> Option<i64> {
 /// bill amount must add up. Returns `(rows, loading, total)` in paise.
 pub(crate) fn new_bill_amounts(html: &str) -> (i64, i64, i64) {
     let items = &html[html.find(r#"class="bill-items""#).expect("items")..];
-    let items = &items[..items.find(r#"id="bill-item""#).expect("add row")];
+    let items = &items[..items.find(r#"data-q="focus">"#).expect("the lower button")];
     let rows: i64 = between(items, "<b>₹", "</b>")
         .iter()
         .map(|a| paise(a))

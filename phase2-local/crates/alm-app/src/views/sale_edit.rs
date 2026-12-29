@@ -4,12 +4,12 @@
 //! `confirmDialog` L6228-6239, L7069-7088.
 use std::fmt::Write as _;
 
-use alm_core::confirmation::owner_billing::{BalanceSide, BillingDirectory};
+use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::confirmation::{ConfirmationFixture, PaymentMode};
 use alm_core::{DraftCustomer, DraftId, Money, ProductId, Role};
 
 use super::money_r;
-use super::widgets::search_popup;
+use super::widgets::{pack_label, search_popup};
 use crate::gst_print::{esc, inr};
 use crate::sale_edit::{CancelDialog, SaleEdit};
 
@@ -22,6 +22,8 @@ pub struct SaleEditView<'a> {
     pub copy: &'a SaleEdit,
     /// The chosen customer's balance without this bill; `None` on a device holding none.
     pub old: Option<Money>,
+    /// The chosen customer's mobile, that balance and namesakes; `None` as `old`.
+    pub note: Option<super::BillCustomerNote>,
     /// Saved crate templates (`(id, name)`).
     pub crates: &'a [(u64, String)],
     /// 0-based line number whose quantity box takes focus on this draw only (`data-focus`).
@@ -171,7 +173,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
             esc(&view.name(product, edited.keep)),
             view.mrp(product, edited.keep)
                 .map_or_else(String::new, crate::gst_print::fmt_rupees),
-            view.pack(product, edited.keep),
+            pack_label(view.pack(product, edited.keep)),
             option("Packet", !piece),
             option("Piece", piece),
             esc(&copy.rate_text(index)),
@@ -235,17 +237,12 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
     html
 }
 
-/// The chosen customer's old balance or advance (`custBalance`, whole rupees, L3510).
+/// The note under the customer box, as New Bill's; empty on a device holding no balances.
 fn note_part(view: &SaleEditView<'_>) -> String {
-    let note = match view.old.map(BalanceSide::whole) {
-        Some(Ok(BalanceSide::Due(old))) => {
-            format!(r#"<b class="neg">Old balance: {}</b>"#, money_r(old))
-        }
-        Some(Ok(BalanceSide::Advance(advance))) => {
-            format!(r#"<span class="pos">Advance: {}</span>"#, money_r(advance))
-        }
-        Some(_) => "No old balance".to_owned(),
-        None => String::new(),
+    let note = if view.note.is_none() && view.copy.typed_customer.is_none() {
+        String::new()
+    } else {
+        super::bill::customer_note(view.note.as_ref())
     };
     format!(r#"<div class="help" id="edit-note">{note}</div>"#)
 }

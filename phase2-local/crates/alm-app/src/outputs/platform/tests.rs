@@ -19,6 +19,7 @@ fn draft() -> IpcDraft {
 
 fn owner(root: &Root) -> Mutex<Trial> {
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    crate::second_audit_tests::synthetic_shop(&mut trial);
     posted(&mut trial.authority);
     trial.refresh().unwrap();
     Mutex::new(trial)

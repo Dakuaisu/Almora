@@ -302,7 +302,7 @@ fn an_advance_shows_on_sales_customers_the_estimate_and_edit_and_moves_on_cancel
     let sales = trial.render("sales").unwrap();
     assert!(
         // A listed customer's balance is whole rupees (L6112-6115): `Math.round(-179.5)` is -179.
-        sales.contains(r#"<td class="num">₹121</td><td class="num pos">₹179 adv</td>"#),
+        sales.contains(r#"<td class="num">₹121</td><td class="num pos" title="Customer's current balance (all bills &amp; payments)">₹179 adv</td>"#),
         "{sales}"
     );
     let customers = trial.render("customers").unwrap();

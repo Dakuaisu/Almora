@@ -417,7 +417,7 @@ impl ProjectionSnapshot {
         crate::permissions::require(role, crate::permissions::Capability::Customers)
             .map_err(|_| ConfirmationError::AccessDenied)?;
         let needle = match filter {
-            CustomerFilter::Name(text) => text.trim().to_lowercase(),
+            CustomerFilter::Name(text) => text.to_lowercase(),
             CustomerFilter::All | CustomerFilter::Due => String::new(),
         };
         let zero = Money::from_minor_units(0);
@@ -451,7 +451,8 @@ impl ProjectionSnapshot {
                 view.rows.push((customer, side));
             }
         }
-        view.rows.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        view.rows
+            .sort_by(|a, b| crate::compare_names(&a.0.name, &b.0.name));
         Ok(view)
     }
 
@@ -468,7 +469,7 @@ impl ProjectionSnapshot {
     ) -> Result<StockView<'_>, ConfirmationError> {
         crate::permissions::require(role, crate::permissions::Capability::Stock)
             .map_err(|_| ConfirmationError::AccessDenied)?;
-        let needle = query.trim().to_lowercase();
+        let needle = query.to_lowercase();
         let mut view = StockView {
             rows: Vec::new(),
             skus: self.stock.len(),
@@ -519,7 +520,7 @@ impl ProjectionSnapshot {
         view.in_stock = 0;
         view.low = 0;
         view.out = 0;
-        let needle = query.trim().to_lowercase();
+        let needle = query.to_lowercase();
         view.rows.retain_mut(|(row, status)| {
             if let Some(stock) =
                 fixture.product_stock_quantity(role, crate::ProductId::new(row.product))

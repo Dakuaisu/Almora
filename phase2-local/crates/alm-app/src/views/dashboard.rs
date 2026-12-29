@@ -20,7 +20,7 @@ use crate::refusal;
 mod breakdown;
 mod charts;
 
-pub use breakdown::collected_list;
+pub use breakdown::{collected_list, sales_detail};
 
 fn chip(delta: Delta) -> String {
     let (class, text) = delta.chip();
@@ -34,7 +34,7 @@ fn chip(delta: Delta) -> String {
 
 /// What is open over the Dashboard: the list a card opens (HTML `profitBreakdown` L3042,
 /// `collectedBreakdown` L3151, `udhaarBreakdown` L3252, `udhaarAgeDetail` L2581), or the ledger
-/// of the customer with this ID.
+/// of the customer with this ID. Sales opens the first two.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DashDetail {
     Profit,

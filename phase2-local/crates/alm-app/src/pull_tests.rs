@@ -109,6 +109,21 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     check_zero("bill_fresh", &mut || {
         crate::bill_entry::commands::bill_fresh(cmd(&state, "bill_fresh"))
     });
+    check_zero("bill_row_typed", &mut || {
+        crate::bill_entry::blank_rows::bill_row_typed(
+            cmd(&state, "bill_row_typed"),
+            from_json(json!({"row": "1", "product_q": "sod", "quantity": "2"})),
+        )
+    });
+    check_zero("bill_row_add", &mut || {
+        crate::bill_entry::blank_rows::bill_row_add(cmd(&state, "bill_row_add"), None)
+    });
+    check_zero("bill_row_remove", &mut || {
+        crate::bill_entry::blank_rows::bill_row_remove(
+            cmd(&state, "bill_row_remove"),
+            from_json(json!("1")),
+        )
+    });
     check_zero("bill_add", &mut || {
         crate::bill_entry::commands::bill_add(
             cmd(&state, "bill_add"),
@@ -483,6 +498,43 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
             cmd(&state, "products_filter"),
             from_json(json!({"q": "", "brand": ""})),
         )
+    });
+    // Searches as they are typed, and the lists behind the Sales cards
+    check_zero("sales_filter_live", &mut || {
+        crate::billing::sales_filter_live(
+            cmd(&state, "sales_filter_live"),
+            from_json(json!({"q": "lime", "from": "", "to": ""})),
+        )
+    });
+    check_zero("customers_filter_live", &mut || {
+        crate::customers::customers_filter_live(
+            cmd(&state, "customers_filter_live"),
+            from_json(json!({"q": "syn"})),
+        )
+    });
+    check_zero("stock_filter_live", &mut || {
+        crate::stock::stock_filter_live(
+            cmd(&state, "stock_filter_live"),
+            from_json(json!({"q": "lime"})),
+        )
+    });
+    check_zero("godown_filter_live", &mut || {
+        crate::godown::godown_filter_live(
+            cmd(&state, "godown_filter_live"),
+            from_json(json!({"q": "lime"})),
+        )
+    });
+    check_zero("products_filter_live", &mut || {
+        crate::products::products_filter_live(
+            cmd(&state, "products_filter_live"),
+            from_json(json!({"q": "lime"})),
+        )
+    });
+    check_zero("sales_detail", &mut || {
+        crate::commands::sales_detail(cmd(&state, "sales_detail"), "collected".into())
+    });
+    check_zero("sales_detail_close", &mut || {
+        crate::commands::sales_detail_close(cmd(&state, "sales_detail_close"))
     });
     check_zero("rate_brand", &mut || {
         crate::commands::rate_brand(cmd(&state, "rate_brand"), String::new())

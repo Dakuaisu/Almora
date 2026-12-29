@@ -113,7 +113,12 @@ impl ConfirmationFixture {
                 pack: label.pack(),
             })
             .collect();
-        shown.sort_by(|a, b| (&a.brand, &a.item).cmp(&(&b.brand, &b.item)));
+        // The brands stay in the plain order the printed list has (`Object.keys(byCo).sort()`).
+        shown.sort_by(|a, b| {
+            a.brand
+                .cmp(&b.brand)
+                .then_with(|| crate::compare_names(&a.item, &b.item))
+        });
         Ok(shown)
     }
 

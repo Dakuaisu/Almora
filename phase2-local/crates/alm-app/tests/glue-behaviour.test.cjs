@@ -552,6 +552,21 @@ test("a search list opens upward when the on-screen keyboard leaves no room belo
   assert.equal(list.classList.contains("up"), false, "keyboard closed: opens below again");
 });
 
+test("a search box opens its list when it is entered, once, and any other box opens none", async () => {
+  const h = harness({ item_search: "<button data-fill>opt</button>" });
+  await tick(0);
+  const { input, list } = searchWidget(h, { name: "product_q", value: "", dataset: { search: "item_search" } });
+  const asked = () => h.calls.filter(({ command }) => command === "item_search").length;
+  h.ids.app.listeners.focusin({ target: element({ name: "qty", value: "1" }) });
+  assert.equal(asked(), 0);
+  h.ids.app.listeners.focusin({ target: input });
+  await tick(0);
+  assert.equal(list.classList.contains("show"), true);
+  h.ids.app.listeners.focusin({ target: input });
+  await tick(0);
+  assert.equal(asked(), 1, "an open list is not asked for again");
+});
+
 test("a click alone picks an option (assistive technology) and the box reports its list", async () => {
   const h = harness({ item_search: "<button data-fill>opt</button>" });
   await tick(0);

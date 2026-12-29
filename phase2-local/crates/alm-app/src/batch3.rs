@@ -70,6 +70,8 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
     trial
         .settings_profile(
             &crate::settings::Profile {
+                name: crate::SELLER.name.into(),
+                address: crate::SELLER.address.into(),
                 gstin: "09ABCDE1234F1Z5".into(),
                 fssai: "12345678901234".into(),
                 show_fssai: "on".into(),

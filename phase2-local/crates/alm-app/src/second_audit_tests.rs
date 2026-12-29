@@ -31,6 +31,20 @@ pub(crate) fn profile(trial: &mut Trial) {
         .unwrap();
 }
 
+/// The tests' shop as the Owner saved it, for what prints or sends its name.
+pub(crate) fn synthetic_shop(trial: &mut Trial) {
+    let profile = alm_core::synthetic_read_model::BusinessProfile {
+        name: crate::SELLER.name.into(),
+        address: crate::SELLER.address.into(),
+        gstin: crate::SELLER.gstin.into(),
+        ..Default::default()
+    };
+    trial
+        .shop
+        .save_business_profile(Role::Owner, &profile, 1, "test")
+        .unwrap();
+}
+
 fn owner_bill(trial: &mut Trial) -> alm_core::DraftId {
     trial.current = None;
     trial.render("bill").unwrap();
@@ -202,6 +216,66 @@ fn print_pages_share_nothing_else_and_use_the_business_profile() {
         html.contains("Shiv Cold Drinks") && html.contains("09ZZZZZ9999Z1Z9"),
         "{html}"
     );
+}
+
+/// L4282-4286, L4462: shop details not filled in stay blank on every page, picture, message and
+/// backup; no other shop's stand in their place.
+#[test]
+fn blank_shop_details_stay_blank_on_all_that_is_printed_or_sent() {
+    let root = Root::new("audit-blank-shop");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let bill = owner_bill(&mut trial);
+    trial
+        .order_add_line(&crate::order::Line {
+            product: "1".into(),
+            qty: "3".into(),
+        })
+        .unwrap();
+    trial.order_checkout().unwrap();
+    trial
+        .po_form_save_as("Synthetic Wholesale", "2025-04-30", "")
+        .unwrap();
+    let backup = trial.backup_create().unwrap();
+    let backup = std::fs::read_to_string(trial.backup_dir().join(&backup)).unwrap();
+    let gst = trial.gst_invoice_html(crate::TRIAL_BILL).unwrap();
+    let (_, order) = trial.po_print(1).unwrap();
+    let mut out = vec![backup, gst, order, trial.po_whatsapp_url(1).unwrap()];
+    out.push(trial.po_image_file(1).unwrap().text.unwrap());
+    for owner in [true, false] {
+        trial.set_owner(owner).unwrap();
+        for tab in ["ratelist", "rateprint", "counter"] {
+            out.push(trial.render(tab).unwrap());
+        }
+        let text = trial.rate_copy_text().unwrap();
+        assert!(text.starts_with("* — Rate List*\n"), "{text}");
+        let words = trial.bill_share_words(bill).unwrap().1;
+        assert_eq!(words, " — Estimate #1");
+        let message = trial.bill_whatsapp_url(bill).unwrap();
+        assert!(message.contains("?text=**%0A%0A---"), "{message}");
+        let estimate = trial.estimate_html(bill).unwrap();
+        assert!(
+            estimate.contains(r#"color:#1d4ed8"></div>"#),
+            "the shop's own line, empty: {estimate}"
+        );
+        out.extend([text, words, message, estimate]);
+    }
+    // In a link the blanks between the words are written out.
+    for text in out {
+        let text = text.replace("%20", " ");
+        for other in [
+            "ALM Enterprises",
+            crate::SELLER.address,
+            crate::SELLER.gstin,
+        ] {
+            assert!(!text.contains(other), "{other}: {text}");
+        }
+    }
+
+    // What is filled in is used, the rest stays blank.
+    synthetic_shop(&mut trial);
+    trial.set_owner(true).unwrap();
+    let message = trial.bill_whatsapp_url(bill).unwrap();
+    assert!(message.contains("?text=*ALM%20Enterprises%20(synthetic)*%0A%0A---"));
 }
 
 /// Purchases counts the suppliers on file: a deleted one is gone (`DB.suppliers.length`).

@@ -233,14 +233,12 @@ impl Trial {
     }
 }
 
-/// The shop header the bill image prints (trial seller; the profile adds FSSAI/GSTIN lines).
+/// The shop header the bill image prints; the profile adds the FSSAI and GSTIN lines.
 pub(crate) fn party<'a>(
     profile: Option<&'a BusinessProfile>,
     details: &'a BillImageDetails,
 ) -> BillImageParty<'a> {
-    let fallback = [crate::SELLER.name, "", crate::SELLER.address, ""];
-    let [business, tagline, address, mobile] =
-        profile.map_or(fallback, |profile| profile.header(fallback));
+    let [business, tagline, address, mobile] = profile.map_or([""; 4], BusinessProfile::header);
     BillImageParty {
         business,
         tagline,

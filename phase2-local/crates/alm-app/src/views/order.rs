@@ -37,26 +37,6 @@ impl Default for OrderState {
 
 const NO_SUPPLIER_PRICE: &str = "— no supplier price —";
 
-/// `a.localeCompare(b)` for group names: punctuation and symbols before digits before letters,
-/// letters ignoring case first.
-fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    let key = |s: &str| -> Vec<(u8, String)> {
-        s.chars()
-            .map(|c| {
-                let class = if c.is_alphabetic() {
-                    2
-                } else if c.is_numeric() {
-                    1
-                } else {
-                    0
-                };
-                (class, c.to_lowercase().collect())
-            })
-            .collect()
-    };
-    key(a).cmp(&key(b)).then_with(|| b.cmp(a))
-}
-
 /// The groups the planner shows (`renderGroups`): rows filtered by Low / Out and the search,
 /// grouped by brand (`company || "Other"`) or best supplier (`best || "— no supplier price —"`),
 /// groups by name (`localeCompare`), rows by packets on hand, lowest first.
@@ -101,7 +81,7 @@ pub fn order_groups<'a>(
             None => groups.push((key, vec![(row, brand)])),
         }
     }
-    groups.sort_by(|a, b| locale_cmp(&a.0, &b.0));
+    groups.sort_by(|a, b| alm_core::compare_names(&a.0, &b.0));
     for (_, rows) in &mut groups {
         rows.sort_by(|a, b| a.0.stock.cmp_packets(b.0.stock));
     }

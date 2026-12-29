@@ -163,8 +163,15 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
     if active == "sales" {
         let _ = write!(
             html,
-            r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="bill_new" data-from="sales"><span class="bi">{}</span>New Bill</button></template>"#,
-            icons::icon("bill", 15)
+            r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="bill_new" data-from="sales"><span class="bi">{}</span>New Bill</button>{}</template>"#,
+            icons::icon("bill", 15),
+            // DEC-034: exports are the Owner's. The same file as Reports, whatever is in view
+            // (`exportSalesCSV`).
+            if owner {
+                r#"<button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv">⬇ Export</button>"#
+            } else {
+                ""
+            }
         );
     }
     if active == "suppliers" {

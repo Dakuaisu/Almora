@@ -1,17 +1,10 @@
-//! The lists behind the Dashboard's Profit and Collected cards (HTML L3042–3114
-//! profitBreakdown, L3151–3250 collectedBreakdown), over the same bills and payments as the
-//! cards, so each list adds up to its card.
+//! The list behind the Profit card of the Dashboard and Sales (HTML L3042–3114
+//! profitBreakdown), over the same bills as the card, so it adds up to it.
 use std::cmp::Reverse;
 
-use super::{
-    DashboardDetail, DashboardError, DashboardPeriod, DashboardReceiptId, DashboardSource,
-    DashboardWindow, windows,
-};
-use crate::confirmation::{
-    ConfirmationError, ConfirmationFixture, CreationKey, PaymentMode, ReceiptMode, SalesPeriod,
-    SalesProfit,
-};
-use crate::{BillDate, DraftCustomer, DraftId, Money, Role};
+use super::{DashboardError, DashboardPeriod, DashboardWindow, windows};
+use crate::confirmation::{ConfirmationError, ConfirmationFixture, SalesPeriod, SalesProfit};
+use crate::{BillDate, DraftId, Money, Role};
 
 /// One item of the Profit Breakdown, or one crate.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,29 +25,6 @@ pub struct ProfitBreakdown {
     pub rows: Vec<ProfitRow>,
     /// The card's own figures: what the rows add up to.
     pub total: SalesProfit,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CollectedNote {
-    FullBill,
-    /// Money taken on a bill of this total, the rest still owed.
-    PartOf(Money),
-    /// An udhaar payment and what was typed with it, blank without a note.
-    Payment(String),
-}
-
-/// One line of the Collected list.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CollectedRow {
-    pub source: DashboardSource,
-    pub date: BillDate,
-    /// When the authority saved it, in milliseconds.
-    pub created_ms: Option<u64>,
-    pub customer: String,
-    /// A Credit bill's part payment is counted as cash.
-    pub mode: PaymentMode,
-    pub amount: Money,
-    pub note: CollectedNote,
 }
 
 fn plus(a: Money, b: Money) -> Result<Money, ConfirmationError> {
@@ -132,9 +102,35 @@ impl ConfirmationFixture {
             return Err(DashboardError::AccessDenied);
         }
         let [window, _] = windows::windows(today, period)?;
-        let Some(total) = self.window_profit(role, today, window) else {
-            return Ok(None);
-        };
+        self.window_profit(role, today, window)
+            .map(|total| self.profit_by_item(total))
+            .transpose()
+    }
+
+    /// The Sales screen's Profit card by item, over the bills its dates and search show; `None`
+    /// when their profit is not known.
+    ///
+    /// # Errors
+    /// As [`Self::profit_breakdown`].
+    pub fn sales_profit_breakdown(
+        &self,
+        role: Role,
+        today: BillDate,
+        period: SalesPeriod,
+        search: &str,
+    ) -> Result<Option<ProfitBreakdown>, DashboardError> {
+        if role != Role::Owner {
+            return Err(DashboardError::AccessDenied);
+        }
+        self.sales_history_for_reports(role, today, period, search)
+            .map_err(|_| DashboardError::UnsupportedRecord)?
+            .profit
+            .ok()
+            .map(|total| self.profit_by_item(total))
+            .transpose()
+    }
+
+    fn profit_by_item(&self, total: SalesProfit) -> Result<ProfitBreakdown, DashboardError> {
         let mut rows: Vec<ProfitRow> = Vec::new();
         for id in &total.bill_ids {
             let lines = self
@@ -151,7 +147,7 @@ impl ConfirmationFixture {
             }
         }
         rows.sort_by_key(|row| Reverse(row.profit.minor_units()));
-        Ok(Some(ProfitBreakdown { rows, total }))
+        Ok(ProfitBreakdown { rows, total })
     }
 
     /// A bill's lines at their frozen costs; a crate line costs what its components do.
@@ -200,92 +196,5 @@ impl ConfirmationFixture {
             )?);
         }
         Ok(out)
-    }
-
-    /// The Collected card's money, newest first: what was taken on bills, and payments received.
-    ///
-    /// # Errors
-    /// As [`Self::dashboard`].
-    pub fn collected_breakdown(
-        &self,
-        role: Role,
-        today: BillDate,
-        period: DashboardPeriod,
-    ) -> Result<Vec<CollectedRow>, DashboardError> {
-        // At the same moment, bills come before payments (L3155, L3172).
-        let (bills, payments): (Vec<_>, Vec<_>) = self
-            .dashboard(role, today, period)?
-            .collected_detail
-            .into_iter()
-            .partition(|detail| matches!(detail.source, DashboardSource::Bill { .. }));
-        let mut rows = bills
-            .into_iter()
-            .chain(payments)
-            .map(|detail| self.collected_row(detail))
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.sort_by_key(|row| Reverse((row.date.parts(), row.created_ms)));
-        Ok(rows)
-    }
-
-    fn collected_row(&self, detail: DashboardDetail) -> Result<CollectedRow, DashboardError> {
-        let (key, customer, mode, note) = match detail.source {
-            DashboardSource::Bill { draft_id, .. } => {
-                let (review, receipt, _) = self
-                    .current_sales
-                    .get(&draft_id)
-                    .ok_or(DashboardError::UnsupportedRecord)?;
-                let customer = match review.draft.customer() {
-                    DraftCustomer::Selected { name, .. } | DraftCustomer::Typed(name) => {
-                        name.clone()
-                    }
-                    DraftCustomer::Unassigned => String::new(),
-                };
-                let owed = receipt
-                    .total
-                    .minor_units()
-                    .checked_sub(detail.amount.minor_units())
-                    .ok_or(DashboardError::Overflow)?;
-                let note = if owed > 50 {
-                    CollectedNote::PartOf(receipt.total)
-                } else {
-                    CollectedNote::FullBill
-                };
-                (
-                    self.bill_creation_key(draft_id),
-                    customer,
-                    review.payment_mode,
-                    note,
-                )
-            }
-            DashboardSource::Receipt(DashboardReceiptId(slot)) => {
-                let saved = self
-                    .preview_payments
-                    .get(slot)
-                    .ok_or(DashboardError::UnsupportedRecord)?
-                    .metadata
-                    .as_ref();
-                let text = |of: fn(&super::super::CustomerReceiptMetadata) -> &String| {
-                    saved.map(of).cloned().unwrap_or_default()
-                };
-                (
-                    saved.map(|saved| saved.creation_key),
-                    text(|saved| &saved.selected_name),
-                    match detail.mode {
-                        ReceiptMode::Cash => PaymentMode::Cash,
-                        ReceiptMode::Online => PaymentMode::Online,
-                    },
-                    CollectedNote::Payment(text(|saved| &saved.note)),
-                )
-            }
-        };
-        Ok(CollectedRow {
-            source: detail.source,
-            date: detail.date,
-            created_ms: key.map(CreationKey::value).filter(|ms| *ms > 0),
-            customer,
-            mode,
-            amount: detail.amount,
-            note,
-        })
     }
 }

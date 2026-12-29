@@ -301,7 +301,7 @@ impl BillingDirectory {
             .customers(authority)
             .filter(|customer| customer.name.to_lowercase().contains(&query))
             .collect();
-        found.sort_by(|a, b| a.name.cmp(&b.name));
+        found.sort_by(|a, b| crate::compare_names(&a.name, &b.name));
         found.truncate(40);
         found
     }
@@ -449,7 +449,7 @@ impl BillingDirectory {
             .iter()
             .filter(|row| row.name.to_lowercase().contains(&query))
             .collect();
-        found.sort_by(|a, b| a.name.cmp(&b.name));
+        found.sort_by(|a, b| crate::compare_names(&a.name, &b.name));
         found.truncate(40);
         found
     }

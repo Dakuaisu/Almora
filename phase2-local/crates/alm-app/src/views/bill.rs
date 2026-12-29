@@ -7,11 +7,12 @@ use alm_core::confirmation::owner_billing::{
 };
 use alm_core::{DraftCustomer, Money, ProvisionalDraft, Role};
 
+use crate::bill_entry::blank_rows::BlankRow;
 use crate::gst_print::{esc, inr};
 
 use super::icons::icon;
 use super::money_r;
-use super::widgets::search_popup;
+use super::widgets::{pack_label, search_popup};
 
 pub struct BillCustomerNote {
     pub mobile: String,
@@ -39,6 +40,9 @@ pub struct BillView<'a> {
     pub entered: Option<super::EnteredPayment>,
     /// 1-based line number whose quantity box takes focus on this draw only (`data-focus`).
     pub focus_line: Option<usize>,
+    /// The rows without an item, below the bill's lines, and the one whose item box takes focus.
+    pub rows: &'a [BlankRow],
+    pub focus_row: Option<u64>,
 }
 
 /// The walk-in suggestion's hidden `customer` value; a listed customer with this ID still wins.
@@ -119,11 +123,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     } else {
         ""
     };
-    let _ = write!(
-        html,
-        r#"<div class="card"{busy}><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px">"#
-    );
-    html += r#"<div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
+    items_top(&mut html, busy);
     match &pricing {
         Ok(pricing) => {
             for (index, line) in pricing.items.iter().enumerate() {
@@ -176,9 +176,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
             .and_then(|pricing| pricing.crates.get(index));
         crate_line(&mut html, view, index, row, priced);
     }
-    html += &item_picker();
-    add_crate(&mut html, view.crates);
-    html += "</div></div>";
+    items_end(&mut html, view);
     match pricing {
         Ok(pricing) => totals(&mut html, view.draft, &pricing),
         Err(error) => {
@@ -190,6 +188,28 @@ pub fn bill_body(view: &BillView<'_>) -> String {
         }
     }
     html + "</div>"
+}
+
+/// The items card up to its first line; the buttons are above and below the lines (L3553-3592).
+fn items_top(html: &mut String, busy: &str) {
+    let _ = write!(
+        html,
+        r#"<div class="card"{busy}><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:8px">{BUILD_CRATE}<button type="button" class="btn sm" data-action="bill_row_add">＋ Add Item</button></div></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#
+    );
+}
+
+const BUILD_CRATE: &str = r#"<button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button>"#;
+
+/// The blank rows, the saved crates and the lower buttons, whose new row takes the focus.
+fn items_end(html: &mut String, view: &BillView<'_>) {
+    for row in view.rows {
+        blank_row(html, row, view.focus_row == Some(row.number));
+    }
+    add_crate(html, view.crates);
+    let _ = write!(
+        html,
+        r#"</div><div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-action="bill_row_add" data-q="focus">＋ Add Item</button> {BUILD_CRATE}</div></div>"#
+    );
 }
 
 /// "📦 Add Crate": a saved template and its number of crates.
@@ -239,9 +259,8 @@ fn crate_line(
 /// A bill of one crate row: the crate row (`crateRow`) and, once the draft is saved, the Owner's
 /// post form.
 fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
-    let mut html = String::from(
-        r#"<div id="bill-body"><div class="card" data-busy><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">Items</div><div class="row" style="gap:6px"><button type="submit" form="bill-item" class="btn sm">＋ Add Item</button><button type="button" class="btn sm" data-action="bill_crate_build" aria-label="Build a crate">📦 Add Crate</button></div></div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#,
-    );
+    let mut html = String::from(r#"<div id="bill-body">"#);
+    items_top(&mut html, " data-busy");
     let amounts = view.authority.crate_line_amounts(view.role, row);
     let priced = amounts.as_ref().ok().map(|a| NewBillCrate {
         rate: row.rate().unwrap_or_else(|| {
@@ -252,9 +271,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
         amount: a.subtotal,
     });
     crate_line(&mut html, view, 0, row, priced.as_ref());
-    html += &item_picker();
-    add_crate(&mut html, view.crates);
-    html += "</div></div>";
+    items_end(&mut html, view);
     match amounts {
         Ok(amounts) => {
             html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">The crate sells as one line at its rate; stock reduces item by item. Loading is charged per packet of its contents.</div>"#);
@@ -299,11 +316,26 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     html + "</div>"
 }
 
-fn item_picker() -> String {
-    format!(
-        r#"<form id="bill-item" class="bill-line" data-action="bill_add" data-payload="line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list" id="bill-item-q" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off"><input type="hidden" name="product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="bill-item-qty" name="quantity" inputmode="numeric" value="1" aria-label="New item quantity" required><span class="num muted">—</span><span></span></form>"#,
-        search_popup("bill-item-list", "Item")
-    )
+/// A row without an item (`lineRow` of a `blankLine`): a picked item becomes a line in its place.
+/// The hidden button lets Enter add an item picked before its quantity could be read; the row
+/// is drawn again as typed, and typing over that item's name drops the pick (`data-picked`).
+fn blank_row(html: &mut String, row: &BlankRow, focus: bool) {
+    let n = row.number;
+    let _ = write!(
+        html,
+        r#"<form id="bill-item-{n}" class="bill-line" data-action="bill_add" data-payload="line" data-live="bill_row_typed" data-target="bill-status" data-flush{}><input type="hidden" name="row" value="{n}"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list-{n}" id="bill-item-q-{n}" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off" value="{}"{}{}><input type="hidden" name="product" value="{}">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="bill-item-qty-{n}" name="quantity" inputmode="numeric" value="{}" placeholder="crates" aria-label="New item quantity" data-select><span class="num muted">—</span><span class="row" style="gap:4px"><button type="submit" hidden aria-hidden="true" tabindex="-1"></button><button class="x" type="button" data-drop="self" data-action="bill_row_remove" data-id="{n}" aria-label="Remove blank row">×</button></span></form>"#,
+        if row.leaving { " data-leaving" } else { "" },
+        esc(&row.item),
+        if row.product.is_empty() {
+            ""
+        } else {
+            r#" data-picked="product""#
+        },
+        if focus { " data-focus" } else { "" },
+        esc(&row.product),
+        search_popup(&format!("bill-item-list-{n}"), "Item"),
+        esc(&row.quantity),
+    );
 }
 
 /// The SAVED / UNSAVED tag beside "Draft #N", also sent with live replies to replace in place.
@@ -363,13 +395,17 @@ fn header(html: &mut String, view: &BillView<'_>) {
 }
 
 fn customer_balance_note(note: Option<&BillCustomerNote>, customer: &DraftCustomer) -> String {
+    match (note, customer) {
+        (None, DraftCustomer::Selected { .. }) => String::new(),
+        _ => format!(r#"<div class="help">{}</div>"#, customer_note(note)),
+    }
+}
+
+/// The customer's phone, old balance or advance and namesakes (`showCustBal`, L3506-3515);
+/// `None` is a name not on file.
+pub(super) fn customer_note(note: Option<&BillCustomerNote>) -> String {
     let Some(note) = note else {
-        return match customer {
-            DraftCustomer::Selected { .. } => String::new(),
-            DraftCustomer::Typed(_) | DraftCustomer::Unassigned => {
-                r#"<div class="help">New / cash customer (not in list)</div>"#.to_owned()
-            }
-        };
+        return "New / cash customer (not in list)".to_owned();
     };
     let phone = if note.mobile.is_empty() {
         String::new()
@@ -392,7 +428,7 @@ fn customer_balance_note(note: Option<&BillCustomerNote>, customer: &DraftCustom
     } else {
         String::new()
     };
-    format!(r#"<div class="help">{phone}{balance}{twins}</div>"#)
+    phone + &balance + &twins
 }
 
 /// One ordinary row (`lineRow`): item, MRP, Pcs/Pkt, Packet/Piece, the rate (typed, or the
@@ -439,7 +475,7 @@ fn item_row(
         r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{} data-select><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-drop="self" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
         line.product_id,
         esc(&line.name),
-        line.pack,
+        pack_label(line.pack.get()),
         option("Packet", !piece),
         option("Piece", piece),
         if line.typed { r#" data-typed="1""# } else { "" },

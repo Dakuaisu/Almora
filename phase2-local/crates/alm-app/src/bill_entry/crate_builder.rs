@@ -388,6 +388,7 @@ impl Trial {
             self.crate_builder = None;
             return Ok(());
         }
+        let mut added = false;
         self.edit_bill(|draft| {
             let crates = index
                 .and_then(|i| draft.crate_rows().get(i))
@@ -397,10 +398,16 @@ impl Trial {
                 Some(i) if i < draft.crate_rows().len() => {
                     draft.replace_crate_row(i, row);
                 }
-                _ => draft.add_crate_row(row),
+                _ => {
+                    draft.add_crate_row(row);
+                    added = true;
+                }
             }
             Ok(true)
         })?;
+        if added {
+            self.bill_rows.give_place();
+        }
         self.crate_builder = None;
         Ok(())
     }

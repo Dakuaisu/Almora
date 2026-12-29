@@ -38,3 +38,13 @@ pub fn godown_filter(state: State<'_, AppState>, terms: Filter) -> Result<String
         Ok(())
     })
 }
+
+/// The search as it is typed: the list alone, so the form above keeps what is typed in it.
+#[tauri::command(async)]
+pub fn godown_filter_live(state: State<'_, AppState>, terms: Filter) -> Result<String, String> {
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::Godown)?;
+        trial.godown_query = terms.q;
+        crate::views::godown_list(&trial.posted, role, &trial.godown_query).map_err(crate::refusal)
+    })
+}

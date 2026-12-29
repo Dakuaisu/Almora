@@ -151,7 +151,7 @@ impl ConfirmationFixture {
         brand: Option<&str>,
     ) -> Result<ProductList, ProductEntryError> {
         owner(role)?;
-        let needle = query.trim().to_lowercase();
+        let needle = query.to_lowercase();
         let mut brands = BTreeSet::new();
         let mut rows = Vec::new();
         for (id, on_hand, reorder) in self

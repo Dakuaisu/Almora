@@ -183,8 +183,10 @@ pub(crate) fn render_estimate(
     profile: Option<&crate::synthetic_read_model::BusinessProfile>,
     details: Option<&super::BillImageDetails>,
 ) -> String {
-    let [business, tagline, address, mobile] =
-        profile.map_or(["", "", "", ""], |profile| profile.header(["", "", "", ""]));
+    let [business, tagline, address, mobile] = profile.map_or(
+        [""; 4],
+        crate::synthetic_read_model::BusinessProfile::header,
+    );
     let party = super::bill_image::BillImageParty {
         business,
         tagline,

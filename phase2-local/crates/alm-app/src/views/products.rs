@@ -5,8 +5,11 @@
 use std::fmt::Write as _;
 
 use alm_core::Role;
-use alm_core::confirmation::{ConfirmationFixture, ProductEntry, ProductEntryError, StockStatus};
+use alm_core::confirmation::{
+    ConfirmationFixture, ProductEntry, ProductEntryError, ProductList, StockStatus,
+};
 
+use super::widgets::live_search;
 use super::{denied, money_r};
 use crate::gst_print::{esc, fmt_rupees};
 use crate::quantity_display::stock_label;
@@ -61,24 +64,53 @@ pub fn products_screen(
             &state.extra,
         );
     }
-    let _ = write!(
-        html,
-        r#"<form class="row" style="margin-bottom:12px" data-action="products_filter" data-payload="terms"><div class="search" style="flex:1;min-width:200px"><span class="si">🔍</span><input class="inp" name="q" placeholder="Search product…" aria-label="Search product" value="{}"></div><button class="btn" type="submit" name="brand" value="">All</button>"#,
-        esc(&state.query)
+    html += &live_search(
+        "products",
+        [r#" style="margin-bottom:12px""#, "flex:1;min-width:200px"],
+        "Search product…",
+        "Search product",
+        &state.query,
     );
-    for brand in &list.brands {
-        let on = if state.brand.as_deref() == Some(brand) {
-            "pill on"
-        } else {
-            "pill"
-        };
+    let shown = state.brand.as_deref().unwrap_or("");
+    let brands = list.brands.iter().map(String::as_str);
+    for brand in std::iter::once("").chain(brands) {
         let _ = write!(
             html,
-            r#"<button class="{on}" type="submit" name="brand" value="{0}">{0}</button>"#,
-            esc(brand)
+            r#"<button class="{}" type="submit" name="brand" value="{}">{}</button>"#,
+            if brand == shown { "pill on" } else { "pill" },
+            esc(brand),
+            if brand.is_empty() {
+                "All".to_owned()
+            } else {
+                esc(brand)
+            }
         );
     }
-    html += r#"</form><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Product</th><th>Pack</th><th class="num">MRP</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Margin</th><th class="num">Stock</th><th class="num">Actions</th></tr></thead><tbody>"#;
+    html += "</form>";
+    Ok(html + &rows(fixture, role, &list, state))
+}
+
+/// The list alone, drawn again as the search is typed.
+pub fn products_list(
+    fixture: &ConfirmationFixture,
+    role: Role,
+    state: &ProductsState,
+) -> Result<String, ProductEntryError> {
+    let list = fixture.product_list(role, &state.query, state.brand.as_deref())?;
+    Ok(rows(fixture, role, &list, state))
+}
+
+fn rows(
+    fixture: &ConfirmationFixture,
+    role: Role,
+    list: &ProductList,
+    state: &ProductsState,
+) -> String {
+    let mut html = format!(
+        r#"<div id="products-list" class="tbl-wrap" style="max-height:60vh" data-list="{} {}"><table><thead><tr><th>Product</th><th>Pack</th><th class="num">MRP</th><th class="num">Buy</th><th class="num">Sell</th><th class="num">Margin</th><th class="num">Stock</th><th class="num">Actions</th></tr></thead><tbody>"#,
+        esc(state.brand.as_deref().unwrap_or("")),
+        esc(&state.query)
+    );
     if list.rows.is_empty() {
         html += r#"<tr><td colspan="8"><div class="empty">🥤<br>No products</div></td></tr>"#;
     }
@@ -113,7 +145,7 @@ pub fn products_screen(
             esc(&row.item)
         );
     }
-    Ok(html + "</tbody></table></div>")
+    html + "</tbody></table></div>"
 }
 
 /// The edit card alone, so a live price preview can replace just this fragment.

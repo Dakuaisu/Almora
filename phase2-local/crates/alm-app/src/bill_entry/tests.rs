@@ -342,6 +342,8 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
         }),
         entered: None,
         focus_line: None,
+        rows: &[],
+        focus_row: None,
     });
     assert!(
         twins_html.contains("2 customers have this name — check the mobile"),
@@ -421,7 +423,7 @@ fn save_takes_the_customer_the_typed_name_names_or_refuses() {
             trial
                 .bill_header(header("batch1-market", intent).typed("Bina"))
                 .unwrap_err(),
-            "Select a connected customer.",
+            crate::refusals::NO_CUSTOMER,
             "an unlisted name"
         );
     }
@@ -437,7 +439,7 @@ fn save_takes_the_customer_the_typed_name_names_or_refuses() {
             trial
                 .bill_header(header(picked, Intent::Save).typed("Synthetic Market"))
                 .unwrap_err(),
-            "Select a connected customer.",
+            crate::refusals::NO_CUSTOMER,
             "two customers of one name"
         );
     }
@@ -604,7 +606,7 @@ fn a_typed_name_that_names_no_one_stays_in_the_box_without_the_earlier_customer(
         trial
             .bill_header(header("", Intent::Save).typed("Bina"))
             .unwrap_err(),
-        "Select a connected customer."
+        crate::refusals::NO_CUSTOMER
     );
 
     // Two listed customers have the walk-in's name: typed alone it names no one.

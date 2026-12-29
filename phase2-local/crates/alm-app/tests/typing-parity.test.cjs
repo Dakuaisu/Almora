@@ -125,6 +125,29 @@ async function inChrome(stub, body) {
   }
 }
 
+// Names of the kinds a shop writes, the same ones each time, in the browser's own order; those it
+// holds equal ("2", "२") by their characters.
+function namesInOrder() {
+  let seed = 7;
+  const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  const marks = [..."_-‐‑–—―,;:!¡?¿.…·।॥'‘’‹›\"“”«»()[]{}§¶@*/\\&#%‰†‡•′॰`´^¯¨¸°©®←→+±÷×<=>¬|¦~−★ॱ¤¢$£¥€₹\u00a0\u202f\t"];
+  const words = ["apple", "Apple", "APPLE", "Zebra", "zebra", "a", "A", "b", "Ab", "aB", "Ram", "ram", "Ram Lal", "Ramlal", "Synthetic", "Soda",
+    "soda", "Lime", "lime", "Cola", "2", "10", "100", "9", "1.5", "२", "१०", "०९", "राम", "रामलाल", "राम लाल", "शर्मा", "किराना", "किला", "क\u093cिला",
+    "\u0958िला", "जीरा", "ज\u093cीरा", "\u095bीरा", "फल", "\u095eल", "चाँद", "चांद", "चाद", "दुख", "दुःख", "दूध", "श्री", "श्रीराम", "क्ष", "क्\u200dष", "क्\u200cष", "ॐ", "ऑयल"];
+  const devanagari = Array.from({ length: 128 }, (_, i) => String.fromCharCode(0x900 + i));
+  const latin = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
+  const names = [...marks, ...latin, ...devanagari].flatMap((c) => [`a${c}b`, `${c}a`]);
+  while (names.length < 900) names.push(pick(words) + pick([" ", " ", "", "  ", ...marks]) + pick(words) + pick(["", "", " ", ")", "s", "S", "’s"]));
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b) || (a < b ? -1 : 1));
+}
+
+test("names sort in Chrome as the core pins them", { skip: !browser && "Chrome/Chromium is not installed", timeout: 60000 }, async () => {
+  await inChrome(stub, async (call, js) => {
+    const pinned = read("../alm-core/tests/names_in_order.txt").split("\n").slice(0, -1);
+    assert.deepEqual(await js(`(${namesInOrder})()`), pinned);
+  });
+});
+
 const code = (ch) => ({ ".": 190, "@": 50 })[ch] ?? ch.toUpperCase().charCodeAt(0);
 const press = async (call, ch, gap) => {
   await call("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, unmodifiedText: ch, windowsVirtualKeyCode: code(ch) });
@@ -225,11 +248,126 @@ test("a word composed with an input method is written once as live replies draw 
   });
 });
 
+// The searches over the lists, as `live_search` writes their row; each answer is its list alone,
+// after 350 ms. Sales draws its cards with its list, which stands inside #sales-list.
+const searchRow = tag(read("src/views/widgets.rs"), /<form class="row"\{row\} data-action="\{name\}_filter".*?<\/div>/);
+const searchNames = ["sales", "customers", "products", "stock", "godown"];
+const searchStub = `{
+const esc = (text) => String(text).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const held = {}, dates = { from: "", to: "" };
+window.__sent = []; window.__inflight = 0;
+const list = (name) => {
+  const key = name === "sales" ? [dates.from, dates.to, held[name]].join(" ") : held[name] ?? "";
+  const rows = Array.from({ length: 60 }, (_, i) => '<div style="height:20px">' + i + "</div>").join("");
+  const box = (id) => '<div' + id + ' style="height:120px;overflow:auto" data-list="' + esc(key) + '">' + rows + "</div>";
+  return name === "sales" ? '<div id="sales-kpis">k</div><div id="sales-list">' + box("") + "</div>" : box(' id="' + name + '-list"');
+};
+const search = (name) => ${JSON.stringify(searchRow)}.replaceAll("{name}", name).replaceAll("{}", esc(held[name] ?? "")).replace(/\\{[a-z]*\\}/g, "")
+  + (name === "sales" ? '<input id="sales-from" type="date" name="from" value="' + dates.from + '"><input type="date" name="to" value="' + dates.to + '">' : "")
+  + "</form>";
+const page = () => '<template id="screen-session" data-account="Owner A" data-authority="" data-dot=""></template>'
+  + '<template id="screen-nav" data-title="Lists" data-subtitle="" data-tab="lists"></template>'
+  + '<button id="again" type="button" data-action="again">Again</button>'
+  + ${JSON.stringify(searchNames)}.map((name) => search(name) + list(name)).join("");
+window.__TAURI__ = { core: { invoke: async (command, args) => {
+  if (command === "start") return page();
+  window.__inflight++;
+  if (args?.terms) window.__sent.push([command, args.terms.q]);
+  try {
+    await new Promise((done) => setTimeout(done, 350));
+    const name = command.match(/^([a-z]+)_filter_live$/)?.[1];
+    if (!name) return page();
+    held[name] = args.terms.q;
+    if (name === "sales") Object.assign(dates, { from: args.terms.from, to: args.terms.to });
+    return list(name);
+  } finally {
+    window.__inflight--;
+  }
+} } };
+}`;
+
+test("a list is searched as it is typed, with nothing typed lost and its place kept", { skip: !browser && "Chrome/Chromium is not installed", timeout: 120000 }, async () => {
+  await inChrome(searchStub, async (call, js) => {
+    const settled = async (label) => {
+      for (let i = 0; i < 100; i++) {
+        await sleep(50);
+        // Nothing on its way, and nothing typed still waiting for its 250 ms.
+        if (await js("window.__inflight === 0") && (await sleep(270), await js("window.__inflight === 0"))) return;
+      }
+      assert.fail(`still busy: ${label}`);
+    };
+    for (const name of searchNames) {
+      const id = `${name}-search`;
+      const scroller = name === "sales" ? "#sales-list > div" : `#${name}-list`;
+      const state = () => js(`(() => { const box = document.getElementById("${id}"), list = document.querySelector("${scroller}");
+        return { text: box.value, caret: box.selectionStart, focused: document.activeElement === box, top: list.scrollTop, shows: list.dataset.list.trim() }; })()`);
+      const scrollTo = (top) => js(`document.querySelector("${scroller}").scrollTop = ${top}; 1`);
+
+      // Typed on while each answer is on its way: 120 ms a key, 350 ms an answer.
+      await js(`window.__sent.length = 0; window.__box = document.getElementById("${id}"); __box.focus(); 1`);
+      await scrollTo(400);
+      for (const ch of "lime s") await press(call, ch, 120);
+      await settled(name);
+      assert.deepEqual(await state(), { text: "lime s", caret: 6, focused: true, top: 0, shows: "lime s" }, `${name}: typed`);
+      assert.equal(await js(`document.getElementById("${id}") === __box`), true, `${name}: never drawn again while typed in`);
+
+      // In the middle of the word: the caret stays there.
+      await js("__box.setSelectionRange(2, 2); 1");
+      for (const ch of "xy") await press(call, ch, 300);
+      await settled(name);
+      assert.deepEqual(await state(), { text: "lixyme s", caret: 4, focused: true, top: 0, shows: "lixyme s" }, `${name}: the caret`);
+
+      // The rest once for each shape of list: Sales, and the others' one.
+      if (!["sales", "customers"].includes(name)) continue;
+
+      // The same search drawn again keeps its place; what is typed while a page comes is kept.
+      await scrollTo(260);
+      await js('document.getElementById("again").click(); 1');
+      await sleep(120);
+      await js(`__box.focus(); __box.setSelectionRange(8, 8); 1`);
+      await settled(name);
+      assert.equal((await state()).top, 260, `${name}: the same search keeps its place`);
+      await js(`document.getElementById("again").click(); document.getElementById("${id}").focus(); 1`);
+      await press(call, "z", 0);
+      await settled(name);
+      const late = await state();
+      assert.deepEqual([late.text.replace("z", ""), late.text.length, late.focused, late.shows], ["lixyme s", 9, true, late.text], `${name}: typed as a page came`);
+      assert.equal(late.top, 0, `${name}: another search starts at its top`);
+
+      // A word composed with an input method is written once, and Enter sends nothing.
+      await js(`window.__box = document.getElementById("${id}"); __box.value = ""; __box.focus(); 1`);
+      for (const text of ["n", "na", "nam", "nama", "namas"]) {
+        await call("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+        await sleep(300);
+      }
+      await call("Input.insertText", { text: "नमस्ते" });
+      await settled(name);
+      assert.equal((await state()).text, "नमस्ते", `${name}: composed`);
+      assert.equal((await state()).shows, "नमस्ते", `${name}: found by the word`);
+      for (const type of ["keyDown", "keyUp"]) {
+        await call("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", text: type === "keyDown" ? "\r" : undefined, windowsVirtualKeyCode: 13 });
+      }
+      await settled(name);
+      const sent = await js("window.__sent");
+      assert.ok(sent.length > 4 && sent.every(([command]) => command === `${name}_filter_live`), JSON.stringify(sent));
+    }
+
+    // A changed date filters at once, with the search as it is.
+    await js(`(() => { const from = document.getElementById("sales-from"); from.value = "2026-12-01"; from.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await settled("a date");
+    assert.equal(await js('document.querySelector("#sales-list > div").dataset.list'), "2026-12-01  नमस्ते");
+    assert.equal(await js('document.getElementById("sales-from").value'), "2026-12-01");
+  });
+});
+
+// New Bill's blank row as Rust writes it: its number, then in turn whether it is let go, the item
+// text, the pick, the focus, the product, the list and the quantity.
+const blankRow = tag(bill, /<form id="bill-item-\{n\}".*?<\/form>/);
 // Items 1, 2 and 6 in Chrome with real keys and slowed replies (600-700 ms).
 const slowParityStub = `
 window.__delay = 650;
 window.__state = {
-  bill: { unit: "Packet", rate: "60.00", qty: "1", loading: "0", item_q: "", item_qty: "1", rowProduct: "1" },
+  bill: { unit: "Packet", rate: "60.00", qty: "1", loading: "0", rowProduct: "1", rows: [{ n: 1, item: "", quantity: "" }] },
   edit: { unit: "Packet", rate: "60.00", qty: "1", add_q: "", add_qty: "1" },
   gst: { customer: "", item_0: "" },
 };
@@ -245,6 +383,11 @@ const applyLine = (s, terms, unitKey, rateKey, qtyKey) => {
   else if (up >= 0) s.rate = normal(s.unit);
 };
 const esc = (t) => String(t).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const blankRow = ({ n, item, quantity, leaving }) => {
+  const list = '<button type="button" data-search-open>Browse</button><div class="autolist" id="bill-item-list-{n}"></div>';
+  const values = [leaving ? " data-leaving" : "", esc(item), "", "", "", list, esc(quantity)];
+  return ${JSON.stringify(blankRow)}.replace(/\\{\\}/g, () => values.shift()).replaceAll("{n}", n);
+};
 const billBody = () => {
   const s = window.__state.bill;
   return '<div id="bill-body">'
@@ -254,10 +397,7 @@ const billBody = () => {
     + '<input id="bill-rate-1" name="rate" inputmode="decimal" value="' + esc(s.rate) + '" data-select>'
     + '<input id="bill-qty-1" name="qty" inputmode="numeric" value="' + esc(s.qty) + '" data-select>'
     + '</form>'
-    + '<form id="bill-item" data-action="bill_add" data-payload="line">'
-    + '<div class="autobox"><input id="bill-item-q" name="product_q" data-search="bill_item_search" aria-controls="bill-item-list" value=""><button type="button" data-search-open>Browse</button><div class="autolist" id="bill-item-list"></div></div>'
-    + '<input id="bill-item-qty" name="quantity" inputmode="numeric" value="1">'
-    + '</form>'
+    + s.rows.map(blankRow).join("")
     + '<input id="bill-loading" form="bill-header" name="loading" inputmode="decimal" value="' + esc(s.loading) + '">'
     + '</div>';
 };
@@ -266,8 +406,22 @@ const billPage = () => '<template id="screen-session" data-account="Owner A" dat
   + '<form id="bill-header" data-action="bill_header" data-payload="header" data-live="bill_header_live" data-target="bill-body" data-flush>'
   + '<input id="bill-customer" name="customer_q" value="Buyer">'
   + '<button id="bill-save" type="submit" name="intent" value="save">Save</button>'
-  + '</form>'
+  + '</form><span id="bill-status">UNSAVED</span>'
   + billBody();
+// As Rust: a saved bill's blank rows are drawn once more, marked, for the page to keep the one
+// typed in meanwhile; a row typed in is held again.
+const savedPage = () => {
+  const s = window.__state.bill;
+  for (const row of s.rows) row.leaving = !row.item && !row.quantity;
+  const html = billPage();
+  s.rows = s.rows.filter((row) => !row.leaving);
+  return html;
+};
+const rowTyped = ({ row, product_q: item, quantity }) => {
+  const s = window.__state.bill;
+  s.rows = [...s.rows.filter(({ n }) => n !== Number(row)), { n: Number(row), item, quantity }].sort((a, b) => a.n - b.n);
+  return '<span id="bill-status">UNSAVED</span>';
+};
 const editParts = () => {
   const s = window.__state.edit;
   return '<div id="edit-note"></div>'
@@ -306,8 +460,9 @@ window.__TAURI__ = { core: { invoke: async (command, args) => {
     if (command === "bill_header_live") { if (args.header.loading !== undefined) window.__state.bill.loading = args.header.loading; return billBody(); }
     if (command === "bill_header") {
       if (window.__nextProduct) window.__state.bill.rowProduct = window.__nextProduct;
-      return billPage();
+      return savedPage();
     }
+    if (command === "bill_row_typed") return rowTyped(args.line);
     if (command === "sale_edit_live") { applyLine(window.__state.edit, args.terms, "unit_0", "rate_0", "qty_0"); return editParts(); }
     if (command === "gst_live") {
       window.__state.gst.customer = args.terms.customer ?? "";
@@ -434,23 +589,47 @@ test("fast typing, Tab-replace, and typing during slow replies keep every figure
     mark = await done();
     await selectAll("bill-loading");
     await typeText("2", 60);
-    await js('document.getElementById("bill-item-q").focus()');
+    await js('document.getElementById("bill-item-q-1").focus()');
     await typeText("Synthetic", 80);
-    await selectAll("bill-item-qty");
+    await selectAll("bill-item-qty-1");
     await typeText("6", 60);
     await until(`window.__done > ${mark} && window.__inflight === 0`, "New Bill loading reply");
-    assert.deepEqual([await val("bill-loading"), await val("bill-item-q"), await val("bill-item-qty")], ["2", "Synthetic", "6"], "New Bill item & qty kept");
+    assert.deepEqual([await val("bill-loading"), await val("bill-item-q-1"), await val("bill-item-qty-1")], ["2", "Synthetic", "6"], "New Bill item & qty kept");
+    await until('window.__state.bill.rows[0]?.quantity === "6"', "the row sent to Rust");
+    assert.deepEqual(await js("window.__state.bill.rows"), [{ n: 1, item: "Synthetic", quantity: "6" }], "held for the next page");
 
     // Item 6: typing after pressing Save before slow new page returns (same row kept, different row skipped).
     await reset();
     mark = await done();
     await js('document.getElementById("bill-save").click()');
     await until('window.__inflight > 0', "Save in flight");
-    await selectAll("bill-item-q");
+    await selectAll("bill-item-q-1");
     await typeText("Lime", 30);
-    await until(`window.__done > ${mark} && window.__inflight === 0 && Boolean(document.querySelector("#bill-item-list.show button"))`, "Save reply and reopened list");
-    assert.equal(await val("bill-item-q"), "Lime", "typed after press kept on same form");
-    assert.equal(await js('Boolean(document.querySelector("#bill-item-list.show button"))'), true, "search list reopened");
+    await until(`window.__done > ${mark} && window.__inflight === 0 && Boolean(document.querySelector("#bill-item-list-1.show button"))`, "Save reply and reopened list");
+    assert.equal(await val("bill-item-q-1"), "Lime", "typed after press kept on same form");
+    assert.equal(await js('Boolean(document.querySelector("#bill-item-list-1.show button"))'), true, "search list reopened");
+    await until('window.__state.bill.rows[0]?.item === "Lime"', "the row held again");
+
+    // A suggestion list opens when its box is entered, not when the page puts the focus back in it.
+    await reset();
+    const listOpen = 'Boolean(document.querySelector("#bill-item-list-1.show button"))';
+    await js('document.getElementById("bill-item-q-1").focus()');
+    await until(listOpen, "the list on entering the box");
+    for (const type of ["keyDown", "keyUp"]) await call("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    assert.equal(await js(listOpen), false, "closed with Esc");
+    mark = await done();
+    await js('(() => { window.__old = document.activeElement; const e = document.getElementById("bill-loading"); e.value = "3"; e.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(`window.__done > ${mark} && window.__inflight === 0`, "a reply that draws the box again");
+    await sleep(100);
+    assert.deepEqual(await js('[document.activeElement.id, document.activeElement === window.__old]'), ["bill-item-q-1", false], "the focus is back in the new box");
+    assert.equal(await js(listOpen), false, "and its list stays closed");
+
+    // A row nothing was typed in goes with the save.
+    await reset();
+    mark = await done();
+    await js('document.getElementById("bill-save").click()');
+    await until(`window.__done > ${mark} && window.__inflight === 0 && !document.querySelector("[data-leaving]")`, "Save reply");
+    assert.equal(await js('document.querySelectorAll("form[id^=bill-item-]").length'), 0, "no blank row on a saved bill");
 
     mark = await done();
     await js('window.__nextProduct = "2"; document.getElementById("bill-save").click()');

@@ -2,7 +2,7 @@
 use alm_core::confirmation::owner_billing;
 use alm_core::{DraftId, Money, Role};
 
-use crate::{SELLER, Trial, backup, gst_print, refusal, views};
+use crate::{Trial, backup, gst_print, refusal, views};
 
 impl Trial {
     fn theme_template(&self) -> String {
@@ -216,15 +216,10 @@ impl Trial {
             )
             .map_err(refusal)?,
             "ratelist" => {
-                let today = self.today()?;
-                views::ratelist_screen(
-                    &self.posted,
-                    self.role(),
-                    &mut self.rates,
-                    SELLER.name,
-                    today,
-                )
-                .map_err(refusal)?
+                let (today, role) = (self.today()?, self.role());
+                let [name, ..] = self.shop.business_profile(role).map_err(refusal)?.header();
+                views::ratelist_screen(&self.posted, role, &mut self.rates, name, today)
+                    .map_err(refusal)?
             }
             "reports" => match self.require(alm_core::permissions::Capability::Reports) {
                 Ok(role) => views::reports_page(&views::ReportsView {
@@ -327,16 +322,22 @@ impl Trial {
                 views::counter_screen(&self.posted, self.role(), today, now).map_err(refusal)?
             }
             "sales" => {
-                let modal = self.sales_modal()?;
+                let mut modal = self.sales_modal()?;
+                let (role, today, filter) = (self.role(), self.today()?, &self.sales_filter);
+                if let (true, Some(detail)) = (modal.is_empty(), &self.dash_detail) {
+                    let minutes = self.utc_offset_minutes;
+                    modal =
+                        views::sales_detail(&self.posted, role, today, filter, detail, minutes)?;
+                }
                 let stored = self.held_stored();
                 let mut html = self.freshness(stored)?;
                 html += &modal;
                 html + &views::sales_screen_with_inventory(
                     self.screen_rows(stored),
                     &self.posted,
-                    self.role(),
-                    &self.sales_filter,
-                    self.today()?,
+                    role,
+                    filter,
+                    today,
                 )
                 .map_err(refusal)?
             }
@@ -382,7 +383,7 @@ impl Trial {
                 let today = self.today()?;
                 // `rateListHTML`'s header: the saved name, tagline and mobile (L11507).
                 let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
-                let [name, tagline, _, mobile] = profile.header([SELLER.name, "", "", ""]);
+                let [name, tagline, _, mobile] = profile.header();
                 let html = self
                     .posted
                     .rate_list_html(role, &mut self.rates, (name, tagline, mobile), today)

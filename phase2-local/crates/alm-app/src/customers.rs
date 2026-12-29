@@ -9,6 +9,7 @@ use crate::{AppState, refusal, text, with};
 #[derive(serde::Deserialize)]
 pub struct Filter {
     q: String,
+    #[serde(default)]
     mode: String,
 }
 
@@ -24,12 +25,24 @@ pub fn customers_filter(state: State<'_, AppState>, terms: Filter) -> Result<Str
     with(&state, "customers", |trial| {
         trial.require(alm_core::permissions::Capability::Customers)?;
         let view = &mut trial.customers;
-        match terms.mode.as_str() {
-            "due" => (view.due_only, view.query) = (true, String::new()),
-            "all" => (view.due_only, view.query) = (false, String::new()),
-            _ => (view.due_only, view.query) = (false, terms.q),
-        }
+        // "Only Due" keeps what the box holds (L7136-7140).
+        (view.due_only, view.query) = match terms.mode.as_str() {
+            "due" => (true, terms.q),
+            "all" => (false, String::new()),
+            _ => (false, terms.q),
+        };
         Ok(())
+    })
+}
+
+/// The search as it is typed: the list alone, of everyone it finds (typing leaves "Only Due").
+#[tauri::command(async)]
+pub fn customers_filter_live(state: State<'_, AppState>, terms: Filter) -> Result<String, String> {
+    crate::with_html(&state, |trial| {
+        let role = trial.require(alm_core::permissions::Capability::Customers)?;
+        (trial.customers.due_only, trial.customers.query) = (false, terms.q);
+        let rows = trial.screen_rows(trial.held_stored());
+        crate::views::customers_list(rows, role, &trial.customers).map_err(refusal)
     })
 }
 
