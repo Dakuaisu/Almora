@@ -20,7 +20,9 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "start" | "screen" | "rest_login" | "rest_logout" => {
             return Some(Access::Public);
         }
-        "sync_pull" => return Some(Access::Session),
+        // The "Unsaved bill" question is asked on the locked page too, before a sign-out; a bill it
+        // goes on to checks its own capability.
+        "sync_pull" | "bill_new_discard" | "bill_new_close" => return Some(Access::Session),
         "account_switch" => return Some(Access::Switch),
         "review_role" => return Some(Access::Simulation),
         "bill_fresh"
@@ -46,9 +48,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_crate_builder_close"
         | "bill_crate_item_search"
         | "bill_new"
-        | "bill_new_discard"
-        | "bill_new_continue"
-        | "bill_new_close" => C::NewBill,
+        | "bill_new_continue" => C::NewBill,
         "bill_crate_post" => C::SellCrate,
         "bill_post" | "pay_live" => C::PostSale,
         "settings_theme" | "settings_balance" | "settings_privacy" => C::DeviceAppearance,

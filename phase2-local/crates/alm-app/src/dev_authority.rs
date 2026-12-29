@@ -10,6 +10,7 @@ use crate::ipc::State;
 use alm_core::Role;
 use alm_sync::{AuthError, GoTrueSession, RestAuthority, SalesAuthority};
 
+use crate::bill_entry::question::Next;
 use crate::gst_print::esc;
 use crate::{AppState, Trial, text, with};
 
@@ -143,7 +144,7 @@ pub(crate) fn random_u64() -> u64 {
 }
 
 /// The Settings card (Owner only) that chooses the server, for development: a shop whose server
-/// is set up sees only what concerns its sign-in.
+/// is set up sees its address, which the sidebar leaves out, and what concerns its sign-in.
 pub(crate) fn card(
     config: Option<&RestConfig>,
     signed_in: Option<(&str, Role)>,
@@ -154,8 +155,11 @@ pub(crate) fn card(
     } else {
         ""
     };
-    if config.is_some_and(|c| !c.is_development()) {
-        return crate::views::notice(remember);
+    if let Some(config) = config.filter(|c| !c.is_development()) {
+        return format!(
+            r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Server</div><p class="help">This device works with the server at <b>{}</b>.</p></div>"#,
+            esc(&config.url)
+        ) + &crate::views::notice(remember);
     }
     let status = match (config, signed_in) {
         (None, _) => "Using the built-in simulation.".to_owned(),
@@ -779,5 +783,5 @@ pub fn rest_login(state: State<'_, AppState>, terms: LoginForm) -> Result<String
 
 #[tauri::command(async)]
 pub fn rest_logout(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "review", Trial::rest_logout)
+    crate::with_screen(&state, |trial| trial.bill_leave("review", Next::SignOut))
 }

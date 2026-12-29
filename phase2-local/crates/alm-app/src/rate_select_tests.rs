@@ -45,6 +45,50 @@ fn the_list_to_print_is_shown_under_the_picker_and_follows_each_tick() {
     );
 }
 
+/// `renderPicker` (L11437-11444) puts the list's scroll back after a tick. The page keeps the place
+/// of a list drawn again under the same name; a new search is another name.
+#[test]
+fn the_picker_keeps_its_name_at_a_tick_and_changes_it_with_the_search() {
+    use crate::counter_dashboard_tests::cmd;
+    use serde_json::{from_value, json};
+    let root = Root::new("rate-place");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    let name = |html: &str| {
+        let (_, picker) = html.split_once(r#"<div id="rate-picker""#).unwrap();
+        let (_, name) = picker[..picker.find('>').unwrap()]
+            .split_once(r#" data-list=""#)
+            .expect("the picker has a name");
+        name.split('"').next().unwrap().to_owned()
+    };
+    assert_eq!(name(&trial.render("ratelist").unwrap()), "");
+    let brand = trial
+        .posted
+        .rate_list_rows(Role::Owner, &mut trial.rates)
+        .unwrap()
+        .remove(0)
+        .brand;
+    let state = std::sync::Mutex::new(trial);
+    let terms = |q: &str| from_value(json!({ "q": q })).unwrap();
+    let presses = |state: &crate::AppState| {
+        [
+            crate::commands::rate_toggle(
+                cmd(state, "rate_toggle"),
+                from_value(json!("1")).unwrap(),
+            ),
+            crate::commands::rate_group(cmd(state, "rate_group"), brand.clone()),
+            crate::commands::rate_brand(cmd(state, "rate_brand"), brand.clone()),
+            crate::commands::rate_shown(cmd(state, "rate_shown"), "off".into()),
+        ]
+        .map(|html| name(&html.unwrap()))
+    };
+    assert_eq!(presses(&state), [""; 4]);
+    let typed = crate::commands::rate_search_live(cmd(&state, "rate_search_live"), terms("li\"m"));
+    assert_eq!(name(&typed.unwrap()), "li&quot;m");
+    let searched = crate::commands::rate_search(cmd(&state, "rate_search"), terms("lime"));
+    assert_eq!(name(&searched.unwrap()), "lime");
+    assert_eq!(presses(&state), ["lime"; 4]);
+}
+
 /// L11312-11321: without a product there is nothing to pick from.
 #[test]
 fn a_shop_without_products_is_told_where_to_add_them() {

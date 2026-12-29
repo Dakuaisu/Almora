@@ -620,14 +620,6 @@ impl Trial {
     }
 }
 
-/// The "Unsaved bill" question (`openNewBill`, L3380-3407): asked over `from`, for the bill a
-/// fresh one would start with `customer`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct BillQuestion {
-    pub(crate) from: &'static str,
-    pub(crate) customer: Option<String>,
-}
-
 pub(crate) fn has_rows(draft: &ProvisionalDraft) -> bool {
     !draft.lines().is_empty() || !draft.crate_rows().is_empty()
 }
@@ -671,20 +663,7 @@ impl Trial {
             self.customers.open = None;
         }
         self.dash_detail = None;
-        // What is typed in a row with no item picked counts as work too.
-        let unsaved = self
-            .current
-            .as_ref()
-            .is_some_and(|(draft, saved)| !*saved && has_work(draft) || self.bill_rows.typed());
-        if unsaved {
-            self.bill_question = Some(BillQuestion {
-                from,
-                customer: customer.map(str::to_owned),
-            });
-            return Ok(from);
-        }
-        self.start_bill(customer)?;
-        Ok("bill")
+        self.bill_leave(from, question::Next::Fresh(customer.map(str::to_owned)))
     }
 
     /// A fresh bill, for `customer` when given (`DRAFT.customerId = cust.id`).
@@ -702,25 +681,6 @@ impl Trial {
                 });
         }
         Ok(())
-    }
-
-    /// The question over `tab`, if it is asked there.
-    pub(crate) fn bill_question_modal(&self, tab: &str) -> String {
-        match (&self.bill_question, &self.current) {
-            (Some(question), Some((draft, _))) if question.from == tab => {
-                let customer = match draft.customer() {
-                    alm_core::DraftCustomer::Selected { name, .. }
-                    | alm_core::DraftCustomer::Typed(name) => name.trim().to_owned(),
-                    alm_core::DraftCustomer::Unassigned => String::new(),
-                };
-                views::unsaved_bill(
-                    draft.id().value(),
-                    &customer,
-                    draft.lines().len() + draft.crate_rows().len(),
-                )
-            }
-            _ => String::new(),
-        }
     }
 }
 
@@ -740,6 +700,9 @@ pub mod crate_builder;
 pub mod crate_row;
 #[cfg(test)]
 mod form_tests;
+pub(crate) mod question;
+#[cfg(test)]
+mod question_tests;
 mod search;
 #[cfg(test)]
 mod tests;

@@ -164,6 +164,63 @@ fn the_development_card_goes_when_a_server_is_set_up() {
     assert!(html.contains("could not store the sign-in securely"));
 }
 
+/// The HTML's footer (`setSync`, L2223-2241) tells staff whether the device is up to date.
+#[test]
+fn the_footer_says_whether_the_device_is_up_to_date_and_only_settings_names_the_server() {
+    use crate::device::SyncStatus;
+    const AT: u64 = 1_766_951_280_000;
+    const STATES: [(SyncStatus, &str); 4] = [
+        (SyncStatus::Idle, "Not synced yet"),
+        (SyncStatus::Synced { at_ms: AT }, "Synced 29 Dec, 01:18 am"),
+        (
+            SyncStatus::Offline { since_ms: AT },
+            "No connection since 29 Dec, 01:18 am",
+        ),
+        (
+            SyncStatus::Problem { since_ms: AT },
+            "Sync problem since 29 Dec, 01:18 am",
+        ),
+    ];
+    const SERVER: &str = "shop.example.test";
+    let footer = |html: &str| {
+        let (_, said) = html.split_once(r#" data-authority=""#).unwrap();
+        said.split('"').next().unwrap().to_owned()
+    };
+    for role in [Role::Owner, Role::Manager] {
+        let (_root, mut trial) = hosted(&format!("footer-{role:?}"), role);
+        trial.utc_offset_minutes = 330;
+        // The locked page and the others alike.
+        for answered in [Some(1), Some(trial.now_ms())] {
+            trial.sync.last_answered_ms = answered;
+            for (status, said) in STATES {
+                trial.sync.status = status;
+                let html = trial.draw("counter").unwrap();
+                assert_eq!(footer(&html), said, "{role:?}");
+                assert_eq!(trial.dropped_reply().authority, said, "{role:?}");
+                assert!(!html.contains(SERVER), "{role:?}");
+            }
+        }
+        let settings = trial.draw("settings").unwrap();
+        let named = settings.contains("https://shop.example.test/rest/v1");
+        assert_eq!(named, role == Role::Owner, "{settings}");
+        trial.session = None;
+        let sign_in = trial.draw("counter").unwrap();
+        assert_eq!(footer(&sign_in), "Not synced yet");
+    }
+
+    let root = Root::new("footer-simulation");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    trial.utc_offset_minutes = 330;
+    for (status, said) in STATES {
+        trial.sync.status = status;
+        let expected = match status {
+            SyncStatus::Idle => "Built-in simulation".to_owned(),
+            _ => format!("Built-in simulation · {said}"),
+        };
+        assert_eq!(footer(&trial.draw("counter").unwrap()), expected);
+    }
+}
+
 #[test]
 fn a_message_is_a_toast_drawn_once_and_a_warning_says_so() {
     let root = Root::new("message-toast");
@@ -185,4 +242,17 @@ fn a_message_is_a_toast_drawn_once_and_a_warning_says_so() {
     let html = trial.draw("stock").unwrap();
     assert!(html.contains(r#"data-kind="good">Saved ✓</template>"#));
     assert_eq!(views::toast("", true), "");
+}
+
+#[test]
+fn only_the_simulation_offers_its_accounts() {
+    let root = Root::new("msg-simulation-accounts");
+    let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+    assert!(trial.draw("review").unwrap().contains("account_switch"));
+    trial.rest = Some(alm_sync::RestAuthority::new("http://127.0.0.1:9", ""));
+    let page = trial.draw("review").unwrap();
+    assert!(
+        !page.contains("account_switch") && !page.contains("simulation"),
+        "{page}"
+    );
 }

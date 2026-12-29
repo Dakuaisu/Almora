@@ -159,8 +159,8 @@ pub(crate) struct Trial {
     pub(crate) sale_cancel: Option<crate::sale_edit::CancelDialog>,
     /// The cancelled bill Undo asks about.
     pub(crate) sale_restore: Option<DraftId>,
-    /// New Bill's "Unsaved bill" question, while it is asked.
-    pub(crate) bill_question: Option<crate::bill_entry::BillQuestion>,
+    /// The "Unsaved bill" question, while it is asked.
+    pub(crate) bill_question: Option<crate::bill_entry::question::BillQuestion>,
     /// Receive Payment, over the screen it was opened from.
     pub(crate) payment_dialog: Option<views::PaymentDialog>,
     /// Generated files (bill images); on Android the cache dir, shareable via FileProvider.

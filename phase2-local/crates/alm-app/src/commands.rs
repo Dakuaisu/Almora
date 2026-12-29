@@ -1,6 +1,7 @@
 //! Small commands: screen switch, start, role switch, Dashboard period, Rate List, print, share.
 use crate::ipc::State;
 
+use crate::bill_entry::question::Next;
 use crate::{AppState, gst_print, ipc, refusal, with};
 
 // Commands run off the UI thread (`async`): a SQLite fsync on a slow device disk
@@ -247,16 +248,18 @@ pub fn start(
 
 #[tauri::command(async)]
 pub fn review_role(state: State<'_, AppState>, owner: bool) -> Result<String, String> {
-    with(&state, "review", |trial| {
+    crate::with_screen(&state, |trial| {
         if trial.session.is_some() {
             return Err(
                 "The role comes from your account: sign in as another account to change it.".into(),
             );
         }
-        if trial.owner != owner {
-            trial.posting.invalidate();
+        // The role already shown keeps the open bill.
+        if trial.owner == owner {
+            trial.set_owner(owner)?;
+            return Ok("review");
         }
-        trial.set_owner(owner)
+        trial.bill_leave("review", Next::Role { owner })
     })
 }
 

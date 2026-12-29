@@ -46,7 +46,7 @@ impl Trial {
             return Ok(views::tabs(tab, self.role())
                 + &views::session_header(
                     None,
-                    Some(&config.url),
+                    self.simulated(),
                     crate::device::SyncStatus::Idle,
                     self.utc_offset_minutes,
                     false,
@@ -63,11 +63,6 @@ impl Trial {
                 .session
                 .as_ref()
                 .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
-            let rest_url = self
-                .rest
-                .as_ref()
-                .map(alm_sync::RestAuthority::base)
-                .or_else(|| self.rest_config.as_ref().map(|c| c.url.as_str()));
             return Ok(views::tabs_titled(
                 tab,
                 self.role(),
@@ -78,12 +73,13 @@ impl Trial {
                 }),
             ) + &views::session_header(
                 Some((account, self.role())),
-                rest_url,
+                self.simulated(),
                 self.sync.status,
                 self.utc_offset_minutes,
                 true,
             ) + &self.theme_template()
-                + &crate::dev_authority::locked_screen(lock, self.utc_offset_minutes));
+                + &crate::dev_authority::locked_screen(lock, self.utc_offset_minutes)
+                + &self.bill_question_modal(tab)?);
         }
         self.sync.drawn_locked = false;
         // DEC-034: a screen the role may not open is refused before anything is read for it.
@@ -369,6 +365,7 @@ impl Trial {
                 let mut html = views::review_screen(&views::ReviewView {
                     role_is_owner: self.owner,
                     signed_in: signed_in.as_deref(),
+                    simulated: self.simulated(),
                     draft,
                     priced,
                     catalog: &stored.snapshot.catalog,
@@ -488,7 +485,7 @@ impl Trial {
         };
         // The questions and dialogs a screen opened over itself.
         let body = if blocked.is_none() && !self.revoked {
-            body + &self.bill_question_modal(tab)
+            body + &self.bill_question_modal(tab)?
                 + &self.payment_modal(tab)
                 + &self.po_form_modal(tab)
                 + &self.compare_modal(tab)
@@ -511,7 +508,7 @@ impl Trial {
             views::tabs_titled(tab, self.role(), header.as_ref()),
             views::session_header(
                 Some((account, self.role())),
-                self.rest.as_ref().map(alm_sync::RestAuthority::base),
+                self.simulated(),
                 self.sync.status,
                 self.utc_offset_minutes,
                 !self.revoked && !self.signed_out(),

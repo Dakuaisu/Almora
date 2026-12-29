@@ -37,9 +37,8 @@ mod suppliers;
 mod widgets;
 
 pub use backup::{RestoredSummary, backup_section};
-pub use bill::{
-    BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, bill_status, unsaved_bill,
-};
+pub use bill::{BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, bill_status};
+pub(crate) use bill::{UnsavedBill, unsaved_bill};
 pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
 pub use compare::{NEW_SUPPLIER, compare_dialog, compare_row, price_box, supplier_name_dialog};
 pub use counter::counter_screen;

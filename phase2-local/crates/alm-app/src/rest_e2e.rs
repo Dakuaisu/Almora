@@ -426,7 +426,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
             match html.find(r#"<template id="screen-session""#) {
                 Some(i) => {
                     let end = html[i..].find("</template>").map_or(html.len(), |e| i + e);
-                    assert!(html[i..end].contains("data-authority=\"REST · "), "{html}");
+                    assert!(html[i..end].contains("data-authority=\"Synced "), "{html}");
                     format!("{}{}", &html[..i], &html[end..])
                 }
                 None => html,
@@ -857,17 +857,13 @@ fn people_sign_in_with_their_own_accounts_and_the_role_comes_from_the_token() {
     assert!(trial.signed_out());
     let page = trial.render("review").unwrap();
     assert!(page.contains(r#"data-action="rest_login""#) && !page.contains("review_role"));
-    let host = url.split_once("://").map_or(url.as_str(), |(_, h)| h);
-    let host = host.split('/').next().unwrap();
     let header = |account: &str| {
-        format!(
-            r#"<template id="screen-session" data-account="{account}" data-authority="REST · {host} · Synced "#
-        )
+        format!(r#"<template id="screen-session" data-account="{account}" data-authority="Synced "#)
     };
     assert!(
-        page.contains(&format!(
-            r#"<template id="screen-session" data-account="Not signed in" data-authority="REST · {host}""#
-        )),
+        page.contains(
+            r#"<template id="screen-session" data-account="Not signed in" data-authority="Not synced yet""#
+        ),
         "{page}"
     );
     assert!(

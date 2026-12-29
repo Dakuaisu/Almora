@@ -8,6 +8,7 @@ use alm_core::confirmation::owner_billing::{
 use alm_core::{DraftCustomer, Money, ProvisionalDraft, Role};
 
 use crate::bill_entry::blank_rows::BlankRow;
+use crate::bill_entry::question::Next;
 use crate::gst_print::{esc, inr};
 
 use super::icons::icon;
@@ -535,23 +536,66 @@ fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing)
     html.push_str("</div></div></div>");
 }
 
-/// `openNewBill`'s question (L3380-3407), reading "Draft #N" where the HTML has "Estimate #N".
-pub fn unsaved_bill(number: u64, customer: &str, items: usize) -> String {
-    let customer = if customer.is_empty() {
-        String::new()
-    } else {
-        format!(" for {customer}")
+/// The open bill, as the "Unsaved bill" question names it.
+pub(crate) struct UnsavedBill<'a> {
+    pub number: u64,
+    pub customer: &'a str,
+    pub items: usize,
+    /// It is among the saved drafts: only the changes made since would go.
+    pub kept: bool,
+}
+
+/// `openNewBill`'s question (L3380-3407), reading "Draft #N" where the HTML has "Estimate #N",
+/// before `next`. `None`: on the locked page, which names no bill and cannot show it.
+pub(crate) fn unsaved_bill(bill: Option<&UnsavedBill<'_>>, next: &Next) -> String {
+    let (press, then) = match next {
+        Next::Fresh(_) => ("A new bill".to_owned(), "start new".to_owned()),
+        Next::Open(id) => (
+            format!("Opening draft #{}", id.value()),
+            format!("open #{}", id.value()),
+        ),
+        Next::SignOut => ("Signing out".to_owned(), "sign out".to_owned()),
+        Next::Role { .. } => ("Changing the role".to_owned(), "switch".to_owned()),
+        Next::Account(_) => ("Switching the account".to_owned(), "switch".to_owned()),
     };
-    let items = if items == 1 {
-        "1 item".to_owned()
+    let named = bill.map_or_else(
+        || "The open bill".to_owned(),
+        |bill| {
+            format!(
+                "Draft #{}{} ({})",
+                bill.number,
+                if bill.customer.is_empty() {
+                    String::new()
+                } else {
+                    format!(" for {}", bill.customer)
+                },
+                if bill.items == 1 {
+                    "1 item".to_owned()
+                } else {
+                    format!("{} items", bill.items)
+                }
+            )
+        },
+    );
+    let (question, discard) = if bill.is_some_and(|bill| !bill.kept) {
+        (
+            format!("{named} was started but not saved. {press} would throw it away."),
+            "Discard it",
+        )
     } else {
-        format!("{items} items")
+        (
+            format!("{named} has changes that are not saved. {press} would throw them away."),
+            "Discard changes",
+        )
     };
     let body = format!(
-        r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_new_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="bill_new_discard">Discard it &amp; start new</button><button class="btn primary" type="button" data-action="bill_new_continue">Continue that bill</button></div>"#,
-        esc(&format!(
-            "Draft #{number}{customer} ({items}) was started but not saved. A new bill would throw it away."
-        ))
+        r#"<p class="help" style="line-height:1.6">{}</p><div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_new_close" data-dismiss>Cancel</button><button class="btn danger" type="button" data-action="bill_new_discard">{discard} &amp; {then}</button>{}</div>"#,
+        esc(&question),
+        if bill.is_some() {
+            r#"<button class="btn primary" type="button" data-action="bill_new_continue">Continue that bill</button>"#
+        } else {
+            ""
+        }
     );
     super::modal("🧾", "Unsaved bill", "bill_new_close", false, &body)
 }

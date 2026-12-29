@@ -23,6 +23,8 @@ pub struct ReviewView<'a> {
     pub role_is_owner: bool,
     /// The signed-in account (REST authority); `None` in the built-in simulation.
     pub signed_in: Option<&'a str>,
+    /// The built-in simulation, whose role is switched here instead of signing in.
+    pub simulated: bool,
     pub draft: Option<&'a ProvisionalDraft>,
     pub priced: Result<PricedDraft, ConfirmationError>,
     /// The pulled catalog that names each item line, from whichever authority the device uses.
@@ -46,6 +48,7 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
                 "Manager"
             }
         ),
+        None if !view.simulated => "<div class=\"card\"><h3>Owner review</h3>".to_owned(),
         None => format!(
             "<div class=\"card\"><h3>Owner review</h3><div class=\"row\" style=\"gap:6px;margin:8px 0\"><span class=\"help\">Development simulation only: synthetic role (not a login):</span><button class=\"{owner}\" data-action=\"review_role\" data-owner=\"true\">Owner</button><button class=\"{manager}\" data-action=\"review_role\" data-owner=\"false\">Manager</button></div>"
         ),

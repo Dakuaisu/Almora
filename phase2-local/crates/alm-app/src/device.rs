@@ -1128,13 +1128,11 @@ impl Trial {
     }
 
     pub(crate) fn footer(&self) -> (String, String) {
-        let rest = self
-            .rest
-            .as_ref()
-            .map(alm_sync::RestAuthority::base)
-            .or_else(|| self.rest_config.as_ref().map(|c| c.url.as_str()));
-        let (authority, dot) =
-            crate::views::footer_status(rest, self.sync.status, self.utc_offset_minutes);
+        let (authority, dot) = crate::views::footer_status(
+            self.simulated(),
+            self.sync.status,
+            self.utc_offset_minutes,
+        );
         (authority, dot.to_owned())
     }
 

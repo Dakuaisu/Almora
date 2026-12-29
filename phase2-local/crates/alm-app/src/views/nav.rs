@@ -228,49 +228,42 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
     html
 }
 
-/// The truthful footer text and dot class for the sidebar: when the server last answered, or
-/// that there is no connection and since when.
+/// The sidebar's footer and its dot class, which tell the shop's staff whether this device is up
+/// to date: when the server last answered, or since when it does not. The built-in simulation is
+/// named; a server's address is in the Owner's Settings.
 pub fn footer_status(
-    rest: Option<&str>,
+    simulated: bool,
     status: crate::device::SyncStatus,
     utc_offset_minutes: i32,
 ) -> (String, &'static str) {
-    let base = rest.map_or_else(
-        || "Built-in simulation".to_owned(),
-        |url| format!("REST · {}", url_host(url)),
-    );
-    match status {
-        crate::device::SyncStatus::Idle => (base, "syncdot off"),
-        crate::device::SyncStatus::Synced { at_ms } => (
-            format!(
-                "{base} · Synced {}",
-                alm_core::projection::activity_time(at_ms, utc_offset_minutes)
-            ),
-            "syncdot ok",
-        ),
+    let at = |ms| alm_core::projection::activity_time(ms, utc_offset_minutes);
+    let (said, dot) = match status {
+        crate::device::SyncStatus::Idle => ("Not synced yet".to_owned(), "syncdot off"),
+        crate::device::SyncStatus::Synced { at_ms } => {
+            (format!("Synced {}", at(at_ms)), "syncdot ok")
+        }
         crate::device::SyncStatus::Offline { since_ms } => (
-            format!(
-                "{base} · No connection since {}",
-                alm_core::projection::activity_time(since_ms, utc_offset_minutes)
-            ),
+            format!("No connection since {}", at(since_ms)),
             "syncdot off",
         ),
         crate::device::SyncStatus::Problem { since_ms } => (
-            format!(
-                "{base} · Sync problem since {}",
-                alm_core::projection::activity_time(since_ms, utc_offset_minutes)
-            ),
+            format!("Sync problem since {}", at(since_ms)),
             "syncdot off",
         ),
+    };
+    match (simulated, status) {
+        (false, _) => (said, dot),
+        (true, crate::device::SyncStatus::Idle) => ("Built-in simulation".to_owned(), dot),
+        (true, _) => (format!("Built-in simulation · {said}"), dot),
     }
 }
 
-/// The sidebar's account line and authority line, from the session: the signed-in account and
-/// its role (or "Not signed in"), and the REST URL's host or the built-in simulation with the
-/// latest sync status. When `sync_active` is true, the page runs background pulls via `sync_pull`.
+/// The sidebar's account line and footer, from the session: the signed-in account and its role
+/// (or "Not signed in"), and the latest sync status. When `sync_active` is true, the page runs
+/// background pulls via `sync_pull`.
 pub fn session_header(
     signed_in: Option<(&str, alm_core::Role)>,
-    rest: Option<&str>,
+    simulated: bool,
     status: crate::device::SyncStatus,
     utc_offset_minutes: i32,
     sync_active: bool,
@@ -285,7 +278,7 @@ pub fn session_header(
             format!("{account} · {role}")
         },
     );
-    let (authority, dot) = footer_status(rest, status, utc_offset_minutes);
+    let (authority, dot) = footer_status(simulated, status, utc_offset_minutes);
     let sync = if sync_active {
         r#" data-sync="sync_pull""#
     } else {
@@ -296,13 +289,4 @@ pub fn session_header(
         esc(&account),
         esc(&authority)
     )
-}
-
-/// The host (and port) of `url`: no scheme, user, path or query.
-fn url_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
 }

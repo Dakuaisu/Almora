@@ -6,6 +6,7 @@ use alm_store::{Outbox, ProjectionStore, StoredProjection};
 use alm_sync::{Intent, Outcome};
 
 use super::{Again, again};
+use crate::bill_entry::question::Next;
 use crate::{AppState, Trial, text, with};
 
 impl Trial {
@@ -166,10 +167,7 @@ pub fn outbox_retry(state: State<'_, AppState>, q: String) -> Result<String, Str
 #[tauri::command(async)]
 pub fn account_switch(state: State<'_, AppState>, q: String) -> Result<String, String> {
     // Allowed after a revocation too: it is how the device leaves the revoked account.
-    crate::with_html(&state, |trial| {
-        trial.switch_simulation_account(&q)?;
-        trial.draw("review")
-    })
+    crate::with_screen(&state, |trial| trial.bill_leave("review", Next::Account(q)))
 }
 
 impl Trial {
@@ -195,6 +193,9 @@ impl Trial {
                 r#"<div class="row no-print" style="gap:6px;margin:8px 0"><span class="help">Signed in as <b>{}</b></span><button class="pill" data-action="rest_logout">Sign out / switch account</button></div>"#,
                 crate::gst_print::esc(session.email())
             );
+        }
+        if !self.simulated() {
+            return String::new();
         }
         let mut html = r#"<div class="row no-print" style="gap:6px;margin:8px 0"><span class="help">Development simulation only: synthetic account (not a login):</span>"#.to_owned();
         for account in crate::trial::ACCOUNTS {

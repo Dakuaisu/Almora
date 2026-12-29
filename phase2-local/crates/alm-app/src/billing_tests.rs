@@ -196,6 +196,7 @@ fn review_screen_amounts_equal_the_core_projection() {
         .expect("priced");
     let html = views::review_screen(&views::ReviewView {
         signed_in: None,
+        simulated: true,
         role_is_owner: true,
         draft: Some(&draft),
         priced: Ok(priced.clone()),
@@ -212,6 +213,7 @@ fn review_screen_amounts_equal_the_core_projection() {
     );
     let denied = views::review_screen(&views::ReviewView {
         signed_in: None,
+        simulated: true,
         role_is_owner: false,
         draft: Some(&draft),
         priced: alm_core::confirmation::owner_billing::priced_draft(

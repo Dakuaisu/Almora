@@ -128,9 +128,9 @@ fn enter_in_a_customer_form_or_receive_payment_presses_nothing_and_leaving_drops
     trial.receipt_open("counter", None).unwrap();
     trial.customer_edit("batch1-customer").unwrap();
     trial.customers.delete = Some("batch1-customer".into());
-    trial.bill_question = Some(crate::bill_entry::BillQuestion {
+    trial.bill_question = Some(crate::bill_entry::question::BillQuestion {
         from: "counter",
-        customer: None,
+        next: crate::bill_entry::question::Next::Fresh(None),
     });
     let state = std::sync::Mutex::new(trial);
     crate::commands::screen(

@@ -3,6 +3,7 @@ use std::num::NonZeroUsize;
 
 use crate::ipc::State;
 
+use super::question::Next;
 use super::{Header, HeaderTyped, Line, LineTerms};
 use crate::{
     AppState,
@@ -27,11 +28,10 @@ pub fn bill_item_search(state: State<'_, AppState>, q: String) -> Result<String,
     Ok(trial.bill_item_search(&q))
 }
 
+/// "＋ Fresh Bill" and Clear on New Bill, and Next Bill on a bill just posted.
 #[tauri::command(async)]
 pub fn bill_fresh(state: State<'_, AppState>) -> Result<String, String> {
-    with(&state, "bill", |trial| {
-        trial.fresh_bill(&trial.saved_ids()?)
-    })
+    crate::with_screen(&state, |trial| trial.bill_leave("bill", Next::Fresh(None)))
 }
 
 #[tauri::command(async)]
@@ -70,7 +70,9 @@ pub fn bill_remove(state: State<'_, AppState>, id: IpcId) -> Result<String, Stri
 
 #[tauri::command(async)]
 pub fn bill_open(state: State<'_, AppState>, id: IpcDraft) -> Result<String, String> {
-    with(&state, "bill", |trial| trial.bill_open(id.value()))
+    crate::with_screen(&state, |trial| {
+        trial.bill_leave("bill", Next::Open(id.value()))
+    })
 }
 
 /// "New Bill" on the Counter, Dashboard, Sales or a ledger, and Alt+N (`openNewBill`,
@@ -86,14 +88,10 @@ pub fn bill_new(
     })
 }
 
-/// The question's "Discard it & start new".
+/// The question's "Discard it": what was pressed goes on.
 #[tauri::command(async)]
 pub fn bill_new_discard(state: State<'_, AppState>) -> Result<String, String> {
-    crate::with_screen(&state, |trial| {
-        let question = trial.bill_question.take().ok_or("No bill is open.")?;
-        trial.start_bill(question.customer.as_deref())?;
-        Ok("bill")
-    })
+    crate::with_screen(&state, crate::Trial::bill_discard)
 }
 
 /// The question's "Continue that bill".

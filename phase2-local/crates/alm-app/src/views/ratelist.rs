@@ -61,7 +61,7 @@ pub fn ratelist_screen(
         esc(&selection.query),
         if ticked > 0 { "pos" } else { "neg" },
     );
-    html += &picker(&rows);
+    html += &picker(&rows, &selection.query);
     html += "</div>";
     // `renderPreview` (L11475): the list as it is printed, by the ticks alone.
     html += &match fixture.rate_list_html(role, selection, header, today)? {
@@ -81,12 +81,15 @@ pub fn rate_picker(
     role: Role,
     selection: &mut RateListSelection,
 ) -> Result<String, ProductEntryError> {
-    Ok(picker(&fixture.rate_list_rows(role, selection)?))
+    let rows = fixture.rate_list_rows(role, selection)?;
+    Ok(picker(&rows, &selection.query))
 }
 
-fn picker(rows: &[alm_core::confirmation::rate_list::RateListRow]) -> String {
-    let mut html = String::from(
-        r#"<div id="rate-picker" style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius)">"#,
+/// Named by its search alone (`data-list`), so ticking an item or a brand keeps its place.
+fn picker(rows: &[alm_core::confirmation::rate_list::RateListRow], query: &str) -> String {
+    let mut html = format!(
+        r#"<div id="rate-picker" style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius)" data-list="{}">"#,
+        esc(query)
     );
     if rows.is_empty() {
         html += r#"<div class="empty" style="padding:26px">No items match</div>"#;
