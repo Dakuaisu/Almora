@@ -4702,7 +4702,7 @@ The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function b
 
 | # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
 | --- | --- | --- | --- | --- | --- | --- |
-| 34 | New Bill: starting a new bill (KNOWN) | L3373-3410 | A started, unsaved bill gets "Unsaved bill": Cancel / Discard it & start new / Continue that bill. An untouched one is replaced by a fresh one. | No question. "Open #n" drops unsaved work (alm-app/src/bill_entry.rs:365-373). Counter and Sales "New Bill" just show the current draft, even an untouched one with an old date (views/counter.rs:60-66, views/sales.rs:262). | small | **Fixed in part (`28673ce`)**: the question is asked everywhere but by "Open #n", which still drops unsaved work |
+| 34 | New Bill: starting a new bill (KNOWN) | L3373-3410 | A started, unsaved bill gets "Unsaved bill": Cancel / Discard it & start new / Continue that bill. An untouched one is replaced by a fresh one. | No question. "Open #n" drops unsaved work (alm-app/src/bill_entry.rs:365-373). Counter and Sales "New Bill" just show the current draft, even an untouched one with an old date (views/counter.rs:60-66, views/sales.rs:262). | small | **Fixed (`28673ce`, `a4a1857`)** |
 | 35 | New Bill: entry points | L2694, L7353, L11646 | "New Bill" on Dashboard; "New Bill" on a customer profile with the customer pre-filled; Alt+N anywhere. | None of the three (no match in views/dashboard.rs or views/customers.rs; ui/glue.js has no Alt handler). | small | **Fixed (`28673ce`)** |
 | 36 | New Bill: header | L3442-3445, L3949 | Shows "Estimate #N" (next number) while billing. | "Draft #n / Provisional · Not posted" (views/bill.rs:318). The number is assigned at posting. | small | yes: follows from draft/post |
 | 37 | Save Bill | L3978-3984, L4022-4132 | One press saves the bill: number, stock, balance; then the invoice opens. | "Save Bill as Draft" posts nothing (views/bill.rs:50). Owner: Save, Owner review, Review sale terms, Confirm sale (views/drafts.rs:161-229). Manager: Save, then Post bill (views/bill.rs:54-66). | large | yes: the design is documented (README, DEC-008); confirm the owner accepts the extra steps online |
@@ -5518,6 +5518,16 @@ Commit `ab5a896` (2026-12-29), 27 rows; 15 more were done with groups 2 and 3. M
 - **Changed expectations, with reasons:** exported stock is a number, was text; words, toasts, file names and the order of months are the HTML's.
 - **Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,471 passed, 0 failed, 207 ignored. Page tests 112 passed; Chrome tests 26. Browser walks: 18, among them a new one.
 - **Hosted, before the commit:** the new pgTAP file 26/26 and four related files, rolled back; the data was unchanged. One of the new checks looked for a Manager's list in the Owner's place and was corrected first.
+
+### After the groups: unsaved bills, the footer
+
+Commit `a4a1857` (2026-12-29).
+
+- **An unsaved bill** goes only after a question: Open #n (row 34), Fresh Bill, Clear, Next Bill and signing out, also when only a blank row holds text. It still goes when the server ends the session (DEC-034) and when the app is closed.
+- **The Rate List** keeps its place at a tick. **The footer** says "Synced", "No connection since" or "Sync problem since", without the server's name; the Owner sees that in Settings.
+- **Left:** when a saved bill is posted while a blank row holds text without a picked item, the text goes, as in the HTML.
+- `ab5a896` failed one server check: without a sign-in, a mix a real device never has, Owner review still offered the simulation's roles and accounts. They show only with the simulation now.
+- **Gates (offline cargo, from `phase2-local`):** `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,482 passed, 0 failed, 207 ignored. Page tests 112 passed; Chrome tests 26. Browser walks: 19.
 
 ### What is left of the comparison
 
