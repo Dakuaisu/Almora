@@ -295,11 +295,9 @@ After it was closed and opened again without a connection, the app showed only t
 Left for the owner: whether 72 hours is right ([DEC-043](DECISIONS.md#dec-043-how-long-a-device-shows-its-data-without-the-server)).
 
 ## OPEN-018 A double tap can save twice
-- Status: OPEN. Found on 2026-12-29 by reading the code; older builds have it.
+- Status: FIXED in `545ff24` on 2026-12-29 ([record](RESULTS.md#group-1-double-taps-counter-and-dashboard)). Not tried on a tablet yet. Found on 2026-12-29 by reading the code; older builds have it.
 
-Most forms close when they are saved, so a second tap finds nothing to save. In these a second tap sends a second request:
-- **Records a second one:** Cash Book entry (a second day), and Receive Goods, which opens again by itself and can receive what remains.
-- **Repeats the same, with no harm to the figures:** godown row, supplier prices row, Settings profile, crate delete, GST cancel and delete, backup restore.
+In a few forms a second tap sent a second request. Cash Book could store a second day, and Receive Goods could receive what remained.
 
 ## OPEN-019 After the server is restored from an older backup
 - Status: OPEN. **Needed before real use**, as a step in the restore instructions.

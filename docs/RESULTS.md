@@ -4664,39 +4664,39 @@ The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function b
 
 | # | Screen or dialog | HTML | What the HTML does | What the app does | Size | Owner? |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Counter: header subtitle | L2320 | Shop name · today's date | Fixed "What to do next · counts only" (`alm-app/src/views/nav.rs:48`) | small | No: straight port |
-| 2 | Counter: greeting | L2310, 2331 | h3 is "Good morning" (<12h), "Good afternoon" (<17h) or "Good evening" | h3 is "Counter" (`counter.rs:58`) | small | No |
-| 3 | Counter: Rate List action | L2356 | Third big button, "Rate List / Send today's prices" | Missing; only New Bill and Receive Payment (`counter.rs:58-73`) | small | No: the screen exists in the app |
-| 4 | Counter: tiles | L2361-2364 | Four tiles: Sales, Stock, Purchase Orders, Customers | Only Sales and Customers (`counter.rs:74-75`) | small | No: both screens exist |
+| 1 | Counter: header subtitle | L2320 | Shop name · today's date | Fixed "What to do next · counts only" (`alm-app/src/views/nav.rs:48`) | small | **Fixed (`545ff24`)** |
+| 2 | Counter: greeting | L2310, 2331 | h3 is "Good morning" (<12h), "Good afternoon" (<17h) or "Good evening" | h3 is "Counter" (`counter.rs:58`) | small | **Fixed (`545ff24`)** |
+| 3 | Counter: Rate List action | L2356 | Third big button, "Rate List / Send today's prices" | Missing; only New Bill and Receive Payment (`counter.rs:58-73`) | small | **Fixed (`545ff24`)** |
+| 4 | Counter: tiles | L2361-2364 | Four tiles: Sales, Stock, Purchase Orders, Customers | Only Sales and Customers (`counter.rs:74-75`) | small | **Fixed (`545ff24`)** |
 | 5 | Counter: New Bill | L2354, 3368-3400 | Unsaved draft with work: asks "Unsaved bill" (Cancel, or discard and start fresh). No work: starts a fresh draft | Opens the Bill screen with whatever draft is current, without asking; fresh only if none (`counter.rs:65`, `alm-app/src/bill_entry.rs:167-169`). The Bill screen has "＋ Fresh Bill" | small | **Fixed (`28673ce`)** |
 | 6 | Counter: Receive Payment | L2355, 5860 | Opens a modal over the Counter | Goes to the Receive Payment screen (`counter.rs:72`) | small | **Fixed (`28673ce`)** |
-| 7 | Counter: low-stock flag | L2390 | Button; opens Reorder | Plain `div`, not clickable (`counter.rs:79-94`) | small | No |
-| 8 | Counter: open-PO flag | L2391 | Button; opens Purchase Orders | Plain `div`, not clickable (`counter.rs:95-105`) | small | No |
-| 9 | Counter: recent bill "when" | L2424-2427 | Bill dated today with a `created` stamp shows the time (hh:mm, en-IN); else the date | Always the date (`counter.rs:131-133`; `CounterRecent` carries no time, `alm-core/src/confirmation/counter.rs:52-57`) | large (needs a creation time through core) | No |
-| 10 | Counter: recent bill with no name | L2435, 2440 | Name "—", avatar "?" (empty string is treated as no name) | Unassigned: name "—", avatar "—". An empty typed name would show blank (`counter.rs:130,144`). Whether such a bill can be posted: not determined | small | No |
+| 7 | Counter: low-stock flag | L2390 | Button; opens Reorder | Plain `div`, not clickable (`counter.rs:79-94`) | small | **Fixed (`545ff24`)** |
+| 8 | Counter: open-PO flag | L2391 | Button; opens Purchase Orders | Plain `div`, not clickable (`counter.rs:95-105`) | small | **Fixed (`545ff24`)** |
+| 9 | Counter: recent bill "when" | L2424-2427 | Bill dated today with a `created` stamp shows the time (hh:mm, en-IN); else the date | Always the date (`counter.rs:131-133`; `CounterRecent` carries no time, `alm-core/src/confirmation/counter.rs:52-57`) | large (needs a creation time through core) | **Fixed (`545ff24`)** |
+| 10 | Counter: recent bill with no name | L2435, 2440 | Name "—", avatar "?" (empty string is treated as no name) | Unassigned: name "—", avatar "—". An empty typed name would show blank (`counter.rs:130,144`). Whether such a bill can be posted: not determined | small | **Fixed (`545ff24`)** |
 | 11 | Dashboard: top buttons (KNOWN) | L2692-2699 | New Bill and Receive Payment in the header | None (`alm-app/src/views/nav.rs:110-153` has no dashboard actions) | small | **Fixed (`28673ce`)** |
-| 12 | Dashboard: header subtitle | L2691 | Shop name · period label | Fixed "Sales, collections and udhaar" (`alm-app/src/views/nav.rs:51`) | small | No |
+| 12 | Dashboard: header subtitle | L2691 | Shop name · period label | Fixed "Sales, collections and udhaar" (`alm-app/src/views/nav.rs:51`) | small | **Fixed (`545ff24`)** |
 | 13 | Dashboard: no data | L2702-2721 | If no products, sales and customers: one card "This device has no data yet" with Open Settings; nothing else | No such branch; draws the full dashboard with zeros (`dashboard.rs:79-104`) | small | Yes: the HTML text mentions Cloud Sync (removed, DEC-038), so wording is needed |
-| 14 | Dashboard: unsupported records | L2725-2726 | Totals any record, with missing values as 0 | A non-cancelled sale with no bill date or `Legacy` payment, or (in window) no received amount or receipt mode, fails the whole screen (`alm-core/src/confirmation/dashboard.rs:145-186`). Whether real data can reach this: not determined | small | No |
+| 14 | Dashboard: unsupported records | L2725-2726 | Totals any record, with missing values as 0 | A non-cancelled sale with no bill date or `Legacy` payment, or (in window) no received amount or receipt mode, fails the whole screen (`alm-core/src/confirmation/dashboard.rs:145-186`). Whether real data can reach this: not determined | small | **No change:** no such record can exist. Posting and editing refuse a bill without a date, the paid amount and mode cannot be empty, and the import places old bills in a table of their own |
 | 15 | Dashboard: hero date line | L2747-2766 | No date range shown | Extra line "start to end" (`dashboard.rs:119,126-127`) | small | Yes: keep or remove the addition |
-| 16 | Profit card: tap, and Profit Breakdown dialog (KNOWN) | L2790-2791, 3042-3114 | Card opens per-item Qty / Revenue / Cost / Profit, sorted by profit, with totals | Card is not tappable, no dialog (`dashboard.rs:129-137`) | large | No |
-| 17 | Profit card: sub-line | L2790 | "N% margin · tap for breakdown" | "N% margin · estimated from FIFO cost" (`dashboard.rs:133`) | small | No: restore with the dialog |
+| 16 | Profit card: tap, and Profit Breakdown dialog (KNOWN) | L2790-2791, 3042-3114 | Card opens per-item Qty / Revenue / Cost / Profit, sorted by profit, with totals | Card is not tappable, no dialog (`dashboard.rs:129-137`) | large | **Fixed (`545ff24`)** |
+| 17 | Profit card: sub-line | L2790 | "N% margin · tap for breakdown" | "N% margin · estimated from FIFO cost" (`dashboard.rs:133`) | small | **Fixed (`545ff24`)** |
 | 18 | Profit card: unknown cost | L3008-3027 | Always shows a figure: line with no `costAtSale` uses the product's buy rate | If any bill in the current or previous window has no frozen cost (or history errors), shows "Unavailable", no delta or margin (`insights.rs:210-233`; `alm-core/src/confirmation/sales_history/profit.rs:30-32`) | small | Yes: fallback cost vs "Unavailable"; an unknown cost in the previous window also hides the current figure |
-| 19 | Collected card: tap, and Collected list (KNOWN) | L2792-2797, 3151-3250 | Card opens dated rows (bill paid and receipts) with Source, Customer, Mode, Note; Cash / Online / Total footer; bill link | Card is not tappable, no dialog (`dashboard.rs:138-148`); core already returns `collected_detail` | large | No |
-| 20 | Collected card: sub-line | L2792 | "N% of what you billed · tap for detail" | "N% of what you billed · bills ₹X · receipts ₹Y" (`dashboard.rs:141-146`) | small | No: restore with the dialog |
+| 19 | Collected card: tap, and Collected list (KNOWN) | L2792-2797, 3151-3250 | Card opens dated rows (bill paid and receipts) with Source, Customer, Mode, Note; Cash / Online / Total footer; bill link | Card is not tappable, no dialog (`dashboard.rs:138-148`); core already returns `collected_detail` | large | **Fixed (`545ff24`)** |
+| 20 | Collected card: sub-line | L2792 | "N% of what you billed · tap for detail" | "N% of what you billed · bills ₹X · receipts ₹Y" (`dashboard.rs:141-146`) | small | **Fixed (`545ff24`)** |
 | 21 | Collected sub-line in privacy mode | L2792 | Sub-line has no money | The two ₹ amounts in the sub-line have no `priv` class, so stay readable with privacy on (`dashboard.rs:74-75,141-146`) | small | **Fixed (bebbd64)** |
-| 22 | Collected %: negative collections | L2786 | Shows a negative % (negative receipts are accepted) | Negative rate becomes 0% (`insights.rs:204-208`) | small | No |
+| 22 | Collected %: negative collections | L2786 | Shows a negative % (negative receipts are accepted) | Negative rate becomes 0% (`insights.rs:204-208`) | small | **Fixed (`545ff24`)** |
 | 23 | Packets Sold, hero "pkt", Top products | L3036-3041, 3138-3147 | Whole Packet lines and Packet crate components only; Piece lines and Piece components excluded | Counts every line and component as pieces ÷ pack, so Piece sales add fractional packets and add their ₹ to Top products; products sold only by piece can appear; the delta changes too (`insights.rs:318-375`; `dashboard.rs:123,156-161,176-184`). DEC-035 does not mention excluding or including them | small | **Yes**: the HTML comment records an owner rule to exclude piece lines |
 | 24 | Packets Sold: sub-line | L2799 | "whole cases billed · {period}" | "packets billed · {period}" (`dashboard.rs:159`) | small | No (follows the row above) |
 | 25 | Payment mix card | L2816-2826, 2977-2982 | Donut and legend with %, nothing else | Also two rows "Cash ₹" / "Online ₹" that include receipts, so they do not match the donut (bills only); shown even with "No sales in this period" (`dashboard.rs:168,170-171`) | small | Yes: keep or remove the addition |
-| 26 | Trend chart in privacy mode | L2972, 1669-1745 | Canvas; axis amounts are not blurred | Y-axis labels carry `priv` and blur (`alm-app/src/views/dashboard/charts.rs:23`) | small | No |
-| 27 | Privacy peek (all cards) | L1505-1512 | Tapping a blurred figure reveals that figure and does not open its card | CSS for `.reveal` exists (`alm-app/ui/alm.css:306`) but no script sets it; a tap on a blurred figure inside a card opens the card (`alm-app/ui/glue.js`) | small | No. Global, not only Dashboard |
-| 28 | Top debtors: name tap | L2883 | Opens the ledger modal over the Dashboard | Switches to Customers and opens the ledger there (`dashboard.rs:194`; `alm-app/src/customers.rs:34-45`) | small | No |
-| 29 | Top customers: name tap | L2958 | Same: ledger over the Dashboard | Same switch to Customers (`dashboard.rs:242`) | small | No |
-| 30 | How old is the udhaar: bars (KNOWN) | L2928-2931 | Coloured proportional bar in each band | No bar (`dashboard.rs:211-222`) | small | No |
-| 31 | How old is the udhaar: help line (KNOWN) | L2935-2938 | "Tap a band to see exactly who owes it…" | Missing (`dashboard.rs:201-225`) | small | No |
-| 32 | Name order and ties (KNOWN: name sort) | L2876, 3261, 2584, 2669, 3148 | Equal values keep stored order (customers as added; sales newest first). Name sorts use `localeCompare` | Names sort by bytes (`alm-core/src/confirmation/owner_billing/customer_book.rs:144`). Ties: Top debtors by exact paise, then name (`customer_book.rs:75`); Receivables by name (`dashboard.rs:290`); age rows by customer id (`alm-core/src/confirmation/customer_ageing.rs:72-81`); top products and customers by draft-id order (`insights.rs:235,256,286`) | small | No |
-| 33 | Receivables and age dialogs: empty table | L3314-3316, 2646 (tableWrap 2270) | Empty row has a 📭 icon above the text | Text only (`dashboard.rs:295,374`) | small | No |
+| 26 | Trend chart in privacy mode | L2972, 1669-1745 | Canvas; axis amounts are not blurred | Y-axis labels carry `priv` and blur (`alm-app/src/views/dashboard/charts.rs:23`) | small | **Fixed (`545ff24`)** |
+| 27 | Privacy peek (all cards) | L1505-1512 | Tapping a blurred figure reveals that figure and does not open its card | CSS for `.reveal` exists (`alm-app/ui/alm.css:306`) but no script sets it; a tap on a blurred figure inside a card opens the card (`alm-app/ui/glue.js`) | small | **Fixed (`545ff24`)** |
+| 28 | Top debtors: name tap | L2883 | Opens the ledger modal over the Dashboard | Switches to Customers and opens the ledger there (`dashboard.rs:194`; `alm-app/src/customers.rs:34-45`) | small | **Fixed (`545ff24`)** |
+| 29 | Top customers: name tap | L2958 | Same: ledger over the Dashboard | Same switch to Customers (`dashboard.rs:242`) | small | **Fixed (`545ff24`)** |
+| 30 | How old is the udhaar: bars (KNOWN) | L2928-2931 | Coloured proportional bar in each band | No bar (`dashboard.rs:211-222`) | small | **Fixed (`545ff24`)** |
+| 31 | How old is the udhaar: help line (KNOWN) | L2935-2938 | "Tap a band to see exactly who owes it…" | Missing (`dashboard.rs:201-225`) | small | **Fixed (`545ff24`)** |
+| 32 | Name order and ties (KNOWN: name sort) | L2876, 3261, 2584, 2669, 3148 | Equal values keep stored order (customers as added; sales newest first). Name sorts use `localeCompare` | Names sort by bytes (`alm-core/src/confirmation/owner_billing/customer_book.rs:144`). Ties: Top debtors by exact paise, then name (`customer_book.rs:75`); Receivables by name (`dashboard.rs:290`); age rows by customer id (`alm-core/src/confirmation/customer_ageing.rs:72-81`); top products and customers by draft-id order (`insights.rs:235,256,286`) | small | **Fixed (`545ff24`)** |
+| 33 | Receivables and age dialogs: empty table | L3314-3316, 2646 (tableWrap 2270) | Empty row has a 📭 icon above the text | Text only (`dashboard.rs:295,374`) | small | **Fixed (`545ff24`)** |
 
 #### New Bill, Edit Bill and the saved bill
 
@@ -4824,7 +4824,7 @@ The second audit (K). The HTML (`ALM_Business_Manager.html`) was read function b
 | 143 | Ledger: New Bill (known) | L7349-7355 | Opens New Bill for this customer | Missing (vC:203) | small | **Fixed (`28673ce`)** |
 | 144 | Ledger: Receive Payment (known) | L7356-7362 | Closes ledger; payment dialog with this customer chosen | Goes to Receive Payment with no customer; the ledger reopens on returning to Customers (vC:203; `customers.open` is not cleared) | small | **Fixed (`28673ce`)** |
 | 145 | Ledger: payment note (known) | L7389 | "Payment (Cash) — note" | No note (vC:230-233) | large (new stored field) | **Fixed (`54f0889`, `28673ce`)** |
-| 146 | Ledger opened from Dashboard | L7325-7437 | Modal over the current screen | Switches to Customers and opens the ledger there; closing leaves you on Customers (cC:34-45) | small | no |
+| 146 | Ledger opened from Dashboard | L7325-7437 | Modal over the current screen | Switches to Customers and opens the ledger there; closing leaves you on Customers (cC:34-45) | small | **Fixed (`545ff24`)** |
 
 #### Products, Crates, Stock, Reorder and the Cash Book
 
@@ -5462,3 +5462,17 @@ The last part of [OPEN-015](OPEN.md#open-015-pull-time-grows-with-the-number-of-
 **Hosted (2026-12-29):** the migration is on the test project, 67 of 67 matched, data unchanged. Two temporary accounts, an Owner and a Manager, pulled over HTTPS in both formats and were deleted: everything, nothing new, and a Manager's next day came as expected, no cost was in a Manager's answer, and a call without signing in was refused.
 
 **Not tested:** a tablet, the macOS app and a Windows PC; several devices pulling at the same moment.
+
+## HTML comparison, round 2
+
+The rows still open in the [second pass](#html-comparison-second-pass), built in groups. Each fixed row is marked there with its commit. Synthetic data only.
+
+### Group 1: double taps, Counter and Dashboard
+
+Commit `545ff24` (2026-12-29), 23 rows and [OPEN-018](OPEN.md#open-018-a-double-tap-can-save-twice).
+
+- While a press that saves is on its way, the same press does nothing. Buttons meant for several presses keep every press. Cash Book and Receive Goods save only from their open form.
+- The Counter has the greeting, Rate List, four tiles, flags that open their screens, and the time of today's bills. The Dashboard's Profit and Collected cards open the lists behind them; both lists add up to their card. A ledger opens over the Dashboard. With amounts hidden, a tap shows that one amount.
+- Row 14 needs no change; its reason is in the table. Rows 13, 15, 18, 23, 24 and 25 wait for the owner.
+- **Changed expectations, with reasons:** tests open the Cash Book form and Receive Goods before they save; the Collected card's line is the HTML's.
+- **Gates (offline cargo, from `phase2-local`)** before the commit: `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,391 passed, 0 failed, 201 ignored. Page tests 104 passed; Chrome tests 18. Browser walks: 15, among them a new one for these screens. Two failed while another project had the Mac at a load of 900 and passed when run again on the same build.

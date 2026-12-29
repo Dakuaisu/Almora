@@ -161,6 +161,13 @@ In `282600e`.
 73. Install it over an older build that holds data and a saved draft. Open it with a connection: the shop's data comes once in full, and the draft is still there.
 74. Save a bill on another device. It appears here within a minute or on coming back to the app, and the app does not freeze while it arrives. Do it with a few thousand bills if there is a test shop of that size.
 
+## Double taps and hidden amounts
+
+In `545ff24`.
+
+75. Tap Save twice quickly in Cash Book, Receive Payment and Receive Goods. Each is saved once.
+76. Hide the amounts, then tap one on the Dashboard. That amount shows and no list opens; a second tap hides it.
+
 ## Noticed on the device, not changed
 
 - **Android's Back key** left the app from Order Planner and from the PO print preview. The unsaved Order Planner cart was empty afterwards. Changed since: see checks 35 to 38.
