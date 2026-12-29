@@ -5529,6 +5529,13 @@ Commit `a4a1857` (2026-12-29).
 - `ab5a896` failed one server check: without a sign-in, a mix a real device never has, Owner review still offered the simulation's roles and accounts. They show only with the simulation now.
 - **Gates (offline cargo, from `phase2-local`):** `cargo fmt` and `cargo clippy` passed. `cargo test --workspace`: 1,482 passed, 0 failed, 207 ignored. Page tests 112 passed; Chrome tests 26. Browser walks: 19.
 
+### Checks of the round
+
+- **CI** at `2fe60f0`: the server checks passed (69 migrations, every pgTAP file, the core compared with SQL). They also passed for groups 1, 2 and 3 on their own.
+- **macOS**, on the development Mac, from a clean copy of `2fe60f0`: the release app was built, its signature was valid before and after a start, and it was still running after 10 seconds.
+- **Hosted (2026-12-29):** `20270110000000` and `20270111000000` are on the test project, 69 of 69 matched, data unchanged.
+- **Not tested:** a tablet, a Windows PC, real printing and a real WhatsApp send. Nothing of this round was tried on a device.
+
 ### What is left of the comparison
 
 Every row is fixed, kept on purpose with its reason, or waits for the owner. These wait: 13, 15, 18, 23, 24, 25, 36, 37, 43, 49, 53, 57, 75, 76, 94, 105, 112, 164, 165, 183, 185, 186, 192, 198, 208, 219, 225, 230, 231, 237, 238 and 245.
