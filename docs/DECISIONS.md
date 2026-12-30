@@ -422,10 +422,21 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Blank rate when receiving goods:** it counts as 0, as in the HTML, so the order's rate, the buy price and the supplier's price stay as they were.
 
 ## DEC-043 How long a device shows its data without the server
-- Decided by: reviewer (2026-12-29), so that the app can open without a connection ([OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection)). The owner has not been asked yet.
-- Status: REVIEWER DEFAULT, open to the owner's change
+- Decided by: reviewer (2026-12-29), so that the app can open without a connection ([OPEN-017](OPEN.md#open-017-opening-the-app-without-a-connection)).
+- Status: the limit is replaced by the owner's 7 days ([DEC-044](#dec-044-the-owners-answers-of-2026-12-31)); the rest is a REVIEWER DEFAULT, open to the owner's change
 
 - **72 hours:** a device shows its copy and keeps drafts for 72 hours after the server's last answer. Then it shows only "Connection needed" and opens by itself when the server answers. Nothing on the device is deleted.
 - **Why a limit:** a staff member who has left must lose access (DEC-034), and a device without a connection cannot be told. A shorter time shuts them out sooner; a longer one helps through a long outage.
 - **Clock:** a clock set back by more than 10 minutes locks the page too. Small steps back are not noticed.
 - **Saving still needs the server:** nothing is posted by itself when the connection returns.
+
+## DEC-044 The owner's answers of 2026-12-31
+- Decided by: owner (2026-12-31, asked six questions). The lines marked "default" were added by the reviewer to make an answer buildable, and are open to the owner's change.
+- Status: OWNER DECISION
+
+- **One press saves and posts a bill when online:** for the Owner and a Manager, with payment and balances on the form, as in the HTML. Without a connection the bill is kept as a draft, and a reconnect never posts it by itself (DEC-034).
+- **Half crates and part packets are sold.** Default: stock stays in whole pieces (DEC-035), so a part quantity must come to whole pieces for every product in it; anything else is refused in plain words, never rounded.
+- **Negative amounts are needed for returns and corrections.** Default: whoever may make an entry under DEC-034 may make it negative; nothing new opens to a Manager, and each one is in the activity log.
+- **A bill has only items from Products.** The HTML bills a typed name with no product; the app does not.
+- **The server chooses GST invoice numbers.** They cannot be typed.
+- **A device shows its data for 7 days without the server,** instead of 72 hours (DEC-043). A staff member who has left can read what is on an offline device for up to 7 days.
