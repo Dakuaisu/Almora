@@ -440,3 +440,14 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **A bill has only items from Products.** The HTML bills a typed name with no product; the app does not.
 - **The server chooses GST invoice numbers.** They cannot be typed.
 - **A device shows its data for 7 days without the server,** instead of 72 hours (DEC-043). A staff member who has left can read what is on an offline device for up to 7 days.
+
+## DEC-045 The app updates itself
+- Decided by: owner (2026-12-31: "when i add changes to github the app on the device would update itself"). The lines marked "default" were added by the reviewer and are open to the owner's change.
+- Status: OWNER DECISION, not built yet. Needed in the first version installed in the shop, because a version without it cannot update itself.
+
+- **Source:** new versions come from this repository's GitHub releases.
+- **Default, releases only:** a device takes a published release, not every push. A release is published after its checks pass, and after the server has the migrations it needs.
+- **Default, when:** the app looks for a version when it opens and once a day. It downloads in the background and installs when the app is next closed or opened, or on "Update now", never while a bill is open or a request has no answer yet.
+- **Default, server first:** the server keeps accepting the version before, so a device that was offline can still post.
+- **Signed:** a device installs only files signed with the shop's update key. The private key is never in the repository; without it no installed app can be updated again.
+- **Android:** the Tauri updater's setup is for desktop only. The tablet needs its own way: Google Play, or a signed APK that Android may ask the user to confirm.
