@@ -4,6 +4,7 @@ use std::time::Duration;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
+use alm_core::confirmation::{DraftPayment, PaymentMode};
 use alm_core::{
     DraftCustomer, DraftId, DraftStoreFailure, DurableDraftStore, ProvisionalDraft,
     encode_crate_row,
@@ -75,6 +76,7 @@ impl SqliteDraftStore {
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         tx.execute_batch(schema::NOTE_TABLE)?;
+        tx.execute_batch(schema::PAYMENT_TABLE)?;
         tx.execute_batch(schema::OWNER_PENDING_TABLE)?;
         tx.commit()?;
         store.enable_wal()?;
@@ -119,7 +121,17 @@ impl DurableDraftStore for SqliteDraftStore {
 }
 
 impl SqliteDraftStore {
+    /// Saves `draft`; a payment kept with it stays.
     pub(crate) fn save_rows(&mut self, draft: &ProvisionalDraft) -> Result<(), DraftStorageError> {
+        self.save_with(draft, None)
+    }
+
+    /// Saves `draft`, and its `payment` when given, together or not at all.
+    pub(crate) fn save_with(
+        &mut self,
+        draft: &ProvisionalDraft,
+        payment: Option<DraftPayment>,
+    ) -> Result<(), DraftStorageError> {
         let id = draft.id().value().to_string();
         let tx = self.begin()?;
         tx.execute(
@@ -215,8 +227,39 @@ impl SqliteDraftStore {
                 (&id, definition),
             )?;
         }
+        if let Some(payment) = payment {
+            tx.execute(
+                "DELETE FROM provisional_draft_paid WHERE draft_id = ?1",
+                [&id],
+            )?;
+            if payment != DraftPayment::default() {
+                tx.execute(
+                    "INSERT INTO provisional_draft_paid VALUES (?1, ?2, ?3)",
+                    (&id, payment.paid.minor_units(), payment.mode.label()),
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(())
+    }
+
+    /// The payment kept with a draft; unpaid in cash for one saved without any.
+    pub(crate) fn payment_row(&self, id: DraftId) -> Result<DraftPayment, DraftStorageError> {
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT paid, mode FROM provisional_draft_paid WHERE draft_id = ?1",
+                [id.value().to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((paid, mode)) = row else {
+            return Ok(DraftPayment::default());
+        };
+        Ok(DraftPayment {
+            paid: alm_core::Money::from_minor_units(paid),
+            mode: PaymentMode::from_label(&mode).ok_or(DraftStorageError::InvalidOutput)?,
+        })
     }
 
     /// Every saved draft's local number (as an origin-less ID). A draft file belongs to one

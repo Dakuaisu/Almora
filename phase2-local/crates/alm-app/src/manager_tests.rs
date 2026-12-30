@@ -48,13 +48,18 @@ fn sales(trial: &mut Trial) -> Vec<alm_core::projection::ProjectedSale> {
 #[test]
 fn a_manager_posts_its_saved_bill_at_the_shop_loading_and_the_authority_rechecks_it() {
     let (_root, mut trial) = manager("manager-post");
-    let page = trial.render("bill").unwrap();
-    assert!(!page.contains("Post bill"), "an unsaved bill is not posted");
+    trial.render("bill").unwrap();
+    assert!(
+        trial.bill_post("0").is_err(),
+        "an unsaved bill is not posted"
+    );
     saved_bill(&mut trial, 2);
     let (draft, _) = trial.current.clone().unwrap();
     assert_eq!(draft.loading_rate(), Money::from_minor_units(150));
     let page = trial.render("bill").unwrap();
-    assert!(page.contains(r#"data-action="bill_post""#), "{page}");
+    assert!(page.contains("Save Bill</button>"), "{page}");
+    // Two packets at ₹120.50 and ₹1.50 loading each, as it posts below.
+    assert!(page.contains(r#"data-set="paid=244.00">"#), "{page}");
     let invoice = trial.bill_post("20").unwrap();
     assert_eq!(invoice, 1);
     let posted = sales(&mut trial);

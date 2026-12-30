@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use alm_core::confirmation::DraftPayment;
 use alm_core::{DraftId, LocalSales, Money, ProvisionalDraft};
 
 use crate::DraftStorageError;
@@ -56,6 +57,26 @@ impl SqliteSales for LocalSales {
 impl ManagerDraftStore {
     pub fn save_draft(&mut self, draft: ProvisionalDraft) -> Result<(), DraftStorageError> {
         self.0.save_rows(&draft)
+    }
+
+    /// Saves a draft and the payment typed for it, together or not at all.
+    ///
+    /// # Errors
+    /// Fails on storage errors.
+    pub fn save_bill(
+        &mut self,
+        draft: &ProvisionalDraft,
+        payment: DraftPayment,
+    ) -> Result<(), DraftStorageError> {
+        self.0.save_with(draft, Some(payment))
+    }
+
+    /// The payment kept with a saved draft; unpaid in cash for one saved without any.
+    ///
+    /// # Errors
+    /// Fails on storage errors or a stored payment that is none.
+    pub fn draft_payment(&self, id: DraftId) -> Result<DraftPayment, DraftStorageError> {
+        self.0.payment_row(id)
     }
 
     /// Every saved draft's local number (as an origin-less ID), ascending.

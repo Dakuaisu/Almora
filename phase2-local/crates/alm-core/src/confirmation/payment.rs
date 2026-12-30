@@ -100,6 +100,40 @@ impl From<ReceiptMode> for PaymentMode {
     }
 }
 
+/// New Bill's payment (`draft.paid`, `draft.paymentMode`), kept with the bill until it posts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DraftPayment {
+    pub paid: Money,
+    pub mode: PaymentMode,
+}
+
+impl Default for DraftPayment {
+    /// `newDraft` (L3412-3425): unpaid, in cash.
+    fn default() -> Self {
+        Self {
+            paid: Money::from_minor_units(0),
+            mode: PaymentMode::Cash,
+        }
+    }
+}
+
+/// "Full + Old" (L3884-3889): the bill and the old balance. An advance larger than the bill
+/// leaves nothing to pay, as no bill takes a negative payment.
+pub fn full_and_old(total: Money, old: Money) -> Option<Money> {
+    let sum = total.minor_units().checked_add(old.minor_units())?;
+    Some(Money::from_minor_units(sum.max(0)))
+}
+
+/// New Balance (L3929): what the customer owes after the bill, or their advance below zero.
+pub const fn new_balance(total: Money, old: Money, paid: Money) -> Money {
+    Money::from_minor_units(
+        total
+            .minor_units()
+            .saturating_add(old.minor_units())
+            .saturating_sub(paid.minor_units()),
+    )
+}
+
 /// The HTML's walk-in label: typed, no customer record, ledger or balance.
 pub const WALK_IN: &str = "Local - Neighbor";
 

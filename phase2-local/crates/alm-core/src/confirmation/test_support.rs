@@ -24,10 +24,6 @@ impl ConfirmationFixture {
         &self.customer_balances
     }
 
-    pub const fn next_invoice(&self) -> u64 {
-        self.next_invoice
-    }
-
     pub const fn requests(&self) -> &BTreeMap<RequestId, (Review, Receipt)> {
         &self.requests
     }

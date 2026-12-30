@@ -2,7 +2,7 @@ use crate::ipc::State;
 use alm_core::Money;
 use alm_core::confirmation::PaymentMode;
 use alm_core::confirmation::owner_billing::{self, OwnerBillingError, SaleTerms};
-use alm_sync::{Intent, Outcome, SaleIntent};
+use alm_sync::{AuthorityError, Intent, Outcome, SaleIntent};
 
 use crate::ipc::{IpcDraft, IpcId};
 use crate::{AppState, refusal, views, with};
@@ -120,16 +120,26 @@ impl crate::Trial {
                     .total
             }
         };
-        let old = match draft.customer() {
-            alm_core::DraftCustomer::Selected { id, .. } if self.manager_customers().is_none() => {
-                Some(self.customer_balance_for_picker(id.value()))
-            }
-            _ => None,
-        };
         Some(views::PaymentView {
             total,
-            old,
+            old: self.old_balance(draft),
             walk_in: alm_core::confirmation::is_walk_in(draft.customer()),
+        })
+    }
+
+    /// The balance before the bill (`custBalance`): 0 while no customer on file is named, `None`
+    /// for a walk-in, which has none, and on a device holding no balances.
+    pub(crate) fn old_balance(&self, draft: &alm_core::ProvisionalDraft) -> Option<Money> {
+        if self.manager_customers().is_some()
+            || alm_core::confirmation::is_walk_in(draft.customer())
+        {
+            return None;
+        }
+        Some(match draft.customer() {
+            alm_core::DraftCustomer::Selected { id, .. } => {
+                self.customer_balance_for_picker(id.value())
+            }
+            _ => Money::from_minor_units(0),
         })
     }
 
@@ -144,11 +154,12 @@ impl crate::Trial {
 
     /// A post the authority refused as stale: this device pulls and the bill takes its
     /// customer's current name, nothing is posted, and the page is drawn again with the refusal
-    /// and the payment entered, so the next press sends what the page shows.
+    /// and the payment entered, so the next press sends what the page shows. New Bill holds its
+    /// own payment (`entered` is `None`).
     pub(crate) fn refused_stale(
         &mut self,
         error: &str,
-        entered: views::EnteredPayment,
+        entered: Option<views::EnteredPayment>,
     ) -> Result<(), String> {
         if self.refresh().is_err() {
             self.mark_sync_problem();
@@ -156,7 +167,7 @@ impl crate::Trial {
         self.follow_rename()?;
         self.posting.invalidate();
         self.reviewed = None;
-        self.entered = Some(entered);
+        self.entered = entered;
         self.warn(format!("{error} The bill shows the current terms."));
         Ok(())
     }
@@ -189,7 +200,7 @@ impl crate::Trial {
         };
         let outcome = match self.send(&Intent::PostSale(sale)) {
             Err(error) if is_stale(&error) => {
-                self.refused_stale(&error, entered)?;
+                self.refused_stale(&error, Some(entered))?;
                 return Ok(None);
             }
             outcome => outcome?,
@@ -216,14 +227,6 @@ impl crate::Trial {
             }
         }
     }
-}
-
-#[derive(serde::Deserialize)]
-pub struct Post {
-    #[serde(default)]
-    pub paid: String,
-    #[serde(default)]
-    pub mode: String,
 }
 
 impl crate::Trial {
@@ -273,17 +276,16 @@ impl crate::Trial {
         self.draw(previous)
     }
 
-    /// DEC-034: posts the saved bill (a Manager's, when online) through the same idempotent
-    /// `post_sale` path as the Owner's review: each line at the selling rate this device holds,
-    /// each crate row at its copied rate. The authority re-checks prices and terms; stale
-    /// terms send the bill back for review. Only this explicit action posts a draft.
     #[cfg(test)]
     pub(crate) fn bill_post(&mut self, paid: &str) -> Result<u64, String> {
         self.bill_post_in(paid, PaymentMode::Cash)?
             .ok_or_else(|| self.message.clone())
     }
 
-    /// `None`: refused as stale, for New Bill to be drawn again (`refused_stale`).
+    /// DEC-034, DEC-044: posts the saved bill through the same idempotent `post_sale` path as the
+    /// Owner's review: each line at the selling rate this device holds, each crate row at its
+    /// copied rate. The authority re-checks prices and terms. `None`: refused as stale, for New
+    /// Bill to be drawn again (`refused_stale`).
     pub(crate) fn bill_post_in(
         &mut self,
         paid: &str,
@@ -308,31 +310,23 @@ impl crate::Trial {
         })
         .map_err(|_| "Enter the amount paid in rupees.")?;
         let id = draft.id();
-        // Refuse without posting when the rates moved since the page showed "Posts at today's rates".
-        if let Some((shown_id, shown)) = &self.shown_post_prices
-            && *shown_id == id
-            && *shown != prices
-        {
-            let entered = views::EnteredPayment {
-                draft: id,
-                date: None,
-                paid,
-                mode,
-            };
-            self.refused_stale(
-                &crate::device::refused(&alm_sync::AuthorityError::StaleReview),
-                entered,
-            )?;
-            return Ok(None);
-        }
-        let sale = SaleIntent {
+        let moved = self.shown_prices_moved(&draft)?;
+        let intent = Intent::PostSale(SaleIntent {
             date: draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?,
             paid,
             draft,
             prices,
             mode,
-        };
-        match self.send(&Intent::PostSale(sale)) {
+        });
+        if self.posted_before(id, &intent)? {
+            return Err(crate::device::refused(&AuthorityError::AlreadyPosted));
+        }
+        // Refuse without posting when the rates moved since the page showed them.
+        if moved {
+            self.refused_stale(&crate::device::refused(&AuthorityError::StaleReview), None)?;
+            return Ok(None);
+        }
+        match self.send(&intent) {
             Ok(Outcome::Sale(receipt)) => {
                 self.current = None;
                 self.shown_post_prices = None;
@@ -345,26 +339,12 @@ impl crate::Trial {
                 Err("Unexpected outcome.".into())
             }
             Err(error) if is_stale(&error) => {
-                let entered = views::EnteredPayment {
-                    draft: id,
-                    date: None,
-                    paid,
-                    mode,
-                };
-                self.refused_stale(&error, entered)?;
+                self.refused_stale(&error, None)?;
                 Ok(None)
             }
             Err(error) => Err(error),
         }
     }
-}
-
-#[tauri::command(async)]
-pub fn bill_post(state: State<'_, AppState>, terms: Post) -> Result<String, String> {
-    crate::with_post(&state, |trial| {
-        trial.bill_post_in(&terms.paid, payment_mode(&terms.mode)?)?;
-        Ok("bill")
-    })
 }
 
 #[derive(serde::Deserialize)]

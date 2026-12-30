@@ -203,11 +203,16 @@ async function syncNow(manual = false) {
   syncing = true;
   const cmd = syncCmd;
   try {
-    const reply = await invoke(cmd, { tab: current || "" });
+    const asked = current;
+    const reply = await invoke(cmd, { tab: asked || "" });
     if (!reply || typeof reply !== "object") return;
     const wasManual = manualCheck;
     manualCheck = false;
     applyFooter(reply.authority, reply.dot);
+    // What a busy screen's header says moves on without the screen being drawn again.
+    if (reply.subtitle != null && current === asked) {
+      document.getElementById("tsub").textContent = reply.subtitle;
+    }
     if (reply.toast) note(reply.toast, !reply.toast_good);
     if (reply.force && reply.html) {
       await show(Promise.resolve(reply.html), typing, null, { force: true });

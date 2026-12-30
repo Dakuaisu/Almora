@@ -14,7 +14,7 @@ use alm_sync::{
 use crate::{Trial, refusal, text};
 
 /// How long a device may keep showing its saved copy without a server answer.
-pub(crate) const OFFLINE_LIMIT_MS: u64 = 72 * 60 * 60 * 1000;
+pub(crate) const OFFLINE_LIMIT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Clock rollback beyond this locks the device until the server answers again.
 const CLOCK_BACK_LIMIT_MS: u64 = 10 * 60 * 1000;
 /// Minimum interval between routine writes of the session metadata file.
@@ -1124,6 +1124,17 @@ impl Trial {
     pub(crate) fn clear_renewal(&mut self, id: u64) {
         if self.sync.renewing.as_ref().is_some_and(|r| r.id == id) {
             self.sync.renewing = None;
+        }
+    }
+
+    /// "Estimate #N" above New Bill (`setHead`, L3949): the number the next bill gets, named only
+    /// while this device is up to date. The server gives the number when the bill posts.
+    pub(crate) fn bill_subtitle(&self) -> String {
+        let holds_bills = self.role() == Role::Owner || self.manager_book();
+        if holds_bills && matches!(self.sync.status, SyncStatus::Synced { .. }) {
+            format!("Estimate #{}", self.posted.next_invoice())
+        } else {
+            "A draft until it is posted".to_owned()
         }
     }
 

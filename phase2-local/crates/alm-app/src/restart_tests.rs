@@ -439,13 +439,13 @@ fn new_bill_applies_the_default_loading_charge_through_review_posting_and_restar
         ))
         .unwrap();
     let html = trial.render("bill").unwrap();
-    // Provisional ₹118 × 2 + loading ₹1.50 × 2 packets.
+    // The Owner's ₹120.50 × 2 + loading ₹1.50 × 2 packets, as it posts.
     assert!(
-        html.contains("<span class=\"muted\">Loading</span><b>₹3.00</b>"),
+        html.contains("<span class=\"muted\">Loading/Delivery</span><b>₹3.00</b>"),
         "{html}"
     );
     assert!(
-        html.contains("<span class=\"muted\">Bill Amount</span><b>₹239.00</b>"),
+        html.contains("<span class=\"muted\">Bill Amount</span><b>₹244</b>"),
         "{html}"
     );
     drop(trial);
@@ -911,7 +911,10 @@ fn new_bill_takes_a_crate_row_and_posts_it_through_the_crate_sale_command() {
         "{html}"
     );
     assert!(html.contains("<b>₹800.00</b>"), "2 crates at ₹400: {html}");
-    assert!(!html.contains("bill_crate_post"), "posted only once saved");
+    assert!(
+        trial.bill_crate_post("0").is_err(),
+        "posted only once kept as a draft"
+    );
     assert!(!html.contains(">Owner review</button>"));
     // An item sits beside the crate row (OPEN-013 mixed bill); removed again here.
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
@@ -992,10 +995,10 @@ fn new_bill_mixes_item_lines_and_crate_rows_and_posts_them_as_one_sale() {
         "{html}"
     );
     assert!(html.contains("<b>₹800.00</b>"), "2 crates at ₹400: {html}");
-    // New Bill prices every row from one result: 2 Lime at the provisional ₹118 shown on the
-    // row and 2 crates; no loading. Owner review re-prices at the Owner rate (₹1,041).
+    // New Bill prices every row from one result: 2 Lime at the Owner's ₹120.50 shown on the row
+    // and 2 crates; no loading. It posts at the same ₹1,041.
     assert!(
-        html.contains("<span class=\"muted\">Bill Amount</span><b>₹1,036.00</b>"),
+        html.contains("<span class=\"muted\">Bill Amount</span><b>₹1,041</b>"),
         "{html}"
     );
     assert!(!html.contains(">Owner review</button>"), "only once saved");
@@ -1003,10 +1006,9 @@ fn new_bill_mixes_item_lines_and_crate_rows_and_posts_them_as_one_sale() {
     let html = trial.render("bill").unwrap();
     assert!(html.contains(">Owner review</button>"), "{html}");
     assert!(
-        !html.contains("bill_crate_post"),
-        "posted through Owner review"
+        trial.bill_crate_post("0").is_err(),
+        "a mixed bill is no crate sale"
     );
-    assert!(trial.bill_crate_post("0").is_err());
     trial
         .sale_prepare(&crate::billing::Terms {
             date: "2025-04-30".into(),

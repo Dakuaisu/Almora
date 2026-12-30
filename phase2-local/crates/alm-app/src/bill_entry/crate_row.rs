@@ -1,12 +1,13 @@
 //! New Bill's crate rows (ALM_Business_Manager.html L3640 "Add Crate", L3755 `crateRow`): the
 //! Owner adds a saved crate template as a line beside the bill's items, changes its crates or
 //! removes it. A bill of one crate row and no items posts through the authority's crate-sale
-//! command; any other bill with crate rows goes through Owner review and the sale command.
+//! command; any other bill with crate rows goes through the sale command.
 use std::num::NonZeroU32;
 
 use crate::ipc::State;
-use alm_core::{DraftCustomer, DraftId, Money, ProvisionalDraft};
-use alm_sync::{CrateSale, Intent, Outcome};
+use alm_core::confirmation::ConfirmationFixture;
+use alm_core::{CrateRow, DraftCustomer, DraftId, Money, ProvisionalDraft, Role};
+use alm_sync::{AuthorityError, CrateSale, Intent, Outcome};
 
 use super::quantity;
 use crate::{AppState, Trial, refusal, with};
@@ -40,12 +41,20 @@ pub struct CrateRowTerms {
     pub(crate) changed: String,
 }
 
-#[derive(serde::Deserialize)]
-pub struct CratePost {
-    #[serde(default)]
-    paid: String,
-    #[serde(default)]
-    mode: String,
+/// The crate of a bill that is one saved crate, as it is saved, and no items: it posts through the
+/// crate-sale command. A crate built or changed on the bill goes the way of any other bill.
+pub(crate) fn single_crate<'a>(
+    authority: &ConfirmationFixture,
+    role: Role,
+    draft: &'a ProvisionalDraft,
+) -> Option<&'a CrateRow> {
+    match (draft.crate_rows(), draft.lines().is_empty()) {
+        ([row], true) => authority
+            .crate_template_of(role, row)
+            .is_ok()
+            .then_some(row),
+        _ => None,
+    }
 }
 
 impl Trial {
@@ -171,13 +180,15 @@ impl Trial {
     #[cfg(test)]
     pub(crate) fn bill_crate_post(&mut self, paid: &str) -> Result<(), String> {
         self.bill_crate_post_in(paid, alm_core::confirmation::PaymentMode::Cash)
+            .map(drop)
     }
 
+    /// `None`: refused as stale, for New Bill to be drawn again (`refused_stale`).
     pub(crate) fn bill_crate_post_in(
         &mut self,
         paid: &str,
         mode: alm_core::confirmation::PaymentMode,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u64>, String> {
         let role = self.require(alm_core::permissions::Capability::SellCrate)?;
         self.follow_rename()?;
         let (draft, saved) = self.current.clone().ok_or("No draft is open.")?;
@@ -210,13 +221,7 @@ impl Trial {
             paid.trim()
         })
         .map_err(|_| "Enter the amount paid in rupees.")?;
-        let entered = crate::views::EnteredPayment {
-            draft: draft.id(),
-            date: None,
-            paid,
-            mode,
-        };
-        let sent = self.send(&Intent::SellCrate(CrateSale {
+        let intent = Intent::SellCrate(CrateSale {
             draft: draft.id(),
             template: template.value(),
             quantity: row.quantity().get(),
@@ -237,23 +242,34 @@ impl Trial {
                 .collect(),
             mode,
             note: draft.note().to_owned(),
-        }));
-        let outcome = match sent {
-            Err(error) if crate::billing::is_stale(&error) => {
-                return self.refused_stale(&error, entered);
-            }
-            sent => sent?,
-        };
-        if let Outcome::Sale(receipt) = outcome {
-            self.message = format!(
-                "Crate bill #{} posted: {} packets ✓",
-                receipt.invoice, receipt.quantity
-            );
-            self.open_saved_bill(draft.id());
+        });
+        if self.posted_before(draft.id(), &intent)? {
+            return Err(crate::device::refused(&AuthorityError::AlreadyPosted));
         }
-        self.current = None;
-        self.entered = None;
-        Ok(())
+        if self.shown_prices_moved(&draft)? {
+            self.refused_stale(&crate::device::refused(&AuthorityError::StaleReview), None)?;
+            return Ok(None);
+        }
+        match self.send(&intent) {
+            Ok(Outcome::Sale(receipt)) => {
+                self.current = None;
+                self.entered = None;
+                self.open_saved_bill(draft.id());
+                self.message = format!(
+                    "Crate bill #{} posted: {} packets ✓",
+                    receipt.invoice, receipt.quantity
+                );
+                Ok(Some(receipt.invoice))
+            }
+            Ok(Outcome::Done | Outcome::GstNumber(_) | Outcome::Created(_)) => {
+                Err("Unexpected outcome.".into())
+            }
+            Err(error) if crate::billing::is_stale(&error) => {
+                self.refused_stale(&error, None)?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -303,15 +319,6 @@ pub fn bill_crate_remove(
 ) -> Result<String, String> {
     with(&state, "bill", |trial| {
         trial.bill_crate_remove(line.unwrap_or(0))
-    })
-}
-
-#[tauri::command(async)]
-pub fn bill_crate_post(state: State<'_, AppState>, terms: CratePost) -> Result<String, String> {
-    crate::with_post(&state, |trial| {
-        let mode = crate::billing::payment_mode(&terms.mode)?;
-        trial.bill_crate_post_in(&terms.paid, mode)?;
-        Ok("bill")
     })
 }
 

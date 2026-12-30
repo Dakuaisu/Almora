@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use alm_core::confirmation::{DraftPayment, PaymentMode};
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, DurableDraftStore, LocalSales,
     Money, ProductId, ProvisionalDraft, Role, decode_crate_row,
@@ -237,6 +238,45 @@ fn dec039_piece_and_typed_lines_survive_reopen_and_older_files_read_as_packet_li
         .unwrap();
     assert_eq!(rows, 0);
     assert_eq!(store.reopen_rows(DraftId::new(43)).unwrap(), Some(crated));
+}
+
+#[test]
+fn a_draft_payment_survives_reopen_and_older_files_read_as_unpaid_in_cash() {
+    // An older file bound to the account, without the payments table.
+    let scratch = Scratch::new();
+    let directory = scratch.0.join("manager-accounts");
+    fs::create_dir(&directory).unwrap();
+    cli_database(
+        &directory.join("account-41.sqlite3"),
+        "CREATE TABLE manager_account_scope (account_hex TEXT PRIMARY KEY NOT NULL) STRICT;\n\
+         INSERT INTO manager_account_scope VALUES ('41');",
+    );
+    let open = || LocalSales::open_manager_account(&scratch.0, "A").unwrap();
+    let mut store = open();
+    let [crated, typed] = expected_drafts();
+    let unpaid = DraftPayment::default();
+    assert_eq!(
+        (unpaid.paid.minor_units(), unpaid.mode),
+        (0, PaymentMode::Cash)
+    );
+    assert_eq!(store.draft_payment(crated.id()).unwrap(), unpaid);
+
+    let paid = DraftPayment {
+        paid: Money::from_minor_units(12_345),
+        mode: PaymentMode::Online,
+    };
+    store.save_bill(&typed, paid).unwrap();
+    drop(store);
+    let mut store = open();
+    assert_eq!(store.draft_payment(typed.id()).unwrap(), paid);
+    assert_eq!(store.reopen_draft(typed.id()).unwrap(), Some(typed.clone()));
+    assert_eq!(store.draft_payment(crated.id()).unwrap(), unpaid);
+
+    // Saved again without naming a payment, it stays; saved as unpaid in cash, it goes.
+    store.save_draft(typed.clone()).unwrap();
+    assert_eq!(store.draft_payment(typed.id()).unwrap(), paid);
+    store.save_bill(&typed, unpaid).unwrap();
+    assert_eq!(store.draft_payment(typed.id()).unwrap(), unpaid);
 }
 
 #[test]

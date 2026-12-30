@@ -115,8 +115,9 @@ pub use manual_godown::{
     ManualGodownRow,
 };
 pub use payment::{
-    PaymentMode, ProposedPayment, WALK_IN, WALK_IN_CASH_OR_ONLINE, WALK_IN_ITEMS_ONLY,
-    WALK_IN_NOT_EDITABLE, WALK_IN_PAID_IN_FULL, is_walk_in,
+    DraftPayment, PaymentMode, ProposedPayment, WALK_IN, WALK_IN_CASH_OR_ONLINE,
+    WALK_IN_ITEMS_ONLY, WALK_IN_NOT_EDITABLE, WALK_IN_PAID_IN_FULL, full_and_old, is_walk_in,
+    new_balance,
 };
 pub use pending::PendingError;
 pub use piece_demand::PieceDemand;
@@ -495,6 +496,11 @@ impl ConfirmationFixture {
         }
         self.bill_loading = rate;
         Ok(())
+    }
+
+    /// The number the next bill gets if it is posted now (`nextBillNo`); the authority gives it.
+    pub const fn next_invoice(&self) -> u64 {
+        self.next_invoice
     }
 
     pub const fn ledger(&self) -> Money {

@@ -34,6 +34,8 @@ fn header(customer: &str, intent: Intent) -> Header {
         loading: None,
         intent,
         note: None,
+        paid: None,
+        mode: None,
     }
 }
 
@@ -84,19 +86,16 @@ fn manager_draft_reopens_with_nondefault_identity_and_exact_provisional_amounts(
         r#"name="customer_q" data-search="bill_customer_search" placeholder="Search customer…" autocomplete="off" value="Synthetic Market"><input type="hidden" name="customer" value="batch1-market">"#,
         r#"value="2025-05-01""#,
         r#"data-product="2" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="2"><b>Synthetic Soda"#,
-        // DEC-039: the rate is an editable box (`lineRow`), at the provisional rate.
-        r#"id="bill-rate-2" name="rate" inputmode="decimal" value="59.00""#,
-        r#"<b>₹118.00</b>"#,
-        "Bill Amount</span><b>₹236.00</b>",
+        // DEC-039: the rate is an editable box (`lineRow`), at the selling rate the bill posts at.
+        r#"id="bill-rate-2" name="rate" inputmode="decimal" value="62.50""#,
+        r#"<b>₹125.00</b>"#,
+        "Items total (3 pkt)</span><b>₹245.50</b>",
+        "Bill Amount</span><b>₹246</b>",
+        r#"data-set="paid=245.50">Paid Full</button>"#,
     ] {
         assert!(html.contains(markup), "missing {markup}");
     }
     assert!(!html.contains("₹38.00"));
-    // DEC-034: the saved bill posts at the selling rates; the Post form shows that amount.
-    assert!(
-        html.contains("Posts at today's rates: <b>₹245.50</b>"),
-        "{html}"
-    );
     let html = trial.render("review").unwrap();
     // DEC-034 wording; the Owner review stays the Owner's.
     assert!(html.contains(crate::refusals::OWNER_ONLY));
@@ -208,7 +207,11 @@ fn live_quantity_returns_core_totals_fragment_and_marks_the_draft_unsaved() {
     let html = trial.bill_live(&LineTerms::quantity("1", "3")).unwrap();
     assert!(html.starts_with(r#"<div id="bill-body">"#));
     assert!(html.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="3""#));
-    assert!(html.contains("Bill Amount</span><b>₹354.00</b>"), "{html}");
+    assert!(
+        html.contains("Items total (3 pkt)</span><b>₹361.50</b>"),
+        "{html}"
+    );
+    assert!(html.contains("Bill Amount</span><b>₹362</b>"), "{html}");
     assert!(!trial.current.as_ref().unwrap().1);
     assert!(trial.bill_live(&LineTerms::quantity("1", "0")).is_err());
     assert!(trial.bill_live(&LineTerms::quantity("9", "1")).is_err());
@@ -240,10 +243,7 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
     trial.render("bill").unwrap();
     trial.bill_add(id, NonZeroU32::MIN).unwrap();
     let html = trial.render("bill").unwrap();
-    assert!(
-        html.contains("Bill Amount</span><b>₹1,000.00</b>"),
-        "{html}"
-    );
+    assert!(html.contains("Bill Amount</span><b>₹1,000</b>"), "{html}");
     assert!(!html.contains("Totals unavailable"));
     trial
         .bill_header(header("batch1-customer", Intent::Save))
@@ -253,10 +253,7 @@ fn saved_product_with_non_exact_tax_can_be_rendered_and_saved_as_a_draft() {
     let mut reopened = Trial::open(&root.0, Some(crate::billing_tests::day())).unwrap();
     reopened.bill_open(draft_id).unwrap();
     let html = reopened.render("bill").unwrap();
-    assert!(
-        html.contains("Bill Amount</span><b>₹1,000.00</b>"),
-        "{html}"
-    );
+    assert!(html.contains("Bill Amount</span><b>₹1,000</b>"), "{html}");
 }
 
 #[test]
@@ -333,14 +330,16 @@ fn bill_customer_picker_shows_due_or_mobile_and_balance_note_for_owner_and_manag
         role: Role::Owner,
         crates: &[],
         catalog: None,
-        posts_at: None,
-        payment: None,
+        paid: "0",
+        mode: Default::default(),
+        old: None,
+        work: false,
+        on_server: Default::default(),
         customer_note: Some(crate::views::BillCustomerNote {
             mobile: "90000 00002".into(),
             balance: Money::from_minor_units(0),
             twins: 2,
         }),
-        entered: None,
         focus_line: None,
         rows: &[],
         focus_row: None,
@@ -700,7 +699,7 @@ fn new_bill_marks_focus_once_select_on_rate_qty_and_drop_controls() {
     trial.render("bill").unwrap();
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
     let first = trial.render("bill").unwrap();
-    assert!(first.contains(r#"id="bill-rate-1" name="rate" inputmode="decimal" value="118.00" aria-label="Rate for item 1" data-select>"#), "{first}");
+    assert!(first.contains(r#"id="bill-rate-1" name="rate" inputmode="decimal" value="120.50" aria-label="Rate for item 1" data-select>"#), "{first}");
     assert!(first.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "{first}");
     assert!(first.contains(r#"data-drop data-action="bill_fresh">Clear</button>"#));
     assert!(first.contains(r#"data-drop data-action="bill_fresh">＋ Fresh Bill</button>"#));
@@ -760,8 +759,12 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
         html.contains(r#"data-drop="self" data-action="bill_crate_remove""#),
         "{html}"
     );
+    let is_crate_sale = |trial: &Trial| {
+        let (draft, _) = trial.current.as_ref().unwrap();
+        crate::bill_entry::crate_row::single_crate(&trial.posted, Role::Owner, draft).is_some()
+    };
     assert!(
-        html.contains("bill_crate_post"),
+        is_crate_sale(&trial),
         "unchanged saved crate posts via crate-sale"
     );
 
@@ -812,7 +815,7 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
         .unwrap();
     assert!(body.contains("<b>₹800.00</b>"), "{body}");
 
-    // Changing the crate's rate makes it no longer the saved crate -> Owner review, not bill_crate_post.
+    // Changing the crate's rate makes it no longer the saved crate -> no crate sale.
     let body = trial
         .bill_crate_row_live(&CrateRowTerms {
             line: "0".into(),
@@ -822,13 +825,13 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
         })
         .unwrap();
     assert!(body.contains("<b>₹700.00</b>"), "{body}");
-    assert!(!body.contains("bill_crate_post"), "{body}");
+    assert!(!is_crate_sale(&trial), "{body}");
     trial
         .bill_header(header("batch1-customer", Intent::Save))
         .unwrap();
     let html = trial.render("bill").unwrap();
     assert!(html.contains(">Owner review</button>"), "{html}");
-    assert!(!html.contains("bill_crate_post"), "{html}");
+    assert!(!is_crate_sale(&trial), "{html}");
 
     // Ordinary bill_line names the wrong box too, even when another box was edited after it.
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();

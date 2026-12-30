@@ -922,10 +922,20 @@ fn other_device_set_price(trial: &mut Trial, req: &str, product_id: u64, sell_mi
 }
 
 #[test]
-fn manager_post_refuses_when_shown_rates_changed_via_sync_pull() {
-    let root = Root::new("sync-mgr-post-stale");
+fn a_post_is_refused_when_the_shown_rates_changed_via_sync_pull_for_both_roles() {
+    for owner in [false, true] {
+        post_refuses_when_shown_rates_changed(owner);
+    }
+}
+
+fn post_refuses_when_shown_rates_changed(owner: bool) {
+    let root = Root::new(if owner {
+        "sync-own-post-stale"
+    } else {
+        "sync-mgr-post-stale"
+    });
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    trial.set_owner(false).unwrap();
+    trial.set_owner(owner).unwrap();
     trial.draw("bill").unwrap();
     trial
         .bill_add(ProductId::new(1), std::num::NonZeroU32::new(1).unwrap())
@@ -935,6 +945,7 @@ fn manager_post_refuses_when_shown_rates_changed_via_sync_pull() {
             serde_json::from_value(json!({
                 "customer": "batch1-customer",
                 "date": "2025-04-30",
+                "paid": "120.50",
                 "intent": "save"
             }))
             .unwrap(),
@@ -942,7 +953,7 @@ fn manager_post_refuses_when_shown_rates_changed_via_sync_pull() {
         .unwrap();
     let drawn = trial.draw("bill").unwrap();
     assert!(
-        drawn.contains("Posts at today's rates: <b>₹120.50</b>"),
+        drawn.contains(r#"data-set="paid=120.50">Paid Full</button>"#),
         "{drawn}"
     );
 
@@ -957,15 +968,13 @@ fn manager_post_refuses_when_shown_rates_changed_via_sync_pull() {
     let res = t.bill_post_in("120.50", alm_core::confirmation::PaymentMode::Cash);
     assert_eq!(res, Ok(None), "must not post ₹900 when page showed ₹120.50");
     assert_eq!(t.authority.posted_count(), posted_before);
-    assert!(
-        t.entered
-            .as_ref()
-            .is_some_and(|e| e.paid.minor_units() == 12_050),
-        "entered payment preserved for review"
-    );
     let redrawn = t.draw("bill").unwrap();
     assert!(
-        redrawn.contains("Posts at today's rates: <b>₹900.00</b>"),
+        redrawn.contains(r#"name="paid" inputmode="decimal" value="120.50""#),
+        "the payment typed is kept: {redrawn}"
+    );
+    assert!(
+        redrawn.contains(r#"data-set="paid=900.00">Paid Full</button>"#),
         "{redrawn}"
     );
     // Pressing Post again after seeing ₹900 succeeds at ₹900.
@@ -2448,7 +2457,7 @@ fn closed_url() -> String {
 }
 
 #[test]
-fn offline_lock_71h_73h_clock_back_empty_and_open_app_crossing_limit() {
+fn offline_lock_after_seven_days_clock_back_empty_and_open_app_crossing_limit() {
     use std::sync::atomic::AtomicU64;
     let root = Root::new("sync-offline-lock");
     let auth = StubAuth::start("owner");
@@ -2483,21 +2492,22 @@ fn offline_lock_71h_73h_clock_back_empty_and_open_app_crossing_limit() {
         .unwrap();
     let saved_id = trial.current.as_ref().unwrap().0.id();
 
-    // 71 hours: still open.
-    clock.store(base_ms + 71 * 3_600_000, Ordering::Relaxed);
+    // Seven days to the millisecond: still open.
+    let limit_ms = base_ms + 7 * 24 * 3_600_000;
+    clock.store(limit_ms, Ordering::Relaxed);
     assert!(!trial.offline_locked());
     let open_html = trial.draw("customers").unwrap();
     assert!(open_html.contains("Synthetic Customer"));
 
-    // 73 hours: open app crossing the limit reports changed=true on sync_pull without locking mid-typing.
-    clock.store(base_ms + 73 * 3_600_000, Ordering::Relaxed);
+    // One more: open app crossing the limit reports changed=true on sync_pull without locking mid-typing.
+    clock.store(limit_ms + 1, Ordering::Relaxed);
     assert!(trial.offline_locked());
     let state = Mutex::new(trial);
     rest.queue_reply("503 Service Unavailable", String::new());
     let reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
     assert!(
         reply.changed,
-        "crossing 72h must report changed=true so an idle page draws the locked screen"
+        "crossing the limit must report changed=true so an idle page draws the locked screen"
     );
     let locked_html = commands::screen(cmd(&state, "screen"), "customers".into()).unwrap();
     let locked_bill = commands::screen(cmd(&state, "screen"), "bill".into()).unwrap();
@@ -2531,7 +2541,7 @@ fn offline_lock_71h_73h_clock_back_empty_and_open_app_crossing_limit() {
         "200 OK",
         format!(
             r#"{{"role":"owner","checkpoint":{cp},"as_of_ms":{},"rows":null}}"#,
-            base_ms + 73 * 3_600_000
+            limit_ms + 1
         ),
     );
     let unlocked_reply = commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
@@ -2551,12 +2561,12 @@ fn offline_lock_71h_73h_clock_back_empty_and_open_app_crossing_limit() {
 
     // Clock set back by 1 hour: locked.
     let mut trial = state.into_inner().unwrap();
-    trial.sync.last_answered_ms = Some(base_ms + 73 * 3_600_000);
-    clock.store(base_ms + 72 * 3_600_000, Ordering::Relaxed);
+    trial.sync.last_answered_ms = Some(limit_ms);
+    clock.store(limit_ms - 3_600_000, Ordering::Relaxed);
     assert!(trial.offline_locked());
 
     // Empty projection: locked even when clock matches.
-    clock.store(base_ms + 73 * 3_600_000, Ordering::Relaxed);
+    clock.store(limit_ms, Ordering::Relaxed);
     trial.projection.clear().unwrap();
     assert!(trial.offline_locked());
 }
@@ -3281,7 +3291,7 @@ fn the_locked_page_is_drawn_once_and_not_every_minute() {
     trial.clock = Some(Arc::new(move || c.load(Ordering::Relaxed)));
     trial.sync.last_answered_ms = Some(base);
     trial.draw("customers").unwrap();
-    clock.store(base + 73 * 3_600_000, Ordering::Relaxed);
+    clock.store(base + 8 * 24 * 3_600_000, Ordering::Relaxed);
     let state = Mutex::new(trial);
     let ask = || commands::sync_pull(cmd(&state, "sync_pull"), "customers".into()).unwrap();
     assert!(ask().changed);
@@ -4585,4 +4595,181 @@ fn the_toast_names_each_request_found_saved() {
         Some("Saved on the server: the payment, the cancellation of the bill ✓")
     );
     assert!(reply.toast_good);
+}
+
+/// A shop's server that takes bills and numbers each one 7; `asked` holds every command it got.
+/// `first_lost`: the first of them fails on its way and leaves nothing.
+fn billing_shop(seed: String, asked: Arc<Mutex<Vec<String>>>, first_lost: bool) -> String {
+    shop_server(move |line, body| {
+        if line.contains("request_lookup") {
+            return (ABSENT_LOOKUP.0, ABSENT_LOOKUP.1.to_owned());
+        }
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+        if line.contains("pull_changes") {
+            let at = now_secs() * 1000;
+            return match sent["p_checkpoint"].as_u64() {
+                Some(cp) => (
+                    "200 OK",
+                    json!({
+                        "role": "owner", "checkpoint": cp, "as_of_ms": at, "full": false,
+                        "rows": null
+                    })
+                    .to_string(),
+                ),
+                None => ("200 OK", seed.clone()),
+            };
+        }
+        let mut asked = asked.lock().unwrap();
+        asked.push(body.to_owned());
+        if first_lost && asked.len() == 1 {
+            return ("503 Service Unavailable", String::new());
+        }
+        let draft = body.split(r#""draft_id":""#).nth(1).unwrap_or_default();
+        let draft = draft.split('"').next().unwrap_or_default();
+        (
+            "200 OK",
+            json!({ "draft_id": draft, "invoice": 7, "quantity": 1, "total_minor": 12_050 })
+                .to_string(),
+        )
+    })
+}
+
+/// A signed-in Owner's New Bill with one packet at ₹120.50, on the server at `url`.
+fn open_bill(root: &Root, auth: &StubAuth, url: &str) -> (Mutex<Trial>, String, MemoryStore) {
+    let (mut trial, store) = seed_rest_session(&root.0, &auth.url, url);
+    let session = trial.session.as_ref().unwrap();
+    let token = session.current_access_token().to_owned();
+    trial.draw("bill").unwrap();
+    trial
+        .bill_add(ProductId::new(1), std::num::NonZeroU32::MIN)
+        .unwrap();
+    trial.draw("bill").unwrap();
+    (Mutex::new(trial), token, store)
+}
+
+fn press_save(state: &Mutex<Trial>) -> String {
+    crate::bill_entry::commands::bill_header(
+        cmd(state, "bill_header"),
+        serde_json::from_value(json!({
+            "customer": "batch1-customer", "customer_q": "Synthetic Customer",
+            "date": "2025-04-30", "paid": "50", "mode": "Online", "intent": "save"
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_bill_saved_without_the_server_is_a_draft_that_only_a_press_posts() {
+    let root = Root::new("press-offline");
+    let auth = StubAuth::start("owner");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let url = billing_shop(owner_seed_json("press-offline-seed"), asked.clone(), false);
+    let (state, token, _store) = open_bill(&root, &auth, &url);
+    let at = |url: &str| Some(RestAuthority::new(url, "synthetic").with_token(Role::Owner, &token));
+    state.lock().unwrap().rest = at(&closed_url());
+    let page = press_save(&state);
+    for part in [
+        r#"data-tab="bill""#,
+        r#"data-kind="warn""#,
+        "the bill is not posted",
+        "draft #1",
+        "Not posted yet",
+        r#"<option value="Online" selected>"#,
+        r#"name="paid" inputmode="decimal" value="50""#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("Estimate #"), "{page}");
+    let waiting = state.lock().unwrap().outbox.unresolved().unwrap();
+    assert!(waiting.is_empty(), "nothing waits to be sent");
+
+    // The connection is back: the checks ask for news and post nothing (DEC-034).
+    state.lock().unwrap().rest = at(&url);
+    for tab in ["bill", "sales"] {
+        commands::sync_pull(cmd(&state, "sync_pull"), tab.into()).unwrap();
+    }
+    state.lock().unwrap().reconnect().unwrap();
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "a reconnect posts no bill"
+    );
+
+    // The draft is opened later, with its payment, and one press posts it once.
+    {
+        let mut trial = state.lock().unwrap();
+        let id = trial.local_draft(1);
+        trial.current = None;
+        trial.bill_open(id).unwrap();
+        let page = trial.draw("bill").unwrap();
+        let paid = r#"name="paid" inputmode="decimal" value="50.00""#;
+        assert!(page.contains(paid), "{page}");
+    }
+    let page = press_save(&state);
+    assert!(page.contains("Bill #7 posted ✓"), "{page}");
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains(r#""paid_minor":5000"#), "{}", asked[0]);
+}
+
+/// The request was sent and never arrived: no check sends it again, and the next press sends the
+/// same request, so that it can count once whatever became of the first.
+#[test]
+fn a_bill_whose_request_never_arrived_goes_out_again_under_its_own_id_on_a_press() {
+    for reopened in [false, true] {
+        let root = Root::new(&format!("press-absent-{reopened}"));
+        let auth = StubAuth::start("owner");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let url = billing_shop(owner_seed_json("press-absent-seed"), asked.clone(), true);
+        let (mut state, _token, store) = open_bill(&root, &auth, &url);
+        let page = press_save(&state);
+        assert!(page.contains("It is not known yet"), "{page}");
+        assert!(!page.contains("Not posted yet"), "{page}");
+        let id = state.lock().unwrap().local_draft(1);
+        if reopened {
+            drop(state.into_inner().unwrap());
+            let mut trial = Trial::open(&root.0, Some(day())).unwrap();
+            trial.credentials = Box::new(store);
+            trial.open_saved_session().unwrap();
+            trial.bill_open(id).unwrap();
+            trial.draw("bill").unwrap();
+            state = Mutex::new(trial);
+        }
+        commands::sync_pull(cmd(&state, "sync_pull"), "bill".into()).unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 1, "a check sends no bill");
+
+        let page = press_save(&state);
+        assert!(page.contains("Bill #7 posted ✓"), "{page}");
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0], asked[1], "the same request, word for word");
+    }
+}
+
+/// The first request may have arrived, and the next press cannot reach the server: the page goes
+/// on saying that it is not known, and never that nothing was posted.
+#[test]
+fn a_bill_that_may_be_posted_is_not_called_unposted_when_the_connection_goes() {
+    let root = Root::new("press-unknown-offline");
+    let auth = StubAuth::start("owner");
+    // The stub answers 503 to all it is asked.
+    let rest = StubRest::start();
+    let (state, token, _store) = open_bill(&root, &auth, &rest.url);
+    press_save(&state);
+    state.lock().unwrap().rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, &token));
+    for changed in [false, true] {
+        if changed {
+            let mut trial = state.lock().unwrap();
+            trial
+                .bill_add(ProductId::new(2), std::num::NonZeroU32::MIN)
+                .unwrap();
+            trial.draw("bill").unwrap();
+        }
+        let page = press_save(&state);
+        assert!(page.contains("still not known"), "{changed}: {page}");
+        for wrong in ["not posted", "Not posted yet", "nothing was saved"] {
+            assert!(!page.contains(wrong), "{changed} {wrong}: {page}");
+        }
+    }
 }

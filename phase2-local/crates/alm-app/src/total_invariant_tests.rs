@@ -42,15 +42,15 @@ fn between<'a>(html: &'a str, open: &str, close: &str) -> Vec<&'a str> {
     out
 }
 
+/// The amount of the totals line whose name starts with `label` ("Items total (3 pkt)").
 fn totals_row(html: &str, label: &str) -> Option<i64> {
-    let key = format!(r#"<span class="muted">{label}</span><b>"#);
-    let start = html.find(&key)? + key.len();
-    let end = html[start..].find("</b>")?;
-    Some(paise(&html[start..start + end]))
+    let start = html.find(&format!(r#"<span class="muted">{label}"#))?;
+    Some(paise(between(&html[start..], "</span><b>", "</b>")[0]))
 }
 
-/// New Bill: rows' amounts, the loading charge and the bill amount; the items total and the
-/// bill amount must add up. Returns `(rows, loading, total)` in paise.
+/// New Bill: rows' amounts, the loading charge and the bill amount, which Paid Full sets exactly
+/// and the totals show in whole rupees (`moneyR`); the items total and the bill amount must add
+/// up. Returns `(rows, loading, total)` in paise.
 pub(crate) fn new_bill_amounts(html: &str) -> (i64, i64, i64) {
     let items = &html[html.find(r#"class="bill-items""#).expect("items")..];
     let items = &items[..items.find(r#"data-q="focus">"#).expect("the lower button")];
@@ -59,10 +59,16 @@ pub(crate) fn new_bill_amounts(html: &str) -> (i64, i64, i64) {
         .map(|a| paise(a))
         .sum();
     let items_total = totals_row(html, "Items total").expect("items total");
-    let loading = totals_row(html, "Loading").unwrap_or(0);
-    let total = totals_row(html, "Bill Amount").expect("bill amount");
+    let loading = totals_row(html, "Loading/Delivery").unwrap_or(0);
+    let full = html.find(r#"">Paid Full</button>"#).expect("Paid Full");
+    let total = paise(&html[html[..full].rfind("paid=").unwrap() + "paid=".len()..full]);
     assert_eq!(rows, items_total, "New Bill rows vs items total: {html}");
     assert_eq!(items_total + loading, total, "New Bill total: {html}");
+    assert_eq!(
+        totals_row(html, "Bill Amount"),
+        Some(rupees_rounded(total)),
+        "New Bill amount: {html}"
+    );
     (rows, loading, total)
 }
 
@@ -442,8 +448,8 @@ fn a_piece_unit_crate_is_priced_on_new_bill_and_posts() {
     assert!(html.contains("<b>₹500.00</b>"), "2 crates at ₹250: {html}");
     // 1 Lime + 2 crates × (3 Lime pieces + 1 Soda case) = 9 packets at ₹2.
     assert_eq!(new_bill_amounts(&html).1, 1_800);
-    assert_eq!(shown, 11_800 + 50_000 + 1_800);
-    post_and_check(&mut trial);
+    assert_eq!(shown, 12_050 + 50_000 + 1_800);
+    assert_eq!(post_and_check(&mut trial), shown, "it posts as shown");
     let after = trial.projected().unwrap().snapshot;
     assert_eq!(on_hand(&before, LIME) - on_hand(&after, LIME), 7);
     assert_eq!(on_hand(&before, SODA) - on_hand(&after, SODA), 2);

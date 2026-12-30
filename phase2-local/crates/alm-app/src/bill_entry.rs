@@ -1,8 +1,10 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 
+use alm_core::confirmation::is_walk_in;
 use alm_core::{DraftId, ProductId, ProvisionalDraft};
 
 use crate::{Trial, refusal, text, views};
+use payment::BillPayment;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,7 +25,18 @@ pub struct Header {
     /// "Note (optional)"; absent leaves the draft's note.
     #[serde(default)]
     note: Option<String>,
+    /// "Paid Now" and "Payment Mode"; absent leaves the bill's payment.
+    #[serde(default)]
+    paid: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
     intent: Intent,
+}
+
+impl Header {
+    pub(crate) const fn saves(&self) -> bool {
+        matches!(self.intent, Intent::Save)
+    }
 }
 
 /// `#bill-header` as it is typed: no button was pressed, so it has no intent.
@@ -39,6 +52,10 @@ pub struct HeaderTyped {
     loading: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    paid: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 #[cfg(test)]
@@ -53,6 +70,8 @@ impl Header {
             date: date.into(),
             loading: loading.map(str::to_owned),
             note: None,
+            paid: None,
+            mode: None,
             intent,
         }
     }
@@ -80,7 +99,7 @@ impl HeaderTyped {
             customer_q: Some(typed.into()),
             date: date.into(),
             loading: Some(loading.into()),
-            note: None,
+            ..Self::default()
         }
     }
 
@@ -281,9 +300,9 @@ impl Trial {
         if let Ok(today) = self.today()
             && let Some(auto) = self.bill_auto_date
             && today != auto
+            && !self.bill_has_work()
             && let Some((draft, saved)) = self.current.as_mut()
             && !*saved
-            && !has_work(draft)
             && draft.bill_date() == Some(auto)
         {
             *draft = draft.clone().with_bill_date(Some(today));
@@ -303,28 +322,7 @@ impl Trial {
         {
             self.bill_rows.at_least_one();
         }
-        let (posts_at, shown_prices) = {
-            let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
-            let priced = (self.role() == alm_core::Role::Manager && *saved)
-                .then(|| {
-                    alm_core::confirmation::owner_billing::priced_draft(
-                        &self.posted,
-                        alm_core::Role::Manager,
-                        draft,
-                    )
-                    .ok()
-                })
-                .flatten();
-            let posts_at = priced.as_ref().map(|p| p.total);
-            let shown_prices = priced.map(|p| {
-                (
-                    draft.id(),
-                    p.lines.iter().map(|line| line.unit_price).collect(),
-                )
-            });
-            (posts_at, shown_prices)
-        };
-        self.shown_post_prices = shown_prices;
+        self.show_prices();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
         let customer_note = if self.manager_customers().is_none()
@@ -344,10 +342,12 @@ impl Trial {
             role: self.role(),
             crates: &crates,
             catalog,
-            posts_at,
-            payment: self.payment_view(),
+            paid: &self.bill_payment.paid,
+            mode: self.bill_payment.mode,
+            old: self.old_balance(draft),
+            work: self.bill_has_work(),
+            on_server: self.bill_on_server(draft.id())?,
             customer_note,
-            entered: self.entered,
             focus_line,
             rows: self.bill_rows.rows(),
             focus_row,
@@ -383,9 +383,10 @@ impl Trial {
         self.bill_body()
     }
 
-    /// `#bill-header` as it is typed: the customer its box names, the date and the loading
-    /// charge. A change, or a box that cannot be read, leaves the bill unsaved, so Post and the
-    /// Owner review ask for it to be saved first. Returns `#bill-body`.
+    /// `#bill-header` as it is typed: the customer its box names, the date, the loading charge and
+    /// the payment. A change, or a box that cannot be read, leaves the bill unsaved, so the Owner
+    /// review asks for it to be saved first. Returns `#bill-body`, with the Payment Mode when its
+    /// choices are others than the form holds.
     pub(crate) fn bill_header_live(&mut self, typed: &HeaderTyped) -> Result<String, String> {
         if self.revoked {
             return Err(crate::trial::REVOKED.into());
@@ -407,6 +408,15 @@ impl Trial {
             }
             _ => alm_core::DraftCustomer::Unassigned,
         });
+        let payment = self
+            .typed_payment(&customer, typed.paid.as_deref(), typed.mode.as_deref())?
+            .offered_to(&customer);
+        let walk_in = is_walk_in(&customer);
+        let choices = is_walk_in(current.customer()) != walk_in
+            || typed
+                .mode
+                .as_deref()
+                .is_some_and(|mode| mode != payment.mode.label());
         let draft = current
             .clone()
             .with_customer(customer)
@@ -418,18 +428,24 @@ impl Trial {
                     .clone()
                     .unwrap_or_else(|| current.note().to_owned()),
             );
-        if unread || &draft != current {
+        if unread || &draft != current || payment != self.bill_payment {
             if date.is_some() && date != self.bill_auto_date {
                 self.bill_auto_date = None;
             }
-            self.shown_post_prices = None;
             self.current = Some((draft, false));
+            self.bill_payment = payment;
             self.posting.invalidate();
         }
-        self.bill_body()
+        let body = self.bill_body()?;
+        Ok(if choices {
+            body + &views::mode_select(walk_in, self.bill_payment.mode)
+        } else {
+            body
+        })
     }
 
-    pub(super) fn bill_body(&self) -> Result<String, String> {
+    pub(super) fn bill_body(&mut self) -> Result<String, String> {
+        self.show_prices();
         let crates = self.bill_crates();
         let catalog = self.manager_catalog();
         let (draft, saved) = self.current.as_ref().ok_or("No draft is open.")?;
@@ -442,15 +458,18 @@ impl Trial {
             role: self.role(),
             crates: &crates,
             catalog,
-            posts_at: None,
-            payment: self.payment_view(),
+            paid: &self.bill_payment.paid,
+            mode: self.bill_payment.mode,
+            old: self.old_balance(draft),
+            work: self.bill_has_work(),
+            on_server: views::OnServer::default(),
             customer_note: None,
-            entered: self.entered,
             focus_line: None,
             rows: self.bill_rows.rows(),
             focus_row: None,
         }) + views::bill_status(*saved))
     }
+
     pub(super) fn fresh_bill(&mut self, saved_ids: &[DraftId]) -> Result<(), String> {
         let next = saved_ids
             .iter()
@@ -475,6 +494,7 @@ impl Trial {
             .with_bill_date(Some(date))
             .with_loading_rate(loading);
         self.current = Some((draft, false));
+        self.bill_payment = BillPayment::default();
         self.bill_auto_date = Some(date);
         self.shown_post_prices = None;
         self.bill_focus_line = None;
@@ -499,12 +519,14 @@ impl Trial {
         Ok(())
     }
 
+    /// Sets the bill's customer, date, charge, note and payment, and with `Intent::Save` keeps the
+    /// bill on this device as a draft; [`Self::bill_save`] posts it.
     pub(crate) fn bill_header(&mut self, header: Header) -> Result<(), String> {
         if self.revoked {
             return Err(crate::trial::REVOKED.into());
         }
         self.follow_rename()?;
-        let saving = matches!(header.intent, Intent::Save);
+        let saving = header.saves();
         if saving {
             self.bill_rows_fill()?;
             // `saveBill` (L4026-4038) asks for the items, the customer and the date, in this order.
@@ -544,13 +566,18 @@ impl Trial {
             .note
             .clone()
             .unwrap_or_else(|| current.note().to_owned());
+        let mut payment =
+            self.typed_payment(&customer, header.paid.as_deref(), header.mode.as_deref())?;
+        if !saving {
+            payment = payment.offered_to(&customer);
+        }
         let draft = current
             .clone()
             .with_customer(customer)
             .with_bill_date(Some(date))
             .with_loading_rate(loading)
             .with_note(note);
-        let changed = &draft != current;
+        let changed = &draft != current || payment != self.bill_payment;
         let saved = match header.intent {
             Intent::Select => *saved && !changed,
             Intent::Save => {
@@ -560,18 +587,19 @@ impl Trial {
                         .new_bill_pricing(self.drafting(), catalog, &draft)
                         .map_err(|error| crate::refusals::pricing(&error))?;
                 }
-                self.drafts.save_draft(draft.clone()).map_err(text)?;
+                let kept = payment.kept(draft.customer())?;
+                self.drafts.save_bill(&draft, kept).map_err(text)?;
                 self.bill_rows.let_go();
                 self.message = format!("Draft #{} saved ✓ Not posted yet.", draft.id().value());
                 true
             }
         };
         self.current = Some((draft, saved));
+        self.bill_payment = payment;
         if changed {
             if Some(date) != self.bill_auto_date {
                 self.bill_auto_date = None;
             }
-            self.shown_post_prices = None;
             self.posting.invalidate();
         }
         Ok(())
@@ -609,6 +637,7 @@ impl Trial {
             .reopen_draft(id)
             .map_err(text)?
             .ok_or("Draft not found.")?;
+        self.bill_payment = self.drafts.draft_payment(id).map_err(text)?.into();
         self.current = Some((draft, true));
         self.bill_auto_date = None;
         self.shown_post_prices = None;
@@ -624,7 +653,7 @@ pub(crate) fn has_rows(draft: &ProvisionalDraft) -> bool {
     !draft.lines().is_empty() || !draft.crate_rows().is_empty()
 }
 
-/// `draftHasWork` (L3369-3371): a line, a crate, a customer or a note.
+/// `draftHasWork` (L3369-3371) but for the payment: a line, a crate, a customer or a note.
 pub(crate) fn has_work(draft: &ProvisionalDraft) -> bool {
     let named = match draft.customer() {
         alm_core::DraftCustomer::Unassigned => false,
@@ -700,6 +729,7 @@ pub mod crate_builder;
 pub mod crate_row;
 #[cfg(test)]
 mod form_tests;
+pub(crate) mod payment;
 pub(crate) mod question;
 #[cfg(test)]
 mod question_tests;

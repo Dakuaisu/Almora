@@ -63,8 +63,10 @@ pub(crate) struct Trial {
     pub(crate) drawn_today: Option<BillDate>,
     /// The date given to the open empty New Bill automatically; cleared once a date is chosen.
     pub(crate) bill_auto_date: Option<BillDate>,
-    /// The unit prices shown on New Bill for a Manager's saved bill ("Posts at today's rates").
+    /// The prices New Bill was drawn with: a bill whose prices moved since is not posted unseen.
     pub(crate) shown_post_prices: Option<(DraftId, Vec<Money>)>,
+    /// The open bill's payment.
+    pub(crate) bill_payment: crate::bill_entry::payment::BillPayment,
     /// The device's offset from UTC in minutes (east positive), sent by the page at start.
     pub(crate) utc_offset_minutes: i32,
     /// DEVELOPMENT SIMULATION of the sales authority (journaled); screens not yet projected
@@ -284,6 +286,7 @@ impl Trial {
             drawn_today: None,
             bill_auto_date: None,
             shown_post_prices: None,
+            bill_payment: Default::default(),
             utc_offset_minutes: if rehearsal.is_some() { 330 } else { 0 },
             authority,
             account: account.to_owned(),

@@ -49,8 +49,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_crate_item_search"
         | "bill_new"
         | "bill_new_continue" => C::NewBill,
-        "bill_crate_post" => C::SellCrate,
-        "bill_post" | "pay_live" => C::PostSale,
+        "pay_live" => C::PostSale,
         "settings_theme" | "settings_balance" | "settings_privacy" => C::DeviceAppearance,
         "settings_rest" | "settings_rest_off" => C::AuthorityConnection,
         "outbox_check" | "outbox_retry" => C::RequestStatus,

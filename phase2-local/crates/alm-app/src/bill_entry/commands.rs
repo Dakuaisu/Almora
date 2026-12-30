@@ -34,8 +34,15 @@ pub fn bill_fresh(state: State<'_, AppState>) -> Result<String, String> {
     crate::with_screen(&state, |trial| trial.bill_leave("bill", Next::Fresh(None)))
 }
 
+/// The header's button sets what it holds; Save Bill posts the bill, which opens after it (L3978).
 #[tauri::command(async)]
 pub fn bill_header(state: State<'_, AppState>, header: Header) -> Result<String, String> {
+    if header.saves() {
+        return crate::with_post(&state, |trial| {
+            trial.bill_save(header)?;
+            Ok("bill")
+        });
+    }
     with(&state, "bill", |trial| trial.bill_header(header))
 }
 

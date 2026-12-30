@@ -64,6 +64,8 @@ mod messages_tests;
 mod navigation;
 #[cfg(test)]
 mod once_tests;
+#[cfg(test)]
+mod one_press_tests;
 mod order;
 #[cfg(test)]
 mod order_groups_tests;
@@ -335,7 +337,6 @@ pub fn run() {
                 bill_entry::crate_row::bill_crate_quantity,
                 bill_entry::crate_row::bill_crate_row_live,
                 bill_entry::crate_row::bill_crate_remove,
-                bill_entry::crate_row::bill_crate_post,
                 commands::review_role,
                 dev_authority::settings_rest,
                 dev_authority::settings_rest_off,
@@ -344,7 +345,6 @@ pub fn run() {
                 device::account::outbox_check,
                 device::account::outbox_retry,
                 device::account::account_switch,
-                billing::bill_post,
                 billing::pay_live,
                 billing::sale_prepare,
                 billing::sale_confirm,

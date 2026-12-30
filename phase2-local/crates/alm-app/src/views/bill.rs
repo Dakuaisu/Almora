@@ -1,24 +1,40 @@
 //! ALM_Business_Manager.html L3452–3600 (cards), L3611–3753 (items), L3819–3942 (totals), L3946–3986 (actions).
 use std::fmt::Write as _;
 
-use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::owner_billing::{
     BalanceSide, BillingDirectory, NewBillCrate, NewBillItem, NewBillPricing,
 };
+use alm_core::confirmation::{ConfirmationFixture, PacketRatio, PaymentMode, is_walk_in};
 use alm_core::{DraftCustomer, Money, ProvisionalDraft, Role};
 
 use crate::bill_entry::blank_rows::BlankRow;
+use crate::bill_entry::crate_row::single_crate;
 use crate::bill_entry::question::Next;
 use crate::gst_print::{esc, inr};
+use crate::quantity_display::packet_ratio;
 
+use super::drafts::WALK_IN_NOTE;
 use super::icons::icon;
-use super::money_r;
 use super::widgets::{pack_label, search_popup};
+use super::{
+    PaymentView, money_r, paid_now, paid_text, payment_buttons, payment_mode, payment_totals,
+    total_line,
+};
 
 pub struct BillCustomerNote {
     pub mobile: String,
     pub balance: Money,
     pub twins: usize,
+}
+
+/// What this device knows of the open bill on the server.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OnServer {
+    #[default]
+    NotPosted,
+    /// It was sent, and no answer came.
+    Unknown,
+    Posted,
 }
 
 pub struct BillView<'a> {
@@ -32,13 +48,16 @@ pub struct BillView<'a> {
     pub crates: &'a [(u64, String)],
     /// A Manager's pulled catalog (names and sale prices), which its preview prices from.
     pub catalog: Option<&'a [alm_core::projection::ProjectedProduct]>,
-    /// A Manager's saved bill as the authority will price it (selling rates), for its Post form.
-    pub posts_at: Option<Money>,
-    /// The saved bill's payment (its Post form's totals and balances), if it could be priced.
-    pub payment: Option<super::PaymentView>,
+    /// Paid Now as it is typed, and the Payment Mode.
+    pub paid: &'a str,
+    pub mode: PaymentMode,
+    /// The customer's balance before this bill (`custBalance`), where this device knows it.
+    pub old: Option<Money>,
+    /// Something was entered that a page drawn meanwhile must not lose (`draftHasWork`).
+    pub work: bool,
+    pub on_server: OnServer,
     /// Selected customer's contact and prior balance (`showCustBal`).
     pub customer_note: Option<BillCustomerNote>,
-    pub entered: Option<super::EnteredPayment>,
     /// 1-based line number whose quantity box takes focus on this draw only (`data-focus`).
     pub focus_line: Option<usize>,
     /// The rows without an item, below the bill's lines, and the one whose item box takes focus.
@@ -55,63 +74,23 @@ pub fn bill_screen(view: &BillView<'_>) -> String {
     );
     header(&mut html, view);
     html += &bill_body(view);
-    html += r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_fresh">Clear</button><button class="btn primary" data-once type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px">Save Bill as Draft</button>"#;
-    if view.role == Role::Owner && view.saved && !single_crate(view) {
+    let _ = write!(
+        html,
+        r#"<div class="row" style="justify-content:flex-end;gap:10px"><button class="btn" type="button" data-drop data-action="bill_fresh">Clear</button><button class="btn primary" data-once type="submit" form="bill-header" name="intent" value="save" style="padding:11px 22px"><span class="bi">{}</span>Save Bill</button>"#,
+        icon("save", 15)
+    );
+    if view.role == Role::Owner
+        && view.saved
+        && single_crate(view.authority, view.role, view.draft).is_none()
+    {
         html += r#"<button class="btn" type="button" data-action="screen" data-tab="review">Owner review</button>"#;
     }
-    html += "</div>";
-    // DEC-034: a Manager posts its saved bill itself; the authority re-checks it.
-    if let (Role::Manager, true, false, Some(total)) =
-        (view.role, view.saved, single_crate(view), view.posts_at)
-    {
-        let _ = write!(
-            html,
-            r#"<form class="card pay-form" style="margin-top:10px" data-action="bill_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><span class="help">Posts at today's rates: <b>₹{}</b></span><button class="btn primary" data-once type="submit">Post bill</button></div></form>"#,
-            super::drafts::live_totals(view.payment.as_ref()),
-            post_payment(view, total),
-            inr(total),
-        );
-    }
-    html + "</div></div>"
-}
-
-/// A Post form's payment: unpaid in cash (`newDraft`), a walk-in paid in full; after a post
-/// refused as stale, as entered.
-fn post_payment(view: &BillView<'_>, total: Money) -> String {
-    let walk_in = alm_core::confirmation::is_walk_in(view.draft.customer());
-    let entered = view
-        .entered
-        .filter(|entered| entered.draft == view.draft.id());
-    let paid = match entered {
-        _ if walk_in => total.to_rupee_text(),
-        Some(entered) => entered.paid.to_rupee_text(),
-        None => "0".to_owned(),
-    };
-    super::drafts::payment_block(
-        "",
-        view.payment.as_ref(),
-        walk_in,
-        entered.map_or(alm_core::confirmation::PaymentMode::Cash, |entered| {
-            entered.mode
-        }),
-        &paid,
-    )
-}
-
-/// A bill of one saved crate (as it is saved) and no items, posted through the crate-sale
-/// command. A crate built or changed on the bill goes the way of any other bill.
-fn single_crate(view: &BillView<'_>) -> bool {
-    match (view.draft.crate_rows(), view.draft.lines().is_empty()) {
-        ([row], true) => view.authority.crate_template_of(view.role, row).is_ok(),
-        _ => false,
-    }
+    html + "</div></div></div>"
 }
 
 /// Items and totals, returned alone for live quantity updates (`#bill-body`).
 pub fn bill_body(view: &BillView<'_>) -> String {
-    if let ([row], true) = (view.draft.crate_rows(), view.draft.lines().is_empty())
-        && single_crate(view)
-    {
+    if let Some(row) = single_crate(view.authority, view.role, view.draft) {
         return crate_body(view, row);
     }
     let mut html = String::from(r#"<div id="bill-body">"#);
@@ -119,12 +98,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     let pricing = view
         .directory
         .new_bill_pricing(view.authority, view.catalog, view.draft);
-    let busy = if crate::bill_entry::has_work(view.draft) {
-        " data-busy"
-    } else {
-        ""
-    };
-    items_top(&mut html, busy);
+    items_top(&mut html, if view.work { " data-busy" } else { "" });
     match &pricing {
         Ok(pricing) => {
             for (index, line) in pricing.items.iter().enumerate() {
@@ -179,7 +153,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
     }
     items_end(&mut html, view);
     match pricing {
-        Ok(pricing) => totals(&mut html, view.draft, &pricing),
+        Ok(pricing) => totals(&mut html, view, &pricing),
         Err(error) => {
             let _ = write!(
                 html,
@@ -257,8 +231,8 @@ fn crate_line(
     );
 }
 
-/// A bill of one crate row: the crate row (`crateRow`) and, once the draft is saved, the Owner's
-/// post form.
+/// A bill of one saved crate: the crate row (`crateRow`) and the totals. Loading is the shop's
+/// charge, which the crate sale takes, so it has no box here.
 fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     let mut html = String::from(r#"<div id="bill-body">"#);
     items_top(&mut html, " data-busy");
@@ -274,38 +248,19 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     crate_line(&mut html, view, 0, row, priced.as_ref());
     items_end(&mut html, view);
     match amounts {
-        Ok(amounts) => {
-            html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">The crate sells as one line at its rate; stock reduces item by item. Loading is charged per packet of its contents.</div>"#);
-            html.push_str(&note_box(view.draft));
-            html.push_str(r#"</div><div class="bill-totals">"#);
-            let loading = (!amounts.loading.is_zero()).then_some(("Loading", amounts.loading));
-            for (label, amount) in [
-                Some(("Items total", amounts.subtotal)),
-                loading,
-                Some(("Bill Amount", amounts.total)),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if label == "Bill Amount" {
-                    html.push_str(r#"<hr class="sep" style="margin:7px 0">"#);
-                }
-                let _ = write!(
-                    html,
-                    r#"<div class="row" style="justify-content:space-between;padding:5px 0;gap:12px"><span class="muted">{label}</span><b>₹{}</b></div>"#,
-                    inr(amount)
-                );
-            }
-            html.push_str("</div></div></div>");
-            if view.saved {
-                let _ = write!(
-                    html,
-                    r#"<form class="card pay-form" data-action="bill_crate_post" data-payload="terms"{}>{}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" data-once type="submit">Post crate bill</button></div></form>"#,
-                    super::drafts::live_totals(view.payment.as_ref()),
-                    post_payment(view, amounts.total),
-                );
-            }
-        }
+        Ok(amounts) => totals_card(
+            &mut html,
+            view,
+            &TotalsCard {
+                help: "The crate sells as one line at its rate; stock reduces item by item. Loading is charged per packet of its contents.",
+                loading_box: false,
+                packets: amounts.exact_packets,
+                items: amounts.subtotal,
+                gst: None,
+                loading: amounts.loading,
+                total: amounts.total,
+            },
+        ),
         Err(error) => {
             let _ = write!(
                 html,
@@ -356,7 +311,7 @@ fn header(html: &mut String, view: &BillView<'_>) {
         .map_or_else(String::new, |date| date.to_string());
     let (selected, name) = match view.draft.customer() {
         DraftCustomer::Selected { id, name } => (id.value(), name.as_str()),
-        DraftCustomer::Typed(name) if alm_core::confirmation::is_walk_in(view.draft.customer()) => {
+        DraftCustomer::Typed(name) if is_walk_in(view.draft.customer()) => {
             (WALK_IN_CHOICE, name.as_str())
         }
         DraftCustomer::Typed(name) => ("", name.as_str()),
@@ -370,16 +325,17 @@ fn header(html: &mut String, view: &BillView<'_>) {
         search_popup("bill-customer-list", "Customer"),
         customer_balance_note(view.customer_note.as_ref(), view.draft.customer()),
     );
-    // The Owner reviews a bill's payment; a Manager, and a bill of one crate, post it below.
-    let posting = if view.role == Role::Owner && !single_crate(view) {
-        "Set during Owner review"
-    } else {
-        "Set below, when the bill is posted"
-    };
     let _ = write!(
         html,
-        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div><div><label>Payment Mode</label><div class="help">{posting}</div></div><div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b>{}<span class="help">Not posted yet</span></div>"#,
-        bill_status(view.saved)
+        r#"<div><label for="bill-date">Date</label><input id="bill-date" class="inp" type="date" name="date" value="{date}" required></div>{}<div><button class="btn sm" type="submit" name="intent" value="select">Set customer and date</button></div></form><div class="row" style="margin-top:12px;gap:8px"><b>Draft #{id}</b>{}<span class="help">{}</span></div>"#,
+        payment_mode(is_walk_in(view.draft.customer()), view.mode),
+        bill_status(view.saved),
+        match view.on_server {
+            OnServer::NotPosted => "Not posted yet",
+            OnServer::Unknown =>
+                "It is not known yet whether this bill was posted: press Save Bill again.",
+            OnServer::Posted => "This bill is posted: press Save Bill to open it.",
+        }
     );
     if !view.saved_ids.is_empty() {
         html.push_str(r#"<div class="row" style="margin-top:8px;gap:6px"><span class="help">Saved drafts:</span>"#);
@@ -485,55 +441,101 @@ fn item_row(
     );
 }
 
-/// "Note (optional)" (L3834-3840), sent with `#bill-header` as the loading charge is.
-fn note_box(draft: &ProvisionalDraft) -> String {
-    format!(
-        r#"<div style="margin-top:12px"><label for="bill-note">Note (optional)</label><input id="bill-note" class="inp" form="bill-header" name="note" placeholder="e.g. delivered by …" value="{}"></div>"#,
-        esc(draft.note())
-    )
+/// What the totals card of a bill shows (`renderTotals`, L3819-3942).
+struct TotalsCard<'a> {
+    help: &'a str,
+    /// The bill has its own loading charge.
+    loading_box: bool,
+    packets: PacketRatio,
+    items: Money,
+    gst: Option<[(&'static str, Money); 3]>,
+    loading: Money,
+    total: Money,
 }
 
-fn totals(html: &mut String, draft: &ProvisionalDraft, pricing: &NewBillPricing) {
+fn totals(html: &mut String, view: &BillView<'_>, pricing: &NewBillPricing) {
     let mixed = !pricing.crates.is_empty();
-    html.push_str(r#"<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div style="flex:1"><div class="sectit">Totals</div><div class="help">Saving a draft does not post a sale or record payment."#);
-    if mixed {
-        html.push_str(" Each crate sells as one line at its rate; stock reduces item by item and loading is charged per packet of its contents.");
-    }
-    html.push_str("</div>");
-    let rate = draft.loading_rate();
+    let gst = pricing.gst.as_ref().map(|preview| &preview.totals);
+    totals_card(
+        html,
+        view,
+        &TotalsCard {
+            help: if mixed {
+                "Each crate sells as one line at its rate; stock reduces item by item and loading is charged per packet of its contents."
+            } else {
+                ""
+            },
+            loading_box: true,
+            packets: pricing.exact_packets,
+            items: pricing.items_total,
+            gst: gst.filter(|_| !mixed).map(|gst| {
+                [
+                    ("Taxable", gst.taxable),
+                    ("CGST", gst.cgst),
+                    ("SGST", gst.sgst),
+                ]
+            }),
+            loading: pricing.loading,
+            total: pricing.total,
+        },
+    );
+}
+
+/// The note, the loading charge and Paid Now beside the totals, all sent with `#bill-header`.
+fn totals_card(html: &mut String, view: &BillView<'_>, card: &TotalsCard<'_>) {
+    const FORM: &str = r#" form="bill-header""#;
+    let walk_in = is_walk_in(view.draft.customer());
+    let payment = PaymentView {
+        total: card.total,
+        old: view.old,
+        walk_in,
+    };
     let _ = write!(
         html,
-        r#"{}<div style="margin-top:12px;max-width:220px"><label for="bill-loading">Loading/Delivery ₹ per packet</label><input id="bill-loading" class="inp num" form="bill-header" name="loading" inputmode="decimal" value="{}"></div></div><div class="bill-totals">"#,
-        note_box(draft),
-        if rate.is_zero() {
-            "0".to_owned()
-        } else {
-            rate.to_rupee_text()
-        }
+        r#"<div class="card"><div class="row pay-block"><div class="pay-grid"><div style="grid-column:1 / -1"><label for="bill-note">Note (optional)</label><input id="bill-note" class="inp" form="bill-header" name="note" placeholder="e.g. delivered by …" value="{}"></div>"#,
+        esc(view.draft.note())
     );
-    let gst = pricing.gst.as_ref().map(|preview| &preview.totals);
-    let loading_row = (!pricing.loading.is_zero()).then_some(("Loading", pricing.loading));
-    for (label, amount) in [
-        Some(("Items total", pricing.items_total)),
-        gst.filter(|_| !mixed).map(|gst| ("Taxable", gst.taxable)),
-        gst.filter(|_| !mixed).map(|gst| ("CGST", gst.cgst)),
-        gst.filter(|_| !mixed).map(|gst| ("SGST", gst.sgst)),
-        loading_row,
-        Some(("Bill Amount", pricing.total)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if label == "Bill Amount" {
-            html.push_str(r#"<hr class="sep" style="margin:7px 0">"#);
-        }
+    if card.loading_box {
         let _ = write!(
             html,
-            r#"<div class="row" style="justify-content:space-between;padding:5px 0;gap:12px"><span class="muted">{label}</span><b>₹{}</b></div>"#,
-            inr(amount)
+            r#"<div><label for="bill-loading">Loading/Delivery ₹ per packet</label><input id="bill-loading" class="inp num" form="bill-header" name="loading" inputmode="decimal" value="{}"></div>"#,
+            paid_text(view.draft.loading_rate())
         );
     }
-    html.push_str("</div></div></div>");
+    // DEC-040: a walk-in pays the whole bill, so its box follows the total.
+    let full = card.total.to_rupee_text();
+    let paid = if walk_in {
+        *html += &paid_now(FORM, &full, " readonly");
+        *html += WALK_IN_NOTE;
+        full.as_str()
+    } else {
+        *html += &paid_now(FORM, view.paid, " data-select");
+        *html += &payment_buttons(FORM, &payment);
+        view.paid
+    };
+    if !card.help.is_empty() {
+        let _ = write!(
+            html,
+            r#"<div class="help" style="grid-column:1 / -1">{}</div>"#,
+            card.help
+        );
+    }
+    let amount = |money: Money| format!("₹{}", inr(money));
+    *html += r#"</div><div class="bill-totals">"#;
+    *html += &total_line(
+        &format!("Items total ({} pkt)", packet_ratio(card.packets)),
+        &amount(card.items),
+        "",
+    );
+    for (label, money) in card.gst.into_iter().flatten() {
+        *html += &total_line(label, &amount(money), "");
+    }
+    if !card.loading.is_zero() {
+        *html += &total_line("Loading/Delivery", &amount(card.loading), "");
+    }
+    *html += r#"<hr class="sep" style="margin:7px 0">"#;
+    *html += &payment_totals(&payment, paid);
+    *html += "</div></div></div>";
 }
 
 /// The open bill, as the "Unsaved bill" question names it.

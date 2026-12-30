@@ -67,6 +67,8 @@ fn customer_entry_survives_process_restart_and_isolated_edit() {
             "provisional_draft_lines",
             "provisional_draft_loading",
             "provisional_draft_notes",
+            // DEC-044: the payment typed on a bill not posted yet.
+            "provisional_draft_paid",
             "provisional_drafts"
         ]
     );

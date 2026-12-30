@@ -83,9 +83,9 @@ impl From<ConfirmationError> for NewBillPricingError {
 }
 
 impl BillingDirectory {
-    /// Prices a New Bill draft: ordinary lines at the provisional rates (the directory's, or a
-    /// Manager's pulled catalog), crate rows at their copied rate (else the authority's crate
-    /// rate), loading at the draft's rate per packet; the total is the rows plus loading.
+    /// Prices a New Bill draft as it posts: ordinary lines at the authority's sell rates (or a
+    /// pulled catalog's), crate rows at their copied rate (else the authority's crate rate),
+    /// loading at the draft's rate per packet; the total is the rows plus loading.
     ///
     /// # Errors
     /// Rejects unknown products, invalid crate components, and overflow.
@@ -117,17 +117,15 @@ impl BillingDirectory {
                         NonZeroU32::new(row.pack).unwrap_or(NonZeroU32::MIN),
                     )
                 }),
-                None => self
-                    .provisional_terms(authority, id)
-                    .map(|(name, rate, _)| {
-                        (
-                            name.to_owned(),
-                            default_rate(line.unit(), rate, authority.catalog.label(id)),
-                            authority
-                                .component_pack(id, crate::SaleUnit::Piece)
-                                .unwrap_or(NonZeroU32::MIN),
-                        )
-                    }),
+                None => self.bill_terms(authority, id).map(|(name, rate, _)| {
+                    (
+                        name.to_owned(),
+                        default_rate(line.unit(), rate, authority.catalog.label(id)),
+                        authority
+                            .component_pack(id, crate::SaleUnit::Piece)
+                            .unwrap_or(NonZeroU32::MIN),
+                    )
+                }),
             }
             .ok_or(ProvisionalPreviewError::UnknownProduct(id))?;
             let rate = line
@@ -273,6 +271,30 @@ mod tests {
             .unwrap();
         assert_eq!(manager.total, Money::from_minor_units(100_000));
         assert_eq!(manager.gst, None);
+    }
+
+    #[test]
+    fn new_bill_shows_the_rate_the_bill_posts_at_and_not_the_directorys_own() {
+        use crate::confirmation::demo_fixture::{directory, fixture};
+        use crate::confirmation::owner_billing::priced_draft;
+        let (authority, directory) = (fixture().unwrap(), directory());
+        let line = |id| crate::DraftLine::new(ProductId::new(id), NonZeroU32::MIN);
+        let draft = ProvisionalDraft::new(DraftId::new(1), vec![line(1), line(2)]);
+        let shown = directory
+            .new_bill_pricing(&authority, None, &draft)
+            .unwrap();
+        let posts = priced_draft(&authority, Role::Manager, &draft).unwrap();
+        assert_eq!(shown.total, posts.total);
+        for (item, line) in shown.items.iter().zip(&posts.lines) {
+            assert_eq!(item.inclusive_unit_price, line.unit_price);
+            let own = directory
+                .products
+                .iter()
+                .find(|product| product.id == item.product_id)
+                .unwrap()
+                .provisional_rate;
+            assert_ne!(own, line.unit_price, "the directory's own rate differs");
+        }
     }
 
     #[test]

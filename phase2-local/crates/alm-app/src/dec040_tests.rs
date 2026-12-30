@@ -1,7 +1,7 @@
 //! DEC-040 on the screens: the bill's Payment Mode (Cash, Online, Credit) with Paid Now, Paid
 //! Full, Full + Old, On Credit and the Old Balance, Paid and New Balance that follow the typed
-//! amount (HTML L3524-3533, L3853-3939), for the Owner's review, the Manager's Post and a crate
-//! bill's Post; online money on the Cash Book, Dashboard, Sales, Counter and exports; payments
+//! amount (HTML L3524-3533, L3853-3939), for the Owner's review and New Bill, also with one crate;
+//! online money on the Cash Book, Dashboard, Sales, Counter and exports; payments
 //! above the bill; walk-ins paid in full in cash or online; kept across a restart.
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -176,9 +176,8 @@ fn a_manager_posts_online_with_balances_and_no_costs() {
     bill(&mut trial, 1);
     let html = trial.render("bill").unwrap();
     for part in [
-        "Set below, when the bill is posted",
         MODES,
-        r#"data-action="bill_post" data-payload="terms" data-live="pay_live" data-target="pay-totals""#,
+        r#"form="bill-header" name="paid" inputmode="decimal" value="0""#,
         r#"data-set="paid=120.50">Paid Full</button>"#,
         r#"data-set="paid=221.00">Full + Old</button>"#,
         r#"data-set="paid=0">On Credit</button>"#,
@@ -411,8 +410,7 @@ fn a_crate_bill_posts_from_new_bill_in_its_payment_mode() {
         .unwrap();
     let html = trial.render("bill").unwrap();
     for part in [
-        "Set below, when the bill is posted",
-        r#"data-action="bill_crate_post" data-payload="terms" data-live="pay_live""#,
+        r#"form="bill-header" name="paid" inputmode="decimal" value="0""#,
         MODES,
         r#"data-set="paid=200.00">Paid Full</button>"#,
     ] {

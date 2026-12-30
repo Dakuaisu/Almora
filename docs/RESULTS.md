@@ -5539,3 +5539,13 @@ Commit `a4a1857` (2026-12-29).
 ### What is left of the comparison
 
 Every row is fixed, kept on purpose with its reason, or waits for the owner. These wait: 13, 15, 18, 23, 24, 25, 36, 37, 43, 49, 53, 57, 75, 76, 94, 105, 112, 164, 165, 183, 185, 186, 192, 198, 208, 219, 225, 230, 231, 237, 238 and 245.
+
+## One press saves and posts a bill (DEC-044, 2026-12-31)
+
+Rows 36, 37 and 43 of the comparison. New Bill has the HTML's payment form for the Owner and a Manager, and Save Bill keeps the bill, posts it with its payment and opens it. Without a server the bill stays a draft with its payment, and only a press posts it. A device shows its data for 7 days without the server. No SQL changed.
+
+- **Gates** on the development Mac: format and clippy clean; 1,499 Rust tests passed, 0 failed, 207 ignored (they need a database); 112 page tests; 26 Chrome tests.
+- **By hand in Chrome on the real commands,** Owner and Manager: unpaid, part paid, Paid Full, Full + Old and On Credit; a walk-in; a bad amount; Save Bill pressed twice at once made one bill. Nothing is cut off at 800 wide. At 390 wide, a phone, the item table runs over the side.
+- **Against a test server that counts bills,** both roles: no server (nothing sent, also after the connection came back, until Save Bill was pressed), an answer lost and the app closed and opened, a request that never arrived, and a refusal for changed terms. Each ended with one bill.
+- **Not tested:** the hosted project, a tablet, a Windows PC. The Postgres and REST suites run in the GitHub server checks.
+- **Known limits:** a bill typed anew after Clear is a new bill, also when the first one was posted without an answer. "Full + Old" uses the balance this device holds; a payment taken on another device at that moment leaves the customer an advance.

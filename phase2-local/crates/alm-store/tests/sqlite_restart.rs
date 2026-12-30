@@ -157,6 +157,8 @@ fn edited_and_empty_drafts_survive_a_fresh_process_without_posting_tables() {
             "provisional_draft_lines",
             "provisional_draft_loading",
             "provisional_draft_notes",
+            // DEC-044: the payment typed on a bill not posted yet.
+            "provisional_draft_paid",
             "provisional_drafts"
         ],
     );

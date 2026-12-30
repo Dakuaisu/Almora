@@ -412,13 +412,24 @@ impl BillingDirectory {
         ))
     }
 
+    /// A product as a bill sells it: its name, its sell rate (not the directory's provisional
+    /// one: the bill posts at what New Bill shows) and its GST rate.
+    pub(super) fn bill_terms<'a>(
+        &self,
+        authority: &'a ConfirmationFixture,
+        id: ProductId,
+    ) -> Option<(&'a str, Money, u32)> {
+        let (name, _, gst) = self.provisional_terms(authority, id)?;
+        Some((name, authority.catalog.sell_rate(id)?, gst))
+    }
+
     pub fn preview(
         &self,
         authority: &ConfirmationFixture,
         draft: &ProvisionalDraft,
     ) -> Result<ProvisionalBillPreview, ProvisionalPreviewError> {
         provisional_preview::with_catalog(draft, |id| {
-            let (name, rate, gst) = self.provisional_terms(authority, id)?;
+            let (name, rate, gst) = self.bill_terms(authority, id)?;
             Some((name.to_owned(), rate, gst))
         })
     }

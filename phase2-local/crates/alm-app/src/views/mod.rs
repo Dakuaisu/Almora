@@ -37,7 +37,9 @@ mod suppliers;
 mod widgets;
 
 pub use backup::{RestoredSummary, backup_section};
-pub use bill::{BillCustomerNote, BillView, WALK_IN_CHOICE, bill_body, bill_screen, bill_status};
+pub use bill::{
+    BillCustomerNote, BillView, OnServer, WALK_IN_CHOICE, bill_body, bill_screen, bill_status,
+};
 pub(crate) use bill::{UnsavedBill, unsaved_bill};
 pub use cashbook::{CashBookView, cash_system_card, cashbook_screen};
 pub use compare::{NEW_SUPPLIER, compare_dialog, compare_row, price_box, supplier_name_dialog};
@@ -57,7 +59,10 @@ pub use invoice::{InvoiceView, invoice_screen};
 pub use legacy::{LegacyStage, legacy_card};
 pub use nav::{Header, footer_status, session_header, tabs, tabs_titled};
 pub use order::{OrderState, order_groups, order_groups_html, order_screen};
-pub use payment::{EnteredPayment, PAY_TOTALS, PaymentView, payment_fields, payment_totals};
+pub use payment::{
+    EnteredPayment, PAY_TOTALS, PaymentView, mode_select, paid_now, paid_text, payment_buttons,
+    payment_fields, payment_mode, payment_totals, total_line,
+};
 pub use po_form::po_form;
 pub use products::{
     ProductAsk, ProductExtra, ProductsState, product_form, product_rate_box, products_list,

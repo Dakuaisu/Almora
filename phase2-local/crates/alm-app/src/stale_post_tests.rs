@@ -86,13 +86,19 @@ fn saved_bill(trial: &mut Trial) -> DraftId {
     trial.current.as_ref().unwrap().0.id()
 }
 
-fn post(state: &Mutex<Trial>, paid: &str, mode: &str) -> String {
-    crate::billing::bill_post(
-        State::for_test(state, "bill_post").unwrap(),
-        crate::billing::Post {
-            paid: paid.into(),
-            mode: mode.into(),
-        },
+/// Save Bill with ₹50 paid online and the customer's name as the page shows it.
+fn post(state: &Mutex<Trial>) -> String {
+    let name = match state.lock().unwrap().current.as_ref().unwrap().0.customer() {
+        DraftCustomer::Selected { name, .. } => name.clone(),
+        other => panic!("{other:?}"),
+    };
+    crate::bill_entry::commands::bill_header(
+        State::for_test(state, "bill_header").unwrap(),
+        serde_json::from_value(serde_json::json!({
+            "customer": "batch1-customer", "customer_q": name, "date": "2025-04-30",
+            "paid": "50", "mode": "Online", "intent": "save"
+        }))
+        .unwrap(),
     )
     .unwrap()
 }
@@ -109,11 +115,13 @@ fn has_all(page: &str, parts: &[&str]) {
     }
 }
 
-/// The Paid and Mode boxes as entered: 50 rupees, Online.
+/// The Paid and Mode boxes of Owner review as entered: 50 rupees, Online.
 const ENTERED: [&str; 2] = [
     r#"name="paid" inputmode="decimal" value="50.00""#,
     r#"<option value="Online" selected>Online</option>"#,
 ];
+/// Paid Now on New Bill, which keeps what was typed.
+const TYPED: &str = r#"name="paid" inputmode="decimal" value="50""#;
 
 #[test]
 fn a_managers_bill_refused_for_a_new_rate_is_drawn_at_it_and_posts_with_the_next_press() {
@@ -132,14 +140,14 @@ fn a_managers_bill_refused_for_a_new_rate_is_drawn_at_it_and_posts_with_the_next
     let new = at(&trial);
     assert_ne!(old, new);
     let state = Mutex::new(trial);
-    let page = post(&state, "50", "Online");
+    let page = post(&state);
     let shown = format!(
-        "Posts at today's rates: <b>₹{}</b>",
-        crate::gst_print::inr(new)
+        r#"data-set="paid={}">Paid Full</button>"#,
+        new.to_rupee_text()
     );
-    has_all(&page, &[STALE, &shown, ENTERED[0], ENTERED[1]]);
+    has_all(&page, &[STALE, &shown, TYPED, ENTERED[1]]);
     assert_eq!(posted(&state, id), None, "nothing posted");
-    let page = post(&state, "50", "Online");
+    let page = post(&state);
     assert!(page.contains("posted ✓"), "{page}");
     assert_eq!(posted(&state, id), Some(new));
 }
@@ -152,15 +160,10 @@ fn a_bill_refused_for_a_renamed_customer_takes_the_name_and_posts_with_the_next_
     let id = saved_bill(&mut trial);
     rename(&mut trial);
     let state = Mutex::new(trial);
-    let page = post(&state, "50", "Online");
+    let page = post(&state);
     has_all(
         &page,
-        &[
-            STALE,
-            &format!(r#"value="{RENAMED}""#),
-            ENTERED[0],
-            ENTERED[1],
-        ],
+        &[STALE, &format!(r#"value="{RENAMED}""#), TYPED, ENTERED[1]],
     );
     assert_eq!(posted(&state, id), None, "nothing posted");
     {
@@ -172,7 +175,7 @@ fn a_bill_refused_for_a_renamed_customer_takes_the_name_and_posts_with_the_next_
             DraftCustomer::Selected { name, .. } if name == RENAMED
         ));
     }
-    let page = post(&state, "50", "Online");
+    let page = post(&state);
     assert!(page.contains("posted ✓"), "{page}");
     assert!(posted(&state, id).is_some());
 }
@@ -213,26 +216,19 @@ fn a_crate_bill_refused_as_stale_pulls_and_is_drawn_again_for_the_next_press() {
     let id = trial.current.as_ref().unwrap().0.id();
     rename(&mut trial);
     let state = Mutex::new(trial);
-    let post = || {
-        crate::bill_entry::crate_row::bill_crate_post(
-            State::for_test(&state, "bill_crate_post").unwrap(),
-            serde_json::from_value(serde_json::json!({ "paid": "50", "mode": "Online" })).unwrap(),
-        )
-        .unwrap()
-    };
-    let page = post();
+    let page = post(&state);
     has_all(
         &page,
         &[
             STALE,
-            r#"data-action="bill_crate_post""#,
+            r#"data-set="paid=400.00">Paid Full</button>"#,
             &format!(r#"value="{RENAMED}""#),
-            ENTERED[0],
+            TYPED,
             ENTERED[1],
         ],
     );
     assert_eq!(posted(&state, id), None, "nothing posted");
-    let page = post();
+    let page = post(&state);
     assert!(page.contains("Crate bill #"), "{page}");
     assert_eq!(posted(&state, id), Some(Money::from_minor_units(40_000)));
 }

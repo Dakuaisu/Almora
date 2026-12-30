@@ -39,6 +39,20 @@ fn pulls_of<R>(state: &Mutex<Trial>, f: impl FnOnce() -> Result<R, String>) -> (
     (pulls, result)
 }
 
+/// Keeps the open bill as a draft without posting it; its ID.
+fn keep_draft(state: &Mutex<Trial>) -> alm_core::DraftId {
+    let mut trial = state.lock().unwrap();
+    trial
+        .bill_header(crate::bill_entry::Header::new(
+            "batch1-customer",
+            "2025-04-30",
+            None,
+            crate::bill_entry::HeaderIntent::Save,
+        ))
+        .unwrap();
+    trial.current.as_ref().unwrap().0.id()
+}
+
 #[test]
 fn local_commands_do_not_pull_and_saved_actions_pull_once() {
     let root = Root::new("pull-counts");
@@ -163,17 +177,7 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
             })),
         )
     });
-    check_zero("bill_header(save)", &mut || {
-        crate::bill_entry::commands::bill_header(
-            cmd(&state, "bill_header"),
-            from_json(json!({
-                "customer": "batch1-customer",
-                "date": "2025-04-30",
-                "intent": "save"
-            })),
-        )
-    });
-    let saved_id = state.lock().unwrap().current.as_ref().unwrap().0.id();
+    let saved_id = keep_draft(&state);
     check_zero("pay_live", &mut || {
         crate::billing::pay_live(cmd(&state, "pay_live"), from_json(json!({"paid": "10"})))
     });
@@ -711,11 +715,7 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
         from_json(json!({"product": "1", "quantity": "1"})),
     )
     .unwrap();
-    crate::bill_entry::commands::bill_header(
-        cmd(&state, "bill_header"),
-        from_json(json!({"customer": "batch1-customer", "date": "2025-04-30", "intent": "save"})),
-    )
-    .unwrap();
+    keep_draft(&state);
     check_count("sale_prepare", 0, &mut || {
         crate::billing::sale_prepare(
             cmd(&state, "sale_prepare"),
@@ -736,40 +736,37 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
         )
     });
 
-    // Posted bill via bill_post.
+    // Save Bill posts: an item bill, then a bill of one saved crate.
+    let save = || {
+        crate::bill_entry::commands::bill_header(
+            cmd(&state, "bill_header"),
+            from_json(json!({
+                "customer": "batch1-customer",
+                "date": "2025-04-30",
+                "paid": "0",
+                "intent": "save"
+            })),
+        )
+    };
+    let posted = || state.lock().unwrap().authority.posted_count();
+    let before = posted();
     crate::bill_entry::commands::bill_fresh(cmd(&state, "bill_fresh")).unwrap();
     crate::bill_entry::commands::bill_add(
         cmd(&state, "bill_add"),
         from_json(json!({"product": "1", "quantity": "1"})),
     )
     .unwrap();
-    crate::bill_entry::commands::bill_header(
-        cmd(&state, "bill_header"),
-        from_json(json!({"customer": "batch1-customer", "date": "2025-04-30", "intent": "save"})),
-    )
-    .unwrap();
-    check_count("bill_post", 1, &mut || {
-        crate::billing::bill_post(cmd(&state, "bill_post"), from_json(json!({"paid": "0"})))
-    });
+    check_count("bill_header(save), items", 1, &mut || save());
+    assert_eq!(posted(), before + 1);
 
-    // Posted crate bill via bill_crate_post.
     crate::bill_entry::commands::bill_fresh(cmd(&state, "bill_fresh")).unwrap();
     crate::bill_entry::crate_row::bill_crate_add(
         cmd(&state, "bill_crate_add"),
         from_json(json!({"template": crate_id.to_string(), "quantity": "1"})),
     )
     .unwrap();
-    crate::bill_entry::commands::bill_header(
-        cmd(&state, "bill_header"),
-        from_json(json!({"customer": "batch1-customer", "date": "2025-04-30", "intent": "save"})),
-    )
-    .unwrap();
-    check_count("bill_crate_post", 1, &mut || {
-        crate::bill_entry::crate_row::bill_crate_post(
-            cmd(&state, "bill_crate_post"),
-            from_json(json!({"paid": "0"})),
-        )
-    });
+    check_count("bill_header(save), one crate", 1, &mut || save());
+    assert_eq!(posted(), before + 2);
 
     // Saved bill edit via sale_edit_save.
     crate::billing::sale_edit_open(

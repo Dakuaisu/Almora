@@ -33,6 +33,12 @@ fn new_bill(trial: &mut Trial) {
         .unwrap();
 }
 
+/// Whether Save Bill posts the open bill through the crate-sale command.
+fn is_crate_sale(trial: &Trial) -> bool {
+    let (draft, _) = trial.current.as_ref().unwrap();
+    crate::bill_entry::crate_row::single_crate(&trial.posted, trial.role(), draft).is_some()
+}
+
 fn party_crate(trial: &mut Trial) -> u64 {
     let lime = [(1, "2", "Case")];
     crate::total_invariant_tests::save_template(trial, "Party Crate", "400", &lime)
@@ -190,7 +196,7 @@ fn a_crate_is_built_priced_saved_as_a_template_and_changed_on_the_bill() {
         ))
         .unwrap();
     let html = trial.render("bill").unwrap();
-    assert!(!html.contains("bill_crate_post") && html.contains(">Owner review</button>"));
+    assert!(!is_crate_sale(&trial) && html.contains(">Owner review</button>"));
     trial
         .sale_prepare(&Terms {
             date: "2025-04-30".into(),
@@ -219,8 +225,9 @@ fn a_manager_builds_a_crate_and_posts_it_and_an_unchanged_saved_crate_stays_a_cr
             HeaderIntent::Save,
         ))
         .unwrap();
+    let html = trial.render("bill").unwrap();
     assert!(
-        trial.render("bill").unwrap().contains("bill_crate_post"),
+        is_crate_sale(&trial) && !html.contains(">Owner review</button>"),
         "the quick saved crate posts as a crate sale"
     );
 
@@ -247,7 +254,10 @@ fn a_manager_builds_a_crate_and_posts_it_and_an_unchanged_saved_crate_stays_a_cr
         ))
         .unwrap();
     let html = trial.render("bill").unwrap();
-    assert!(html.contains(r#"data-action="bill_post""#), "{html}");
+    assert!(
+        !is_crate_sale(&trial) && html.contains("Save Bill</button>"),
+        "{html}"
+    );
     assert!(!html.contains("Buy") && !html.contains("cost"));
     let invoice = trial.bill_post("0").unwrap();
     assert!(trial.invoice_fresh, "the saved bill opens");

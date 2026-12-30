@@ -1187,7 +1187,7 @@ test("a name typed over the customer Rust drew goes to Rust as typed, live and o
   assert.deepEqual(h.calls.at(-1), { command: "bill_header", args: { header: { ...values, intent: "save" } } });
 });
 
-for (const action of ["bill_post", "bill_crate_post", "screen"]) {
+for (const action of ["bill_crate_add", "screen"]) {
   test(`a customer, date or loading charge typed just before ${action} goes first, once`, async () => {
     const h = harness({ bill_customer_search: "", bill_header_live: '<div id="bill-body">new</div>' });
     await tick(0);
@@ -1208,8 +1208,8 @@ for (const action of ["bill_post", "bill_crate_post", "screen"]) {
         review.closest = (s) => (s.includes("button[data-action]") ? review : null);
         await h.ids.app.listeners.click({ target: review });
       } else {
-        const post = element({ tagName: "FORM", values: { paid: "0" }, dataset: { action, payload: "terms" } });
-        await h.view.listeners.submit({ target: post, preventDefault() {} });
+        const crate = element({ tagName: "FORM", values: { quantity: "1" }, dataset: { action, payload: "line" } });
+        await h.view.listeners.submit({ target: crate, preventDefault() {} });
       }
       await tick(300);
       const sent = h.calls.filter((c) => !c.command.endsWith("_search"));
@@ -1458,7 +1458,6 @@ test("a refused line blocks other controls and refocuses the bad box, while drop
     bill_add: "<p>added</p>",
     bill_crate_add: "<p>crate</p>",
     bill_crate_build: "<p>builder</p>",
-    bill_post: "<p>posted</p>",
     bill_remove: "<p>removed</p>",
     bill_fresh: "<p>fresh</p>",
     screen: "<p>screen</p>",
@@ -1517,7 +1516,6 @@ test("a refused line blocks other controls and refocuses the bad box, while drop
     ["Build crate", () => clickBtn({ action: "bill_crate_build" })],
     ["Remove other line", () => clickBtn({ action: "bill_remove", id: "2", drop: "self" }, l2.form)],
     ["Owner review", () => clickBtn({ action: "screen", tab: "review" })],
-    ["Post", () => submitForm("bill_post")],
   ]) {
     events = [];
     const before = h.calls.length;

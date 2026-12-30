@@ -65,6 +65,16 @@ CREATE TABLE IF NOT EXISTS provisional_draft_notes (
 ) STRICT;
 ";
 
+/// DEC-044: a draft's Paid Now (in paise) and Payment Mode, when it has any; also added to files
+/// created before it existed. A draft without a row is unpaid, in cash.
+pub(super) const PAYMENT_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS provisional_draft_paid (
+    draft_id TEXT PRIMARY KEY NOT NULL REFERENCES provisional_drafts(id),
+    paid INTEGER NOT NULL CHECK (paid >= 0),
+    mode TEXT NOT NULL CHECK (mode IN ('Cash', 'Online', 'Credit'))
+) STRICT;
+";
+
 /// DEC-039: a draft line sold by Piece or at a typed rate (in paise); also added to files
 /// created before it existed. A line without a row is a Packet line at the current price.
 pub(super) const LINE_TERMS_TABLE: &str = "

@@ -3,7 +3,6 @@
 use alm_core::permissions::Capability;
 use alm_core::{DraftCustomer, DraftId};
 
-use super::has_work;
 use crate::{Trial, views};
 
 /// What the press asked for, done at once or when the open bill may go.
@@ -34,7 +33,7 @@ impl Trial {
     fn bill_unsaved(&self) -> bool {
         self.current
             .as_ref()
-            .is_some_and(|(draft, saved)| !*saved && has_work(draft) || self.bill_rows.typed())
+            .is_some_and(|(_, saved)| !*saved && self.bill_has_work() || self.bill_rows.typed())
     }
 
     /// Does `next`, or asks over `from` first when unsaved work would go with the open bill.

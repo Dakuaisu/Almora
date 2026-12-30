@@ -186,7 +186,7 @@ pub fn posting_review(
     let reviewed = posting
         .map(alm_core::confirmation::owner_billing::PostingReview::review)
         .filter(|review| review.draft().id() == saved.id());
-    // A confirm refused as stale drops the review; the terms entered for it stay.
+    // Before a review, and after a confirm refused as stale, the terms entered for the bill.
     let entered = entered.filter(|entered| entered.draft == saved.id());
     let date = reviewed
         .and_then(|review| review.draft().bill_date())
@@ -203,7 +203,7 @@ pub fn posting_review(
             alm_core::confirmation::ProposedPayment::Legacy => None,
         })
         .or_else(|| entered.map(|entered| entered.paid));
-    let paid = paid.map_or_else(|| "0".to_owned(), alm_core::Money::to_rupee_text);
+    let paid = super::paid_text(paid.unwrap_or(Money::from_minor_units(0)));
     let mode = reviewed
         .map(alm_core::confirmation::Review::mode)
         .or_else(|| entered.map(|entered| entered.mode))

@@ -439,6 +439,37 @@ test("first screen starts sync_pull immediately, reply.toast shows as a toast, a
   );
 });
 
+test("a pull's subtitle replaces the header's while its screen is open, and not another screen's", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let pull = deferred();
+  const h = harness((command, args) => {
+    if (command === "start") return '<div data-tab="bill" data-busy>start</div>';
+    if (command === "screen") return `<div data-tab="${args.tab}">${args.tab}</div>`;
+    if (command === "sync_pull") return pull.promise;
+    return "";
+  }, { tab: "bill" });
+  await flush();
+  await flush();
+  const reply = { authority: "REST · Synced", dot: "syncdot ok", changed: true, force: false, html: null };
+  const drawn = h.drawn;
+  pull.resolve({ ...reply, subtitle: "Estimate #42" });
+  await flush();
+  await flush();
+  assert.equal(h.ids.tsub.textContent, "Estimate #42");
+  assert.equal(h.drawn, drawn, "a bill being typed is not drawn again");
+
+  // Asked for by New Bill, answered after Sales was opened.
+  pull = deferred();
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.equal(h.calls.filter((c) => c.command === "sync_pull").length, 2);
+  await h.clickScreen("sales");
+  pull.resolve({ ...reply, changed: false, subtitle: "Estimate #43" });
+  await flush();
+  await flush();
+  assert.equal(h.ids.tsub.textContent, "");
+});
+
 test("a toast with toast_good looks like good news, any other one like a warning", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const cases = [

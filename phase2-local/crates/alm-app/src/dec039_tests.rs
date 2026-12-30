@@ -240,7 +240,11 @@ fn four_loose_pieces_of_a_six_pack_post_from_owner_review_exact_in_stock_cost_an
         "the Piece line starts at the MRP: {html}"
     );
     // 4 × ₹12.50 and loading 4/6 × ₹1.49 = ₹0.99.
-    assert!(html.contains("Bill Amount</span><b>₹50.99</b>"), "{html}");
+    assert!(
+        html.contains("Bill Amount</span><b>₹51</b>")
+            && html.contains(r#"data-set="paid=50.99">Paid Full</button>"#),
+        "{html}"
+    );
 
     // Survives reopen and restart.
     drop(trial);

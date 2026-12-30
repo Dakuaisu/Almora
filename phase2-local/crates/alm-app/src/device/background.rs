@@ -23,6 +23,8 @@ pub struct SyncReply {
     /// The toast is good news, not a warning.
     pub toast_good: bool,
     pub status_note: Option<String>,
+    /// The asked screen's subtitle, where it follows the server; the screen is not drawn for it.
+    pub subtitle: Option<String>,
 }
 
 impl SyncReply {
@@ -114,6 +116,7 @@ impl Trial {
             toast: None,
             toast_good: false,
             status_note: None,
+            subtitle: None,
         }
     }
 
@@ -140,6 +143,7 @@ impl Trial {
             toast,
             toast_good: false,
             status_note,
+            subtitle: None,
         }
     }
 }

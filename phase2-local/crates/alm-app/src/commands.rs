@@ -39,7 +39,14 @@ pub fn sync_pull(
     tab: String,
 ) -> Result<crate::device::SyncReply, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match state.lock() {
-        Ok(trial) => crate::device::background_pull(trial, &state, &tab),
+        Ok(trial) => {
+            let mut reply = crate::device::background_pull(trial, &state, &tab)?;
+            if tab == "bill" && !reply.force {
+                let trial = state.relock()?;
+                reply.subtitle = (!trial.offline_locked()).then(|| trial.bill_subtitle());
+            }
+            Ok(reply)
+        }
         Err(error) => {
             let mut trial = state.relock()?;
             if trial.signed_out() || trial.revoked {

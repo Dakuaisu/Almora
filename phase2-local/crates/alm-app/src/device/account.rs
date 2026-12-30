@@ -61,6 +61,7 @@ impl Trial {
         self.bill_focus_line = None;
         self.bill_auto_date = None;
         self.shown_post_prices = None;
+        self.bill_payment = Default::default();
         self.reviewed = None;
         self.posting.invalidate();
         self.sale_edit = None;

@@ -379,7 +379,9 @@ impl Trial {
                             .as_ref()
                             .and_then(|(draft, saved)| saved.then_some(draft)),
                         self.payment_view(),
-                        self.entered,
+                        self.entered
+                            .filter(|entered| draft.is_some_and(|d| d.id() == entered.draft))
+                            .or_else(|| self.kept_payment()),
                     );
                 }
                 html += &self.freshness(stored)?;
@@ -480,7 +482,14 @@ impl Trial {
                     r#"<button class="btn" type="button" data-action="screen" data-tab="purchases">Close</button>"#,
                 )
             }
-            "bill" => self.render_bill()?,
+            "bill" => {
+                header = Some(views::Header {
+                    title: "New Bill".into(),
+                    subtitle: self.bill_subtitle(),
+                    actions: None,
+                });
+                self.render_bill()?
+            }
             _ => return Err("Unknown screen.".into()),
         };
         // The questions and dialogs a screen opened over itself.

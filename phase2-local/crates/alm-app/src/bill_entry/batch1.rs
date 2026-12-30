@@ -56,6 +56,8 @@ fn one_customer_draft_bill_receipt_books_cancellation_and_dashboard_reconcile() 
             loading: None,
             intent: Intent::Save,
             note: None,
+            paid: None,
+            mode: None,
         })
         .unwrap();
     assert_eq!(trial.authority.posted_count(), 0);

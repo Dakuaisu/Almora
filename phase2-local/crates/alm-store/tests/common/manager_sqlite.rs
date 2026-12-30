@@ -31,6 +31,10 @@ const COLUMNS: &str = concat!(
     "table|provisional_draft_loading|rate\n",
     "table|provisional_draft_notes|draft_id\n",
     "table|provisional_draft_notes|note\n",
+    // DEC-044: the payment typed on a bill not posted yet (no cost).
+    "table|provisional_draft_paid|draft_id\n",
+    "table|provisional_draft_paid|paid\n",
+    "table|provisional_draft_paid|mode\n",
     "table|provisional_drafts|id\n",
 );
 

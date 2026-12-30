@@ -30,6 +30,8 @@ pub(super) fn assert_cost_free_records(database: &Path) {
             "provisional_draft_lines:draft_id,position,product_id,quantity\n",
             "provisional_draft_loading:draft_id,rate\n",
             "provisional_draft_notes:draft_id,note\n",
+            // DEC-044: the payment typed on a bill not posted yet (no cost).
+            "provisional_draft_paid:draft_id,paid,mode\n",
             "provisional_drafts:id\n",
             "draft|43\n",
             "customer|43|2|crate-buyer|Synthetic\n",

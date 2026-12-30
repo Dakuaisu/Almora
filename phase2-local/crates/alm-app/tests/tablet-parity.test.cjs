@@ -125,7 +125,7 @@ const billFixture = `
       <form id="piece-line" class="bill-line"><input type="hidden" name="line" value="1"><b>Synthetic Six Pack</b><input class="inp num" value="12.5" readonly tabindex="-1" aria-label="MRP for item 1" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">6</span><select class="inp" name="unit" aria-label="Unit for item 1" style="padding:9px 4px"><option value="Packet">Packet</option><option value="Piece" selected>Piece</option></select><input class="inp num" name="rate" inputmode="decimal" value="12345.00" aria-label="Rate for item 1"><input class="inp num" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" required><span class="num"><b>₹12,345.00</b></span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" aria-label="Remove item 1">×</button></span></form>
       <form id="bill-item-1" class="bill-line"><input type="hidden" name="row" value="1"><div class="autobox"><input class="inp" placeholder="Type item…" aria-label="Item"><input type="hidden" name="product" value=""><button class="btn sm" type="button">Browse</button></div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" value="" placeholder="crates" aria-label="New item quantity"><span class="num muted">—</span><span class="row" style="gap:4px"><button type="submit" hidden aria-hidden="true" tabindex="-1"></button><button class="x" type="button" aria-label="Remove blank row">×</button></span></form>
     </div><div class="row" style="margin-top:8px"><button type="button" class="btn sm">＋ Add Item</button> <button type="button" class="btn sm">📦 Add Crate</button></div></div>
-    <div class="card"><div class="row" style="justify-content:flex-end"><button id="save-bill" class="btn primary" type="button">Save Bill as Draft</button></div></div>
+    <div class="card"><div class="row" style="justify-content:flex-end"><button id="save-bill" class="btn primary" type="button">Save Bill</button></div></div>
   </div></div></div>
 `;
 
@@ -164,7 +164,7 @@ for (const [orientation, width, height] of [["portrait", 800, 1280], ["landscape
     if (process.env.ALM_TABLET_MEASURE) console.log(`${orientation}: ${JSON.stringify(result)}`);
     assert.equal(result.viewport[0], width);
     assert.ok(result.view.content <= result.view.client, `the bill widens the view: ${result.view.content} > ${result.view.client}`);
-    assert.ok(result.save.right <= result.view.box.right, "Save Bill as Draft is cut off");
+    assert.ok(result.save.right <= result.view.box.right, "Save Bill is cut off");
     result.rows.forEach((cells, row) => cells.forEach((cell, index) => {
       assert.ok(cell.box.left >= result.card.left && cell.box.right <= result.card.right, `row ${row} cell ${index} leaves its card`);
       assert.ok(cell.content <= cell.client, `row ${row} cell ${index} (${cell.tag}) clips its text`);

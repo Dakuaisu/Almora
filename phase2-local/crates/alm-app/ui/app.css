@@ -95,8 +95,8 @@ button.list-link { border: 0; padding: 0; background: none; font: inherit; font-
 /* Edit Bill's header: the customer box shares its column with its Browse button. */
 .f3.edit-head { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
 
-/* A bill's payment (Owner review, Post): its fields beside its totals, wrapping below them when
-   the screen is narrow. */
+/* A bill's payment (Owner review): its fields beside its totals, wrapping below them when the
+   screen is narrow. */
 .pay-block { align-items: flex-start; gap: 16px 24px; }
 .pay-grid {
   flex: 1 1 340px;
