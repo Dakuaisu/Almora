@@ -698,8 +698,8 @@ fn l10_crate_fifo() {
     };
     assert_eq!(
         (twins(false), twins(true)),
-        (2, 1),
-        "bills 7 and 8, and 701 cancelled"
+        (2, 2),
+        "bills 7 and 8; 701 and 703 cancelled"
     );
     p.finish();
 }
