@@ -9,6 +9,15 @@ impl Review {
         &self.draft
     }
 
+    /// Whether any line or crate row is goods that came back.
+    pub fn has_returns(&self) -> bool {
+        let lines = self.draft.lines().iter().map(|line| line.quantity());
+        let crates = self.draft.crate_rows().iter().map(|row| row.quantity());
+        lines
+            .chain(crates)
+            .any(|quantity| quantity < crate::Quantity::ZERO)
+    }
+
     pub fn unit_price(&self) -> Money {
         self.prices[0]
     }
@@ -117,11 +126,13 @@ impl Default for DraftPayment {
     }
 }
 
-/// "Full + Old" (L3884-3889): the bill and the old balance. An advance larger than the bill
-/// leaves nothing to pay, as no bill takes a negative payment.
+/// "Full + Old" (L3884-3889): the bill and the old balance; below zero when an advance or a
+/// credit is paid back.
 pub fn full_and_old(total: Money, old: Money) -> Option<Money> {
-    let sum = total.minor_units().checked_add(old.minor_units())?;
-    Some(Money::from_minor_units(sum.max(0)))
+    total
+        .minor_units()
+        .checked_add(old.minor_units())
+        .map(Money::from_minor_units)
 }
 
 /// New Balance (L3929): what the customer owes after the bill, or their advance below zero.
@@ -240,13 +251,14 @@ fn walk_in_identity(draft: &ProvisionalDraft) -> Result<(), ConfirmationError> {
     }
 }
 
+/// Paid in full, or paid out in full for goods that came back (DEC-040).
 pub(super) fn walk_in_stage(
     draft: &ProvisionalDraft,
     received: Money,
     total: Money,
 ) -> Result<FinancialStage, ConfirmationError> {
     walk_in_identity(draft)?;
-    if received != total || received.minor_units() < 0 {
+    if received != total {
         return Err(ConfirmationError::InvalidAmount);
     }
     Ok(FinancialStage {
@@ -284,11 +296,11 @@ pub(super) fn stage(
         return Err(ConfirmationError::InvalidDraft);
     }
     // DEC-040: a listed customer may pay above the bill (the HTML's "Full + Old"); the extra
-    // clears the old balance or becomes an advance, so the bill's due is negative.
-    if received < 0 {
-        return Err(ConfirmationError::InvalidAmount);
-    }
-    let due = total - received;
+    // clears the old balance or becomes an advance, so the bill's due is negative. DEC-044: money
+    // given back is a payment below zero.
+    let due = total
+        .checked_sub(received)
+        .ok_or(ConfirmationError::Overflow)?;
     let balance = balances
         .get(id.value())
         .copied()

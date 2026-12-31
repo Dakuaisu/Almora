@@ -59,7 +59,7 @@ pub struct SalesCollected {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SalesHistory {
     pub rows: Vec<SalesRow>,
-    pub active_packets: u32,
+    pub active_packets: i64,
     pub sales: Money,
     pub bill_paid: Money,
     pub receipt_paid: Money,
@@ -270,7 +270,8 @@ impl ConfirmationFixture {
                 result.sales = add(result.sales, row.bill.total)?;
                 result.bill_paid = add(result.bill_paid, paid)?;
                 result.collected.bill_ids.push(id);
-                if paid.minor_units() > 0 {
+                // Money given back counts below zero, so the list adds up to what was collected.
+                if paid.minor_units() != 0 {
                     details.push((
                         (row.date.parts(), creation_key, row.bill.invoice, 0),
                         SalesDetail {

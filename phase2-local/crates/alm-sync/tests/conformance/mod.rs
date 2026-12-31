@@ -20,6 +20,8 @@ use alm_sync::{
     PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority, gst_bill_key,
 };
 
+pub mod returns;
+
 pub fn day() -> BillDate {
     BillDate::new(2025, 4, 30).unwrap()
 }
@@ -101,16 +103,16 @@ pub fn draft_sale(w: &World, draft: DraftId, quantity: u32, price: Money) -> Int
     })
 }
 
-/// `intent` paying a negative amount: refused by every authority. DEC-041: a sale beyond the
-/// stock is no longer a refusal to test with.
-fn paying_below_zero(intent: Intent) -> Intent {
+/// `intent` with a loading rate below zero, or a crate for a customer nobody saved: refused by
+/// every authority. A sale beyond the stock (DEC-041) and money given back (DEC-044) are not.
+fn refused_terms(intent: Intent) -> Intent {
     match intent {
         Intent::PostSale(mut sale) => {
-            sale.paid = money(-1);
+            sale.draft = sale.draft.with_loading_rate(money(-1));
             Intent::PostSale(sale)
         }
         Intent::SellCrate(mut sale) => {
-            sale.paid = money(-1);
+            sale.customer = ("nobody".into(), "Nobody".into());
             Intent::SellCrate(sale)
         }
         other => other,
@@ -239,7 +241,7 @@ pub fn post_sale<A: SalesAuthority>(a: &mut A) {
         &sale(&w, 101, 2, w.sell),
         &sale(&w, 101, 3, w.sell),
         Some(&sale(&w, 102, 1, money(w.sell.minor_units() + 1))),
-        Some(&paying_below_zero(sale(&w, 103, 1, w.sell))),
+        Some(&refused_terms(sale(&w, 103, 1, w.sell))),
         |s| sale_of(s, 101).is_some() && stock_of(s, product) == Some(on_hand - 2),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -345,7 +347,7 @@ pub fn payment_on_a_bill<A: SalesAuthority>(a: &mut A) {
         &bill(151, 2, 2_000, PaymentMode::Online),
         &bill(151, 2, 2_000, PaymentMode::Cash),
         None,
-        Some(&bill(151, 2, -1, PaymentMode::Online)),
+        Some(&refused_terms(bill(151, 2, 2_000, PaymentMode::Online))),
         |s| sale_of(s, 151).is_some_and(|x| x.mode == PaymentMode::Online),
     );
     assert!(matches!(outcome, Outcome::Sale(r) if r.total == money(2 * sell)));
@@ -2397,7 +2399,7 @@ pub fn sell_crate<A: SalesAuthority>(a: &mut A) {
         &crate_sale(&w, template, 151, 1, 40_000),
         &crate_sale(&w, template, 151, 2, 40_000),
         Some(&crate_sale(&w, template, 152, 1, 41_000)),
-        Some(&paying_below_zero(crate_sale(&w, template, 153, 1, 40_000))),
+        Some(&refused_terms(crate_sale(&w, template, 153, 1, 40_000))),
         |s| stock_of(s, product) == Some(on_hand - 2),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -2453,7 +2455,7 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
         &piece_sale(181, 2),
         &piece_sale(181, 1),
         None,
-        Some(&paying_below_zero(piece_sale(182, 1))),
+        Some(&refused_terms(piece_sale(182, 1))),
         |s| stock_of(s, product) == Some(on_hand - 6),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -3036,7 +3038,7 @@ pub fn mixed_sale_lifecycle<A: SalesAuthority>(a: &mut A) {
         &mixed_sale(&w, 171, 2, w.sell, 1),
         &mixed_sale(&w, 171, 2, w.sell, 2),
         Some(&mixed_sale(&w, 172, 2, money(w.sell.minor_units() + 1), 1)),
-        Some(&paying_below_zero(mixed_sale(&w, 173, 1, w.sell, 1))),
+        Some(&refused_terms(mixed_sale(&w, 173, 1, w.sell, 1))),
         |s| sale_of(s, 171).is_some() && stock_of(s, product) == Some(on_hand - 4),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -3127,7 +3129,7 @@ pub fn crate_only_bill<A: SalesAuthority>(a: &mut A) {
         &crate_only_sale(&w, 191, 1, 3),
         &crate_only_sale(&w, 191, 2, 3),
         None,
-        Some(&paying_below_zero(crate_only_sale(&w, 192, 1, 1))),
+        Some(&refused_terms(crate_only_sale(&w, 192, 1, 1))),
         |s| sale_of(s, 191).is_some() && stock_of(s, product) == Some(on_hand - 5),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -3217,7 +3219,7 @@ pub fn one_off_crate_bill<A: SalesAuthority>(a: &mut A) {
         &one_off_crate(&w, 195, 2, 2, 23_000),
         &one_off_crate(&w, 195, 3, 2, 23_000),
         None,
-        Some(&paying_below_zero(one_off_crate(&w, 196, 1, 1, 100))),
+        Some(&refused_terms(one_off_crate(&w, 196, 1, 1, 100))),
         |s| sale_of(s, 195).is_some() && stock_of(s, product) == Some(on_hand - 4),
     );
     let Outcome::Sale(receipt) = outcome else {
@@ -3918,7 +3920,7 @@ pub fn selling_more_than_stock<A: SalesAuthority>(a: &mut A) {
         &sale(&w, 201, beyond, w.sell),
         &sale(&w, 201, beyond + 1, w.sell),
         Some(&sale(&w, 202, 1, money(w.sell.minor_units() + 1))),
-        Some(&paying_below_zero(sale(&w, 203, 1, w.sell))),
+        Some(&refused_terms(sale(&w, 203, 1, w.sell))),
         |s| sale_of(s, 201).is_some() && stock_of(s, w.product) == Some(-3),
     );
     let (_, s) = state(a);
@@ -4063,7 +4065,7 @@ pub fn selling_more_than_stock<A: SalesAuthority>(a: &mut A) {
     assert_eq!(product(&s).count_short, 0, "the count's shortage first");
     assert_eq!(short_pieces(&s, 214), 0);
     let lot = u64::try_from(product(&s).lots.len() - 1).unwrap();
-    let holds = |s: &ProjectionSnapshot| -> Vec<(u64, u32)> {
+    let holds = |s: &ProjectionSnapshot| -> Vec<(u64, i64)> {
         book_sale(s, 214)
             .allocations
             .iter()
@@ -4286,7 +4288,7 @@ const SPLIT_FIVE: &str = "Conformance Five has 5 pieces in a packet: this quanti
 const PART_PIECE: &str = "Pieces of Conformance Box must be a whole number.";
 
 fn q(text: &str) -> Quantity {
-    Quantity::parse(text).unwrap()
+    Quantity::parse_signed(text).unwrap()
 }
 
 /// The box at ₹100.01 a packet and the five-piece one at ₹55, with nothing in stock.
@@ -4535,7 +4537,7 @@ fn part_edit(
 }
 
 /// `(line, lot pieces)` in the order the bill took them.
-fn taken(sale: &alm_core::projection::book::BookSale) -> Vec<(u64, u32)> {
+fn taken(sale: &alm_core::projection::book::BookSale) -> Vec<(u64, i64)> {
     let taken = sale.allocations.iter();
     taken.map(|x| (x.line, x.piece_qty)).collect()
 }
@@ -4847,16 +4849,23 @@ macro_rules! conformance_tests {
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
             selling_more_than_stock, part_purchase_orders, part_packet_over_two_lots, part_crates, part_godown, part_gst
         );
+        $crate::conformance_tests!(
+            $make; [$($mode)?]; returns:
+            goods_that_come_back, parts_that_come_back, money_given_back, cash_day_below_zero, gst_goods_that_come_back
+        );
+    };
+    ($make:expr; $mode:tt; $module:ident: $($case:ident),+ $(,)?) => {
+        $($crate::conformance_tests!(@case $make; $case; $module::$case; $mode);)+
     };
     ($make:expr; $mode:tt; $($case:ident),+ $(,)?) => {
-        $($crate::conformance_tests!(@case $make; $case; $mode);)+
+        $($crate::conformance_tests!(@case $make; $case; $case; $mode);)+
     };
-    (@case $make:expr; $case:ident; [$($mode:meta)?]) => {
+    (@case $make:expr; $name:ident; $($case:ident)::+; [$($mode:meta)?]) => {
         #[test]
         $(#[$mode])?
-        fn $case() {
+        fn $name() {
             let mut authority = $make.expect("the local authority fixture must be configured");
-            conformance::$case(&mut authority);
+            conformance::$($case)::+(&mut authority);
         }
     };
 }
@@ -4871,13 +4880,14 @@ macro_rules! legacy_conformance_tests {
         $crate::legacy_conformance_tests!(@case $make; legacy_import_resolution; resolve_legacy_quarantine; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_below_zero; import_legacy_below_zero; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_parts; import_legacy_parts; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_returns; returns::import_legacy_returns; [$($mode)?]);
     };
-    (@case $make:expr; $name:ident; $case:ident; [$($mode:meta)?]) => {
+    (@case $make:expr; $name:ident; $($case:ident)::+; [$($mode:meta)?]) => {
         #[test]
         $(#[$mode])?
         fn $name() {
             let mut authority = $make.expect("the authority fixture must be configured");
-            conformance::$case(&mut authority);
+            conformance::$($case)::+(&mut authority);
         }
     };
 }

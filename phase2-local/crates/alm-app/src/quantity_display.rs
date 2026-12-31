@@ -20,26 +20,35 @@ fn group_digits(digits: &str) -> String {
 /// HTML `fmtN`: en-IN grouping and at most two rounded decimal places.
 #[cfg(test)]
 pub(crate) fn packet_quantity(numerator: u64, denominator: NonZeroU64) -> String {
-    packet_parts(u128::from(numerator), u128::from(denominator.get()))
+    packet_parts(i128::from(numerator), i128::from(denominator.get()))
 }
 
 pub(crate) fn packet_ratio(quantity: alm_core::confirmation::PacketRatio) -> String {
     packet_parts(quantity.numerator(), quantity.denominator())
 }
 
-fn packet_parts(numerator: u128, denominator: u128) -> String {
+/// `Math.round(n * 100) / 100`, so a half rounds up below zero too.
+fn packet_parts(numerator: i128, denominator: i128) -> String {
     if denominator == 1 {
-        return group_digits(&numerator.to_string());
+        let sign = if numerator < 0 { "-" } else { "" };
+        return sign.to_owned() + &group_digits(&numerator.unsigned_abs().to_string());
     }
     // HTML fmtN rounds IEEE-754 values; these conversions are for display only.
-    let rounded = ((numerator as f64 / denominator as f64) * 100.0).round() / 100.0;
+    let scaled = (numerator as f64 / denominator as f64) * 100.0;
+    let hundredths = if scaled < 0.0 {
+        (scaled + 0.5).floor()
+    } else {
+        scaled.round()
+    };
+    let rounded = hundredths.abs() / 100.0;
     let text = rounded.to_string();
     let text = match text.split_once('.') {
         Some((_, fraction)) => format!("{rounded:.precision$}", precision = fraction.len()),
         None => text,
     };
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    let whole = group_digits(whole);
+    let sign = if hundredths < 0.0 { "-" } else { "" };
+    let whole = sign.to_owned() + &group_digits(whole);
     if fraction.is_empty() {
         whole
     } else {
@@ -47,16 +56,14 @@ fn packet_parts(numerator: u128, denominator: u128) -> String {
     }
 }
 
-/// HTML `fmtN` of pieces as packets, signed: `Math.round(n * 100) / 100`, so a half rounds up.
+/// HTML `fmtN` of pieces as packets.
 pub(crate) fn signed_packets(pieces: i64, pieces_per_packet: NonZeroU64) -> String {
-    // Display only, as `packet_parts`.
-    let hundredths = (pieces as f64 / pieces_per_packet.get() as f64 * 100.0 + 0.5).floor();
-    let text = packet_parts(hundredths.abs() as u128, 100);
-    if hundredths < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
+    packet_parts(i128::from(pieces), i128::from(pieces_per_packet.get()))
+}
+
+/// HTML `fmtN` of a whole number of packets.
+pub(crate) fn whole_packets(packets: i64) -> String {
+    packet_parts(i128::from(packets), 1)
 }
 
 /// A count of pieces, not below zero, displayed as whole packets and loose pieces.
@@ -88,7 +95,7 @@ pub(crate) fn stock_label(pieces: i64, pieces_per_packet: NonZeroU64) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::{indian_digits, packet_quantity, signed_packets, stock_label};
+    use super::{indian_digits, packet_quantity, signed_packets, stock_label, whole_packets};
     use std::num::NonZeroU64;
 
     fn pack(size: u64) -> NonZeroU64 {
@@ -174,5 +181,8 @@ mod tests {
         assert_eq!(signed_packets(1, pack(8)), "0.13");
         assert_eq!(signed_packets(150_000, pack(1)), "1,50,000");
         assert_eq!(signed_packets(-3, pack(1)), "-3");
+        assert_eq!(signed_packets(-1, pack(1_000)), "0");
+        assert_eq!(whole_packets(-150_000), "-1,50,000");
+        assert_eq!(whole_packets(2), "2");
     }
 }

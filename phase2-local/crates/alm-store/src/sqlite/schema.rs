@@ -1,7 +1,7 @@
 use rusqlite::Transaction;
 
 pub(super) fn draft_tables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    with_part_quantities(
+    with_older_rows(
         tx,
         DRAFT_TABLES,
         &[
@@ -19,11 +19,24 @@ pub(super) fn draft_tables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     )
 }
 
+/// Money given back is a payment below zero (DEC-044), which the table's first form refused.
+pub(super) fn payment_table(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    with_older_rows(
+        tx,
+        PAYMENT_TABLE,
+        &[(
+            "provisional_draft_paid",
+            "paid INTEGER NOT NULL,",
+            "draft_id, paid, mode",
+        )],
+    )
+}
+
 /// Creates `tables`. A file from before part quantities (DEC-044) has a line's quantity in a
 /// column, and a crate's in a check, that no part fits: the rows of each table in `held` (its
 /// name, what its definition holds now, its columns) move into the new one as they are, a whole
 /// number as its text. A table the file never had is only created.
-pub(super) fn with_part_quantities(
+pub(super) fn with_older_rows(
     tx: &Transaction<'_>,
     tables: &str,
     held: &[(&str, &str, &str)],
@@ -123,10 +136,10 @@ CREATE TABLE IF NOT EXISTS provisional_draft_notes (
 
 /// DEC-044: a draft's Paid Now (in paise) and Payment Mode, when it has any; also added to files
 /// created before it existed. A draft without a row is unpaid, in cash.
-pub(super) const PAYMENT_TABLE: &str = "
+const PAYMENT_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS provisional_draft_paid (
     draft_id TEXT PRIMARY KEY NOT NULL REFERENCES provisional_drafts(id),
-    paid INTEGER NOT NULL CHECK (paid >= 0),
+    paid INTEGER NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('Cash', 'Online', 'Credit'))
 ) STRICT;
 ";

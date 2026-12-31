@@ -64,7 +64,9 @@ impl Review {
                 if demand.loose_pieces() != 0 {
                     return Err(ConfirmationError::InvalidAmount);
                 }
-                Ok(DraftLine::new(component.product, demand.whole_packets()))
+                let packets = crate::Quantity::from_whole(demand.whole_packets())
+                    .ok_or(ConfirmationError::Overflow)?;
+                Ok(DraftLine::new(component.product, packets))
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
@@ -113,7 +115,7 @@ impl Review {
                 row.quantity(),
                 component.quantity,
                 pieces_of,
-            )?)?;
+            ))?;
         }
         let mut subtotal = 0_i64;
         for (index, row) in self.draft.crate_rows().iter().enumerate() {
@@ -151,10 +153,13 @@ impl ConfirmationFixture {
         let mut rates = Vec::new();
         let mut packs = Vec::new();
         for row in draft.crate_rows() {
-            rates.push(
-                self.crate_row_rate(row)
-                    .ok_or(ConfirmationError::InvalidDraft)?,
-            );
+            let rate = self
+                .crate_row_rate(row)
+                .ok_or(ConfirmationError::InvalidDraft)?;
+            if rate.minor_units() < 0 {
+                return Err(ConfirmationError::InvalidAmount);
+            }
+            rates.push(rate);
             for component in row.components() {
                 let pack = self.component_pack(component.product, component.unit)?;
                 PieceDemand::in_crates(

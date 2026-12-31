@@ -2,10 +2,10 @@
 //! keep their schema.
 use rusqlite::Transaction;
 
-use super::super::schema::with_part_quantities;
+use super::super::schema::with_older_rows;
 
 pub(super) fn gst_tables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    with_part_quantities(
+    with_older_rows(
         tx,
         GST_TABLES,
         &[(

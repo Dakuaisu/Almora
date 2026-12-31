@@ -14,6 +14,7 @@ pub enum AgeingBucket {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgeingRow {
     pub customer_id: DraftCustomerId,
+    /// None for an opening balance, which has no date, and for money given back, which has one.
     pub draft_id: Option<DraftId>,
     pub invoice: Option<u64>,
     pub date: Option<BillDate>,
@@ -89,6 +90,7 @@ impl ConfirmationFixture {
             let ledger = self.customer_ledger_with_opening(role, &customer_id)?;
             let mut debts = Vec::new();
             let mut pool = 0i128;
+            let mut given_back = None;
             for entry in ledger.entries {
                 let net =
                     i128::from(entry.debit.minor_units()) - i128::from(entry.credit.minor_units());
@@ -104,7 +106,10 @@ impl ConfirmationFixture {
                     ),
                     OpeningLedgerKind::Opening => pool -= net,
                     OpeningLedgerKind::Transaction(CustomerLedgerKind::Receipt { .. }) => {
-                        pool += i128::from(entry.credit.minor_units())
+                        pool += i128::from(entry.credit.minor_units());
+                        if entry.credit.minor_units() < 0 {
+                            given_back = entry.date;
+                        }
                     }
                     OpeningLedgerKind::Transaction(CustomerLedgerKind::Bill {
                         draft_id,
@@ -122,6 +127,17 @@ impl ConfirmationFixture {
                     }
                     OpeningLedgerKind::Transaction(CustomerLedgerKind::Bill { .. }) => {}
                 }
+            }
+            // Money given back is owed with the oldest amount, as the HTML's `Math.min(pool, due)`;
+            // with nothing else open it is owed from the day it was given, so the panel still adds
+            // up to the ledger.
+            if pool < 0 && debts.is_empty() {
+                debts.push(Debt {
+                    draft_id: None,
+                    invoice: None,
+                    date: given_back,
+                    amount: 0,
+                });
             }
             for debt in debts {
                 let used = pool.min(debt.amount);

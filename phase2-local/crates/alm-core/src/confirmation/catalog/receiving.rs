@@ -28,6 +28,7 @@ impl Catalog {
             .get_mut(&id.value())
             .ok_or(ConfirmationError::InvalidDraft)?;
         let pieces = PieceDemand::new(id, quantity, SaleUnit::Case, product.pack)?.pieces();
+        let pieces = u32::try_from(pieces).map_err(|_| ConfirmationError::InvalidAmount)?;
         product.stock = product
             .stock
             .checked_add(i64::from(pieces))

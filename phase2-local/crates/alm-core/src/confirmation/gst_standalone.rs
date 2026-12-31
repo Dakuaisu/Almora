@@ -306,7 +306,7 @@ fn amount(rate: Money, quantity: Quantity) -> Result<i64, GstBillError> {
 }
 
 fn check_unit(unit: GstUnit, quantity: Quantity) -> Result<(), GstBillError> {
-    if unit == GstUnit::Piece && quantity.whole().is_none() {
+    if unit == GstUnit::Piece && quantity.whole_signed().is_none() {
         return Err(GstBillError::PartPiece);
     }
     Ok(())

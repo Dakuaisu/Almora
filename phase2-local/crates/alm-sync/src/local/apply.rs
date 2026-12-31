@@ -120,7 +120,7 @@ pub(super) fn apply(
                 &CrateSaleTerms {
                     draft: c.draft,
                     template,
-                    quantity: c.quantity.positive().ok_or(AuthorityError::Invalid)?,
+                    quantity: c.quantity.nonzero().ok_or(AuthorityError::Invalid)?,
                     customer: &customer,
                     date: c.date,
                     paid: c.paid,

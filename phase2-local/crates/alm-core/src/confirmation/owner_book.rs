@@ -69,6 +69,11 @@ fn positive(value: Quantity) -> Result<Quantity, ConfirmationError> {
     value.positive().ok_or(ConfirmationError::InvalidDraft)
 }
 
+/// A bill line's or crate row's quantity: never zero, below it for goods that came back.
+fn billed(value: Quantity) -> Result<Quantity, ConfirmationError> {
+    value.nonzero().ok_or(ConfirmationError::InvalidDraft)
+}
+
 const fn unit(piece: bool) -> SaleUnit {
     if piece {
         SaleUnit::Piece
@@ -89,7 +94,7 @@ fn crate_row(row: &BookCrateRow) -> Result<CrateRow, ConfirmationError> {
             ))
         })
         .collect::<Result<_, ConfirmationError>>()?;
-    let base = CrateRow::new(positive(row.quantity)?, components);
+    let base = CrateRow::new(billed(row.quantity)?, components);
     Ok(match &row.price {
         Some((name, rate)) => base.with_price(name.clone(), *rate),
         None => base,
@@ -342,7 +347,7 @@ impl ConfirmationFixture {
                 .iter()
                 .map(|l| {
                     Ok(
-                        DraftLine::new(ProductId::new(l.product), positive(l.quantity)?)
+                        DraftLine::new(ProductId::new(l.product), billed(l.quantity)?)
                             .with_unit(unit(l.piece)),
                     )
                 })

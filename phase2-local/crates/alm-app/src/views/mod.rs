@@ -61,7 +61,7 @@ pub use nav::{Header, footer_status, session_header, tabs, tabs_titled};
 pub use order::{OrderState, order_groups, order_groups_html, order_screen};
 pub use payment::{
     EnteredPayment, PAY_TOTALS, PaymentView, mode_select, paid_now, paid_text, payment_buttons,
-    payment_fields, payment_mode, payment_totals, total_line,
+    payment_fields, payment_mode, payment_totals, total_line, typed_payment,
 };
 pub use po_form::po_form;
 pub use products::{

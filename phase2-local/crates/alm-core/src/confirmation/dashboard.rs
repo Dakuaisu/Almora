@@ -168,7 +168,7 @@ impl ConfirmationFixture {
             add(&mut summary.sales, receipt.total)?;
             add(&mut summary.bill_paid, paid)?;
             bills.push((receipt.invoice, source));
-            if paid.minor_units() > 0 {
+            if !paid.is_zero() {
                 rows.push((
                     (date.parts(), receipt.invoice, 0, 0),
                     DashboardDetail {

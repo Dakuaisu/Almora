@@ -35,17 +35,28 @@ fn fractional_checkout_snapshot_uses_new_version_and_round_trips() {
 
 #[test]
 fn a_part_packet_keeps_its_text_in_a_snapshot() {
-    let plain = "2|43|2|3|125,100|0,,|1,0.5;2,2.25";
-    let review = decode(plain).unwrap();
-    assert_eq!(review.draft.lines()[1].quantity().thousandths(), 2_250);
-    assert_eq!(encode(&review), plain);
+    // DEC-044: what comes back is below zero.
+    for (plain, thousandths) in [
+        ("2|43|2|3|125,100|0,,|1,0.5;2,2.25", 2_250),
+        ("2|43|2|3|125,100|0,,|1,0.5;2,-2.25", -2_250),
+        ("2|43|2|3|125,100|0,,|1,0.5;2,-1", -1_000),
+    ] {
+        let review = decode(plain).unwrap();
+        assert_eq!(
+            review.draft.lines()[1].quantity().thousandths(),
+            thousandths
+        );
+        assert_eq!(encode(&review), plain);
+    }
     let base = hex("3|43|2|3|125|2,61,62|1,0.5|100");
     let snapshot = format!("11|{base}|13|1,24,17,150");
     let review = decode(&snapshot).unwrap();
     assert_eq!(review.amounts().unwrap().exact_packets.denominator(), 2);
     assert_eq!(encode(&review), snapshot);
     assert!(decode(&snapshot.replacen("11|", "4|", 1)).is_err());
-    for bad in ["1,0", "1,0.50", "1,.5", "1,-1", "1,0.0001"] {
+    for bad in [
+        "1,0", "1,0.50", "1,.5", "1,-0", "1,--1", "1,-0.50", "1,0.0001",
+    ] {
         assert!(decode(&format!("2|43|2|3|125|0,,|{bad}")).is_err(), "{bad}");
     }
 }
@@ -143,19 +154,22 @@ fn named_online_snapshot_round_trips_and_legacy_named_defaults_to_cash() {
 fn online_snapshot_rejects_undated_and_invalid_named_payments() {
     for invalid in [
         "8|3|43|2|3|125|2,61,62|1,1|100",
-        "8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|-1",
+        "8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|--1",
         "8|6|2024-02-29|3|43|2|3|125|2,,62|1,1|100",
         "8|6|2024-02-29|3|43|2|3|125|2,61,|1,1|100",
     ] {
         assert!(decode(invalid).is_err(), "accepted {invalid}");
     }
     // DEC-040: a listed customer's payment above the bill is kept, the extra an advance.
-    assert_eq!(
-        decode("8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|126")
-            .unwrap()
-            .payment(),
-        ProposedPayment::Named(Money::from_minor_units(126))
-    );
+    // DEC-044: so is money given back.
+    for paid in [126, -1] {
+        assert_eq!(
+            decode(&format!("8|6|2024-02-29|3|43|2|3|125|2,61,62|1,1|{paid}"))
+                .unwrap()
+                .payment(),
+            ProposedPayment::Named(Money::from_minor_units(paid))
+        );
+    }
 }
 
 #[test]

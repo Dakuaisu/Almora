@@ -102,11 +102,14 @@ fn stale_terms_and_failures_leave_no_effect() {
         authority.post_sale(Role::Owner, &request("trial-1"), &intent),
         Err(AuthorityError::StaleReview)
     );
-    // DEC-041: stock never refuses a sale; paying below zero still does.
-    let mut paid_below_zero = sale(&authority, 1, 2);
-    paid_below_zero.paid = Money::from_minor_units(-1);
+    // DEC-041, DEC-044: neither the stock nor money given back refuses a sale; a loading rate
+    // below zero still does.
+    let mut loading_below_zero = sale(&authority, 1, 2);
+    loading_below_zero.draft = loading_below_zero
+        .draft
+        .with_loading_rate(Money::from_minor_units(-1));
     assert!(matches!(
-        authority.post_sale(Role::Owner, &request("trial-1"), &paid_below_zero),
+        authority.post_sale(Role::Owner, &request("trial-1"), &loading_below_zero),
         Err(AuthorityError::Rejected(_))
     ));
     assert_eq!(authority.checkpoint(), 0);

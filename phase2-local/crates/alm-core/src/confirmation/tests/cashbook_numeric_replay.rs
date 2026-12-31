@@ -51,9 +51,9 @@ fn bill(id: u64) -> ProvisionalDraft {
 
 #[test]
 fn l15_01_signed_numeric_replay_rounds_each_bucket_and_saves_exact_manual_inputs() {
-    // Given: an independent signed legacy history plus positive/zero bills through real APIs.
+    // Given: bills paid, unpaid and with money given back (DEC-044) through real APIs.
     let mut fixture = ConfirmationFixture::new(PRODUCT, 10, money(10_000)).unwrap();
-    for (id, paid, invoice) in [(1, 175, 1), (2, 0, 2), (90, 0, 3)] {
+    for (id, paid, invoice) in [(1, 175, 1), (2, 0, 2), (90, -125, 3)] {
         let draft = bill(id);
         fixture.register_draft(draft).unwrap();
         let review =
@@ -120,10 +120,8 @@ fn l15_01_signed_numeric_replay_rounds_each_bucket_and_saves_exact_manual_inputs
         "L15-01 quarter buckets expected count=4, paise=(50, 50), rupees=(1, 1); observed {fractional_day:?}"
     );
 
-    // Seed only the historical rows that current APIs correctly reject.
+    // Seed only the historical row that current APIs correctly reject: a payment of zero.
     let mut signed = fixture;
-    let (_, historical_bill, _) = signed.current_sales.get_mut(&DraftId::new(90)).unwrap();
-    historical_bill.received = Some(money(-125));
     for (mode, paise) in [(ReceiptMode::Cash, 75), (ReceiptMode::Online, -150)] {
         signed
             .record_customer_receipt(
@@ -155,9 +153,6 @@ fn l15_01_signed_numeric_replay_rounds_each_bucket_and_saves_exact_manual_inputs
         },
     );
     assert_eq!(zero_submission, Err(ConfirmationError::InvalidAmount));
-    let negative_submission =
-        signed.review_named_with_mode(OWNER, DraftId::new(1), money(-125), ReceiptMode::Cash);
-    assert_eq!(negative_submission, Err(ConfirmationError::InvalidAmount));
     let day = signed.cashbook_day_close(OWNER, date()).unwrap();
     assert_eq!(
         day.entries
@@ -173,6 +168,14 @@ fn l15_01_signed_numeric_replay_rounds_each_bucket_and_saves_exact_manual_inputs
                 ReceiptMode::Cash,
                 175
             ),
+            (
+                &CashBookKind::Bill {
+                    draft_id: DraftId::new(90),
+                    invoice: 3
+                },
+                ReceiptMode::Cash,
+                -125
+            ),
             (&CashBookKind::Receipt, ReceiptMode::Cash, 75),
             (&CashBookKind::Receipt, ReceiptMode::Online, -150),
             (&CashBookKind::Receipt, ReceiptMode::Online, 0),
@@ -186,10 +189,10 @@ fn l15_01_signed_numeric_replay_rounds_each_bucket_and_saves_exact_manual_inputs
             day.cash_rupees,
             day.online_rupees,
         ),
-        (4, 250, -150, 3, -1)
+        (5, 125, -150, 1, -1)
     );
     println!(
-        "L15-01 signed history expected count=4, paise=(250, -150), rupees=(3, -1); observed {day:?}"
+        "L15-01 signed history expected count=5, paise=(125, -150), rupees=(1, -1); observed {day:?}"
     );
 
     let base = ManualCashBookDraft::new(Some(date()), amounts(0, 0, 0));

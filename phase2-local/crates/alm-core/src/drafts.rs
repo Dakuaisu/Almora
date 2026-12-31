@@ -275,16 +275,17 @@ impl std::fmt::Display for ProductId {
     }
 }
 
-/// A requested quantity, not a stock reservation. A line is sold by Packet (the default) or by
-/// Piece (DEC-039, `li.unit`); its quantity counts that unit. `rate` is a rate typed on New
-/// Bill for that unit; `None` follows the authority's current price for the unit.
+/// A requested quantity, not a stock reservation; below zero, goods that come back (DEC-044). A
+/// line is sold by Packet (the default) or by Piece (DEC-039, `li.unit`); its quantity counts
+/// that unit. `rate` is a rate typed on New Bill for that unit; `None` follows the authority's
+/// current price for the unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct DraftLine {
     product_id: ProductId,
     #[cfg_attr(
         feature = "demo-fixture",
-        serde(deserialize_with = "crate::quantity::positive")
+        serde(deserialize_with = "crate::quantity::nonzero")
     )]
     quantity: Quantity,
     /// Lines saved before DEC-039 are Packet lines at the current price.
@@ -312,7 +313,7 @@ fn is_packet(unit: &SaleUnit) -> bool {
 }
 
 impl DraftLine {
-    /// Builds a Packet line with a positive quantity at the current price.
+    /// Builds a Packet line at the current price.
     pub fn new(product_id: ProductId, quantity: impl Into<Quantity>) -> Self {
         Self {
             product_id,
@@ -392,13 +393,14 @@ impl CrateComponent {
     }
 }
 
-/// Editable crate row. Order and repeated products are preserved until review.
+/// Editable crate row. Order and repeated products are preserved until review. Crates below zero
+/// come back (DEC-044); what a crate holds is always above zero.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct CrateRow {
     #[cfg_attr(
         feature = "demo-fixture",
-        serde(deserialize_with = "crate::quantity::positive")
+        serde(deserialize_with = "crate::quantity::nonzero")
     )]
     quantity: Quantity,
     components: Vec<CrateComponent>,

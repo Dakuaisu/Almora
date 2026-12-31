@@ -1,12 +1,12 @@
 //! E5 (L6342-6356): a deleted purchase order's goods leave stock as if they were never received.
 //! Each receipt's lot gives up what it holds; the pieces live bills took from it become those
 //! lines' short pieces at the cost they were sold at, the line frozen as a cancel's restore
-//! freezes one it moves, so every bill keeps its cost and profit; the pieces a lower count took
-//! go to the count's shortage; then the other lots cover the shortages. The lot stays, empty and
-//! without a cost, for the cancelled bills that point at it: no shortage is priced at its rate,
-//! as the HTML's order takes its lots with it.
-use super::{Catalog, ConfirmationError, LotSource};
-use crate::DraftId;
+//! freezes one it moves, so every bill keeps its cost and profit; what customers returned into it
+//! is theirs, not the order's, and moves to a lot of its own (DEC-044); the pieces a lower count
+//! took go to the count's shortage; then the other lots cover the shortages. The lot stays, empty
+//! and without a cost, for the cancelled bills that point at it: no shortage is priced at its
+//! rate, as the HTML's order takes its lots with it.
+use super::{Catalog, ConfirmationError, DraftId, Lot, LotSource};
 
 impl Catalog {
     /// The product and lot a receipt made.
@@ -18,44 +18,64 @@ impl Catalog {
         })
     }
 
-    /// `lots` in the order's line and receipt order; `posted` gives a live bill its place in
-    /// posting order, and a cancelled one `None`.
+    /// `lots` in the order's line and receipt order; `place` is a bill's place in posting order
+    /// and whether it is live.
     pub(in crate::confirmation) fn stage_order_delete(
         &self,
         lots: &[(u64, usize)],
-        posted: impl Fn(DraftId) -> Option<u64>,
+        place: &dyn Fn(DraftId) -> Option<(u64, bool)>,
     ) -> Result<Self, ConfirmationError> {
         let mut staged = self.clone();
         for &(product, index) in lots {
             let lot = (staged.products.get(&product))
                 .and_then(|item| item.lots.get(index))
+                .cloned()
                 .ok_or(ConfirmationError::InvalidDraft)?;
-            let (remaining, unit) = (lot.remaining, lot.unit_cost.unwrap_or(0));
             let first = lot.first.ok_or(ConfirmationError::InvalidDraft)?;
-            let mut held: Vec<_> = (staged.allocations.records.iter())
-                .filter(|&(&(_, _, p, l), _)| p == product && l == index)
-                .filter_map(|(&(sale, line, ..), &(pieces, _))| {
-                    posted(sale).map(|place| (place, line, sale, pieces))
-                })
-                .collect();
-            held.sort_unstable();
-            let live = (held.iter())
-                .try_fold(0_u32, |sum, held| sum.checked_add(held.3))
+            let mut on_lot = Vec::new();
+            for (&(sale, line, p, l), &(pieces, cost)) in &staged.allocations.records {
+                if p == product && l == index {
+                    let (invoice, live) = place(sale).ok_or(ConfirmationError::InvalidDraft)?;
+                    on_lot.push((invoice, line, sale, live, pieces, cost));
+                }
+            }
+            on_lot.sort_unstable();
+            let live = (on_lot.iter())
+                .filter(|(_, _, _, live, ..)| *live)
+                .try_fold(0_i64, |sum, held| sum.checked_add(held.4))
                 .ok_or(ConfirmationError::Overflow)?;
-            let counted = (first.checked_sub(remaining))
-                .and_then(|left| left.checked_sub(live))
-                .ok_or(ConfirmationError::InvalidDraft)?;
-            for (_, line, sale, pieces) in held {
+            let counted = u32::try_from(i64::from(first) - i64::from(lot.remaining) - live)
+                .map_err(|_| ConfirmationError::InvalidDraft)?;
+            for &(_, line, sale, live, pieces, _) in &on_lot {
+                if pieces <= 0 || !live {
+                    continue;
+                }
+                staged.freeze_line(sale, line);
                 staged
                     .allocations
                     .records
                     .remove(&(sale, line, product, index));
-                (staged.allocations.line_units.entry((sale, line)))
-                    .or_insert_with(|| self.first_frozen_unit(sale, line));
-                staged.add_short((sale, line, product), pieces, unit)?;
+                let pieces = u32::try_from(pieces).map_err(|_| ConfirmationError::Overflow)?;
+                staged.add_short((sale, line, product), pieces, lot.unit_cost.unwrap_or(0))?;
             }
             let item =
                 (staged.products.get_mut(&product)).ok_or(ConfirmationError::InvalidDraft)?;
+            for (_, line, sale, live, pieces, cost) in on_lot {
+                if pieces > 0 {
+                    continue;
+                }
+                let back = u32::try_from(pieces.unsigned_abs())
+                    .map_err(|_| ConfirmationError::Overflow)?;
+                let records = &mut staged.allocations.records;
+                records.remove(&(sale, line, product, index));
+                records.insert((sale, line, product, item.lots.len()), (pieces, cost));
+                item.lots.push(Lot {
+                    remaining: if live { back } else { 0 },
+                    first: Some(back),
+                    source: Some(LotSource::Return),
+                    ..lot.clone()
+                });
+            }
             item.stock =
                 (item.stock.checked_sub(i64::from(first))).ok_or(ConfirmationError::Overflow)?;
             item.lots[index].remaining = 0;

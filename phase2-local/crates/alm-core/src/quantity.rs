@@ -6,11 +6,13 @@ use crate::Money;
 
 const SCALE: i64 = 1_000;
 
-/// Signed in memory only: nothing reads a quantity below zero yet.
+/// Below zero only on a bill line, a crate row and a GST line: goods that come back (DEC-044).
+/// Those read it through the `signed` functions; every other reader refuses the sign.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Quantity(i64);
 
-/// Text that is not a quantity: digits with at most three decimals, no sign or exponent.
+/// Text that is not a quantity: digits with at most three decimals, no exponent, and no sign
+/// where nothing may come back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InvalidQuantity;
 
@@ -47,6 +49,27 @@ impl Quantity {
         Ok(Self(i64::from(whole) * SCALE + thousandths))
     }
 
+    /// As [`Self::parse`], with one leading `-` for goods that come back.
+    ///
+    /// # Errors
+    /// As [`Self::parse`] for what follows the sign.
+    pub fn parse_signed(text: &str) -> Result<Self, InvalidQuantity> {
+        let text = text.trim();
+        match text.strip_prefix('-') {
+            Some(size) if size.starts_with(char::is_whitespace) => Err(InvalidQuantity),
+            Some(size) => Self::parse(size).map(|quantity| Self(-quantity.0)),
+            None => Self::parse(text),
+        }
+    }
+
+    /// Reads back what [`Display`](std::fmt::Display) writes, and nothing else, for a line whose
+    /// goods may come back.
+    pub fn read_signed(text: &str) -> Option<Self> {
+        Self::parse_signed(text)
+            .ok()
+            .filter(|quantity| quantity.to_string() == text)
+    }
+
     /// As [`Self::parse`], above zero.
     ///
     /// # Errors
@@ -72,11 +95,20 @@ impl Quantity {
         (self.0 > 0).then_some(self)
     }
 
-    /// The count when nothing of a unit is left over.
+    /// The quantity when it is not zero.
+    pub fn nonzero(self) -> Option<Self> {
+        (self.0 != 0).then_some(self)
+    }
+
+    /// The count when nothing of a unit is left over; `None` below zero.
     pub fn whole(self) -> Option<u32> {
-        (self.0 % SCALE == 0)
-            .then(|| u32::try_from(self.0 / SCALE).ok())
-            .flatten()
+        self.whole_signed()
+            .and_then(|whole| u32::try_from(whole).ok())
+    }
+
+    /// As [`Self::whole`], with its sign.
+    pub fn whole_signed(self) -> Option<i64> {
+        (self.0 % SCALE == 0).then_some(self.0 / SCALE)
     }
 
     #[must_use]
@@ -142,19 +174,31 @@ impl Quantity {
     /// Row form: a whole quantity stays the number it always was, a part one is its text, so no
     /// reader turns it into a float.
     pub fn to_json(self) -> serde_json::Value {
-        match self.whole() {
+        match self.whole_signed() {
             Some(whole) => serde_json::Value::from(whole),
             None => serde_json::Value::from(self.to_string()),
         }
     }
 
-    /// Reads [`Self::to_json`], or a whole quantity written as text.
+    /// Reads [`Self::to_json`], or a whole quantity written as text; nothing below zero.
     pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        Self::from_signed_json(value).filter(|quantity| quantity.0 >= 0)
+    }
+
+    /// As [`Self::from_json`], for a line whose goods may come back.
+    pub fn from_signed_json(value: &serde_json::Value) -> Option<Self> {
         match value {
-            serde_json::Value::Number(n) => u32::try_from(n.as_u64()?).ok().map(Self::from),
-            serde_json::Value::String(text) => Self::parse(text).ok(),
+            serde_json::Value::Number(n) => Self::from_whole(n.as_i64()?),
+            serde_json::Value::String(text) => Self::parse_signed(text).ok(),
             _ => None,
         }
+    }
+
+    /// A whole count with its sign; `None` beyond what a lot counts.
+    pub(crate) fn from_whole(whole: i64) -> Option<Self> {
+        u32::try_from(whole.unsigned_abs())
+            .ok()
+            .map(|_| Self(whole * SCALE))
     }
 }
 
@@ -214,22 +258,21 @@ impl std::fmt::Display for Quantity {
     }
 }
 
-/// Reads back what [`Display`](std::fmt::Display) writes, and nothing else.
+/// Reads back what [`Display`](std::fmt::Display) writes, and nothing else; nothing below zero.
 impl std::str::FromStr for Quantity {
     type Err = InvalidQuantity;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
-            .ok()
-            .filter(|quantity| quantity.to_string() == text)
+        Self::read_signed(text)
+            .filter(|quantity| quantity.0 >= 0)
             .ok_or(InvalidQuantity)
     }
 }
 
 impl serde::Serialize for Quantity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.whole() {
-            Some(whole) => serializer.serialize_u32(whole),
+        match self.whole_signed() {
+            Some(whole) => serializer.serialize_i64(whole),
             None => serializer.collect_str(self),
         }
     }
@@ -237,32 +280,57 @@ impl serde::Serialize for Quantity {
 
 impl<'de> serde::Deserialize<'de> for Quantity {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = Quantity;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a whole number or a decimal text of up to three places")
+        signed(deserializer).and_then(|quantity| {
+            if quantity.0 < 0 {
+                Err(serde::de::Error::custom("quantity is below zero"))
+            } else {
+                Ok(quantity)
             }
-            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Quantity, E> {
-                u32::try_from(value)
-                    .map(Quantity::from)
-                    .map_err(|_| E::custom("invalid quantity"))
-            }
-            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Quantity, E> {
-                Quantity::parse(text).map_err(|_| E::custom("invalid quantity"))
-            }
-        }
-        deserializer.deserialize_any(Visitor)
+        })
     }
+}
+
+/// Reads a stored quantity of any sign.
+pub(crate) fn signed<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Quantity, D::Error> {
+    struct Visitor;
+    impl serde::de::Visitor<'_> for Visitor {
+        type Value = Quantity;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a whole number or a decimal text of up to three places")
+        }
+        fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Quantity, E> {
+            Quantity::from_whole(value).ok_or_else(|| E::custom("invalid quantity"))
+        }
+        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Quantity, E> {
+            u32::try_from(value)
+                .map(Quantity::from)
+                .map_err(|_| E::custom("invalid quantity"))
+        }
+        fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Quantity, E> {
+            Quantity::parse_signed(text).map_err(|_| E::custom("invalid quantity"))
+        }
+    }
+    deserializer.deserialize_any(Visitor)
 }
 
 /// Reads a stored quantity that must be above zero.
 pub(crate) fn positive<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Quantity, D::Error> {
-    <Quantity as serde::Deserialize>::deserialize(deserializer)?
+    signed(deserializer)?
         .positive()
         .ok_or_else(|| serde::de::Error::custom("quantity must be above zero"))
+}
+
+/// Reads a stored quantity whose goods may come back: anything but zero.
+pub(crate) fn nonzero<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Quantity, D::Error> {
+    signed(deserializer)?
+        .nonzero()
+        .ok_or_else(|| serde::de::Error::custom("quantity must not be zero"))
 }
 
 #[cfg(test)]
@@ -322,6 +390,58 @@ mod tests {
         assert_eq!(q("1234567.125").grouped(), "12,34,567.125");
         assert_eq!(q("0.5").grouped(), "0.5");
         assert_eq!(q("1200").grouped(), "1,200");
+    }
+
+    #[test]
+    fn a_sign_is_read_only_where_goods_may_come_back() {
+        for (text, thousandths, shown) in [
+            ("-2", -2_000, "-2"),
+            (" -0.5 ", -500, "-0.5"),
+            ("-.25", -250, "-0.25"),
+            ("-0", 0, "0"),
+            ("3", 3_000, "3"),
+            ("-4294967295.999", -4_294_967_295_999, "-4294967295.999"),
+        ] {
+            let read = Quantity::parse_signed(text).unwrap();
+            assert_eq!(read.thousandths(), thousandths, "{text}");
+            assert_eq!(read.to_string(), shown);
+            assert_eq!(Quantity::read_signed(shown), Some(read));
+        }
+        for text in [
+            "-",
+            "--1",
+            "- 1",
+            "+1",
+            "-1e2",
+            "-0.0001",
+            "−1",
+            "-4294967296",
+        ] {
+            assert_eq!(Quantity::parse_signed(text), Err(InvalidQuantity), "{text}");
+        }
+        for text in ["-0", "-2.0", "-02"] {
+            assert_eq!(Quantity::read_signed(text), None, "{text}");
+        }
+        assert_eq!("-2".parse::<Quantity>(), Err(InvalidQuantity));
+        let back = Quantity::parse_signed("-1234567.5").unwrap();
+        assert_eq!(back.grouped(), "-12,34,567.5");
+        assert_eq!((back.whole(), back.whole_signed()), (None, None));
+        let back = Quantity::parse_signed("-3").unwrap();
+        assert_eq!((back.whole(), back.whole_signed()), (None, Some(-3)));
+        assert_eq!((back.positive(), back.nonzero()), (None, Some(back)));
+        assert_eq!(Quantity::ZERO.nonzero(), None);
+        assert_eq!(back.pieces(pack(24)), Some(-72));
+        assert_eq!(back.crate_pieces(q("0.5"), pack(24)), Some(-36));
+        for text in ["-3", "\"-0.5\""] {
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            let read = Quantity::from_signed_json(&value).unwrap();
+            assert_eq!(read.to_json(), value);
+            assert_eq!(serde_json::to_string(&read).unwrap(), text);
+        }
+        for text in ["-4294967296", "-0.5", "\"-\"", "null"] {
+            let value: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(Quantity::from_signed_json(&value), None, "{text}");
+        }
     }
 
     #[test]

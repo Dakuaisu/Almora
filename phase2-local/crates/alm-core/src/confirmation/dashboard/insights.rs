@@ -48,7 +48,7 @@ impl Delta {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TopProduct {
     pub item: String,
-    pub packets: u64,
+    pub packets: i64,
     pub exact_packets: PacketRatio,
     pub amount: Money,
     /// Bar width relative to the first row, in whole percent.
@@ -99,7 +99,8 @@ pub struct Donut {
 pub struct DashboardInsights {
     pub sales_delta: Delta,
     pub collected_delta: Delta,
-    pub packets: u64,
+    /// The whole packets sold, less what came back.
+    pub packets: i64,
     pub exact_packets: PacketRatio,
     pub packets_delta: Delta,
     /// `moneyR(cur.avg)`: sales per bill rounded to whole rupees.
@@ -119,7 +120,7 @@ pub struct DashboardInsights {
 struct Window {
     sales: i64,
     collected: i64,
-    packets: u64,
+    packets: i64,
     exact_packets: PacketRatio,
     products: Vec<(String, PacketRatio, i64)>,
     customers: Vec<(String, i64)>,
@@ -134,7 +135,11 @@ fn round_div(num: i128, den: i128) -> i128 {
     (2 * num + den).div_euclid(2 * den)
 }
 
+/// A bar's width beside the first one's; nothing is drawn for packets at or below zero.
 fn ratio_percent(current: PacketRatio, prior: PacketRatio) -> Result<u64, DashboardError> {
+    if current <= PacketRatio::ZERO || prior <= PacketRatio::ZERO {
+        return Ok(0);
+    }
     let numerator = current
         .numerator()
         .checked_mul(prior.denominator())
@@ -146,7 +151,7 @@ fn ratio_percent(current: PacketRatio, prior: PacketRatio) -> Result<u64, Dashbo
         .ok_or(DashboardError::Overflow)?;
     let whole = numerator / denominator;
     let remainder = numerator % denominator;
-    u64::try_from(whole + u128::from(remainder >= denominator - remainder))
+    u64::try_from(whole + i128::from(remainder >= denominator - remainder))
         .map_err(|_| DashboardError::Overflow)
 }
 
@@ -162,18 +167,18 @@ fn packet_delta(current: PacketRatio, prior: PacketRatio) -> Result<Delta, Dashb
         .numerator()
         .checked_mul(current.denominator())
         .ok_or(DashboardError::Overflow)?;
-    let difference = left.abs_diff(right);
+    let (difference, base) = (left.abs_diff(right), right.unsigned_abs());
     if difference
         .checked_mul(200)
         .ok_or(DashboardError::Overflow)?
-        < right
+        < base
     {
         return Ok(Delta::Level);
     }
     let scaled = difference
         .checked_mul(100)
         .ok_or(DashboardError::Overflow)?;
-    let pct = scaled / right + u128::from(scaled % right >= right - scaled % right);
+    let pct = scaled / base + u128::from(scaled % base >= base - scaled % base);
     let pct = u64::try_from(pct).map_err(|_| DashboardError::Overflow)?;
     Ok(if left > right {
         Delta::Up(pct)
@@ -194,13 +199,9 @@ fn top_products(
         .into_iter()
         .map(|(item, exact_packets, amount)| {
             Ok(TopProduct {
-                bar_percent: if first == PacketRatio::ZERO {
-                    0
-                } else {
-                    ratio_percent(exact_packets, first)?
-                },
+                bar_percent: ratio_percent(exact_packets, first)?,
                 item,
-                packets: u64::try_from(exact_packets.numerator() / exact_packets.denominator())
+                packets: i64::try_from(exact_packets.numerator() / exact_packets.denominator())
                     .map_err(|_| DashboardError::Overflow)?,
                 exact_packets,
                 amount: Money::from_minor_units(amount),
@@ -336,9 +337,8 @@ impl ConfirmationFixture {
                 None => out.customers.push((name, total)),
             }
             let slot = usize::from(review.payment_mode.counted() == ReceiptMode::Online);
-            if paid > 0 {
-                out.mix[slot] = out.mix[slot].saturating_add(paid);
-            }
+            // Money given back leaves the drawer it came from, as on the Collected list.
+            out.mix[slot] = out.mix[slot].saturating_add(paid);
             if total - paid > 50 {
                 out.mix[2] = out.mix[2].saturating_add(total - paid);
             }
@@ -357,8 +357,7 @@ impl ConfirmationFixture {
                 .piece_demands_with_packs(&packs)
                 .map_err(|_| DashboardError::UnsupportedRecord)?;
             for (index, demand) in demands.into_iter().enumerate() {
-                let quantity =
-                    PacketRatio::new(u128::from(demand.pieces()), u128::from(demand.pack().get()));
+                let quantity = PacketRatio::from_pieces(demand.pieces(), demand.pack());
                 let amount = if let Some(line) = review.draft.lines().get(index) {
                     let price = review
                         .line_price(index)
@@ -389,7 +388,7 @@ impl ConfirmationFixture {
             }
         }
         out.packets =
-            u64::try_from(out.exact_packets.numerator() / out.exact_packets.denominator())
+            i64::try_from(out.exact_packets.numerator() / out.exact_packets.denominator())
                 .map_err(|_| DashboardError::Overflow)?;
         Ok(out)
     }

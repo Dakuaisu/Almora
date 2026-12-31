@@ -5,9 +5,10 @@
 use super::{Catalog, ConfirmationError};
 use crate::DraftId;
 
-/// Rounds `cost / qty` to whole paise, halves away from zero (`Math.round` on positive costs).
-pub(super) fn unit_cost(cost: i64, quantity: u32) -> Option<i64> {
-    let qty = i64::from(quantity);
+/// Rounds `cost / qty` to whole paise, halves up (`Math.round`). A return's cost and pieces are
+/// both below zero, so its unit cost is above.
+pub(super) fn unit_cost(cost: i64, qty: i64) -> Option<i64> {
+    let (cost, qty) = if qty < 0 { (-cost, -qty) } else { (cost, qty) };
     if qty == 0 {
         return None;
     }
@@ -39,7 +40,7 @@ impl Catalog {
             total = match (total, frozen) {
                 (Some(sum), Some(unit)) => {
                     let cost = match self.allocations.line_bases.get(&(sale, line)).copied() {
-                        Some(basis) => super::piece_accounting::scaled_basis(basis, to)?,
+                        Some(basis) => super::piece_accounting::scaled_basis(basis, i64::from(to))?,
                         None => unit
                             .checked_mul(i64::from(to))
                             .ok_or(ConfirmationError::Overflow)?,
@@ -83,9 +84,9 @@ impl Catalog {
             .try_fold(0_i64, |sum, (_, (_, cost))| sum.checked_add((*cost)?))?;
         match self.line_short(sale, line) {
             Some((pieces, unit)) => {
+                let pack = self.line_pack(sale, line);
                 let short =
-                    super::piece_accounting::piece_cost(unit, pieces, self.line_pack(sale, line))
-                        .ok()?;
+                    super::piece_accounting::piece_cost(unit, i64::from(pieces), pack).ok()?;
                 lots.checked_add(short)
             }
             None => Some(lots),
@@ -122,7 +123,7 @@ impl Catalog {
             remaining -= taken;
             cost = match (cost, lot.unit_cost) {
                 (Some(mut fraction), Some(unit)) => {
-                    fraction.add(unit, taken, lot.pack)?;
+                    fraction.add(unit, i64::from(taken), lot.pack)?;
                     Some(fraction)
                 }
                 _ => None,
@@ -134,7 +135,7 @@ impl Catalog {
                 .or_insert((0, Some(0)));
             entry.0 = entry
                 .0
-                .checked_add(taken)
+                .checked_add(i64::from(taken))
                 .ok_or(ConfirmationError::Overflow)?;
             entry.1 = match (entry.1, lot.unit_cost) {
                 (Some(_), Some(unit)) => Some(super::piece_accounting::piece_cost(
@@ -148,7 +149,7 @@ impl Catalog {
         }
         let unit = item.short_unit();
         if let Some(fraction) = cost.as_mut() {
-            fraction.add(unit, remaining, pack)?;
+            fraction.add(unit, i64::from(remaining), pack)?;
         }
         self.add_short((sale, line, product), remaining, unit)?;
         Ok(cost)
@@ -190,18 +191,19 @@ impl Catalog {
             let Some(&(held, cost)) = self.allocations.records.get(&key) else {
                 continue;
             };
-            let back = remaining.min(held);
+            let back =
+                remaining.min(u32::try_from(held).map_err(|_| ConfirmationError::InvalidDraft)?);
             let lot = &mut item.lots[lot_index];
             lot.remaining = lot
                 .remaining
                 .checked_add(back)
                 .ok_or(ConfirmationError::Overflow)?;
             remaining -= back;
-            if back == held {
+            let kept = held - i64::from(back);
+            if kept == 0 {
                 self.allocations.records.remove(&key);
             } else {
                 let unit = lot.unit_cost;
-                let kept = held - back;
                 let cost = match (cost, unit) {
                     (Some(_), Some(unit)) => {
                         Some(super::piece_accounting::piece_cost(unit, kept, lot.pack)?)
@@ -227,6 +229,7 @@ mod tests {
         assert_eq!(unit_cost(7_000, 1), Some(7_000));
         assert_eq!(unit_cost(1_001, 2), Some(501));
         assert_eq!(unit_cost(1_003, 3), Some(334));
+        assert_eq!(unit_cost(-1_001, -2), Some(501));
         assert_eq!(unit_cost(5, 0), None);
     }
 }

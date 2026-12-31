@@ -1,6 +1,6 @@
 //! Part quantities in an old backup (DEC-044): packets, cases and crates with up to three
-//! decimals are taken when they come to whole pieces for every product in them, as the
-//! authority's `alm_private.legacy_splits`.
+//! decimals are taken when they come to whole pieces for every product in them, below zero on a
+//! line whose goods came back, as the authority's `alm_private.legacy_splits`.
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -9,13 +9,13 @@ use super::import::ImportedRecord;
 use super::js::{field, string};
 use crate::Quantity;
 
-/// `x` as a part quantity; `None` when it is whole, below zero or has a fourth decimal. The file
-/// holds floats: 0.1 + 0.2 reads as 0.3, as an amount of it reads to the paisa.
-pub(super) fn part(x: f64) -> Option<Quantity> {
+/// `x` as a part quantity; `None` when it is whole, below zero unless `returned`, or has a fourth
+/// decimal. The file holds floats: 0.1 + 0.2 reads as 0.3, as an amount of it reads to the paisa.
+pub(super) fn part(x: f64, returned: bool) -> Option<Quantity> {
     let thousandths = x * 1_000.0;
     (x.fract() != 0.0
-        && x > 0.0
-        && x < 4_294_967_296.0
+        && (x > 0.0 || returned)
+        && x.abs() < 4_294_967_296.0
         && (thousandths - thousandths.round()).abs() <= 1e-6)
         .then(|| Quantity::from_thousandths(thousandths.round() as i64))
 }
@@ -149,7 +149,7 @@ fn split(name: &str, line: &Value, crates: &Value, each: &Value, pack: i128) -> 
 
 /// A mapped quantity: a whole number, or a part one as text.
 fn thousandths(value: &Value) -> i128 {
-    let part = || Quantity::parse(value.as_str()?).ok();
+    let part = || Quantity::parse_signed(value.as_str()?).ok();
     value.as_i64().map_or_else(
         || part().map_or(0, |quantity| quantity.thousandths().into()),
         |whole| i128::from(whole) * 1_000,

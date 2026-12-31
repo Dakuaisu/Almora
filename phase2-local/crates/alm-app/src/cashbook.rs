@@ -30,7 +30,7 @@ pub struct Entry {
 
 fn amount(label: &str, text: &str) -> Result<Money, String> {
     parse_cash_book_amount(text)
-        .map_err(|_| format!("{label}: enter a non-negative amount with up to two decimals."))
+        .map_err(|_| format!("{label}: enter an amount in rupees, with up to two decimals."))
 }
 
 impl Trial {

@@ -437,6 +437,7 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **One press saves and posts a bill when online:** for the Owner and a Manager, with payment and balances on the form, as in the HTML. Without a connection the bill is kept as a draft, and a reconnect never posts it by itself (DEC-034).
 - **Half crates and part packets are sold.** Default: stock stays in whole pieces (DEC-035), so a part quantity must come to whole pieces for every product in it; anything else is refused in plain words, never rounded.
 - **Negative amounts are needed for returns and corrections.** Default: whoever may make an entry under DEC-034 may make it negative; nothing new opens to a Manager, and each one is in the activity log.
+- **Default, the cost of a return:** returned goods go back into stock at what they cost, and the return takes that cost off the bill. The HTML gives a return no cost, so its profit falls by the whole sale: of 10 packets bought at ₹480 and sold at ₹500, 4 returned take ₹80 off the profit here and ₹2,000 there.
 - **A bill has only items from Products.** The HTML bills a typed name with no product; the app does not.
 - **The server chooses GST invoice numbers.** They cannot be typed.
 - **A device shows its data for 7 days without the server,** instead of 72 hours (DEC-043). A staff member who has left can read what is on an offline device for up to 7 days.

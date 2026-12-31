@@ -718,9 +718,12 @@ impl Trial {
     }
 }
 
-/// A typed quantity (DEC-044): above zero, with up to three decimals.
+/// A typed quantity (DEC-044): up to three decimals, below zero for goods that come back.
 pub(crate) fn quantity(raw: &str) -> Result<Quantity, String> {
-    Quantity::parse_positive(raw).map_err(|_| crate::refusals::BAD_QUANTITY.to_owned())
+    Quantity::parse_signed(raw)
+        .ok()
+        .and_then(Quantity::nonzero)
+        .ok_or_else(|| crate::refusals::BAD_QUANTITY.to_owned())
 }
 
 impl Trial {

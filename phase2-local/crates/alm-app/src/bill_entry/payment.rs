@@ -34,13 +34,8 @@ impl From<DraftPayment> for BillPayment {
 }
 
 impl BillPayment {
-    /// What is paid; a cleared box is 0, as `+draft.paid || 0`.
     fn amount(&self) -> Result<Money, String> {
-        match self.paid.trim() {
-            "" => Ok(Money::from_minor_units(0)),
-            typed => Money::parse_rupees(typed)
-                .map_err(|_| field_error("pay-paid", "Enter the amount paid in rupees.")),
-        }
+        views::typed_payment(&self.paid).map_err(|words| field_error("pay-paid", words))
     }
 
     /// The payment to keep with a bill of `customer`. DEC-040: a walk-in pays the total the bill

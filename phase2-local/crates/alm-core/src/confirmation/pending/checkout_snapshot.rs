@@ -40,8 +40,8 @@ fn part_packets(draft: &ProvisionalDraft, terms: &[LineTerms]) -> bool {
             SaleUnit::Case => 1,
         };
         line.quantity()
-            .whole()
-            .is_none_or(|count| !count.is_multiple_of(pack))
+            .whole_signed()
+            .is_none_or(|count| count % i64::from(pack) != 0)
     })
 }
 

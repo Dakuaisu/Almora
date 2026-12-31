@@ -20,6 +20,12 @@ fn index(value: usize) -> Result<u64, ConfirmationError> {
     u64::try_from(value).map_err(|_| ConfirmationError::Overflow)
 }
 
+/// The packets `pieces` are of, a begun one counted whole, with the sign of the pieces.
+fn packets_touched(pieces: i64, pack: std::num::NonZeroU32) -> i64 {
+    let pack = i64::from(pack.get());
+    pieces.signum() * ((pieces.abs() + pack - 1) / pack)
+}
+
 fn position(value: u64) -> Result<usize, ConfirmationError> {
     usize::try_from(value).map_err(|_| ConfirmationError::Overflow)
 }
@@ -113,7 +119,7 @@ impl Catalog {
                     line: index(line)?,
                     product,
                     lot: index(lot)?,
-                    quantity: quantity.div_ceil(pack.get()),
+                    quantity: packets_touched(quantity, pack),
                     cost: money(cost),
                     piece_qty: quantity,
                     pack_size: pack.get(),

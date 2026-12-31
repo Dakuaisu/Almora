@@ -6,8 +6,10 @@ use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, PurchaseErr
 
 /// The HTML's toast for a bill or form row without an item or quantity (`saveBill`).
 pub(crate) const NO_ITEM: &str = "Add at least one item with quantity";
-/// A typed quantity that is no number above zero, or has a fourth decimal (DEC-044).
-pub(crate) const BAD_QUANTITY: &str = "Quantity must be above zero, with up to three decimals.";
+/// A bill's quantity that is no number, zero, or has a fourth decimal (DEC-044).
+pub(crate) const BAD_QUANTITY: &str = "Quantity must be a number, with up to three decimals, and not zero. A return is below zero, such as -2.";
+/// The same for what a crate holds, which is never below zero.
+pub(crate) const BAD_CONTENTS: &str = "Quantity must be above zero, with up to three decimals.";
 /// The HTML's toasts for a bill without a customer or a date (`saveBill`).
 pub(crate) const NO_CUSTOMER: &str = "Choose a customer (or 'Local - Neighbor')";
 pub(crate) const NO_BILL_DATE: &str = "Pick the bill date";

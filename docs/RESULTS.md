@@ -5560,3 +5560,14 @@ Rows 53, 76, 112, 208, 231 and 238. A quantity of packets, cases or crates takes
 - **By hand in Chrome,** a 24-piece packet at ₹120.50: 0.5 and 2.5 packets, 0.3 refused, the printed bill, an edit from 2.5 to 1.5, a crate of half a packet and half of that crate. Stock went 50, 47 + 12pc, 48 + 12pc, 48 + 6pc.
 - **Not tried by hand:** part quantities on orders, receipts and GST invoices (covered by tests), and a tablet's keyboard.
 - **Limit:** a device on an earlier version cannot read a part quantity until it is updated.
+
+## Amounts below zero (DEC-044, 2026-12-31)
+
+Rows 53, 76, 105 and 186: returns on bills and GST invoices, money given back, and Cash Book corrections, for whoever may make the entry. Purchase orders, receipts, crate templates, Godown cases, opening stock and prices stay above zero.
+
+- **Gates:** format and clippy clean; 1,572 Rust tests passed, 0 failed, 233 ignored (they need a database); 112 page tests; 26 Chrome tests.
+- **Database:** migration `20270113000000_below_zero.sql`. All 44 pgTAP files passed on the hosted test project with it, rolled back; two of them ran in a second pass, because the connection had dropped.
+- **Found by the server checks at `a4fc7ca` and fixed here:** products with less than a packet on hand came in another order from SQL than from the core. Quantities and money were the same.
+- **By hand in Chrome,** Owner and Manager: a return of 2, paid out and on credit; 0 and a lone minus refused; the return edited to 1 and cancelled (stock 50, 52, 51, 50); ₹25.50 given back.
+- **Not tried by hand:** a GST return and a Cash Book correction (covered by tests); whether a tablet's keyboard offers a minus.
+- **Limit:** a device on an earlier version cannot read such a row until it is updated.

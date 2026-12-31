@@ -10,7 +10,7 @@ use alm_core::{BillDate, DraftCustomer, Role};
 use super::widgets::{kpi_tap, live_search};
 use super::{denied, kpi, money_r};
 use crate::gst_print::esc;
-use crate::quantity_display::{indian_digits, packet_ratio};
+use crate::quantity_display::{packet_ratio, whole_packets};
 
 #[cfg(test)]
 #[path = "dec035_report_tests.rs"]
@@ -181,7 +181,7 @@ fn cards(
             }
             total.map_or_else(|| "—".to_owned(), packet_ratio)
         }
-        None => indian_digits(u64::from(history.packets)),
+        None => whole_packets(history.packets),
     };
     let collected = money_r(history.total_collected);
     let parts = format!(
@@ -306,7 +306,7 @@ fn bill(
         Some(fixture) => fixture
             .sale_packet_quantity(role, id)?
             .map_or_else(|| "—".to_owned(), packet_ratio),
-        None => indian_digits(u64::from(row.packets)),
+        None => whole_packets(row.packets),
     };
     Ok(format!(
         r#"<tr style="{style}"><td>{}</td><td><b>#{}</b>{tag}</td><td><button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{id}" data-from="sales">{}</button></td><td class="muted">{} items · {packets} pkt</td><td><span class="tag {mode_class}">{mode}</span></td><td class="num">{}</td><td class="num {balance_class}" title="{}">{balance}</td><td class="num">{action}</td></tr>"#,

@@ -127,6 +127,7 @@ impl ConfirmationFixture {
             bill.pos_state.clone_from(&previous.pos_state);
             bill.pos_code.clear();
         }
+        bill.check_rates()?;
         bill.validate_saved()?;
         Ok(bill)
     }
@@ -158,6 +159,7 @@ impl ConfirmationFixture {
         if bill.lines.is_empty() {
             return Err(GstBillError::MissingItems);
         }
+        bill.check_rates()?;
         self.gst_invoice(&bill)?;
         self.gst_bills.insert(bill.id, bill);
         Ok(())

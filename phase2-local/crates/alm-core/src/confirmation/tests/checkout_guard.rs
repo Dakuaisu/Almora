@@ -216,11 +216,11 @@ fn rejected_review_does_not_replace_valid_approval() {
         fixture.review_checkout(
             Role::Owner,
             DraftId::new(43),
-            &[SaleUnit::Piece, SaleUnit::Case],
-            // DEC-040: paying above the bill is no longer refused; a negative amount still is.
+            // DEC-040, DEC-044: no amount paid is refused; a unit missing for a line still is.
+            &[SaleUnit::Piece],
             Money::from_minor_units(-1)
         ),
-        Err(ConfirmationError::InvalidAmount)
+        Err(ConfirmationError::InvalidDraft)
     );
     assert!(
         fixture

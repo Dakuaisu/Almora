@@ -49,7 +49,8 @@ fn quantity(value: &Value) -> Result<Quantity, BookFormatError> {
     Quantity::from_json(value).ok_or(BookFormatError)
 }
 
-/// A stock figure, which may be below zero (DEC-041); as lenient as [`number`] otherwise.
+/// A stock figure (DEC-041) or a bill's packets (DEC-044), which may be below zero; as lenient as
+/// [`number`] otherwise.
 fn signed(value: &Value) -> i64 {
     value
         .as_i64()
@@ -176,7 +177,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, BookForm
                 customer: text(&r["customer"]),
                 items: list(&r["items"]).iter().map(text).collect(),
                 lines: small(&r["lines"])?,
-                packets: small(&r["packets"])?,
+                packets: signed(&r["packets"]),
                 total: money(&r["total"]),
                 paid: money(&r["paid"]),
                 mode: match (r["credit"].as_bool(), r["online"].as_bool()) {

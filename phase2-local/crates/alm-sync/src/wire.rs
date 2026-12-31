@@ -417,8 +417,7 @@ pub fn outcome(value: &Value) -> Result<Outcome, AuthorityError> {
             draft: alm_core::DraftId::from_json(&value["draft_id"])
                 .ok_or(AuthorityError::Invalid)?,
             invoice: number(&value["invoice"]),
-            quantity: u32::try_from(number(&value["quantity"]))
-                .map_err(|_| AuthorityError::Invalid)?,
+            quantity: value["quantity"].as_i64().unwrap_or(0),
             total: Money::from_minor_units(value["total_minor"].as_i64().unwrap_or(0)),
         }));
     }

@@ -327,7 +327,8 @@ pub struct CrateSale {
 pub struct SaleReceipt {
     pub draft: DraftId,
     pub invoice: u64,
-    pub quantity: u32,
+    /// The bill's whole packets, below zero when more came back than went out.
+    pub quantity: i64,
     pub total: Money,
 }
 

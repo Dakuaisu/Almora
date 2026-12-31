@@ -216,7 +216,8 @@ pub struct Review {
 pub struct Receipt {
     pub draft_id: DraftId,
     pub invoice: u64,
-    pub quantity: u32,
+    /// The bill's whole packets, below zero when more came back than went out.
+    pub quantity: i64,
     pub total: Money,
     pub received: Option<Money>,
     pub due: Option<Money>,

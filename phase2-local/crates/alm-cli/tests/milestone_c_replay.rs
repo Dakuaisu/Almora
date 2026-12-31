@@ -228,7 +228,7 @@ fn milestone_c_replays_part_paid_sale_edit_and_cancellation() {
     draft_guard.assert_unchanged();
 }
 
-const fn saved_receipt(quantity: u32, total: i64, (due, customer_balance): (i64, i64)) -> Receipt {
+const fn saved_receipt(quantity: i64, total: i64, (due, customer_balance): (i64, i64)) -> Receipt {
     Receipt {
         draft_id: SALE,
         invoice: 1,

@@ -278,7 +278,8 @@ pub struct Line {
     pub packet_quantity: u32,
     pub kind: LineKind,
     pub rate_minor: i64,
-    /// In the line's unit: pieces for a Piece line.
+    /// In the line's unit: pieces for a Piece line. Below zero for goods that came back.
+    #[serde(deserialize_with = "crate::quantity::signed")]
     pub quantity: crate::Quantity,
     pub amount_minor: i64,
     /// Sold by Piece (DEC-039); absent (by the packet) in older archives.

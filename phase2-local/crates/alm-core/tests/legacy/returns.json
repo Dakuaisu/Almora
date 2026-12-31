@@ -1,0 +1,40 @@
+{
+  "meta": {"schema": 3, "name": "Synthetic Return Shop"},
+  "products": [
+    {"id": "p", "item": "Synthetic Cola", "packetQty": 24, "avgCost": 240, "openingCost": 240},
+    {"id": "q", "item": "Synthetic Juice", "packetQty": 5, "avgCost": 50, "openingCost": 50}
+  ],
+  "purchases": [
+    {"id": "l1", "date": "2026-01-02", "items": [{"item": "Synthetic Cola", "pid": "p", "qty": -1.5, "rate": 240}]}
+  ],
+  "purchaseOrders": [
+    {"id": "o1", "no": 1, "date": "2026-01-02", "items": [{"item": "Synthetic Cola", "pid": "p", "ordered": -0.5}]}
+  ],
+  "crates": [
+    {"id": "k1", "name": "Synthetic Half", "price": 200, "components": [{"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "qty": -0.5}]}
+  ],
+  "sales": [
+    {"id": "s1", "no": 1, "date": "2026-01-04", "subtotal": -150, "total": -150, "paid": -150, "items": [
+      {"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "packetQty": 24, "rate": 300, "qty": -0.5, "amount": -150}
+    ]},
+    {"id": "s2", "no": 2, "date": "2026-01-04", "subtotal": -100, "total": -100, "items": [
+      {"isCrate": true, "name": "Synthetic Mix", "rate": 200, "qty": -0.5, "amount": -100, "components": [
+        {"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "qty": 0.25}
+      ]}
+    ]},
+    {"id": "s3", "no": 3, "date": "2026-01-04", "items": [
+      {"item": "Synthetic Juice", "pid": "q", "unit": "Packet", "qty": -0.5},
+      {"item": "Synthetic Juice", "pid": "q", "unit": "Piece", "qty": -1.5}
+    ]},
+    {"id": "s4", "no": 4, "date": "2026-01-04", "items": [
+      {"isCrate": true, "name": "Synthetic Mix", "qty": -0.5, "components": [
+        {"item": "Synthetic Cola", "pid": "p", "unit": "Piece", "qty": 5}
+      ]}
+    ]}
+  ],
+  "gstBills": [
+    {"id": "t1", "no": 1, "date": "2026-01-04", "items": [{"item": "Synthetic Juice", "unit": "Case", "qty": -2.5, "rate": 60, "amount": -150}]},
+    {"id": "t2", "no": 2, "date": "2026-01-04", "items": [{"item": "Synthetic Juice", "unit": "Piece", "qty": -2.5, "rate": 12, "amount": -30}]}
+  ],
+  "godown": [{"id": "g", "item": "Synthetic Ice", "qty": -2.25}]
+}

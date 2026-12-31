@@ -11,6 +11,8 @@ mod batch2;
 mod batch3;
 #[cfg(test)]
 mod batch4;
+#[cfg(test)]
+mod below_zero_tests;
 mod bill_entry;
 mod billing;
 #[cfg(test)]

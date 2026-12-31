@@ -54,7 +54,7 @@ pub struct NewBillPricing {
     /// The crate rows in draft order.
     pub crates: Vec<NewBillCrate>,
     /// Packets charged for loading: the lines' quantities and the crates' component packets.
-    pub packets: u32,
+    pub packets: i64,
     pub exact_packets: super::super::PacketRatio,
     /// Every row's amount added up (`subtotal`).
     pub items_total: Money,

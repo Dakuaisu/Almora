@@ -36,7 +36,9 @@ pub fn decode(definition: &str) -> Result<CrateRow, InvalidStoredText> {
             .and_then(Quantity::positive)
             .ok_or_else(invalid)
     };
-    let crates = quantity(header.next().ok_or_else(invalid)?)?;
+    let crates = Quantity::read_signed(header.next().ok_or_else(invalid)?)
+        .and_then(Quantity::nonzero)
+        .ok_or_else(invalid)?;
     let components = parts
         .map(|component| {
             let mut fields = component.split(',');
@@ -110,10 +112,18 @@ mod tests {
             "0.50;1,1,1",
             "1;1,0,1",
             "1;1,1.0001,1",
-            "-1;1,1,1",
+            "1;1,-1,1",
         ] {
             assert!(decode(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn returned_crates_keep_their_sign() {
+        for definition in ["-1;1,1,1", "-0.5;2,6,0;1,2.25,1"] {
+            assert_eq!(encode(&decode(definition).unwrap()), definition);
+        }
+        assert!(decode("-0;1,1,1").is_err());
     }
 
     #[test]

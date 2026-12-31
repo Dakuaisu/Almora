@@ -1,9 +1,9 @@
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::{
-    ConfirmationError, ConfirmationFixture, MovementRange, PacketRatio, PhysicalCountInput,
-    PieceMovementError, ProductTerms, PurchaseDraft, PurchaseLine, PurchaseProduct,
-    PurchaseSupplier, ReceiveLine, ReceiveRequest, RequestId,
+    ConfirmationFixture, MovementRange, PacketRatio, PhysicalCountInput, PieceMovementError,
+    ProductTerms, PurchaseDraft, PurchaseLine, PurchaseProduct, PurchaseSupplier, ReceiveLine,
+    ReceiveRequest, RequestId,
 };
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
@@ -127,10 +127,9 @@ fn packet_totals_add_and_subtract_fractions_before_rounding() {
     let half = third.checked_add(sixth).unwrap();
     assert_eq!((half.numerator(), half.denominator()), (1, 2));
     assert_eq!(half.checked_sub(third).unwrap(), sixth);
-    assert_eq!(
-        sixth.checked_sub(third),
-        Err(ConfirmationError::InvalidAmount)
-    );
+    // DEC-044: what came back may be more than what went out.
+    let back = sixth.checked_sub(third).unwrap();
+    assert_eq!((back.numerator(), back.denominator()), (-1, 6));
 }
 
 #[test]

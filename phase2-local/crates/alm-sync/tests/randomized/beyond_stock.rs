@@ -1,22 +1,25 @@
-//! DEC-041 randomized: seeded bills beyond the stock (item lines, crate rows of Case and Piece
-//! components), line and whole-bill edits, cancels, restores, receipts (the Owner's at a rate, a
-//! Manager's at the order's) dated in any order, small orders received and later deleted, and
-//! counts up and down through zero, each by the Owner or a Manager, through the core's
-//! `LocalAuthority` and, with `ALM_PG_URL`, the dev Postgres authority. Every one must be accepted. After every step a model of its own (each
-//! product's lots, stock and count shortage; each bill's pieces per lot, short pieces and frozen
-//! cost; the Stock value) must match the core; SQL is compared with the core as in the other run.
+//! DEC-041 and DEC-044 randomized: seeded bills beyond the stock (item lines, crate rows of Case
+//! and Piece components), some of them goods that come back, line and whole-bill edits, cancels,
+//! restores, receipts (the Owner's at a rate, a Manager's at the order's) dated in any order, small
+//! orders received and later deleted, and counts up and down through zero, each by the Owner or a
+//! Manager, through the core's `LocalAuthority` and, with `ALM_PG_URL`, the dev Postgres authority.
+//! Every one must be accepted. After every step a model of its own (each product's lots, stock and
+//! count shortage; each bill's pieces per lot, short pieces and frozen cost; the Stock value) must
+//! match the core; SQL is compared with the core as in the other run.
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use alm_core::confirmation::demo_fixture::{directory, fixture, seed_purchasing};
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
-use alm_core::confirmation::{BillEdit, EditedLine, ProductTerms};
-use alm_core::projection::book::OwnerBook;
-use alm_core::{BillDate, DraftId, DraftLine, Money, ProductId, Role};
+use alm_core::confirmation::{BillEdit, EditedLine, LotSource, ProductTerms};
+use alm_core::projection::book::{BookLot, OwnerBook};
+use alm_core::{BillDate, DraftId, DraftLine, Money, ProductId, Quantity, Role};
 use alm_sync::{Intent, LocalAuthority, Outcome};
 
-use super::differential::script::{Bill, CUSTOMER, For, LIME, MARKET, SODA, mixed_sale, purchase};
+use super::differential::script::{
+    Bill, CUSTOMER, For, LIME, MARKET, SODA, counted, part_sale, purchase,
+};
 use super::pg_authority::PgAuthority;
 use super::{Rng, Run, SEEDS, SODA_PACK, bills, seeds};
 
@@ -37,6 +40,26 @@ struct Lot {
     date: Option<BillDate>,
     pieces: u32,
     unit: Option<i64>,
+    /// What was first in it, when goods that left it may come back to it: a return's own lot and
+    /// a deleted order's take none.
+    first: Option<u32>,
+}
+
+impl Lot {
+    fn of(lot: &BookLot) -> Self {
+        let unit = lot.unit_cost.map(Money::minor_units);
+        let takes_back = match lot.source {
+            Some(LotSource::Return) => false,
+            Some(LotSource::Receipt { .. }) => unit.is_some(),
+            _ => true,
+        };
+        Self {
+            date: lot.date,
+            pieces: lot.piece_qty,
+            unit,
+            first: lot.first.filter(|_| takes_back),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -84,12 +107,70 @@ struct Short {
 #[derive(Clone, Debug)]
 struct Line {
     product: u64,
-    pieces: u32,
+    /// Below zero, what came back; so are its records then.
+    pieces: i64,
     pack: u32,
-    /// `Σ unit × pieces` as posted (over the pack) and the pieces posted, when all were costed.
+    /// `Σ unit × pieces` as posted (over the pack) and the pieces posted, when all were costed;
+    /// above zero for a return too.
     basis: Option<(i128, u32)>,
-    records: BTreeMap<usize, u32>,
+    records: BTreeMap<usize, i64>,
     short: Option<Short>,
+}
+
+impl Line {
+    fn new(product: u64, pack: u32) -> Self {
+        Self {
+            product,
+            pieces: 0,
+            pack,
+            basis: None,
+            records: BTreeMap::new(),
+            short: None,
+        }
+    }
+
+    /// Its cost for `pieces`, at its cost as posted per piece.
+    fn cost(&self, pieces: i64) -> Option<i64> {
+        self.basis.map(|(numerator, posted)| {
+            rounded(
+                numerator * i128::from(pieces),
+                i128::from(self.pack) * i128::from(posted),
+            )
+        })
+    }
+
+    fn shift(&mut self, lot: usize, by: i64) {
+        let held = self.records.entry(lot).or_default();
+        *held += by;
+        if *held == 0 {
+            self.records.remove(&lot);
+        }
+    }
+
+    /// `(lot, pieces)` it took from the lots, or put into them.
+    fn moved(&self, back: bool) -> Vec<(usize, u32)> {
+        let records = self.records.iter();
+        records
+            .filter(|(_, held)| (**held < 0) == back)
+            .map(|(&lot, held)| (lot, u32::try_from(held.unsigned_abs()).unwrap()))
+            .collect()
+    }
+
+    /// Adds `pieces` beyond the lots; a new shortage is the newest and keeps its first rate.
+    fn go_short(&mut self, pieces: u32, unit: i64, next: &mut u64) {
+        if let Some(short) = self.short.as_mut() {
+            assert!(short.open, "a cancelled bill goes short");
+            short.pieces += pieces;
+        } else {
+            self.short = Some(Short {
+                pieces,
+                unit,
+                seq: *next,
+                open: true,
+            });
+            *next += 1;
+        }
+    }
 }
 
 struct Sale {
@@ -104,10 +185,15 @@ struct Model {
     sales: BTreeMap<DraftId, Sale>,
     next_short: u64,
     covered: u64,
+    /// Pieces that came back, were sold again and left with their return.
+    resold: u64,
+    /// Returns that stood in a deleted order's lot.
+    returns_moved: usize,
 }
 
+/// To the paisa, halves up, also below zero.
 fn rounded(numerator: i128, denominator: i128) -> i64 {
-    i64::try_from((numerator + denominator / 2) / denominator).expect("a cost in range")
+    i64::try_from((numerator + denominator / 2).div_euclid(denominator)).expect("a cost in range")
 }
 
 impl Model {
@@ -116,15 +202,7 @@ impl Model {
             .iter()
             .map(|&(id, rate)| {
                 let p = book.products.iter().find(|p| p.id == id).unwrap();
-                let lots = p
-                    .lots
-                    .iter()
-                    .map(|l| Lot {
-                        date: l.date,
-                        pieces: l.piece_qty,
-                        unit: l.unit_cost.map(Money::minor_units),
-                    })
-                    .collect();
+                let lots = p.lots.iter().map(Lot::of).collect();
                 let item = Item {
                     pack: p.pack_size,
                     stock: p.piece_qty,
@@ -142,6 +220,8 @@ impl Model {
             sales: BTreeMap::new(),
             next_short: book.settings.next_short,
             covered: 0,
+            resold: 0,
+            returns_moved: 0,
         }
     }
 
@@ -163,26 +243,173 @@ impl Model {
                 Some(unit) => numerator += i128::from(unit) * i128::from(taken),
                 None => known = false,
             }
-            *line.records.entry(lot).or_default() += taken;
+            line.shift(lot, i64::from(taken));
             if left == 0 {
                 return (known, numerator);
             }
         }
         let unit = item.short_unit();
         numerator += i128::from(unit) * i128::from(left);
-        if let Some(short) = line.short.as_mut() {
-            assert!(short.open, "a take on a cancelled bill");
-            short.pieces += left;
-        } else {
-            line.short = Some(Short {
-                pieces: left,
-                unit,
-                seq: self.next_short,
-                open: true,
-            });
-            self.next_short += 1;
-        }
+        line.go_short(left, unit, &mut self.next_short);
         (known, numerator)
+    }
+
+    /// Puts `pieces` that came back into the lots: what the shortage is owed as lots of their
+    /// own, a count's own first and then each line's in the order it arose, at its cost; then
+    /// the newest lots, up to what was first in each; the rest, more than was sold, as a lot at
+    /// the shortfall's cost. As [`Self::take`], whether every lot had a cost, and the value.
+    fn give_back(
+        &mut self,
+        draft: DraftId,
+        index: usize,
+        pieces: u32,
+        date: BillDate,
+    ) -> (bool, i128) {
+        let product = self.sales[&draft].lines[index].product;
+        self.settle(product);
+        let open = self.open_shorts(product);
+        let item = self.items.get_mut(&product).expect("the product");
+        item.stock += i64::from(pieces);
+        let unit = item.short_unit();
+        let mut owed = vec![(unit, item.count_short)];
+        for (_, bill, line) in open {
+            let short = self.sales[&bill].lines[line].short.expect("open");
+            match owed.last_mut() {
+                Some(last) if last.0 == short.unit => last.1 += short.pieces,
+                _ => owed.push((short.unit, short.pieces)),
+            }
+        }
+        let (mut known, mut numerator, mut left) = (true, 0_i128, pieces);
+        for (unit, short) in owed {
+            let part = left.min(short);
+            self.open_return(draft, index, part, unit, date);
+            numerator += i128::from(unit) * i128::from(part);
+            left -= part;
+        }
+        self.settle(product);
+        let item = self.items.get_mut(&product).expect("the product");
+        let line = &mut self.sales.get_mut(&draft).expect("the bill").lines[index];
+        for lot in item.fifo().into_iter().rev() {
+            let held = &mut item.lots[lot];
+            // A bill cancelled since can have put more into it than was first there.
+            let first = held.first.unwrap_or(0);
+            let part = left.min(first.saturating_sub(held.pieces));
+            if part == 0 {
+                continue;
+            }
+            held.pieces += part;
+            left -= part;
+            line.shift(lot, -i64::from(part));
+            match held.unit {
+                Some(unit) => numerator += i128::from(unit) * i128::from(part),
+                None => known = false,
+            }
+        }
+        self.open_return(draft, index, left, unit, date);
+        numerator += i128::from(unit) * i128::from(left);
+        (known, numerator)
+    }
+
+    fn open_return(
+        &mut self,
+        draft: DraftId,
+        index: usize,
+        pieces: u32,
+        unit: i64,
+        date: BillDate,
+    ) {
+        if pieces == 0 {
+            return;
+        }
+        let line = &mut self.sales.get_mut(&draft).expect("the bill").lines[index];
+        let item = self.items.get_mut(&line.product).expect("the product");
+        line.shift(item.lots.len(), -i64::from(pieces));
+        item.lots.push(Lot {
+            date: Some(date),
+            pieces,
+            unit: Some(unit),
+            first: None,
+        });
+    }
+
+    /// Takes `pieces` a return put into `lot` out of it again: what it no longer holds turns
+    /// short on the live bills that took it, the newest first, and the rest on the count.
+    fn draw(&mut self, product: u64, lot: usize, pieces: u32) {
+        let item = self.items.get_mut(&product).expect("the product");
+        item.stock -= i64::from(pieces);
+        let held = pieces.min(item.lots[lot].pieces);
+        item.lots[lot].pieces -= held;
+        let unit = item.lots[lot].unit.unwrap_or(0);
+        let mut left = pieces - held;
+        for sale in self.sales.values_mut().rev().filter(|s| !s.cancelled) {
+            for line in sale.lines.iter_mut().rev() {
+                let took = line.records.get(&lot).copied().unwrap_or(0).max(0);
+                if line.product != product || took == 0 || left == 0 {
+                    continue;
+                }
+                let part = left.min(u32::try_from(took).unwrap());
+                line.shift(lot, -i64::from(part));
+                line.go_short(part, unit, &mut self.next_short);
+                left -= part;
+                self.resold += u64::from(part);
+            }
+        }
+        item.count_short += left;
+    }
+
+    /// A return brings `pieces` less: they leave its lots, the oldest first.
+    fn take_back(&mut self, draft: DraftId, index: usize, pieces: u32) {
+        let product = self.sales[&draft].lines[index].product;
+        let mut left = pieces;
+        for lot in self.items[&product].fifo() {
+            let line = &mut self.sales.get_mut(&draft).expect("the bill").lines[index];
+            let put = line.records.get(&lot).copied().unwrap_or(0).min(0);
+            let part = left.min(u32::try_from(put.unsigned_abs()).unwrap());
+            if part == 0 {
+                continue;
+            }
+            line.shift(lot, i64::from(part));
+            self.draw(product, lot, part);
+            left -= part;
+        }
+        assert_eq!(left, 0, "a return beyond the line's pieces");
+    }
+
+    /// Moves a new line's pieces, out of the lots or back into them; its cost.
+    fn move_line(
+        &mut self,
+        draft: DraftId,
+        index: usize,
+        pieces: i64,
+        date: BillDate,
+    ) -> Option<i64> {
+        let moved = u32::try_from(pieces.unsigned_abs()).unwrap();
+        let (known, numerator) = if pieces > 0 {
+            self.take(draft, index, moved)
+        } else {
+            self.give_back(draft, index, moved, date)
+        };
+        let line = &mut self.sales.get_mut(&draft).expect("the bill").lines[index];
+        line.pieces = pieces;
+        line.basis = known.then_some((numerator, moved));
+        line.cost(pieces)
+    }
+
+    /// `(seq, bill, line)` of the product's open shortages, oldest first.
+    fn open_shorts(&self, product: u64) -> Vec<(u64, DraftId, usize)> {
+        let mut open = Vec::new();
+        for (draft, sale) in &self.sales {
+            for (index, line) in sale.lines.iter().enumerate() {
+                if let Some(short) = line.short
+                    && short.open
+                    && line.product == product
+                {
+                    open.push((short.seq, *draft, index));
+                }
+            }
+        }
+        open.sort_unstable();
+        open
     }
 
     /// Gives back `pieces` of a line: its short pieces, then its newest lots.
@@ -201,16 +428,11 @@ impl Model {
             if left == 0 {
                 break;
             }
-            let Some(held) = line.records.get_mut(&lot) else {
-                continue;
-            };
-            let back = left.min(*held);
+            let held = line.records.get(&lot).copied().unwrap_or(0);
+            let back = left.min(u32::try_from(held).expect("a line that sold"));
             item.lots[lot].pieces += back;
-            *held -= back;
             left -= back;
-            if *held == 0 {
-                line.records.remove(&lot);
-            }
+            line.shift(lot, -i64::from(back));
         }
         assert_eq!(left, 0, "a release beyond the line's pieces");
     }
@@ -218,6 +440,7 @@ impl Model {
     /// Covers the product's shortage from its lots, oldest lot first: the count's own, then
     /// each open line's in the order it arose.
     fn settle(&mut self, product: u64) {
+        let open = self.open_shorts(product);
         let item = self.items.get_mut(&product).expect("the product");
         let order = item.fifo();
         let take = |wanted: u32, item: &mut Item| {
@@ -236,18 +459,6 @@ impl Model {
             item.count_short -= taken;
             self.covered += u64::from(taken);
         }
-        let mut open = Vec::new();
-        for (draft, sale) in &self.sales {
-            for (index, line) in sale.lines.iter().enumerate() {
-                if let Some(short) = line.short
-                    && short.open
-                    && line.product == product
-                {
-                    open.push((short.seq, *draft, index));
-                }
-            }
-        }
-        open.sort_unstable();
         for (_, draft, index) in open {
             let line = &mut self.sales.get_mut(&draft).expect("the bill").lines[index];
             while let Some(mut short) = line.short {
@@ -256,23 +467,16 @@ impl Model {
                 };
                 short.pieces -= taken;
                 line.short = (short.pieces > 0).then_some(short);
-                *line.records.entry(lot).or_default() += taken;
+                line.shift(lot, i64::from(taken));
                 self.covered += u64::from(taken);
             }
         }
     }
 
-    fn post(&mut self, draft: DraftId, demands: &[(u64, u32)], crates: bool) {
+    fn post(&mut self, draft: DraftId, demands: &[(u64, i64)], crates: bool, date: BillDate) {
         let lines = demands
             .iter()
-            .map(|&(product, pieces)| Line {
-                product,
-                pieces,
-                pack: self.items[&product].pack,
-                basis: None,
-                records: BTreeMap::new(),
-                short: None,
-            })
+            .map(|&(product, _)| Line::new(product, self.items[&product].pack))
             .collect();
         self.sales.insert(
             draft,
@@ -284,14 +488,9 @@ impl Model {
             },
         );
         let mut cost = Some(0);
-        for (index, &(product, pieces)) in demands.iter().enumerate() {
-            let (known, numerator) = self.take(draft, index, pieces);
-            let pack = i128::from(self.items[&product].pack);
-            self.sales.get_mut(&draft).unwrap().lines[index].basis =
-                known.then_some((numerator, pieces));
-            cost = cost
-                .zip(known.then(|| rounded(numerator, pack)))
-                .map(|(sum, line)| sum + line);
+        for (index, &(_, pieces)) in demands.iter().enumerate() {
+            let line = self.move_line(draft, index, pieces, date);
+            cost = cost.zip(line).map(|(sum, line)| sum + line);
         }
         self.sales.get_mut(&draft).unwrap().cost = cost;
     }
@@ -300,47 +499,39 @@ impl Model {
     fn edit_lines(&mut self, draft: DraftId, packets: &[u32]) {
         for (index, &packets) in packets.iter().enumerate() {
             let line = &self.sales[&draft].lines[index];
-            let (from, to) = (line.pieces, packets * line.pack);
+            let (from, to) = (line.pieces, i64::from(packets * line.pack));
+            let moved = u32::try_from(from.abs_diff(to)).unwrap();
             match to.cmp(&from) {
                 Ordering::Greater => {
-                    self.take(draft, index, to - from);
+                    self.take(draft, index, moved);
                 }
-                Ordering::Less => self.release(draft, index, from - to),
+                Ordering::Less => self.release(draft, index, moved),
                 Ordering::Equal => {}
             }
             self.sales.get_mut(&draft).unwrap().lines[index].pieces = to;
         }
         let sale = self.sales.get_mut(&draft).unwrap();
-        sale.cost = sale
-            .lines
-            .iter()
-            .map(|line| {
-                line.basis.map(|(numerator, posted)| {
-                    rounded(
-                        numerator * i128::from(line.pieces),
-                        i128::from(line.pack) * i128::from(posted),
-                    )
-                })
-            })
-            .sum();
+        sale.cost = sale.lines.iter().map(|line| line.cost(line.pieces)).sum();
         let products: BTreeSet<u64> = sale.lines.iter().map(|line| line.product).collect();
         for product in products {
             self.settle(product);
         }
     }
 
-    /// Edit Bill: `(the posted line kept, product, packets)` per line of the edited bill.
-    fn edit_bill(&mut self, draft: DraftId, edited: &[(Option<usize>, u64, u32)]) {
+    /// Edit Bill: `(the posted line kept, product, packets)` per line of the edited bill, below
+    /// zero for what comes back on `date`. What the bill sold less is back in the lots before
+    /// what it returned less leaves them, and both before it takes or returns more.
+    fn edit_bill(&mut self, draft: DraftId, edited: &[(Option<usize>, u64, i64)], date: BillDate) {
         let posted = std::mem::take(&mut self.sales.get_mut(&draft).unwrap().lines);
         let kept: BTreeSet<usize> = edited.iter().filter_map(|line| line.0).collect();
         let mut touched: BTreeSet<u64> = posted.iter().map(|line| line.product).collect();
-        for (_, line) in posted
-            .iter()
-            .enumerate()
+        let dropped: Vec<&Line> = (posted.iter().enumerate())
             .filter(|(index, _)| !kept.contains(index))
-        {
+            .map(|(_, line)| line)
+            .collect();
+        for line in &dropped {
             let item = self.items.get_mut(&line.product).unwrap();
-            for (&lot, &pieces) in &line.records {
+            for (lot, pieces) in line.moved(false) {
                 item.lots[lot].pieces += pieces;
                 item.stock += i64::from(pieces);
             }
@@ -353,48 +544,52 @@ impl Model {
             .map(|&(keep, product, _)| {
                 touched.insert(product);
                 keep.map_or_else(
-                    || Line {
-                        product,
-                        pieces: 0,
-                        pack: self.items[&product].pack,
-                        basis: None,
-                        records: BTreeMap::new(),
-                        short: None,
-                    },
+                    || Line::new(product, self.items[&product].pack),
                     |old| posted[old].clone(),
                 )
             })
             .collect();
         self.sales.get_mut(&draft).unwrap().lines = lines;
-        for (index, &(keep, _, packets)) in edited.iter().enumerate() {
-            let line = &self.sales[&draft].lines[index];
-            let (from, to) = (line.pieces, packets * line.pack);
-            if keep.is_some() && to < from {
-                self.release(draft, index, from - to);
+        // `(from, to)` in pieces per kept line; a new line has none before.
+        let moves: Vec<Option<(i64, i64)>> = (edited.iter().enumerate())
+            .map(|(index, &(keep, _, packets))| {
+                let line = &self.sales[&draft].lines[index];
+                keep.map(|_| (line.pieces, packets * i64::from(line.pack)))
+            })
+            .collect();
+        let more = |from: i64, to: i64| u32::try_from((to - from).max(0)).unwrap();
+        for (index, kept) in moves.iter().enumerate() {
+            if let &Some((from, to)) = kept {
+                self.release(draft, index, more(to.max(0), from.max(0)));
+            }
+        }
+        for line in &dropped {
+            for (lot, pieces) in line.moved(true) {
+                self.draw(line.product, lot, pieces);
+            }
+        }
+        for (index, kept) in moves.iter().enumerate() {
+            if let &Some((from, to)) = kept {
+                self.take_back(draft, index, more(from.min(0), to.min(0)));
             }
         }
         let mut cost = Some(0);
-        for (index, &(keep, _, packets)) in edited.iter().enumerate() {
-            let line = &self.sales[&draft].lines[index];
-            let (pack, from, basis) = (line.pack, line.pieces, line.basis);
-            let to = packets * pack;
-            let line_cost = if keep.is_some() {
-                if to > from {
-                    self.take(draft, index, to - from);
+        for (index, (&(_, _, packets), kept)) in edited.iter().zip(&moves).enumerate() {
+            let line_cost = if let &Some((from, to)) = kept {
+                let (sold, back) = (more(from.max(0), to.max(0)), more(to.min(0), from.min(0)));
+                if sold > 0 {
+                    self.take(draft, index, sold);
                 }
-                basis.map(|(numerator, posted)| {
-                    rounded(
-                        numerator * i128::from(to),
-                        i128::from(pack) * i128::from(posted),
-                    )
-                })
+                if back > 0 {
+                    self.give_back(draft, index, back, date);
+                }
+                let line = &mut self.sales.get_mut(&draft).unwrap().lines[index];
+                line.pieces = to;
+                line.cost(to)
             } else {
-                let (known, numerator) = self.take(draft, index, to);
-                self.sales.get_mut(&draft).unwrap().lines[index].basis =
-                    known.then_some((numerator, to));
-                known.then(|| rounded(numerator, i128::from(pack)))
+                let pack = self.sales[&draft].lines[index].pack;
+                self.move_line(draft, index, packets * i64::from(pack), date)
             };
-            self.sales.get_mut(&draft).unwrap().lines[index].pieces = to;
             cost = cost.zip(line_cost).map(|(sum, line)| sum + line);
         }
         self.sales.get_mut(&draft).unwrap().cost = cost;
@@ -405,10 +600,10 @@ impl Model {
 
     fn cancel(&mut self, draft: DraftId) {
         let sale = self.sales.get_mut(&draft).unwrap();
-        let mut touched = BTreeSet::new();
+        let mut returned = Vec::new();
         for line in &mut sale.lines {
             let item = self.items.get_mut(&line.product).unwrap();
-            for (&lot, &pieces) in &line.records {
+            for (lot, pieces) in line.moved(false) {
                 item.lots[lot].pieces += pieces;
                 item.stock += i64::from(pieces);
             }
@@ -416,38 +611,49 @@ impl Model {
                 item.stock += i64::from(short.pieces);
                 short.open = false;
             }
-            touched.insert(line.product);
+            for (lot, pieces) in line.moved(true) {
+                returned.push((line.product, lot, pieces));
+            }
         }
         sale.cancelled = true;
-        for product in touched {
+        // What it returned leaves the lots, but the bill still says into which it went.
+        for (product, lot, pieces) in returned {
+            self.draw(product, lot, pieces);
+        }
+        self.settle_bill(draft);
+    }
+
+    fn settle_bill(&mut self, draft: DraftId) {
+        let lines = self.sales[&draft].lines.iter();
+        for product in lines.map(|line| line.product).collect::<BTreeSet<_>>() {
             self.settle(product);
         }
     }
 
-    /// Takes back the bill's pieces from their lots, the rest oldest lot first and short;
-    /// whether it went short.
+    /// Puts what the bill returned back into its lots, then takes back the bill's pieces from
+    /// theirs, the rest oldest lot first and short; whether it went short.
     fn restore(&mut self, draft: DraftId) -> bool {
         let sale = self.sales.get_mut(&draft).unwrap();
         let mut need = BTreeMap::<usize, u32>::new();
         for (index, line) in sale.lines.iter_mut().enumerate() {
+            let item = self.items.get_mut(&line.product).unwrap();
+            for (lot, pieces) in line.moved(true) {
+                item.lots[lot].pieces += pieces;
+                item.stock += i64::from(pieces);
+            }
             if let Some(short) = line.short.take() {
                 *need.entry(index).or_default() += short.pieces;
             }
         }
         for (index, line) in sale.lines.iter_mut().enumerate() {
             let item = self.items.get_mut(&line.product).unwrap();
-            let held: Vec<(usize, u32)> = line.records.iter().map(|(&l, &p)| (l, p)).collect();
-            for (lot, pieces) in held {
+            for (lot, pieces) in line.moved(false) {
                 let back = pieces.min(item.lots[lot].pieces);
                 item.lots[lot].pieces -= back;
                 item.stock -= i64::from(back);
                 if back < pieces {
                     *need.entry(index).or_default() += pieces - back;
-                    if back == 0 {
-                        line.records.remove(&lot);
-                    } else {
-                        line.records.insert(lot, back);
-                    }
+                    line.shift(lot, -i64::from(pieces - back));
                 }
             }
         }
@@ -456,6 +662,7 @@ impl Model {
         for (index, pieces) in need {
             self.take(draft, index, pieces);
         }
+        self.settle_bill(draft);
         self.next_short != before
     }
 
@@ -467,10 +674,12 @@ impl Model {
         match target.cmp(&item.stock) {
             Ordering::Greater => {
                 let unit = item.short_unit();
+                let pieces = u32::try_from(target - item.stock).unwrap();
                 item.lots.push(Lot {
                     date: Some(date),
-                    pieces: u32::try_from(target - item.stock).unwrap(),
+                    pieces,
                     unit: Some(unit),
+                    first: Some(pieces),
                 });
                 item.stock = target;
                 self.settle(product);
@@ -523,6 +732,7 @@ impl Model {
             date: Some(date),
             pieces,
             unit: Some(unit),
+            first: Some(pieces),
         });
         self.settle(product);
         (product, lot, pieces)
@@ -530,34 +740,45 @@ impl Model {
 
     /// Deletes the order that made `lots`, as if never received: the pieces live bills took go
     /// short at the lot's rate, in posting order, what a count took is the count's shortage, and
-    /// the other lots cover what they can. The lot stays, empty and without a rate.
+    /// the other lots cover what they can. What came back into the lot is in one of its own for
+    /// each line, a cancelled bill's empty. The lot stays, empty and without a rate.
     fn delete_order(&mut self, lots: &[ReceiptLot]) {
         for &(product, lot, first) in lots {
             let item = self.items.get_mut(&product).unwrap();
-            let unit = item.lots[lot].unit.expect("a receipt's rate");
+            let gone = item.lots[lot].clone();
+            let unit = gone.unit.expect("a receipt's rate");
             let mut live = 0;
-            for sale in self.sales.values_mut().filter(|sale| !sale.cancelled) {
+            for sale in self.sales.values_mut() {
                 for line in sale.lines.iter_mut().filter(|l| l.product == product) {
-                    let Some(pieces) = line.records.remove(&lot) else {
-                        continue;
-                    };
-                    live += pieces;
-                    if let Some(short) = line.short.as_mut() {
-                        short.pieces += pieces;
-                    } else {
-                        line.short = Some(Short {
-                            pieces,
-                            unit,
-                            seq: self.next_short,
-                            open: true,
+                    let held = line.records.get(&lot).copied().unwrap_or(0);
+                    if !sale.cancelled {
+                        live += held;
+                    }
+                    let pieces = u32::try_from(held.unsigned_abs()).unwrap();
+                    if held < 0 {
+                        line.shift(lot, -held);
+                        line.shift(item.lots.len(), held);
+                        item.lots.push(Lot {
+                            pieces: if sale.cancelled { 0 } else { pieces },
+                            first: None,
+                            ..gone.clone()
                         });
-                        self.next_short += 1;
+                        self.returns_moved += 1;
+                    } else if held > 0 && !sale.cancelled {
+                        line.shift(lot, -held);
+                        line.go_short(pieces, unit, &mut self.next_short);
                     }
                 }
             }
-            item.count_short += first - item.lots[lot].pieces - live;
+            let counted = i64::from(first) - i64::from(gone.pieces) - live;
+            item.count_short += u32::try_from(counted).expect("what a count took");
             item.stock -= i64::from(first);
-            (item.lots[lot].pieces, item.lots[lot].unit) = (0, None);
+            item.lots[lot] = Lot {
+                pieces: 0,
+                unit: None,
+                first: None,
+                ..gone
+            };
         }
         for product in lots.iter().map(|lot| lot.0).collect::<BTreeSet<_>>() {
             self.settle(product);
@@ -593,15 +814,7 @@ fn check(run: &Run, model: &Model, what: &str) {
     let book = book(run);
     for (&id, item) in &model.items {
         let p = book.products.iter().find(|p| p.id == id).unwrap();
-        let lots: Vec<Lot> = p
-            .lots
-            .iter()
-            .map(|l| Lot {
-                date: l.date,
-                pieces: l.piece_qty,
-                unit: l.unit_cost.map(Money::minor_units),
-            })
-            .collect();
+        let lots: Vec<Lot> = p.lots.iter().map(Lot::of).collect();
         let core = (p.piece_qty, p.count_short, lots);
         let want = (item.stock, item.count_short, item.lots.clone());
         if core != want {
@@ -702,11 +915,26 @@ struct Counts {
     below_zero: usize,
     /// Short pieces covered from the lots.
     covered: u64,
+    /// Bills posted or edited with goods that came back.
+    returns: usize,
+    /// As the model counts them.
+    resold: u64,
+    returns_moved: usize,
     by_manager: usize,
 }
 
 fn quantity(rng: &mut Rng, most: u64) -> u32 {
     1 + u32::try_from(rng.below(most)).unwrap()
+}
+
+/// As many sold or, one in four, come back.
+fn either_way(rng: &mut Rng, most: u64) -> i64 {
+    let packets = i64::from(quantity(rng, most));
+    if rng.chance(25) { -packets } else { packets }
+}
+
+fn whole(packets: i64) -> Quantity {
+    Quantity::from_thousandths(packets * 1_000)
 }
 
 fn run_seed(seed: u64, with_sql: bool) -> Counts {
@@ -776,51 +1004,60 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
         };
         let active = bills_where(|s| !s.cancelled);
         let editable = bills_where(|s| !s.cancelled && !s.crates);
+        let sold_only =
+            bills_where(|s| !s.cancelled && !s.crates && s.lines.iter().all(|l| l.pieces > 0));
         let cancelled = bills_where(|s| s.cancelled);
         let date: BillDate = rng.pick(DATES).parse().unwrap();
         let what = match rng.below(112) {
             0..=44 => {
                 next_draft += 1;
                 let draft = DraftId::new(next_draft);
-                let lines: Vec<(u64, u32)> = (0..=rng.below(3))
-                    .map(|_| (*rng.pick(&[LIME, SODA]), quantity(&mut rng, 8)))
+                let lines: Vec<(u64, i64)> = (0..=rng.below(3))
+                    .map(|_| (*rng.pick(&[LIME, SODA]), either_way(&mut rng, 8)))
                     .collect();
                 let row = rng.chance(30).then(|| {
                     let &(name, rate, components) = rng.pick(CRATES);
-                    (name, rate, quantity(&mut rng, 2), components)
+                    (name, rate, either_way(&mut rng, 2), components)
                 });
+                let contents = row.map_or_else(Vec::new, |row| counted(row.3));
                 let rows: Vec<_> = row
                     .iter()
-                    .map(|&(name, rate, crates, components)| (Some(name), rate, crates, components))
+                    .map(|&(name, rate, crates, _)| {
+                        (Some(name), rate, whole(crates), contents.as_slice())
+                    })
                     .collect();
-                let intent = mixed_sale(
+                let billed: Vec<_> = lines.iter().map(|&(p, q)| (p, whole(q))).collect();
+                let intent = part_sale(
                     &core,
                     &Bill {
                         draft: next_draft,
                         to: For::Customer(*rng.pick(&[CUSTOMER, MARKET])),
-                        lines: &lines,
-                        date: "2025-03-02",
+                        lines: &[],
+                        date: &date.to_string(),
                         paid: 0,
                         loading: 0,
                     },
+                    &billed,
                     &rows,
                 );
-                let pack = |product: u64| model.items[&product].pack;
-                let mut demands: Vec<(u64, u32)> =
+                let pack = |product: u64| i64::from(model.items[&product].pack);
+                let mut demands: Vec<(u64, i64)> =
                     lines.iter().map(|&(p, q)| (p, q * pack(p))).collect();
                 if let Some((_, _, crates, components)) = row {
                     for &(p, q, piece) in components {
-                        demands.push((p, q * crates * if piece { 1 } else { pack(p) }));
+                        let each = i64::from(q) * if piece { 1 } else { pack(p) };
+                        demands.push((p, each * crates));
                     }
                 }
                 accept(&mut run, role, "a bill", &intent);
-                model.post(draft, &demands, row.is_some());
+                model.post(draft, &demands, row.is_some(), date);
                 n.posts += 1;
                 n.crate_bills += usize::from(row.is_some());
+                n.returns += usize::from(demands.iter().any(|(_, pieces)| *pieces < 0));
                 "a bill"
             }
-            45..=54 if !editable.is_empty() => {
-                let draft = *rng.pick(&editable);
+            45..=54 if !sold_only.is_empty() => {
+                let draft = *rng.pick(&sold_only);
                 let lines = &model.sales[&draft].lines;
                 let packets: Vec<u32> = lines.iter().map(|_| quantity(&mut rng, 10)).collect();
                 let intent = Intent::EditSale {
@@ -838,29 +1075,29 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
             }
             55..=61 if !editable.is_empty() => {
                 let draft = *rng.pick(&editable);
-                let mut edited: Vec<(Option<usize>, u64, u32)> = model.sales[&draft]
+                let mut edited: Vec<(Option<usize>, u64, i64)> = model.sales[&draft]
                     .lines
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| (Some(i), line.product, line.pieces / line.pack))
+                    .map(|(i, line)| (Some(i), line.product, line.pieces / i64::from(line.pack)))
                     .collect();
                 if edited.len() > 1 && rng.chance(30) {
                     edited.remove(usize::try_from(rng.below(edited.len() as u64)).unwrap());
                 }
                 for line in &mut edited {
                     if rng.chance(50) {
-                        line.2 = quantity(&mut rng, 10);
+                        line.2 = either_way(&mut rng, 10);
                     }
                 }
                 if rng.chance(40) {
-                    edited.push((None, *rng.pick(&[LIME, SODA]), quantity(&mut rng, 6)));
+                    edited.push((None, *rng.pick(&[LIME, SODA]), either_way(&mut rng, 6)));
                 }
                 let fixture = run.local.fixture();
                 let (review, receipt) = fixture.current_sale(Role::Owner, draft).unwrap();
                 let edit = BillEdit {
                     revision: fixture.sale_revision(Role::Owner, draft).unwrap(),
                     customer: review.draft().customer().clone(),
-                    date: review.draft().bill_date().unwrap(),
+                    date,
                     mode: review.mode(),
                     paid: receipt.received.unwrap(),
                     loading_rate: review.loading_rate(),
@@ -868,10 +1105,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         .iter()
                         .map(|&(keep, product, packets)| EditedLine {
                             keep,
-                            line: DraftLine::new(
-                                ProductId::new(product),
-                                NonZeroU32::new(packets).unwrap(),
-                            ),
+                            line: DraftLine::new(ProductId::new(product), whole(packets)),
                             price: Money::from_minor_units(sell[&product]),
                         })
                         .collect(),
@@ -883,8 +1117,9 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     edit: Box::new(edit),
                 };
                 accept(&mut run, role, "a whole-bill edit", &intent);
-                model.edit_bill(draft, &edited);
+                model.edit_bill(draft, &edited, date);
                 n.bill_edits += 1;
+                n.returns += usize::from(edited.iter().any(|line| line.2 < 0));
                 "a whole-bill edit"
             }
             62..=71 if !active.is_empty() => {
@@ -1040,6 +1275,8 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
     }
     run.compare_effects();
     n.covered = model.covered;
+    n.resold = model.resold;
+    n.returns_moved = model.returns_moved;
     n
 }
 
@@ -1047,6 +1284,7 @@ pub(super) fn run(with_sql: bool) {
     let seeds = seeds();
     let all = seeds.len() == SEEDS.len();
     let (mut count_shorts, mut short_restores) = (0, 0);
+    let (mut resold, mut returns_moved) = (0, 0);
     for seed in seeds {
         let n = run_seed(seed, with_sql);
         if bills() >= 100 {
@@ -1062,6 +1300,7 @@ pub(super) fn run(with_sql: bool) {
                 ("small order", n.small_orders),
                 ("deleted order", n.order_deletes),
                 ("step below zero", n.below_zero),
+                ("return", n.returns),
                 ("Manager command", n.by_manager),
             ] {
                 assert!(count > 0, "seed {seed:#x}: no {what}");
@@ -1070,6 +1309,8 @@ pub(super) fn run(with_sql: bool) {
         }
         count_shorts += n.count_shorts;
         short_restores += n.short_restores;
+        resold += n.resold;
+        returns_moved += n.returns_moved;
         let sql = if with_sql {
             "core and SQL"
         } else {
@@ -1080,5 +1321,10 @@ pub(super) fn run(with_sql: bool) {
     if all && bills() >= 100 {
         assert!(count_shorts > 0, "no count below the lots");
         assert!(short_restores > 0, "no restore beyond the stock");
+        assert!(resold > 0, "no return left after its goods were sold again");
+        assert!(
+            returns_moved > 0,
+            "no return stood in a deleted order's lot"
+        );
     }
 }

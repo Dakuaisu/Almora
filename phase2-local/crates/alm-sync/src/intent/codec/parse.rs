@@ -245,7 +245,7 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
         "cratesale" => Intent::SellCrate(CrateSale {
             draft: f.num("draft")?,
             template: f.num("template")?,
-            quantity: f.num("qty")?,
+            quantity: Quantity::read_signed(f.get("qty")?)?.nonzero()?,
             customer: (f.text("customer")?, f.text("name")?),
             date: f.date("date")?,
             paid: f.money("paid")?,

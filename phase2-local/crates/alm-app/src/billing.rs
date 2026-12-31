@@ -87,7 +87,7 @@ impl crate::Trial {
             .collect();
         self.reviewed = Some(SaleIntent {
             date: draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?,
-            paid: Money::parse_rupees(&terms.paid).map_err(refusal)?,
+            paid: Money::parse_signed_rupees(&terms.paid).map_err(refusal)?,
             draft,
             prices,
             mode,
@@ -303,12 +303,7 @@ impl crate::Trial {
             .iter()
             .map(|line| line.unit_price)
             .collect();
-        let paid = Money::parse_rupees(if paid.trim().is_empty() {
-            "0"
-        } else {
-            paid.trim()
-        })
-        .map_err(|_| "Enter the amount paid in rupees.")?;
+        let paid = views::typed_payment(paid)?;
         let id = draft.id();
         let moved = self.shown_prices_moved(&draft)?;
         let intent = Intent::PostSale(SaleIntent {

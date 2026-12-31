@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use alm_core::confirmation::owner_billing::BillingDirectory;
-use alm_core::confirmation::{ConfirmationFixture, PaymentMode};
+use alm_core::confirmation::{ConfirmationFixture, PaymentMode, full_and_old};
 use alm_core::{DraftCustomer, DraftId, Money, ProductId, Role};
 
 use super::money_r;
@@ -294,16 +294,11 @@ fn totals(
         r#"<button class="pill" type="button" data-set="paid={}">Paid Full</button>"#,
         amounts.total.to_rupee_text()
     );
-    if let Some(old) = view.old {
-        let both = amounts
-            .total
-            .minor_units()
-            .saturating_add(old.minor_units())
-            .max(0);
+    if let Some(both) = view.old.and_then(|old| full_and_old(amounts.total, old)) {
         let _ = write!(
             buttons,
             r#"<button class="pill" type="button" data-set="paid={}">Full + Old</button>"#,
-            Money::from_minor_units(both).to_rupee_text()
+            both.to_rupee_text()
         );
     }
     buttons += r#"<button class="pill" type="button" data-set="paid=0">On Credit</button>"#;

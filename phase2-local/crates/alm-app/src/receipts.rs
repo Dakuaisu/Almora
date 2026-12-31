@@ -44,7 +44,7 @@ pub struct DialogTerms {
     pub note: String,
 }
 
-const AMOUNT: &str = "Enter a positive amount with up to two decimal places.";
+const AMOUNT: &str = "Enter an amount in rupees, with up to two decimals.";
 
 #[cfg(test)]
 pub fn save(
@@ -153,7 +153,8 @@ impl Trial {
 
     fn receipt_record(&mut self, terms: &Terms, note: &str) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::RecordReceipt)?;
-        let amount = Money::parse_rupees(terms.amount.trim()).map_err(|_| AMOUNT.to_owned())?;
+        let amount =
+            Money::parse_signed_rupees(terms.amount.trim()).map_err(|_| AMOUNT.to_owned())?;
         let mut scratch = self.posted.fixture.clone();
         save_noted(&mut scratch, &self.directory, role, terms, note)?;
         let intent = alm_sync::Intent::RecordReceipt {

@@ -199,7 +199,7 @@ impl OwnerPosting {
             return Err(OwnerBillingError::WalkInWithCrates);
         }
         let date = terms.date.parse().map_err(OwnerBillingError::Date)?;
-        let paid = parse_rupees(terms.paid)?;
+        let paid = parse_payment(terms.paid)?;
         let selected = draft.clone().with_bill_date(Some(date));
         super::posting::validate_bill(&selected)?;
         let existing = authority
@@ -381,7 +381,7 @@ fn save_receipt_with(
     crate::permissions::require(role, crate::permissions::Capability::RecordReceipt)
         .map_err(|_| ConfirmationError::AccessDenied)?;
     let date: BillDate = terms.date.parse().map_err(OwnerBillingError::Date)?;
-    let amount = parse_rupees(terms.amount)?;
+    let amount = parse_payment(terms.amount)?;
     let chosen = directory.customer(authority, customer)?;
     let customers = [Customer {
         id: DraftCustomerId::new(chosen.id),
@@ -408,8 +408,9 @@ const fn require_owner(role: Role) -> Result<(), ConfirmationError> {
     }
 }
 
-fn parse_rupees(text: &str) -> Result<Money, ConfirmationError> {
-    Money::parse_rupees(text).map_err(|error| match error {
+/// Paid Now or a payment: below zero is money given back (DEC-044).
+fn parse_payment(text: &str) -> Result<Money, ConfirmationError> {
+    Money::parse_signed_rupees(text).map_err(|error| match error {
         crate::RupeesError::Invalid => ConfirmationError::InvalidAmount,
         crate::RupeesError::Overflow => ConfirmationError::Overflow,
     })

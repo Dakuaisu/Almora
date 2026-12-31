@@ -34,8 +34,8 @@ pub struct CheckoutTerms {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CheckoutAmounts {
-    /// Whole packet portion retained for legacy consumers.
-    pub packets: u32,
+    /// Whole packet portion retained for legacy consumers; below zero when more came back.
+    pub packets: i64,
     pub exact_packets: PacketRatio,
     pub subtotal: Money,
     pub loading: Money,
@@ -84,7 +84,7 @@ impl Review {
                         .ok_or(ConfirmationError::InvalidDraft)?,
                 ),
             };
-            packets = packets.add(PacketRatio::of(Quantity::ONE, line.quantity(), pieces_of)?)?;
+            packets = packets.add(PacketRatio::of(Quantity::ONE, line.quantity(), pieces_of))?;
             subtotal = line
                 .quantity()
                 .amount(price)
@@ -162,13 +162,13 @@ impl Review {
                 match terms.unit {
                     SaleUnit::Case => Ok((qty, terms.product.case_price)),
                     SaleUnit::Piece => {
-                        let pack = terms.product.pack.get();
+                        let pack = i64::from(terms.product.pack.get());
                         let packets = qty
-                            .whole()
-                            .filter(|pieces| pieces.is_multiple_of(pack))
-                            .ok_or(ConfirmationError::InvalidAmount)?
-                            / pack;
-                        Ok((packets.into(), terms.product.piece_price))
+                            .whole_signed()
+                            .filter(|pieces| pieces % pack == 0)
+                            .and_then(|pieces| Quantity::from_whole(pieces / pack))
+                            .ok_or(ConfirmationError::InvalidAmount)?;
+                        Ok((packets, terms.product.piece_price))
                     }
                 }
             }

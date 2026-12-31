@@ -11,9 +11,8 @@ use alm_sync::{AuthorityError, Intent, Outcome};
 
 use crate::{Trial, refusal, views};
 
-/// A line's quantity that is no number above zero, or a rate that is no rupees.
-pub(crate) const BAD_LINE: &str =
-    "Each line needs a quantity above zero, with up to three decimals, and a rate in rupees.";
+/// A line's quantity that is no number or zero, or a rate that is no rupees.
+pub(crate) const BAD_LINE: &str = "Each line needs a quantity that is not zero, with up to three decimals, and a rate in rupees. A return is below zero, such as -2.";
 
 /// What a save made from an older copy of the bill, or at a price no longer current, reads.
 pub(crate) const STALE_EDIT: &str =
@@ -82,7 +81,7 @@ fn field<'a>(terms: &'a HashMap<String, String>, name: &str) -> Option<&'a str> 
 }
 
 fn quantity(text: &str) -> Option<Quantity> {
-    Quantity::parse_positive(text).ok()
+    crate::bill_entry::quantity(text).ok()
 }
 
 fn rupees(text: &str) -> Option<Money> {
@@ -388,9 +387,8 @@ impl Trial {
         if edit.note == copy.opened.note {
             edit.note = None;
         }
-        edit.paid = rupees(&copy.paid).ok_or_else(|| {
-            crate::field_error("edit-paid", "Enter the amount paid in rupees (0 or more).")
-        })?;
+        edit.paid = views::typed_payment(&copy.paid)
+            .map_err(|words| crate::field_error("edit-paid", words))?;
         edit.loading_rate = rupees(&copy.loading).ok_or_else(|| {
             crate::field_error(
                 "edit-loading",

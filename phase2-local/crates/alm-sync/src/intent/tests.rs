@@ -1028,13 +1028,60 @@ fn part_quantities_round_trip_and_are_sent_exactly() {
         "1x0.50@100",
         "1x.5@100",
         "1x0.0005@100",
-        "1x-1@100",
+        "1x-0@100",
+        "1x--1@100",
+        "1x-0.50@100",
         "1x0@100",
     ] {
         assert_eq!(Intent::parse(&format!("{sale}{bad}")), None, "{bad}");
     }
     // An edit queued by the version before this one has whole quantities only.
     assert_eq!(Intent::parse("edit draft=7 lines=0.5@11800"), None);
+}
+
+/// Goods and money that come back keep their sign in the request, and nothing else may have one.
+#[test]
+fn amounts_below_zero_round_trip_only_where_something_comes_back() {
+    for (text, pointers) in [
+        (
+            "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=-500 lines=1x-0.5@12050,2x-3@5900 crates=-0.5,31000,076105109101;1,2,1",
+            vec![
+                ("/lines/0/quantity", serde_json::json!("-0.5")),
+                ("/lines/1/quantity", serde_json::json!(-3)),
+                ("/crates/0/quantity", serde_json::json!("-0.5")),
+                ("/crates/0/components/0/quantity", serde_json::json!(2)),
+                ("/paid_minor", serde_json::json!(-500)),
+            ],
+        ),
+        (
+            "editbill draft=7 rev=3 customer=s:c:C billdate=2025-05-02 paid=-1 lines=1x-2@11800 keep=1",
+            vec![
+                ("/lines/0/quantity", serde_json::json!(-2)),
+                ("/paid_minor", serde_json::json!(-1)),
+            ],
+        ),
+        (
+            "cratesale draft=3 template=1 qty=-2 customer=c name=C date=2025-04-30 paid=-20000 rate=31000 items=1:2:case",
+            vec![("/quantity", serde_json::json!(-2))],
+        ),
+    ] {
+        let intent = Intent::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(intent.canonical(), text);
+        let (_, terms) = crate::wire::command(&intent);
+        for (pointer, sent) in pointers {
+            assert_eq!(terms.pointer(pointer), Some(&sent), "{pointer}: {terms}");
+        }
+    }
+    for bad in [
+        "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines= crates=1,31000,076105109101;1,-2,1",
+        "cratesale draft=3 template=1 qty=1 customer=c name=C date=2025-04-30 paid=0 rate=1 items=1:-2:case",
+        "cratesale draft=3 template=1 qty=0 customer=c name=C date=2025-04-30 paid=0 rate=1 items=1:2:case",
+        "po supplier=Depot supplierid=1 date=2025-04-30 note= lines=Soda:2:-2:3600",
+        "receive po=2 date=2025-04-30 today=2025-04-30 lines=-1:2950 remaining=6",
+        "crate id=~ name=C price=100 items=1:-2:case",
+    ] {
+        assert_eq!(Intent::parse(bad), None, "{bad}");
+    }
 }
 
 #[test]

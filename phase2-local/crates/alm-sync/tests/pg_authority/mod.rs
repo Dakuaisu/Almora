@@ -130,6 +130,7 @@ pub fn seed_shop(client: &mut Client, seed: &LocalAuthority) {
                 None => (None, None),
                 Some(LotSource::Opening) => (Some("opening"), None),
                 Some(LotSource::Count) => (Some("count"), None),
+                Some(LotSource::Return) => (Some("return"), None),
                 Some(LotSource::Receipt {
                     order,
                     line,

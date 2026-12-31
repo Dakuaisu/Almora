@@ -306,7 +306,7 @@ pub fn crate_terms(
 }
 
 /// Components as the terms carry them.
-fn counted(components: &[(u64, u32, bool)]) -> Vec<Component> {
+pub fn counted(components: &[(u64, u32, bool)]) -> Vec<Component> {
     components
         .iter()
         .map(|(product, quantity, piece)| (*product, (*quantity).into(), *piece))

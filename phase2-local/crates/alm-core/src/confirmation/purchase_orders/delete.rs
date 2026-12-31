@@ -1,7 +1,6 @@
 //! E5 (L6342-6356): the Owner deletes a purchase order, received or not. It stays in the table
 //! and the book, flagged, so ids and numbers are kept (DEC-042); its receipts leave stock.
 use super::{ConfirmationFixture, PurchaseError, PurchaseOrderId, ReceiptInventory, Role};
-use crate::DraftId;
 use crate::confirmation::LotSource;
 
 impl ConfirmationFixture {
@@ -47,15 +46,8 @@ impl ConfirmationFixture {
                 lots.push((self.catalog.lot_from(source)).ok_or(PurchaseError::Untraceable)?);
             }
         }
-        let posted = |sale: DraftId| {
-            if (self.lifecycle.get(&sale)).is_some_and(|(cancelled, _)| *cancelled) {
-                return None;
-            }
-            self.current_sales
-                .get(&sale)
-                .map(|(_, receipt, _)| receipt.invoice)
-        };
-        let catalog = (self.catalog.stage_order_delete(&lots, posted))
+        let catalog = (self.catalog)
+            .stage_order_delete(&lots, &|sale| self.bill_place(sale))
             .map_err(|_| PurchaseError::ReceiptOverflow)?;
         let epoch = if lots.is_empty() {
             self.movement_epoch

@@ -13,7 +13,8 @@ pub struct DailyMovementRow<'a> {
     pub opening: i64,
     /// PO receipts dated on the selected day, before adjustment folding.
     pub received: i64,
-    /// Active sale packets dated on the selected day, before adjustment folding.
+    /// Active sale packets dated on the selected day less what came back, before adjustment
+    /// folding.
     pub dispatched: i64,
     pub adjustment: i64,
     /// Received and positive net adjustments, shown with `+`; `None` is a dash.
@@ -55,7 +56,7 @@ struct ProductMovements {
 
 enum Movement {
     Receipt(Quantity),
-    Dispatch(u32),
+    Dispatch(i64),
     Adjustment(i64),
 }
 
@@ -84,7 +85,7 @@ impl Register {
                     .ok_or(DailyMovementError::Overflow)?;
                 return Ok(());
             }
-            Movement::Dispatch(packets) => (&mut totals.dispatched, i64::from(packets)),
+            Movement::Dispatch(packets) => (&mut totals.dispatched, packets),
             Movement::Adjustment(delta) => (&mut totals.adjustment, delta),
         };
         *bucket = bucket
@@ -151,7 +152,7 @@ impl ConfirmationFixture {
             }
             let sale = id;
             let keys = (sale, 0, 0, 0)..=(sale, usize::MAX, u64::MAX, usize::MAX);
-            let mut lines = BTreeMap::<(usize, u64), u32>::new();
+            let mut lines = BTreeMap::<(usize, u64), i64>::new();
             let lots = self
                 .catalog
                 .allocations
@@ -162,7 +163,7 @@ impl ConfirmationFixture {
                 .catalog
                 .sale_shorts(sale)
                 .into_iter()
-                .map(|((_, line, product), short)| (line, product, short.pieces));
+                .map(|((_, line, product), short)| (line, product, i64::from(short.pieces)));
             for (line, product, pieces) in lots.chain(short) {
                 let count = lines.entry((line, product)).or_default();
                 *count = count

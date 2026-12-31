@@ -82,6 +82,8 @@ impl ConfirmationFixture {
             || original.draft.lines()[0].product_id() == changes.appended_line.product_id()
             || changes.retained_price.minor_units() < 0
             || changes.appended_price.minor_units() < 0
+            // Goods come back on a whole-bill edit only.
+            || changes.appended_line.quantity().positive().is_none()
         {
             return Err(ConfirmationError::InvalidDraft);
         }
@@ -273,8 +275,8 @@ impl ConfirmationFixture {
     /// A second edit is allowed.
     ///
     /// # Errors
-    /// Denies Managers; rejects missing, cancelled or checkout bills, a line count change and
-    /// negative rates, all before mutation.
+    /// Denies Managers; rejects missing, cancelled or checkout bills, bills with returns (the
+    /// whole-bill edit takes them), a line count change and negative rates, all before mutation.
     pub fn edit_posted_lines(
         &mut self,
         role: Role,
@@ -299,6 +301,7 @@ impl ConfirmationFixture {
             || !matches!(original.payment, ProposedPayment::Named(_))
             || edits.len() != ordinary + crates.len()
             || edits.iter().any(|edit| edit.price.minor_units() < 0)
+            || original.has_returns()
         {
             return Err(ConfirmationError::InvalidDraft);
         }
@@ -372,9 +375,10 @@ impl ConfirmationFixture {
             .map(|(index, (old, new))| {
                 let held = self.catalog.line_pieces(id, index);
                 let to = super::piece_demand::kept_pieces(held, old.pieces(), new.pieces());
-                (old.product().value(), held, to)
+                let count = |pieces| u32::try_from(pieces).map_err(|_| ConfirmationError::Overflow);
+                Ok((old.product().value(), count(held)?, count(to)?))
             })
-            .collect();
+            .collect::<Result<_, ConfirmationError>>()?;
         let catalog = self.catalog.stage_line_edit(id, &moves)?;
         let movement = self
             .movement_epoch

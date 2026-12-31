@@ -179,13 +179,9 @@ impl ConfirmationFixture {
                 .catalog
                 .sale_shorts(sale)
                 .into_iter()
-                .map(|((_, _, product), short)| (product, short.pieces));
+                .map(|((_, _, product), short)| (product, i64::from(short.pieces)));
             for (product, pieces) in lots.chain(short) {
-                record(
-                    &mut totals,
-                    range,
-                    (product, date, Kind::Dispatch, i64::from(pieces)),
-                )?;
+                record(&mut totals, range, (product, date, Kind::Dispatch, pieces))?;
             }
         }
         let mut rows = Vec::new();

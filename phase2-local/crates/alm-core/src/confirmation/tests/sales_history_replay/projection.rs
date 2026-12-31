@@ -39,7 +39,7 @@ impl SaleRow {
 }
 pub(super) struct History {
     pub(super) rows: Vec<SaleRow>,
-    packets: u32,
+    packets: i64,
     tiles: [i64; 4],
     profit: Profit,
     collected: Collected,
@@ -148,7 +148,7 @@ impl History {
             .map(|row| row.bill.draft_id.value())
             .collect()
     }
-    pub(super) const fn active_packet_count(&self) -> u32 {
+    pub(super) const fn active_packet_count(&self) -> i64 {
         self.packets
     }
     pub(super) const fn tile_paise(&self) -> [i64; 4] {

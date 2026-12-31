@@ -109,8 +109,8 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
         mode: crate::confirmation::PaymentMode::Cash,
         note: "",
     };
-    // DEC-040: 200.01 on this 200.00 crate is now an advance, so a negative amount is refused.
-    assert!(sell_crate(&mut shop, &directory(), role, &terms(1, -1)).is_err());
+    // DEC-040, DEC-044: any amount may be paid or given back, so no crates is what is refused.
+    assert!(sell_crate(&mut shop, &directory(), role, &terms(0, 0)).is_err());
     assert_eq!(shop, before);
     // DEC-041: 500 crates beyond the stock post, taking stock below zero.
     let mut beyond = shop.clone();
@@ -312,7 +312,7 @@ fn manager_and_stale_serial_cannot_change_authority() {
             &directory(),
             Role::Owner,
             Some(&draft),
-            terms("-0.01")
+            terms("--0.01")
         ),
         Err(OwnerBillingError::Confirmation(
             ConfirmationError::InvalidAmount

@@ -76,10 +76,8 @@ pub(super) fn decode(
             return Err(InvalidOutput);
         }
         let product = product.parse().map_err(|_| InvalidOutput)?;
-        let quantity = quantity
-            .parse::<Quantity>()
-            .ok()
-            .and_then(Quantity::positive)
+        let quantity = Quantity::read_signed(&quantity)
+            .and_then(Quantity::nonzero)
             .ok_or(InvalidOutput)?;
         lines.push(DraftLine::new(ProductId::new(product), quantity));
     }

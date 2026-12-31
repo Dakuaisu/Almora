@@ -30,7 +30,7 @@ pub struct StockLots {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StockLotOrigin {
     pub bought: Option<super::StockQuantity>,
-    /// "Opening stock", "PO-003 · Supplier" or "Stock count".
+    /// "Opening stock", "PO-003 · Supplier", "Stock count" or "Returned goods".
     pub from: Option<String>,
 }
 
@@ -99,6 +99,7 @@ impl ConfirmationFixture {
                 from: lot.source.and_then(|source| match source {
                     super::LotSource::Opening => Some("Opening stock".to_owned()),
                     super::LotSource::Count => Some("Stock count".to_owned()),
+                    super::LotSource::Return => Some("Returned goods".to_owned()),
                     super::LotSource::Receipt { order, .. } => self.purchases.order_name(order),
                 }),
             })

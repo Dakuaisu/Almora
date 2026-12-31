@@ -53,14 +53,15 @@ impl ConfirmationFixture {
     }
 }
 
+/// What `pieces` cost, to the paisa with halves up; below zero for pieces that came back.
 pub(super) fn piece_cost(
     unit: i64,
-    pieces: u32,
+    pieces: i64,
     pack: NonZeroU32,
 ) -> Result<i64, ConfirmationError> {
     let numerator = i128::from(unit) * i128::from(pieces);
-    i64::try_from((numerator + i128::from(pack.get()) / 2) / i128::from(pack.get()))
-        .map_err(|_| ConfirmationError::Overflow)
+    let pack = i128::from(pack.get());
+    i64::try_from((numerator + pack / 2).div_euclid(pack)).map_err(|_| ConfirmationError::Overflow)
 }
 
 pub(super) struct CostFraction {
@@ -79,7 +80,7 @@ impl CostFraction {
     pub(super) fn add(
         &mut self,
         unit: i64,
-        pieces: u32,
+        pieces: i64,
         pack: NonZeroU32,
     ) -> Result<(), ConfirmationError> {
         let divisor = i128::from(pack.get());
@@ -112,22 +113,25 @@ impl CostFraction {
             .numerator
             .checked_add(self.denominator / 2)
             .ok_or(ConfirmationError::Overflow)?
-            / self.denominator;
+            .div_euclid(self.denominator);
         i64::try_from(value).map_err(|_| ConfirmationError::Overflow)
     }
 
-    pub(super) fn whole(&self) -> Result<u32, ConfirmationError> {
-        u32::try_from(self.numerator / self.denominator).map_err(|_| ConfirmationError::Overflow)
+    pub(super) fn whole(&self) -> Result<i64, ConfirmationError> {
+        i64::try_from(self.numerator / self.denominator).map_err(|_| ConfirmationError::Overflow)
     }
 
+    /// The exact cost of `pieces` moved, whichever way they went.
     pub(super) const fn basis(&self, pieces: u32) -> (i128, i128, u32) {
         (self.numerator, self.denominator, pieces)
     }
 }
 
+/// The cost of `pieces` at the line's exact unit cost, to the paisa with halves up; below zero
+/// for a line whose pieces came back.
 pub(super) fn scaled_basis(
     basis: (i128, i128, u32),
-    pieces: u32,
+    pieces: i64,
 ) -> Result<i64, ConfirmationError> {
     let (numerator, denominator, original) = basis;
     let denominator = denominator
@@ -140,7 +144,7 @@ pub(super) fn scaled_basis(
         .checked_mul(i128::from(pieces))
         .and_then(|value| value.checked_add(denominator / 2))
         .ok_or(ConfirmationError::Overflow)?;
-    i64::try_from(numerator / denominator).map_err(|_| ConfirmationError::Overflow)
+    i64::try_from(numerator.div_euclid(denominator)).map_err(|_| ConfirmationError::Overflow)
 }
 
 #[cfg(feature = "demo-fixture")]
@@ -252,7 +256,7 @@ impl Catalog {
                 if product_id == id.value() {
                     allocation.0 = allocation
                         .0
-                        .checked_mul(pack.get())
+                        .checked_mul(i64::from(pack.get()))
                         .ok_or(ConfirmationError::Overflow)?;
                 }
             }
@@ -304,7 +308,7 @@ impl Catalog {
 mod tests {
     use std::num::NonZeroU32;
 
-    use super::{CostFraction, scaled_basis};
+    use super::{CostFraction, piece_cost, scaled_basis};
 
     #[test]
     fn fifo_fraction_rounds_after_lot_costs_are_summed() {
@@ -322,5 +326,17 @@ mod tests {
         fraction.add(100, 1, NonZeroU32::new(3).unwrap()).unwrap();
         assert_eq!(scaled_basis(fraction.basis(1), 2).unwrap(), 67);
         assert_eq!(scaled_basis(fraction.basis(1), 3).unwrap(), 100);
+    }
+
+    #[test]
+    fn a_cost_below_zero_rounds_halves_up() {
+        let two = NonZeroU32::new(2).unwrap();
+        assert_eq!(piece_cost(3, 1, two).unwrap(), 2);
+        assert_eq!(piece_cost(3, -1, two).unwrap(), -1);
+        assert_eq!(piece_cost(100, -1, NonZeroU32::new(3).unwrap()), Ok(-33));
+        let mut fraction = CostFraction::zero();
+        fraction.add(3, 1, two).unwrap();
+        assert_eq!(scaled_basis(fraction.basis(1), -1).unwrap(), -1);
+        assert_eq!(scaled_basis(fraction.basis(1), -2).unwrap(), -3);
     }
 }

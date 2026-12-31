@@ -322,7 +322,7 @@ impl ConfirmationFixture {
         let quantity = if line.quantity.trim().is_empty() {
             Quantity::ZERO
         } else {
-            Quantity::parse(&line.quantity).map_err(|_| GstBillError::InvalidAmount)?
+            Quantity::parse_signed(&line.quantity).map_err(|_| GstBillError::InvalidAmount)?
         };
         super::check_unit(unit, quantity)?;
         Ok(GstBillLineInput {

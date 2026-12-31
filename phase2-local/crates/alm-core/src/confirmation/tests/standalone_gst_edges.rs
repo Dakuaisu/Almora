@@ -108,6 +108,47 @@ fn standalone_gst_view_calculates_from_saved_amount_and_rate() {
     assert_eq!(emitted[0].record.lines[0].quantity, 2);
 }
 
+/// A line that came back (`+li.qty` below zero, L5700, L5773) takes its amount and its tax off the
+/// invoice, halves up; its rate stays zero or more, also in a record another device built.
+#[test]
+fn standalone_gst_takes_a_quantity_below_zero_and_no_rate_below_zero() {
+    let mut fixture = gst_invoice::fixture(3_000);
+    let back = |rate: i64| GstBillLineInput {
+        quantity: crate::Quantity::parse_signed("-2.5").unwrap(),
+        inclusive_rate: Money::from_minor_units(rate),
+        packet_qty: 4,
+        ..WATER
+    };
+    let lines = [WATER, back(1_001)];
+    let form = fixture.gst_bill_form(Role::Owner, &gst_draft(&lines));
+    // −2.5 × ₹10.01 = −₹25.025 → −₹25.02; ₹105 − ₹25.02 = ₹79.98 at 5%, rounded to ₹80.
+    assert_eq!(amounts(form.unwrap()), [7_617, 190, 190, 0, 8_000]);
+    let mut invoice = None;
+    let mut keep = |saved: &GstBillInvoice| invoice = Some(saved.clone());
+    let alone = [back(1_001)];
+    fixture
+        .save_gst_bill(Role::Owner, &gst_draft(&alone), &mut keep)
+        .unwrap();
+    let invoice = invoice.unwrap();
+    assert_eq!(invoice.record.lines[0].amount.minor_units(), -2_502);
+    assert_eq!(invoice.totals.total.minor_units(), -2_500);
+    assert_eq!(invoice.totals.round_off.minor_units(), 2);
+    let printed = invoice.lines().unwrap();
+    assert_eq!(printed[0].quantity.to_string(), "-2.5");
+    assert_eq!(printed[0].pieces.unwrap().to_string(), "-10");
+    assert_eq!(invoice.total_quantity().unwrap().to_string(), "-2.5");
+    let text = invoice.record.to_record_text().unwrap();
+    assert_eq!(GstBill::from_record_text(&text), Ok(invoice.record.clone()));
+
+    let below = [back(-1_001)];
+    let refused = fixture.save_gst_bill(Role::Owner, &gst_draft(&below), &mut |_| {});
+    assert_eq!(refused, Err(GstBillError::InvalidAmount));
+    let mut record = invoice.record;
+    record.lines[0].inclusive_rate = Money::from_minor_units(-1);
+    let refused = fixture.put_gst_bill_record(Role::Owner, record);
+    assert_eq!(refused, Err(GstBillError::InvalidAmount));
+}
+
 /// DEC-044 on an invoice, which moves no stock: a case may be a part one whatever its pack, as
 /// `+li.qty` allows (L5773); its amount is to the paisa, halves up; pieces are whole.
 #[test]

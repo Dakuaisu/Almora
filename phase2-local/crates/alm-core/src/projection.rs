@@ -23,7 +23,8 @@ pub struct ProjectedSale {
     /// Item names, for the Sales search.
     pub items: Vec<String>,
     pub lines: u32,
-    pub packets: u32,
+    /// The bill's whole packets, below zero when more came back than went out.
+    pub packets: i64,
     pub total: Money,
     pub paid: Money,
     /// `online`, and `credit` on a Credit bill, in the rows; cash in rows from before them.
@@ -294,7 +295,7 @@ pub struct SalesView<'a> {
     pub bills: usize,
     pub cancelled: usize,
     pub sales: Money,
-    pub packets: u32,
+    pub packets: i64,
     pub bill_paid: Money,
     pub receipt_paid: Money,
     pub total_collected: Money,

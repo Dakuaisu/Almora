@@ -61,6 +61,11 @@ fn quantity(value: &Value) -> R<Quantity> {
     Quantity::from_json(value).ok_or(BookFormatError)
 }
 
+/// A bill line's quantity; below zero, goods that came back (DEC-044).
+fn billed(value: &Value) -> R<Quantity> {
+    Quantity::from_signed_json(value).ok_or(BookFormatError)
+}
+
 fn signed(value: &Value) -> i64 {
     value
         .as_i64()
@@ -161,7 +166,8 @@ fn label(d: &Value) -> R<crate::confirmation::ProductLabel> {
 }
 
 /// A lot row: its date, packets, cost, pieces and pack, then the pieces first put in it and where
-/// it came from when either is known (`"opening"`, `"count"`, or `[order, line, receipt]`).
+/// it came from when either is known (`"opening"`, `"count"`, `"return"`, or
+/// `[order, line, receipt]`).
 fn encode_lot(l: &BookLot) -> Value {
     let mut row = json!([
         od(l.date),
@@ -178,6 +184,7 @@ fn encode_lot(l: &BookLot) -> Value {
             None => Value::Null,
             Some(LotSource::Opening) => json!("opening"),
             Some(LotSource::Count) => json!("count"),
+            Some(LotSource::Return) => json!("return"),
             Some(LotSource::Receipt {
                 order,
                 line,
@@ -193,6 +200,7 @@ fn lot_source(value: &Value) -> R<Option<LotSource>> {
         Value::Null => None,
         Value::String(kind) if kind == "opening" => Some(LotSource::Opening),
         Value::String(kind) if kind == "count" => Some(LotSource::Count),
+        Value::String(kind) if kind == "return" => Some(LotSource::Return),
         Value::Array(cells) if cells.len() == 3 => Some(LotSource::Receipt {
             order: cells[0].as_u64().ok_or(BookFormatError)?,
             line: small(&cells[1])?,
@@ -382,7 +390,7 @@ fn encode_sale(s: &BookSale) -> Value {
 
 fn decode_crate_row(c: &Value) -> R<BookCrateRow> {
     Ok(BookCrateRow {
-        quantity: quantity(&c["quantity"])?,
+        quantity: billed(&c["quantity"])?,
         components: rows(&c["components"], |x| {
             Ok((number(&x[0]), quantity(&x[1])?, flag(&x[2])))
         })?,
@@ -420,7 +428,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
         lines: rows(&r["lines"], |l| {
             Ok(BookSaleLine {
                 product: number(&l[0]),
-                quantity: quantity(&l[1])?,
+                quantity: billed(&l[1])?,
                 piece: flag(&l[2]),
             })
         })?,
@@ -461,7 +469,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
             (false, false) => PaymentMode::Cash,
             (true, true) => return Err(BookFormatError),
         },
-        quantity: small(&r["quantity"])?,
+        quantity: signed(&r["quantity"]),
         total: money(&r["total"]),
         received: opt_money(&r["received"]),
         due: opt_money(&r["due"]),
@@ -486,9 +494,9 @@ fn decode_sale(r: &Value) -> R<BookSale> {
                 line: number(&a[0]),
                 product: number(&a[1]),
                 lot: number(&a[2]),
-                quantity: small(&a[3])?,
+                quantity: signed(&a[3]),
                 cost: opt_money(&a[4]),
-                piece_qty: opt_small(&a[5])?.unwrap_or(small(&a[3])?),
+                piece_qty: opt_signed(&a[5]).unwrap_or_else(|| signed(&a[3])),
                 pack_size: opt_small(&a[6])?.unwrap_or(1),
                 cost_basis: basis(&a[7])?,
             })
@@ -726,7 +734,7 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
                 allocation.pack_size = pack;
                 allocation.piece_qty = allocation
                     .quantity
-                    .checked_mul(pack)
+                    .checked_mul(i64::from(pack))
                     .ok_or(BookFormatError)?;
             }
         }
@@ -970,6 +978,7 @@ mod tests {
             (json!(null), None),
             (json!("opening"), Some(LotSource::Opening)),
             (json!("count"), Some(LotSource::Count)),
+            (json!("return"), Some(LotSource::Return)),
             (
                 json!([2, 0, 1]),
                 Some(LotSource::Receipt {

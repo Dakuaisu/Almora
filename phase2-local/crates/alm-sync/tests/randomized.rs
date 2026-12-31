@@ -1,13 +1,13 @@
 //! Randomized consistency check: seeded bills mixing item lines, crates (Case and Piece
-//! components; several crate rows with no item line among them), loading charges and payments,
-//! with line edits, whole-bill edits (lines, crate rows, customer, date, mode, payment and
-//! loading; some from a stale copy), cancels with and without a Reason, restores of any bill and
-//! receipts, each sent by the Owner or (DEC-034) a Manager, run through the core's
-//! `LocalAuthority` always and through the dev Postgres authority when `ALM_PG_URL` is set. Every
-//! step's outcome must match, the effects are compared every `COMPARE_EVERY` steps and at the
-//! end, every posted or edited bill's total must be its rows plus its loading charge (New Bill
-//! pricing, the receipt, the projection and the bill preview alike), and every piece and its
-//! cost stays in a lot or with an active bill.
+//! components; several crate rows with no item line among them), goods that come back and money
+//! given back (DEC-044), loading charges and payments, with line edits, whole-bill edits (lines,
+//! crate rows, customer, date, mode, payment and loading; some from a stale copy), cancels with
+//! and without a Reason, restores of any bill and receipts, each sent by the Owner or (DEC-034) a
+//! Manager, run through the core's `LocalAuthority` always and through the dev Postgres authority
+//! when `ALM_PG_URL` is set. Every step's outcome must match, the effects are compared every
+//! `COMPARE_EVERY` steps and at the end, every posted or edited bill's total must be its rows
+//! plus its loading charge (New Bill pricing, the receipt, the projection and the bill preview
+//! alike), and every piece and its cost stays in a lot or with an active bill.
 //!
 //! Replay one case: `ALM_RANDOM_SEED=<seed> ALM_RANDOM_BILLS=<n> cargo test -p alm-sync --test
 //! randomized`; a failure prints its seed and step.
@@ -74,11 +74,6 @@ impl Rng {
 
 type Components = Vec<Component>;
 
-/// `quantity` in thousandths, for sums of its own.
-fn thousandths(quantity: Quantity) -> u64 {
-    u64::try_from(quantity.thousandths()).unwrap()
-}
-
 /// `quantity × rate`, half up to the paisa.
 fn amount(quantity: Quantity, rate: i64) -> i64 {
     (quantity.thousandths() * rate + 500).div_euclid(1_000)
@@ -91,10 +86,30 @@ fn quantity(rng: &mut Rng, most: u64, halves: bool) -> Quantity {
     Quantity::from_thousandths(whole + half)
 }
 
+/// [`quantity`], one in six below zero: goods that come back (DEC-044).
+fn either_way(rng: &mut Rng, most: u64, halves: bool) -> Quantity {
+    let sold = quantity(rng, most, halves);
+    if rng.chance(16) {
+        Quantity::from_thousandths(-sold.thousandths())
+    } else {
+        sold
+    }
+}
+
+/// An amount paid between nothing and `total`, or now and then money given back all the same.
+fn some_of(rng: &mut Rng, total: i64) -> i64 {
+    let part = i64::try_from(rng.below(total.unsigned_abs() + 1)).unwrap();
+    if rng.chance(5) {
+        -1 - part
+    } else {
+        part * total.signum()
+    }
+}
+
 /// Whether half a crate of `components` splits no piece.
 fn halved(components: &[Component]) -> bool {
     components.iter().all(|(product, quantity, piece)| {
-        (thousandths(*quantity) * u64::from(size(*product, *piece))).is_multiple_of(2_000)
+        quantity.thousandths() * i64::from(size(*product, *piece)) % 2_000 == 0
     })
 }
 
@@ -132,25 +147,35 @@ fn pack(product: u64, piece: bool) -> u32 {
 }
 
 impl Posted {
-    /// Half-packets for loading; this fixture has only pack sizes one and two.
-    fn half_packets(&self) -> u64 {
-        let mut packets: u64 = self.lines.iter().map(|l| thousandths(l.1) / 500).sum();
+    /// Half-packets for loading, what came back below zero; this fixture has only pack sizes one
+    /// and two.
+    fn half_packets(&self) -> i64 {
+        let mut packets: i64 = self.lines.iter().map(|l| l.1.thousandths() / 500).sum();
         for (_, _, crates, components) in &self.crates {
             for (product, qty, piece) in components {
-                let demand = thousandths(*qty) * thousandths(*crates);
-                let pack = u64::from(pack(*product, *piece));
-                packets += demand / 500_000 / pack;
+                let demand = qty.thousandths() * crates.thousandths();
+                packets += demand / 500_000 / i64::from(pack(*product, *piece));
             }
         }
         packets
     }
 
+    /// The loading on them, half up to the paisa.
+    fn loading_total(&self) -> i64 {
+        (self.half_packets() * self.loading + 1).div_euclid(2)
+    }
+
     /// Rows plus loading: `Σ qty × rate + Σ crates × rate + packets × loading`.
-    fn total(&self) -> Option<i64> {
-        let rows: i64 = self.lines.iter().map(|l| amount(l.1, l.2)).sum::<i64>()
-            + self.crates.iter().map(|c| amount(c.2, c.1)).sum::<i64>();
-        let half_packets = i64::try_from(self.half_packets()).ok()?;
-        Some(rows + (half_packets * self.loading + 1) / 2)
+    fn total(&self) -> i64 {
+        self.lines.iter().map(|l| amount(l.1, l.2)).sum::<i64>()
+            + self.crates.iter().map(|c| amount(c.2, c.1)).sum::<i64>()
+            + self.loading_total()
+    }
+
+    /// Whether anything on it came back.
+    fn returned(&self) -> bool {
+        let mut rows = (self.lines.iter().map(|l| l.1)).chain(self.crates.iter().map(|c| c.2));
+        rows.any(|quantity| quantity < Quantity::ZERO)
     }
 }
 
@@ -160,7 +185,7 @@ struct Run {
     local: LocalAuthority,
     pg: Option<PgAuthority>,
     /// Every piece and its cost once the goods are received: no step changes them after.
-    held: Option<BTreeMap<u64, (u64, i64)>>,
+    held: Option<BTreeMap<u64, (i64, i64)>>,
 }
 
 impl Run {
@@ -203,23 +228,23 @@ impl Run {
 
     /// Per product: every piece in a lot or held by an active bill, and the value of the pieces
     /// of known cost, each at its lot's cost (scaled by 12 so pieces of a pack of two are whole).
-    fn holdings(&self) -> BTreeMap<u64, (u64, i64)> {
+    fn holdings(&self) -> BTreeMap<u64, (i64, i64)> {
         let book = self
             .local
             .fixture()
             .owner_book(Role::Owner, &ManualCashBook::default())
             .expect("owner book");
-        let mut out = BTreeMap::<u64, (u64, i64)>::new();
+        let mut out = BTreeMap::<u64, (i64, i64)>::new();
         let lots: BTreeMap<u64, _> = book.products.iter().map(|p| (p.id, &p.lots)).collect();
-        let mut add = |product: u64, lot: &alm_core::projection::book::BookLot, pieces: u32| {
+        let mut add = |product: u64, lot: &alm_core::projection::book::BookLot, pieces: i64| {
             let entry = out.entry(product).or_default();
-            entry.0 += u64::from(pieces);
-            entry.1 += lot.unit_cost.map_or(0, Money::minor_units) * i64::from(pieces) * 12
+            entry.0 += pieces;
+            entry.1 += lot.unit_cost.map_or(0, Money::minor_units) * pieces * 12
                 / i64::from(lot.pack_size);
         };
         for (product, lots) in &lots {
             for lot in lots.iter() {
-                add(*product, lot, lot.piece_qty);
+                add(*product, lot, lot.piece_qty.into());
             }
         }
         for sale in book.sales.iter().filter(|s| !s.cancelled) {
@@ -252,7 +277,7 @@ impl Run {
     }
 
     /// The lots bill `draft` holds pieces from, with their pieces.
-    fn lots_of(&self, draft: DraftId) -> Vec<(u64, u64, u32)> {
+    fn lots_of(&self, draft: DraftId) -> Vec<(u64, u64, i64)> {
         self.local
             .fixture()
             .owner_book(Role::Owner, &ManualCashBook::default())
@@ -280,9 +305,7 @@ impl Run {
     /// The step 1 invariant for one bill: the receipt, the projection row and the bill
     /// preview all show its rows plus its loading charge.
     fn check_total(&self, draft: DraftId, bill: &Posted, receipt: Option<Money>) {
-        let Some(expected) = bill.total() else {
-            self.fail(&format!("bill {draft} total overflow"))
-        };
+        let expected = bill.total();
         if let Some(total) = receipt
             && total.minor_units() != expected
         {
@@ -358,7 +381,7 @@ fn whole_bill_edit(
         if rng.chance(40) {
             let product = edited.line.product_id();
             let halves = product.value() == SODA;
-            edited.line = alm_core::DraftLine::new(product, quantity(rng, 6, halves));
+            edited.line = alm_core::DraftLine::new(product, either_way(rng, 6, halves));
         }
         if rng.chance(20) {
             edited.price = Money::from_minor_units(edited.price.minor_units() + 50);
@@ -370,7 +393,7 @@ fn whole_bill_edit(
             keep: None,
             line: alm_core::DraftLine::new(
                 ProductId::new(product),
-                quantity(rng, 4, product == SODA),
+                either_way(rng, 4, product == SODA),
             ),
             price: Money::from_minor_units(sell[&product]),
         });
@@ -391,12 +414,12 @@ fn whole_bill_edit(
     for edited in &mut crates {
         if rng.chance(40) {
             let halves = halved(&components_as_sent(&edited.row));
-            edited.row = edited.row.with_quantity(quantity(rng, 3, halves));
+            edited.row = edited.row.with_quantity(either_way(rng, 3, halves));
         }
     }
     if rng.chance(30) {
         let template = rng.pick(templates);
-        let quantity = quantity(rng, 2, halved(&template.components));
+        let quantity = either_way(rng, 2, halved(&template.components));
         crates.push(EditedCrate {
             keep: None,
             row: alm_core::CrateRow::new(quantity, components_of(&template.components)).with_price(
@@ -441,7 +464,7 @@ fn whole_bill_edit(
             .collect(),
         loading,
     };
-    let total = u64::try_from(edited.total()?).unwrap_or(0);
+    let total = edited.total();
     let customer = *rng.pick(&[CUSTOMER, MARKET]);
     let stale = revision > 0 && rng.chance(16);
     if stale {
@@ -455,7 +478,7 @@ fn whole_bill_edit(
         },
         date: rng.pick(DATES).parse().unwrap(),
         mode: *rng.pick(&[PaymentMode::Cash, PaymentMode::Online, PaymentMode::Credit]),
-        paid: Money::from_minor_units(i64::try_from(rng.below(total + 500)).unwrap()),
+        paid: Money::from_minor_units(some_of(rng, total + 500 * total.signum())),
         loading_rate: Money::from_minor_units(loading),
         lines,
         crates,
@@ -585,6 +608,10 @@ struct Counts {
     moved_restores: usize,
     restores: usize,
     receipts: usize,
+    /// Bills posted or edited with goods that came back, and money given back on a bill or as a
+    /// payment (DEC-044).
+    returns: usize,
+    given_back: usize,
     /// Commands a Manager sent that committed (DEC-034).
     by_manager: usize,
     steps: usize,
@@ -620,7 +647,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 let lines: Vec<(u64, Quantity, i64)> = (0..rng.below(4))
                     .map(|_| {
                         let p = *rng.pick(&[LIME, SODA]);
-                        (p, quantity(&mut rng, 6, p == SODA), sell[&p])
+                        (p, either_way(&mut rng, 6, p == SODA), sell[&p])
                     })
                     .collect();
                 let crates: Vec<&Template> =
@@ -638,16 +665,16 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                             (
                                 t.name.to_owned(),
                                 t.price,
-                                quantity(&mut rng, 3, halved(&t.components)),
+                                either_way(&mut rng, 3, halved(&t.components)),
                                 t.components.clone(),
                             )
                         })
                         .collect(),
                     loading,
                 };
-                let total = bill.total().unwrap_or(0);
-                let paid = if total > 0 && rng.chance(70) {
-                    i64::try_from(rng.below(u64::try_from(total).unwrap() + 1)).unwrap()
+                let total = bill.total();
+                let paid = if total != 0 && rng.chance(70) {
+                    some_of(&mut rng, total)
                 } else {
                     0
                 };
@@ -695,14 +722,16 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 }
                 let result = run.submit_as(role, &intent);
                 if !single
-                    && bill.half_packets() % 2 == 1
+                    && bill.half_packets() % 2 != 0
                     && !matches!(result, Ok(Outcome::Sale(_)))
                 {
                     run.fail(&format!("loose-piece bill rejected: {result:?}"));
                 }
                 if let Ok(Outcome::Sale(receipt)) = result {
                     n.posted += 1;
-                    n.loose += usize::from(bill.half_packets() % 2 == 1);
+                    n.loose += usize::from(bill.half_packets() % 2 != 0);
+                    n.returns += usize::from(bill.returned());
+                    n.given_back += usize::from(paid < 0);
                     n.by_manager += manager;
                     if lines.is_empty() && bill.crates.len() > 1 {
                         n.crate_only += 1;
@@ -740,6 +769,9 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     .submit_as(role, &Intent::EditSale { draft, lines })
                     .is_ok()
                 {
+                    if bill.returned() {
+                        run.fail("a line-only edit of a bill with a return");
+                    }
                     n.edits += 1;
                     n.by_manager += manager;
                     run.check_total(draft, &edited, None);
@@ -758,6 +790,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 match result {
                     Ok(Outcome::Sale(receipt)) if !stale => {
                         n.bill_edits += 1;
+                        n.returns += usize::from(edited.returned());
                         n.by_manager += manager;
                         run.check_total(draft, &edited, Some(receipt.total));
                         posted[index].1 = edited;
@@ -799,7 +832,10 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
             }
             _ => {
                 let customer = rng.pick(&[CUSTOMER, MARKET]).0;
-                let amount = 100 + i64::try_from(rng.below(5_000)).unwrap();
+                let mut amount = 100 + i64::try_from(rng.below(5_000)).unwrap();
+                if rng.chance(20) {
+                    amount = -amount;
+                }
                 let date = rng.pick(DATES);
                 let online = rng.chance(50);
                 if run
@@ -808,6 +844,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 {
                     n.by_manager += manager;
                     n.receipts += 1;
+                    n.given_back += usize::from(amount < 0);
                 }
             }
         }
@@ -819,7 +856,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
     let sales = run.owner().sales;
     for (draft, bill) in &posted {
         let row = sales.iter().find(|s| s.draft_id == *draft).unwrap();
-        if Some(row.total.minor_units()) != bill.total() {
+        if row.total.minor_units() != bill.total() {
             run.fail(&format!("projection total of {draft}: {:?}", row.total));
         }
     }
@@ -843,10 +880,8 @@ fn new_bill_invariant(run: &Run, draft: &alm_core::ProvisionalDraft, bill: &Post
         .map(|l| l.amount.minor_units())
         .chain(pricing.crates.iter().map(|c| c.amount.minor_units()))
         .sum();
-    let half_packets = bill.half_packets();
-    let loading = (i64::try_from(half_packets).unwrap() * bill.loading + 1) / 2;
     if rows != pricing.items_total.minor_units()
-        || pricing.loading.minor_units() != loading
+        || pricing.loading.minor_units() != bill.loading_total()
         || pricing.total.minor_units() != rows + pricing.loading.minor_units()
     {
         run.fail(&format!(
@@ -902,6 +937,8 @@ fn run_bills(with_sql: bool) {
                 ("whole-bill edit", n.bill_edits),
                 ("stale edit", n.stale_edits),
                 ("cancel Reason", n.reasons),
+                ("return", n.returns),
+                ("money given back", n.given_back),
             ] {
                 assert!(count > 0, "seed {seed:#x}: no {what}");
             }

@@ -127,10 +127,16 @@ fn words(mut n: u64) -> String {
     text.trim().to_owned()
 }
 
-/// `rupeesWords` (L4864-4870).
+/// `rupeesWords` (L4864-4870). The HTML has no words below zero (it prints "undefined"), so a
+/// credit is the amount after "Minus".
 pub(super) fn rupees_words(money: Money) -> String {
     let minor = money.minor_units().unsigned_abs();
-    let mut text = format!("INR {}", words(minor / 100));
+    let sign = if money.minor_units() < 0 {
+        "Minus "
+    } else {
+        ""
+    };
+    let mut text = format!("INR {sign}{}", words(minor / 100));
     if !minor.is_multiple_of(100) {
         text += &format!(" and {} paise", words(minor % 100));
     }
@@ -154,6 +160,11 @@ mod tests {
         assert_eq!(
             rupees_words(Money::from_minor_units(12_525_050)),
             "INR One Lakh Twenty Five Thousand Two Hundred Fifty and Fifty paise Only"
+        );
+        assert_eq!(inr(Money::from_minor_units(-50_005)), "-500.05");
+        assert_eq!(
+            rupees_words(Money::from_minor_units(-50_005)),
+            "INR Minus Five Hundred and Five paise Only"
         );
         assert_eq!(esc("<a & \"b\">"), "&lt;a &amp; &quot;b&quot;&gt;");
     }

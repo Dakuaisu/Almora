@@ -39,6 +39,17 @@ pub fn paid_text(paid: Money) -> String {
     }
 }
 
+/// Paid Now as typed: a cleared box is 0 (`+draft.paid || 0`), and money given back is below zero.
+///
+/// # Errors
+/// What to say when it is no amount in rupees.
+pub fn typed_payment(paid: &str) -> Result<Money, &'static str> {
+    match paid.trim() {
+        "" => Ok(Money::from_minor_units(0)),
+        typed => Money::parse_signed_rupees(typed).map_err(|_| "Enter the amount paid in rupees."),
+    }
+}
+
 /// The Payment Mode field of a payment form.
 pub fn payment_mode(walk_in: bool, mode: PaymentMode) -> String {
     format!(
@@ -121,7 +132,7 @@ pub fn total_line(label: &str, value: &str, class: &str) -> String {
 /// amount that is not rupees counts as 0 here, as the HTML's `+draft.paid || 0`; posting still
 /// refuses it.
 pub fn payment_totals(view: &PaymentView, paid: &str) -> String {
-    let paid = Money::parse_rupees(paid).unwrap_or(Money::from_minor_units(0));
+    let paid = typed_payment(paid).unwrap_or(Money::from_minor_units(0));
     let mut html = format!(r#"<div id="{PAY_TOTALS}" class="bill-totals" aria-live="polite">"#);
     html += &total_line("Bill Amount", &money_r(view.total), "");
     // Shown when `custBalance` (whole rupees, L3829) is not 0; New Balance stays exact.

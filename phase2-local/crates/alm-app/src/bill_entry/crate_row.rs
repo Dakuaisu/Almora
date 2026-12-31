@@ -222,12 +222,7 @@ impl Trial {
             return Err(crate::refusals::NO_CUSTOMER.into());
         };
         let date = draft.bill_date().ok_or(crate::refusals::NO_BILL_DATE)?;
-        let paid = Money::parse_rupees(if paid.trim().is_empty() {
-            "0"
-        } else {
-            paid.trim()
-        })
-        .map_err(|_| "Enter the amount paid in rupees.")?;
+        let paid = crate::views::typed_payment(paid)?;
         let intent = Intent::SellCrate(CrateSale {
             draft: draft.id(),
             template: template.value(),

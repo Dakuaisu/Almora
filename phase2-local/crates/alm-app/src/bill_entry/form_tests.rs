@@ -250,7 +250,8 @@ fn an_item_picked_before_its_quantity_could_be_read_is_added_once_it_can() {
     let split = alm_core::confirmation::splits_piece("Synthetic Soda", NonZeroU32::MIN);
     for (wrong, words) in [
         ("0", crate::refusals::BAD_QUANTITY),
-        ("-1", crate::refusals::BAD_QUANTITY),
+        ("--1", crate::refusals::BAD_QUANTITY),
+        ("-", crate::refusals::BAD_QUANTITY),
         ("1.0005", crate::refusals::BAD_QUANTITY),
         ("two", crate::refusals::BAD_QUANTITY),
         ("1.5", split.as_str()),

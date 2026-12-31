@@ -320,6 +320,52 @@ fn a_draft_payment_survives_reopen_and_older_files_read_as_unpaid_in_cash() {
     assert_eq!(store.draft_payment(typed.id()).unwrap(), unpaid);
 }
 
+/// A file from before returns refused a payment below zero; the payment it held stays.
+#[test]
+fn a_return_and_its_money_survive_reopen_and_an_older_files_payment_stays() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("older.sqlite3");
+    cli_database(
+        &path,
+        "CREATE TABLE provisional_draft_paid (
+            draft_id TEXT PRIMARY KEY NOT NULL REFERENCES provisional_drafts(id),
+            paid INTEGER NOT NULL CHECK (paid >= 0),
+            mode TEXT NOT NULL CHECK (mode IN ('Cash', 'Online', 'Credit'))
+        ) STRICT;",
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("INSERT INTO provisional_draft_paid VALUES ('43', 12345, 'Online');")
+        .unwrap();
+    let mut store = SqliteDraftStore::open(&path).unwrap();
+    let back = |text| alm_core::Quantity::parse_signed(text).unwrap();
+    let mut draft = ProvisionalDraft::new(
+        DraftId::new(48),
+        vec![
+            DraftLine::new(ProductId::new(1), back("-2")),
+            DraftLine::new(ProductId::new(12), back("-0.5")).with_rate(Some(rs(5_500))),
+        ],
+    );
+    draft.add_crate_row(decode_crate_row("-0.5;2,9,0;1,2,1").unwrap());
+    let given_back = DraftPayment {
+        paid: rs(-12_345),
+        mode: PaymentMode::Cash,
+    };
+    store.save_with(&draft, Some(given_back)).unwrap();
+    drop(store);
+    let store = SqliteDraftStore::open(&path).unwrap();
+    assert_eq!(store.reopen_rows(DraftId::new(48)).unwrap(), Some(draft));
+    assert_eq!(store.payment_row(DraftId::new(48)).unwrap(), given_back);
+    let paid = DraftPayment {
+        paid: rs(12_345),
+        mode: PaymentMode::Online,
+    };
+    assert_eq!(store.payment_row(DraftId::new(43)).unwrap(), paid);
+    let nothing = "UPDATE provisional_draft_lines SET quantity = '0' WHERE draft_id = '48'";
+    store.conn.execute(nothing, []).unwrap();
+    assert!(store.reopen_rows(DraftId::new(48)).is_err(), "zero is junk");
+}
+
 #[test]
 fn a_draft_note_survives_reopen_and_older_files_read_as_without_one() {
     let scratch = Scratch::new();

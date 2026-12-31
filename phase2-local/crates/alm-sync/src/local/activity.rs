@@ -1,7 +1,8 @@
 //! The activity log: the HTML's `logAct` entries the simulated authority records for the
 //! commands it commits, with the time, device and account of the request.
-use alm_core::Role;
-use alm_core::projection::book::{ActivityRow, OwnerBook, indian_number};
+use alm_core::confirmation::manual_cashbook::CashBookAmounts;
+use alm_core::projection::book::{ActivityRow, OwnerBook, indian_number, money_r};
+use alm_core::{Money, Quantity, Role};
 
 use super::State;
 use crate::{Intent, Outcome};
@@ -23,6 +24,56 @@ fn gst(book: &OwnerBook, id: u64) -> Option<(String, bool)> {
         format!("GST {} {}", bill.number.0, bill.customer),
         bill.cancelled,
     ))
+}
+
+/// "returned ₹-500": what the rows that came back add up to; `None` when none did.
+fn returned(rows: impl Iterator<Item = (Quantity, Option<Money>)>) -> Option<String> {
+    let back: Vec<i64> = rows
+        .filter(|(quantity, _)| quantity.thousandths() < 0)
+        .map(|(_, amount)| amount.map_or(0, Money::minor_units))
+        .collect();
+    let sum = Money::from_minor_units(back.iter().sum());
+    (!back.is_empty()).then(|| format!("returned {}", money_r(sum)))
+}
+
+/// What of a bill is below zero, the goods and then the money: the total alone would not show it.
+fn bill_below_zero(state: &State, draft: alm_core::DraftId) -> String {
+    let Ok((review, receipt)) = state.fixture.current_sale(Role::Owner, draft) else {
+        return String::new();
+    };
+    let bill = review.draft();
+    let lines = (bill.lines().iter())
+        .zip(review.unit_prices())
+        .map(|(line, rate)| (line.quantity(), line.quantity().amount(*rate)));
+    let crates = bill.crate_rows().iter().map(|row| {
+        let amount = row.rate().and_then(|rate| row.quantity().amount(rate));
+        (row.quantity(), amount)
+    });
+    let paid = (receipt.received)
+        .filter(|paid| paid.minor_units() < 0)
+        .map(|paid| format!("paid {}", money_r(paid)));
+    let parts: Vec<String> = returned(lines.chain(crates))
+        .into_iter()
+        .chain(paid)
+        .collect();
+    parts.join(", ")
+}
+
+/// The amounts below zero of a Cash Book day under the names of their columns.
+fn cash_below_zero(a: &CashBookAmounts) -> Vec<String> {
+    [
+        ("Cash", a.cash),
+        ("Paytm", a.paytm),
+        ("PhonePe", a.phonepe),
+        ("Debt", a.debt),
+        ("Goods Purchase", a.goods),
+        ("Misc Expense", a.misc),
+        ("Salary", a.salary),
+    ]
+    .into_iter()
+    .filter(|(_, amount)| amount.minor_units() < 0)
+    .map(|(name, amount)| format!("{name} {}", money_r(amount)))
+    .collect()
 }
 
 /// The Stock adjust dialog's reason labels by intent code.
@@ -50,11 +101,13 @@ fn entry(
     Some(match (intent, outcome) {
         (Intent::PostSale(_) | Intent::SellCrate(_), Outcome::Sale(r)) => {
             let (subject, ..) = bill(after, r.draft)?;
-            ("bill-save", subject, Some(r.total), none())
+            let detail = bill_below_zero(after, r.draft);
+            ("bill-save", subject, Some(r.total), detail)
         }
         (Intent::EditSale { draft, .. } | Intent::EditBill { draft, .. }, Outcome::Sale(r)) => {
             let (subject, ..) = bill(after, *draft)?;
-            ("bill-edit", subject, Some(r.total), none())
+            let detail = bill_below_zero(after, *draft);
+            ("bill-edit", subject, Some(r.total), detail)
         }
         (Intent::CancelSale { draft, .. }, _) => {
             let (_, _, was) = bill(before, *draft)?;
@@ -192,17 +245,29 @@ fn entry(
             Intent::SaveGstBill { bill: text } | Intent::SaveReviewedGstBill { bill: text, .. },
             _,
         ) => {
-            let id = alm_core::confirmation::GstBill::from_record_text(text)
-                .ok()?
-                .id
-                .0;
+            let bill = alm_core::confirmation::GstBill::from_record_text(text).ok()?;
+            let id = bill.id.0;
             let existed = gst(&book(before)?, id).is_some();
             let (subject, _) = gst(&book(after)?, id)?;
+            let lines = bill.lines.iter().map(|l| (l.quantity, Some(l.amount)));
             (
                 if existed { "gst-edit" } else { "gst-save" },
                 subject,
                 None,
-                none(),
+                returned(lines).unwrap_or_default(),
+            )
+        }
+        // The HTML keeps no entry of a day; one with an amount below zero is kept (DEC-044).
+        (Intent::SaveCashDay { date, amounts, .. }, _) => {
+            let below = cash_below_zero(amounts);
+            if below.is_empty() {
+                return None;
+            }
+            (
+                "cash-day",
+                format!("Cash Book {}", date.display()),
+                None,
+                below.join(", "),
             )
         }
         (Intent::CancelGstBill { id }, _) => {

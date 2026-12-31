@@ -79,10 +79,8 @@ pub(super) fn read_bill(row: &Row<'_>) -> Result<GstBill, DraftStorageError> {
 }
 
 pub(super) fn read_line(row: &Row<'_>) -> Result<(u64, i64, GstBillLine), DraftStorageError> {
-    let quantity = required(row, 6)?
-        .parse()
-        .ok()
-        .and_then(Quantity::positive)
+    let quantity = Quantity::read_signed(&required(row, 6)?)
+        .and_then(Quantity::nonzero)
         .ok_or(DraftStorageError::InvalidOutput)?;
     let product = text(row, 3)?
         .map(|id| id.parse().map(ProductId::new))

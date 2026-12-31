@@ -121,7 +121,7 @@ fn parse_bill_edit<'a>(
         let price = Money::from_minor_units(marks.next()?.parse().ok()?);
         let mut line = DraftLine::new(
             ProductId::new(product.parse().ok()?),
-            qty.parse::<Quantity>().ok()?.positive()?,
+            Quantity::read_signed(qty)?.nonzero()?,
         );
         for mark in marks {
             line = match mark {
@@ -331,7 +331,7 @@ impl Intent {
                     let price = Money::from_minor_units(marks.next()?.parse().ok()?);
                     let mut line = DraftLine::new(
                         ProductId::new(product.parse().ok()?),
-                        qty.parse::<Quantity>().ok()?.positive()?,
+                        Quantity::read_signed(qty)?.nonzero()?,
                     );
                     for mark in marks {
                         line = match mark {

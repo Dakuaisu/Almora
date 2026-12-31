@@ -199,7 +199,7 @@ fn l10_repeated_product_dispatch_uses_dated_fifo_and_reports_allocated_cost() {
         // Then receipt, movements, remaining lots, and saved report reconcile independently.
         assert_eq!(
             (receipt.quantity, receipt.total),
-            (3 + packets, money(1000))
+            (i64::from(3 + packets), money(1000))
         );
         assert_eq!(fixture.current_sale(OWNER, SALE), Ok((&review, &receipt)));
         assert_eq!(movement(&fixture, 11), (0, 3, 0, 0, 3));

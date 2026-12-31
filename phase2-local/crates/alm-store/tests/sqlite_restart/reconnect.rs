@@ -134,7 +134,7 @@ pub(super) fn reopen_and_confirm(path: &Path) {
         Receipt {
             draft_id: SAVED_ID,
             invoice: 1,
-            quantity: QUANTITY,
+            quantity: i64::from(QUANTITY),
             total: Money::from_minor_units(720),
             received: None,
             due: None,

@@ -115,21 +115,22 @@ pub enum BookPayment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BookSaleLine {
     pub product: u64,
-    /// In the line's unit: pieces for a Piece line.
+    /// In the line's unit: pieces for a Piece line. Below zero, goods that came back.
     pub quantity: Quantity,
     /// Sold by Piece (DEC-039); books from before hold Packet lines only.
     pub piece: bool,
 }
 
-/// Packets one sale line took from one lot, and their cost when known.
+/// Packets one sale line took from one lot, and their cost when known; below zero, what its
+/// return put into the lot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BookAllocation {
     pub line: u64,
     pub product: u64,
     pub lot: u64,
-    pub quantity: u32,
+    pub quantity: i64,
     pub cost: Option<Money>,
-    pub piece_qty: u32,
+    pub piece_qty: i64,
     pub pack_size: u32,
     pub cost_basis: Option<(i128, i128, u32)>,
 }
@@ -181,7 +182,7 @@ pub struct BookSale {
     pub payment: BookPayment,
     /// `online` (and the payment's `credit`) in the rows; cash in books from before them.
     pub mode: crate::confirmation::PaymentMode,
-    pub quantity: u32,
+    pub quantity: i64,
     pub total: Money,
     pub received: Option<Money>,
     pub due: Option<Money>,
@@ -341,7 +342,7 @@ pub struct ActivityRow {
     pub account: String,
     /// `bill-save`, `bill-edit`, `bill-cancel`, `bill-restore`, `payment`, `grn`, `adjust`,
     /// `prod-delete`, `crate-save`, `crate-edit`, `crate-delete`, `gst-save`, `gst-edit`,
-    /// `gst-cancel`, `gst-delete` or `restore`.
+    /// `gst-cancel`, `gst-delete`, `cash-day` or `restore`.
     pub kind: String,
     pub subject: String,
     pub amount: Option<Money>,
@@ -374,12 +375,16 @@ pub fn money_r(value: Money) -> String {
 }
 
 impl ActivityRow {
-    /// The HTML's `logAct` message for this action.
+    /// The HTML's `logAct` message for this action; what is below zero on a bill, an invoice or a
+    /// Cash Book day follows it (DEC-044).
     pub fn message(&self) -> String {
         let amount = self.amount.map(money_r).unwrap_or_default();
         match self.kind.as_str() {
-            "bill-cancel" if !self.detail.is_empty() => {
+            "bill-save" | "bill-edit" | "bill-cancel" if !self.detail.is_empty() => {
                 format!("{} {amount} — {}", self.subject, self.detail)
+            }
+            "gst-save" | "gst-edit" | "cash-day" if !self.detail.is_empty() => {
+                format!("{} — {}", self.subject, self.detail)
             }
             "bill-save" | "bill-edit" | "bill-cancel" => format!("{} {amount}", self.subject),
             "payment" => format!("{} {amount} ({})", self.subject, self.detail),
@@ -442,6 +447,14 @@ mod tests {
         assert_eq!(
             row("bill-save", Some(36_150), "").message(),
             "#3 Synthetic Customer ₹362"
+        );
+        assert_eq!(
+            row("bill-save", Some(-36_150), "returned ₹-362, paid ₹-100").message(),
+            "#3 Synthetic Customer ₹-361 — returned ₹-362, paid ₹-100"
+        );
+        assert_eq!(
+            row("gst-edit", None, "returned ₹-100").message(),
+            "#3 Synthetic Customer — returned ₹-100"
         );
         assert_eq!(
             row("bill-restore", None, "").message(),

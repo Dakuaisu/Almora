@@ -25,7 +25,7 @@ pub(super) fn require_received_regular(
     if !(named || walk_in)
         || ((review.checkout.is_some() || !review.draft.crate_rows().is_empty())
             && !review.is_named_crate_sale())
-        || received <= 0
+        || received == 0
     {
         return Err(ConfirmationError::InvalidDraft);
     }
@@ -71,6 +71,18 @@ impl ConfirmationFixture {
     /// The Reason a cancelled bill was cancelled with.
     pub fn cancel_reason(&self, id: DraftId) -> Option<&str> {
         self.cancel_reasons.get(&id).map(String::as_str)
+    }
+
+    /// A bill's place in posting order, and whether it is live.
+    pub(super) fn bill_place(&self, id: DraftId) -> Option<(u64, bool)> {
+        let (_, receipt, _) = self.current_sales.get(&id)?;
+        let cancelled = (self.lifecycle.get(&id)).is_some_and(|(cancelled, _)| *cancelled);
+        Some((receipt.invoice, !cancelled))
+    }
+
+    /// A live bill's place in posting order; `None` for a cancelled one.
+    pub(super) fn live_place(&self, id: DraftId) -> Option<u64> {
+        (self.bill_place(id)).and_then(|(place, live)| live.then_some(place))
     }
 
     fn set_cancelled(
@@ -130,7 +142,8 @@ impl ConfirmationFixture {
             .movement_epoch
             .checked_add(1)
             .ok_or(ConfirmationError::Overflow)?;
-        let catalog = self.catalog.stage_cancellation(id, cancel)?;
+        let catalog =
+            (self.catalog).stage_cancellation(id, cancel, &|sale| self.live_place(sale))?;
         let mut sale = self
             .current_sales
             .get(&id)

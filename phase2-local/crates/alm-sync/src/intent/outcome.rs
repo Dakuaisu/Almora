@@ -36,7 +36,7 @@ impl Outcome {
                     .find(|(k, _)| *k == "draft")
                     .and_then(|(_, v)| alm_core::DraftId::parse(v).ok())?,
                 invoice: u64::try_from(num("invoice")?).ok()?,
-                quantity: u32::try_from(num("quantity")?).ok()?,
+                quantity: num("quantity")?,
                 total: Money::from_minor_units(num("total")?),
             }),
             "done" => Self::Done,

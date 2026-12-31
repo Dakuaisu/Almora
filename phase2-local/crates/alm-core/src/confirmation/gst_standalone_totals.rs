@@ -12,9 +12,6 @@ struct RawTaxable {
 
 impl RawTaxable {
     fn from_inclusive(amount: i64, rate: u32) -> Result<Self, GstBillError> {
-        if amount < 0 {
-            return Err(GstBillError::InvalidAmount);
-        }
         let numerator = amount.checked_mul(BASIS).ok_or(OVERFLOW)?;
         Ok(Self::reduced(
             i128::from(numerator),
@@ -58,22 +55,24 @@ impl RawTaxable {
         ))
     }
 
+    /// Halves up below zero too, as `Math.round`.
     fn rounded(self, parts: i128) -> Result<Money, GstBillError> {
         let denominator = self.denominator.checked_mul(parts).ok_or(OVERFLOW)?;
-        let remainder = self.numerator % denominator;
-        let rounded =
-            self.numerator / denominator + i128::from(remainder >= denominator - remainder);
+        let remainder = self.numerator.rem_euclid(denominator);
+        let rounded = self.numerator.div_euclid(denominator)
+            + i128::from(remainder >= denominator - remainder);
         i64::try_from(rounded)
             .map(Money::from_minor_units)
             .map_err(|_| OVERFLOW)
     }
 }
 
+/// Never below zero, so a denominator keeps its sign.
 const fn gcd(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a
+    a.abs()
 }
 
 impl GstBillLine {

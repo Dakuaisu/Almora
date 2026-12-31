@@ -1,13 +1,14 @@
 //! DEC-041: a bill is never refused for lack of stock. Pieces beyond the lots are short: the
 //! line holds them as a short entry, costed as `fifoCostOf` costs a shortfall (L1290-1299),
-//! and the product's stock goes below zero. Pieces that reach the lots (a receipt, a count
-//! that raises stock, or pieces a cancel or an edit gives back) cover the shortage first,
+//! and the product's stock goes below zero. Pieces that reach the lots (a receipt, a count that
+//! raises stock, a return, or pieces a cancel or an edit gives back) cover the shortage first,
 //! a count's own and then each line's oldest first; a covered piece becomes the line's piece
 //! of that lot, so a later cancel returns it there.
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use super::piece_accounting::piece_cost;
-use super::{Catalog, ConfirmationError, DraftId, Product, Short};
+use super::{AllocationState, Catalog, ConfirmationError, DraftId, Lot, Product, Short};
 
 impl Product {
     /// The shortfall's cost per packet: the last buy price, else the newest lot's rate, else 0.
@@ -23,6 +24,32 @@ impl Product {
             .rev()
             .find_map(|index| self.lots[index].unit_cost)
             .unwrap_or(0)
+    }
+}
+
+impl AllocationState {
+    /// Moves a line's pieces of one lot by `delta`, costed at the lot's rate; at zero the line
+    /// holds nothing of it.
+    pub(super) fn shift(
+        &mut self,
+        key: (DraftId, usize, u64, usize),
+        delta: i64,
+        lot: &Lot,
+    ) -> Result<(), ConfirmationError> {
+        let (pieces, cost) = self.records.get(&key).copied().unwrap_or((0, Some(0)));
+        let pieces = pieces
+            .checked_add(delta)
+            .ok_or(ConfirmationError::Overflow)?;
+        if pieces == 0 {
+            self.records.remove(&key);
+            return Ok(());
+        }
+        let cost = match (cost, lot.unit_cost) {
+            (Some(_), Some(unit)) => Some(piece_cost(unit, pieces, lot.pack)?),
+            _ => None,
+        };
+        self.records.insert(key, (pieces, cost));
+        Ok(())
     }
 }
 
@@ -104,21 +131,45 @@ impl Catalog {
                     allocations.shorts.remove(&key);
                 }
                 let lot = &item.lots[index];
-                let entry = allocations
-                    .records
-                    .entry((sale, line, product, index))
-                    .or_insert((0, Some(0)));
-                entry.0 = entry
-                    .0
-                    .checked_add(taken)
-                    .ok_or(ConfirmationError::Overflow)?;
-                entry.1 = match (entry.1, lot.unit_cost) {
-                    (Some(_), Some(unit)) => Some(piece_cost(unit, entry.0, lot.pack)?),
-                    _ => None,
-                };
+                allocations.shift((sale, line, product, index), i64::from(taken), lot)?;
             }
         }
         Ok(())
+    }
+
+    /// The shortage in the order it is covered: the count's own, then each line's, oldest first.
+    /// Each part keeps its cost per packet and pack; neighbours alike are one.
+    pub(super) fn owed(
+        &self,
+        product: u64,
+    ) -> Result<Vec<(i64, NonZeroU32, u32)>, ConfirmationError> {
+        let item = self
+            .products
+            .get(&product)
+            .ok_or(ConfirmationError::InvalidDraft)?;
+        let mut open: Vec<_> = self
+            .allocations
+            .shorts
+            .iter()
+            .filter(|((_, _, p), short)| *p == product && short.open)
+            .map(|(&(sale, line, _), short)| (short.seq, sale, line, *short))
+            .collect();
+        open.sort_unstable_by_key(|(seq, ..)| *seq);
+        let mut owed = vec![(item.short_unit(), item.pack, item.count_short)];
+        for (_, sale, line, short) in open {
+            let pack = self.line_pack(sale, line);
+            match owed.last_mut() {
+                Some(last) if (last.0, last.1) == (short.unit, pack) => {
+                    last.2 = last
+                        .2
+                        .checked_add(short.pieces)
+                        .ok_or(ConfirmationError::Overflow)?;
+                }
+                _ => owed.push((short.unit, pack, short.pieces)),
+            }
+        }
+        owed.retain(|(_, _, pieces)| *pieces != 0);
+        Ok(owed)
     }
 
     /// [`Self::settle`] for each product, in product order.

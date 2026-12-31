@@ -76,7 +76,7 @@ impl SqliteDraftStore {
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         tx.execute_batch(schema::NOTE_TABLE)?;
-        tx.execute_batch(schema::PAYMENT_TABLE)?;
+        schema::payment_table(&tx)?;
         tx.execute_batch(schema::OWNER_PENDING_TABLE)?;
         tx.commit()?;
         store.enable_wal()?;

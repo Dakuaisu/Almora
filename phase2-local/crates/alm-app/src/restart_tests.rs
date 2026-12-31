@@ -641,7 +641,7 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
                 ("rate_0", "1"),
             ]))
             .unwrap_err()
-            .contains("quantity above zero")
+            .contains("quantity that is not zero")
     );
     trial
         .send(&alm_sync::Intent::CancelSale {

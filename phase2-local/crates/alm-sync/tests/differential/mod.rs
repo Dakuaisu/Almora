@@ -20,6 +20,7 @@ use alm_sync::{
 
 use crate::pg_authority::{Lot, PgAuthority};
 
+pub mod returns;
 pub mod script;
 
 /// What one step leaves behind, read the same way from both authorities.

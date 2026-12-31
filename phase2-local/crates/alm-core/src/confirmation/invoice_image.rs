@@ -56,9 +56,13 @@ pub(super) fn crate_line(line: &EstimateRow<'_>, detail: Option<&BillImageLine>)
 
 /// `Math.round(loadAmt / loadRate * 100) / 100`, in paise: the packets the loading was charged on.
 pub(super) fn loading_packets(loading: Money, rate: Money) -> Money {
+    let (loading, rate) = (
+        i128::from(loading.minor_units()),
+        i128::from(rate.minor_units()),
+    );
     Money::from_minor_units(
-        (i128::from(loading.minor_units()) * 100 * 2 / i128::from(rate.minor_units()) + 1)
-            .div_euclid(2)
+        (loading * 200 + rate)
+            .div_euclid(rate * 2)
             .try_into()
             .unwrap_or(i64::MAX),
     )

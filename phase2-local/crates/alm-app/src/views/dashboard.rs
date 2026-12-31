@@ -414,6 +414,9 @@ fn band(
                 r#"<button class="list-link" type="button" data-action="print_open" data-q="estimate" data-id="{draft}" data-from="dashboard">#{}</button>"#,
                 invoice.map_or_else(String::new, |n| n.to_string())
             ),
+            (None, _) if row.date.is_some() => {
+                r#"<span class="muted">Money given back</span>"#.to_owned()
+            }
             (None, _) => r#"<span class="muted">Opening balance</span>"#.to_owned(),
         };
         let _ = write!(

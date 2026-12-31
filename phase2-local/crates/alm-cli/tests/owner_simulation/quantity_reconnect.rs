@@ -195,7 +195,7 @@ fn persisted_quantity_edit_invalidates_retained_owner_review_on_reconnect() {
     );
 }
 
-fn assert_review(review: &Review, packets: u32, total: Money) {
+fn assert_review(review: &Review, packets: i64, total: Money) {
     let amounts = review.amounts().unwrap();
     assert_eq!((amounts.packets, amounts.total), (packets, total));
     assert_eq!(review.unit_prices(), [PRICE]);

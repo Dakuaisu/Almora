@@ -94,28 +94,28 @@ fn book(f: &ConfirmationFixture) -> crate::projection::book::OwnerBook {
 
 /// Per product: every piece in its lots or held by an active bill, the K-scaled value of the
 /// pieces of known cost (each valued at its lot's cost) and the pieces of unknown cost.
-fn holdings(f: &ConfirmationFixture) -> BTreeMap<u64, (u64, i128, u64)> {
+fn holdings(f: &ConfirmationFixture) -> BTreeMap<u64, (i64, i128, i64)> {
     let book = book(f);
-    let mut out = BTreeMap::<u64, (u64, i128, u64)>::new();
+    let mut out = BTreeMap::<u64, (i64, i128, i64)>::new();
     let lots: BTreeMap<u64, &[crate::projection::book::BookLot]> = book
         .products
         .iter()
         .map(|p| (p.id, p.lots.as_slice()))
         .collect();
-    let mut add = |product: u64, lot: &crate::projection::book::BookLot, pieces: u32| {
+    let mut add = |product: u64, lot: &crate::projection::book::BookLot, pieces: i64| {
         let entry = out.entry(product).or_default();
-        entry.0 += u64::from(pieces);
+        entry.0 += pieces;
         match lot.unit_cost {
             Some(unit) => {
                 entry.1 += i128::from(unit.minor_units()) * i128::from(pieces) * K
                     / i128::from(lot.pack_size);
             }
-            None => entry.2 += u64::from(pieces),
+            None => entry.2 += pieces,
         }
     };
     for (&product, lots) in &lots {
         for lot in *lots {
-            add(product, lot, lot.piece_qty);
+            add(product, lot, i64::from(lot.piece_qty));
         }
     }
     for sale in book.sales.iter().filter(|s| !s.cancelled) {
@@ -153,12 +153,12 @@ fn consistent(f: &ConfirmationFixture) {
     let (mut ledger, mut received) = (0, 0);
     let mut dues = BTreeMap::<String, i64>::new();
     for sale in &book.sales {
-        let mut held = BTreeMap::<u64, u32>::new();
+        let mut held = BTreeMap::<u64, i64>::new();
         for a in &sale.allocations {
             *held.entry(a.line).or_default() += a.piece_qty;
         }
         for s in &sale.shorts {
-            *held.entry(s.line).or_default() += s.piece_qty;
+            *held.entry(s.line).or_default() += i64::from(s.piece_qty);
         }
         let packs: BTreeMap<u64, u32> = sale
             .allocations
@@ -181,7 +181,7 @@ fn consistent(f: &ConfirmationFixture) {
             let pieces = crates.crate_pieces(each, qty(size)).unwrap();
             assert_eq!(
                 held.get(&line).copied(),
-                Some(u32::try_from(pieces).unwrap()),
+                Some(i64::try_from(pieces).unwrap()),
                 "bill lines are held"
             );
         }

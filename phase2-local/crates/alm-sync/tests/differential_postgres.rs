@@ -3046,6 +3046,18 @@ fn part_quantities() {
     p.finish();
 }
 
+/// DEC-044 below zero: goods that come back, on a bill with a sale of the same product and alone,
+/// sold again, cancelled, restored and edited both ways, whole, in half packets and half crates;
+/// what the shortage was owed; an order deleted and a count after a return; money given back on a
+/// bill in each mode, to a walk-in, as payments and in the Cash Book; a GST line; an old backup.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn returns() {
+    if let Some(pair) = Pair::new("returns") {
+        differential::returns::scenario(pair);
+    }
+}
+
 /// Suppliers' Mobile and Note / Area, Edit with its rename and Delete (HTML `editSupplier`),
 /// with orders and quotes under the names, the refusals, and a purchase order that lists a
 /// deleted supplier again.

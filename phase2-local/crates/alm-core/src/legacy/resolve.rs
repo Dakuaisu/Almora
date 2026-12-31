@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::import::{
-    EntryStatus, ImportedRecord, KINDS, LegacyImports, encode_record, record_refs,
+    EntryStatus, ImportedRecord, KINDS, LegacyImports, Parts, encode_record, record_refs,
 };
 use super::parts::Packs;
 
@@ -75,7 +75,8 @@ pub fn map_corrected(kind: &str, record: &Value, imports: &LegacyImports) -> Res
     }
     let mut issues = Vec::new();
     let packs = Packs::of_imports(&imports.records);
-    let body = encode_record(kind, record, fields, Some(&packs), &mut issues);
+    let parts = (Parts::Returned, &packs);
+    let body = encode_record(kind, record, fields, parts, &mut issues);
     if issues.is_empty() {
         Ok(body)
     } else {

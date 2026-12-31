@@ -33,12 +33,12 @@ impl CashBookAmounts {
 }
 
 /// Reads one typed Cash Book amount as the HTML does (`+input.value || 0`): blank is zero;
-/// anything else must be exact non-negative rupees.
+/// anything else must be exact rupees, below zero for a correction (DEC-044).
 pub fn parse_cash_book_amount(text: &str) -> Result<Money, crate::RupeesError> {
     if text.trim().is_empty() {
         Ok(ZERO)
     } else {
-        Money::parse_rupees(text)
+        Money::parse_signed_rupees(text)
     }
 }
 
@@ -354,7 +354,7 @@ fn sub(left: Money, right: Money) -> Result<Money, ManualCashBookError> {
         .ok_or(ManualCashBookError::Overflow)
 }
 
-// Converts whole-rupee system figures, not typed text; typed amounts use `Money::parse_rupees`.
+// Converts whole-rupee system figures, not typed text; see `parse_cash_book_amount` for that.
 fn from_rupees(rupees: i64) -> Result<Money, ManualCashBookError> {
     rupees
         .checked_mul(100)
@@ -374,13 +374,21 @@ mod input_tests {
 
     #[test]
     fn blank_cash_book_inputs_read_as_zero_and_typed_ones_exactly() {
-        for (text, paise) in [("", 0), ("   ", 0), ("0", 0), ("20.5", 2_050), (" .01 ", 1)] {
+        for (text, paise) in [
+            ("", 0),
+            ("   ", 0),
+            ("0", 0),
+            ("20.5", 2_050),
+            (" .01 ", 1),
+            ("-1", -100),
+            (" -20.5 ", -2_050),
+        ] {
             assert_eq!(
                 parse_cash_book_amount(text),
                 Ok(Money::from_minor_units(paise))
             );
         }
-        for text in ["-1", "abc", "1.234"] {
+        for text in ["-", "--1", "abc", "1.234", "-1.234"] {
             assert_eq!(parse_cash_book_amount(text), Err(RupeesError::Invalid));
         }
         assert!(CashBookAmounts::ZERO.cash.is_zero());

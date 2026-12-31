@@ -86,7 +86,7 @@ impl GstBill {
             .lines
             .iter()
             .filter_map(|line| {
-                let quantity = line.quantity.positive()?;
+                let quantity = line.quantity.nonzero()?;
                 if line.item.is_empty() {
                     return None;
                 }
@@ -184,6 +184,14 @@ impl GstBill {
             }
         }
         self.totals().map(|_| ())
+    }
+
+    /// What comes back is a quantity below zero (DEC-044), never a rate.
+    pub(super) fn check_rates(&self) -> Result<(), GstBillError> {
+        if (self.lines.iter()).any(|line| line.inclusive_rate.minor_units() < 0) {
+            return Err(GstBillError::InvalidAmount);
+        }
+        Ok(())
     }
 
     fn check_units(&self) -> Result<(), GstBillError> {
@@ -357,7 +365,7 @@ pub(super) struct ArchivedLine {
     hsn: String,
     #[serde(default)]
     unit: GstUnit,
-    #[serde(deserialize_with = "crate::quantity::positive")]
+    #[serde(deserialize_with = "crate::quantity::nonzero")]
     quantity: Quantity,
     #[serde(with = "money")]
     inclusive_rate: Money,

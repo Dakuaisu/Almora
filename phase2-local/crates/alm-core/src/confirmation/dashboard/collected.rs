@@ -14,7 +14,7 @@ use crate::{BillDate, DraftCustomer, Money, Role};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CollectedNote {
     FullBill,
-    /// Money taken on a bill of this total, the rest still owed.
+    /// Money taken (or given back) on a bill of this total, the rest still owed.
     PartOf(Money),
     /// An udhaar payment and what was typed with it, blank without a note.
     Payment(String),
@@ -151,7 +151,8 @@ impl ConfirmationFixture {
                     .minor_units()
                     .checked_sub(detail.amount.minor_units())
                     .ok_or(DashboardError::Overflow)?;
-                let note = if owed > 50 {
+                // A credit given back only in part is still open below zero.
+                let note = if owed > 50 || (detail.amount.minor_units() < 0 && owed < -50) {
                     CollectedNote::PartOf(receipt.total)
                 } else {
                     CollectedNote::FullBill

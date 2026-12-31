@@ -383,10 +383,8 @@ fn decode_payload(snapshot: &str, crate_only: bool) -> Result<Review, InvalidSto
             let (product, quantity) = line.split_once(',').ok_or_else(invalid)?;
             decoded.push(DraftLine::new(
                 ProductId::new(product.parse().map_err(|_| invalid())?),
-                quantity
-                    .parse::<Quantity>()
-                    .ok()
-                    .and_then(Quantity::positive)
+                Quantity::read_signed(quantity)
+                    .and_then(Quantity::nonzero)
                     .ok_or_else(invalid)?,
             ));
         }

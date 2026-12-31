@@ -16,20 +16,21 @@ pub fn part_piece(item: &str) -> String {
     format!("Pieces of {item} must be a whole number.")
 }
 
-/// A stock demand with its original pack size, independent of later product changes.
+/// A stock demand with its original pack size, independent of later product changes; pieces
+/// below zero come back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PieceDemand {
     product: ProductId,
-    pieces: u32,
+    pieces: i64,
     pack: NonZeroU32,
 }
 
 impl PieceDemand {
-    /// Converts a positive quantity into integer pieces.
+    /// Converts a quantity into integer pieces.
     ///
     /// # Errors
-    /// Refuses a quantity that splits a piece or is a part of one (DEC-044); returns overflow
-    /// when a case quantity cannot be represented as pieces.
+    /// Refuses zero and a quantity that splits a piece or is a part of one (DEC-044); returns
+    /// overflow when a case quantity cannot be represented as pieces.
     pub fn new(
         product: ProductId,
         quantity: impl Into<Quantity>,
@@ -47,11 +48,11 @@ impl PieceDemand {
         unit: SaleUnit,
         pack: NonZeroU32,
     ) -> Result<Self, ConfirmationError> {
-        if crates.positive().is_none() || each.positive().is_none() {
+        if crates.is_zero() || each.is_zero() {
             return Err(ConfirmationError::InvalidAmount);
         }
         let size = match unit {
-            SaleUnit::Piece if each.whole().is_none() => {
+            SaleUnit::Piece if each.whole_signed().is_none() => {
                 return Err(ConfirmationError::PartPiece(product));
             }
             SaleUnit::Piece => NonZeroU32::MIN,
@@ -60,9 +61,11 @@ impl PieceDemand {
         let pieces = crates
             .crate_pieces(each, size)
             .ok_or(ConfirmationError::SplitsPiece { product, pack })?;
+        // A lot counts its pieces in 32 bits, whichever way they move.
+        u32::try_from(pieces.unsigned_abs()).map_err(|_| ConfirmationError::Overflow)?;
         Ok(Self {
             product,
-            pieces: u32::try_from(pieces).map_err(|_| ConfirmationError::Overflow)?,
+            pieces: i64::try_from(pieces).map_err(|_| ConfirmationError::Overflow)?,
             pack,
         })
     }
@@ -70,17 +73,17 @@ impl PieceDemand {
     pub const fn product(self) -> ProductId {
         self.product
     }
-    pub const fn pieces(self) -> u32 {
+    pub const fn pieces(self) -> i64 {
         self.pieces
     }
     pub const fn pack(self) -> NonZeroU32 {
         self.pack
     }
-    pub const fn whole_packets(self) -> u32 {
-        self.pieces / self.pack.get()
+    pub const fn whole_packets(self) -> i64 {
+        self.pieces / self.pack.get() as i64
     }
-    pub const fn loose_pieces(self) -> u32 {
-        self.pieces % self.pack.get()
+    pub const fn loose_pieces(self) -> i64 {
+        self.pieces % self.pack.get() as i64
     }
 }
 
@@ -88,12 +91,12 @@ impl PieceDemand {
 /// as pieces at its current pack) to `now`. A first Pcs/Packet declaration multiplied what bills
 /// hold, so counting the quantity alone would give pieces back (DEC-035). As the authority's
 /// `alm_private.kept_pieces`.
-pub(in crate::confirmation) fn kept_pieces(held: u32, was: u32, now: u32) -> u32 {
-    let scaled = u64::from(held) * u64::from(now);
-    if held == 0 || was == 0 || scaled % u64::from(was) != 0 {
+pub(in crate::confirmation) fn kept_pieces(held: i64, was: i64, now: i64) -> i64 {
+    let scaled = i128::from(held) * i128::from(now);
+    if held == 0 || was == 0 || scaled % i128::from(was) != 0 {
         return now;
     }
-    u32::try_from(scaled / u64::from(was)).unwrap_or(now)
+    i64::try_from(scaled / i128::from(was)).unwrap_or(now)
 }
 
 impl ConfirmationFixture {
@@ -120,7 +123,7 @@ impl ConfirmationFixture {
         quantity: Quantity,
         unit: SaleUnit,
     ) -> Result<(), ConfirmationError> {
-        if quantity.whole().is_some() {
+        if quantity.whole_signed().is_some() {
             return Ok(());
         }
         let pack = self.component_pack(product, unit)?;

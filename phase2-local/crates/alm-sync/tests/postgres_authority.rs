@@ -48,8 +48,7 @@ impl SalesAuthority for PgAuthority {
                         .ok_or(AuthorityError::Invalid)?,
                     invoice: receipt["invoice"].as_u64().ok_or(AuthorityError::Invalid)?,
                     quantity: receipt["quantity"]
-                        .as_u64()
-                        .and_then(|q| u32::try_from(q).ok())
+                        .as_i64()
                         .ok_or(AuthorityError::Invalid)?,
                     total: Money::from_minor_units(
                         receipt["total_minor"]

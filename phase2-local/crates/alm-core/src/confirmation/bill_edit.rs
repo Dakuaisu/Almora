@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
-use super::catalog::EditedDemand;
+use super::catalog::{EditedBill, EditedDemand};
 use super::{
     CheckoutTerms, ConfirmationError, ConfirmationFixture, DraftId, Money, PacketRatio,
     PaymentMode, PieceDemand, PostedLineItem, ProposedPayment, Receipt, Review, Role,
@@ -206,8 +206,8 @@ impl ConfirmationFixture {
     /// # Errors
     /// Denies a role without the matrix row; `StaleReview` when the bill changed since
     /// `edit.revision` or a new line's current price is not the price sent; rejects walk-in,
-    /// cancelled and unknown bills, a walk-in or unlisted customer, a negative payment and a
-    /// crate row without its rate, all before any change.
+    /// cancelled and unknown bills, a walk-in or unlisted customer, a negative rate and a crate
+    /// row without its rate, all before any change.
     pub fn edit_bill(
         &mut self,
         role: Role,
@@ -260,7 +260,13 @@ impl ConfirmationFixture {
                 pack: demand.pack(),
             })
             .collect();
-        let catalog = self.catalog.stage_bill_edit(id, posted, &lines)?;
+        let bill = EditedBill {
+            sale: id,
+            posted,
+            date: edit.date,
+            lines: &lines,
+        };
+        let catalog = (self.catalog).stage_bill_edit(bill, &|sale| self.live_place(sale))?;
         let (DraftCustomer::Selected { id: before, .. }, DraftCustomer::Selected { id: after, .. }) =
             (original.draft.customer(), review.draft.customer())
         else {
@@ -368,7 +374,7 @@ impl ConfirmationFixture {
         if customer.value().trim().is_empty() || name.trim().is_empty() {
             return Err(ConfirmationError::InvalidDraft);
         }
-        if edit.paid.minor_units() < 0 || edit.loading_rate.minor_units() < 0 {
+        if edit.loading_rate.minor_units() < 0 {
             return Err(ConfirmationError::InvalidAmount);
         }
         let old_lines = original.draft.lines();

@@ -383,7 +383,7 @@ impl Trial {
                 .map_err(|_| format!("Unknown item: {}", row.item.trim()))?;
             components.push(
                 crate_component_from_text(product, qty, &row.unit)
-                    .map_err(|_| crate::refusals::BAD_QUANTITY.to_owned())?,
+                    .map_err(|_| crate::refusals::BAD_CONTENTS.to_owned())?,
             );
         }
         if components.is_empty() {

@@ -91,15 +91,9 @@ pub fn bill_text(
         ));
     }
     let loading = match loading_rate.filter(|rate| rate.minor_units() > 0) {
-        // `Math.round(loading / rate * 100) / 100` packets, in paise.
         Some(rate) => format!(
             " ({} pkt × ₹{}/pkt)",
-            format_amount(Money::from_minor_units(
-                (i128::from(bill.loading.minor_units()) * 200 / i128::from(rate.minor_units()) + 1)
-                    .div_euclid(2)
-                    .try_into()
-                    .unwrap_or(i64::MAX),
-            )),
+            format_amount(super::invoice_image::loading_packets(bill.loading, rate)),
             format_amount(rate)
         ),
         None => String::new(),

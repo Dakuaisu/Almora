@@ -68,7 +68,8 @@ impl ConfirmationFixture {
                 _ => return Err(ConfirmationError::InvalidDraft),
             }
             let paid = receipt.received.ok_or(ConfirmationError::InvalidDraft)?;
-            if paid.minor_units() > 0 {
+            // Money given back leaves the drawer (DEC-044); the HTML skipped it.
+            if !paid.is_zero() {
                 entries.push(CashBookEntry {
                     kind: CashBookKind::Bill {
                         draft_id: *id,

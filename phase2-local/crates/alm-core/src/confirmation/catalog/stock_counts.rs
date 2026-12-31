@@ -11,7 +11,7 @@ use crate::{ProductId, Quantity, Role, SaleUnit};
 pub struct StockCounts {
     /// Packets received on purchase orders.
     pub purchased: PacketRatio,
-    /// Packets on bills not cancelled, a crate opened into its items.
+    /// Packets on bills not cancelled, a crate opened into its items, less what came back.
     pub sold: PacketRatio,
     /// In Fridge (display), in packets.
     pub fridge: u32,
@@ -65,7 +65,7 @@ impl ConfirmationFixture {
                     None => line.line.product_id,
                 };
                 if let Some(product) = product {
-                    let packets = PacketRatio::of(Quantity::ONE, receipt.quantity, None)?;
+                    let packets = PacketRatio::of(Quantity::ONE, receipt.quantity, None);
                     add(product, packets, false)?;
                 }
             }
@@ -118,5 +118,5 @@ fn packets(
         SaleUnit::Case => None,
         SaleUnit::Piece => Some(pack.ok_or(ConfirmationError::InvalidDraft)?),
     };
-    PacketRatio::of(crates, each, pieces_of)
+    Ok(PacketRatio::of(crates, each, pieces_of))
 }

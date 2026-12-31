@@ -63,15 +63,14 @@ fn invalid_named_input_and_manager_review_do_not_post() {
         }),
     )
     .unwrap();
-    assert_eq!(
-        f.review_named(Role::Owner, DraftId::new(1), Money::from_minor_units(-1)),
-        Err(ConfirmationError::InvalidAmount)
-    );
     // DEC-040: 251 on this 250 bill is reviewed; the extra would be the customer's advance.
-    assert!(
-        f.review_named(Role::Owner, DraftId::new(1), Money::from_minor_units(251))
-            .is_ok()
-    );
+    // DEC-044: so is money given back.
+    for paid in [251, -1] {
+        assert!(
+            f.review_named(Role::Owner, DraftId::new(1), Money::from_minor_units(paid))
+                .is_ok()
+        );
+    }
     assert_eq!(
         f.review_named(Role::Manager, DraftId::new(1), Money::from_minor_units(0)),
         Err(ConfirmationError::AccessDenied)

@@ -6,6 +6,7 @@ pub(crate) const A: &[u8] = include_bytes!("../../tests/legacy/rehearsal-a.json"
 pub(crate) const B: &[u8] = include_bytes!("../../tests/legacy/rehearsal-b.json");
 
 const PARTS: &[u8] = include_bytes!("../../tests/legacy/part-quantities.json");
+const RETURNS: &[u8] = include_bytes!("../../tests/legacy/returns.json");
 
 pub(crate) const CLOCK: MigrateClock<'static> = MigrateClock {
     now_ms: 1_767_900_000_000,
@@ -519,6 +520,67 @@ fn a_plan_of_the_earlier_app_still_sets_every_part_quantity_aside() {
     let (_, mut earlier) = plan_file_version(A, WHOLE_MAPPING).unwrap();
     earlier.version = super::import::MAPPING_VERSION.into();
     assert_eq!(earlier, plan_file(A).unwrap().1);
+}
+
+/// Below zero is taken where goods come back, a bill's line and a GST line, and nowhere else.
+#[test]
+fn a_part_quantity_that_came_back_is_mapped_and_the_earlier_app_sets_it_aside() {
+    use super::import::{
+        LegacyImports, PART_MAPPING, apply, is_accepted, is_canonical, plan_file, plan_file_version,
+    };
+    let not_taken = [
+        ("l1", "qty -1.5 is not a quantity with up to three decimals"),
+        (
+            "o1",
+            "ordered -0.5 is not a quantity with up to three decimals",
+        ),
+        ("k1", "qty -0.5 is not a quantity with up to three decimals"),
+        ("g", "qty -2.25 is not a quantity with up to three decimals"),
+    ];
+    let (backup, plan) = plan_file(RETURNS).unwrap();
+    assert!(is_canonical(&plan));
+    let mut expected = not_taken.to_vec();
+    expected.splice(
+        3..3,
+        [
+            (
+                "s3",
+                "qty -0.5 of Synthetic Juice would split a piece: 5 in a packet; \
+                 qty -1.5 of Synthetic Juice is a part of a piece",
+            ),
+            (
+                "s4",
+                "qty -0.5 x 5 of Synthetic Cola would split a piece: 24 in a packet",
+            ),
+            ("t2", "qty -2.5 of Synthetic Juice is a part of a piece"),
+        ],
+    );
+    assert_eq!(aside(&plan), expected);
+    let line = |id: &str| {
+        let record = plan.records.iter().find(|r| r.legacy_id == id).unwrap();
+        record.body["items"][0].clone()
+    };
+    assert_eq!(line("s1")["qty"], "-0.5");
+    assert_eq!(line("s2")["qty"], "-0.5");
+    assert_eq!(line("s2")["components"][0]["qty"], "0.25");
+    assert_eq!(line("t1")["qty"], "-2.5");
+    let mut imports = LegacyImports::default();
+    let id = apply(&mut imports, &plan);
+    assert!(super::verify::verify(RETURNS, &imports.manifests[0], &imports).is_empty());
+    let report = super::reconcile(&backup, &imports, id, (5, 3)).unwrap();
+    assert_eq!(report.unexplained(), 0, "{report:#?}");
+
+    let (_, earlier) = plan_file_version(RETURNS, PART_MAPPING).unwrap();
+    assert!(is_accepted(&earlier.version) && is_canonical(&earlier));
+    for (id, reason) in not_taken {
+        assert!(aside(&earlier).contains(&(id, reason)), "{earlier:?}");
+    }
+    let sold = "qty -0.5 is not a quantity with up to three decimals";
+    assert!(aside(&earlier).contains(&("s1", sold)) && aside(&earlier).contains(&("s2", sold)));
+    // A file without a return maps the same either way.
+    let (_, mut parts) = plan_file_version(PARTS, PART_MAPPING).unwrap();
+    parts.version = super::import::MAPPING_VERSION.into();
+    assert_eq!(parts, plan_file(PARTS).unwrap().1);
 }
 
 #[test]

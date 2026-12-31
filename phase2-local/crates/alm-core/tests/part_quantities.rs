@@ -155,7 +155,7 @@ fn left(shop: &ConfirmationFixture) -> (i64, Vec<u32>) {
 }
 
 /// `(line, lot pieces)` in the order they were taken.
-fn taken(sale: &book::BookSale) -> Vec<(u64, u32)> {
+fn taken(sale: &book::BookSale) -> Vec<(u64, i64)> {
     let taken = sale.allocations.iter();
     taken.map(|a| (a.line, a.piece_qty)).collect()
 }

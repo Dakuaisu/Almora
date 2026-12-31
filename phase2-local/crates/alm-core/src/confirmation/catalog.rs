@@ -23,6 +23,7 @@ mod product_delete;
 mod product_entry;
 mod product_list;
 mod reorder;
+mod returns;
 mod shortage;
 mod stock_counts;
 mod stock_list;
@@ -31,7 +32,7 @@ mod stock_lots;
 #[cfg(test)]
 mod lot_layer_replay;
 
-pub(super) use bill_edit::EditedDemand;
+pub(super) use bill_edit::{EditedBill, EditedDemand};
 pub use daily_movement::{DailyMovementError, DailyMovementRow};
 pub use daily_piece_movement::{DailyPieceMovementRow, MovementRange, PieceMovementError};
 use physical_count::PhysicalCountState;
@@ -53,13 +54,15 @@ pub use stock_list::{StockList, StockListRow, StockStatus};
 pub use stock_lots::{StockLotOrigin, StockLotRow, StockLots, StockLotsError};
 
 /// Where a lot came from (DEC-042): the opening stock, a purchase order's receipt (the order, its
-/// line and that line's receipt, each counted from 0) or a stock count that found more.
+/// line and that line's receipt, each counted from 0), a stock count that found more, or goods a
+/// customer returned (DEC-044).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub enum LotSource {
     Opening,
     Receipt { order: u64, line: u32, receipt: u32 },
     Count,
+    Return,
 }
 
 #[derive(Clone)]
@@ -135,6 +138,7 @@ struct Lot {
 #[cfg_attr(any(test, feature = "test-support"), derive(Debug, Eq, PartialEq))]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 struct AllocationState {
+    /// The pieces of each lot a line holds; below zero, what its return put into the lot.
     #[cfg_attr(
         feature = "demo-fixture",
         serde(with = "crate::confirmation::serde_pairs::pairs")
@@ -180,12 +184,19 @@ struct Short {
     open: bool,
 }
 
-type Allocation = (u32, Option<i64>);
+type Allocation = (i64, Option<i64>);
 type LineCostBasis = (i128, i128, u32);
 type SaleLine = (DraftId, usize);
 
 /// A bill's stock and lot moves, applied by [`Catalog::commit_sale`].
-pub(super) struct StagedSale {
+pub(super) enum StagedSale {
+    Added(Box<AddedSale>),
+    /// The whole catalog after a bill with goods that come back.
+    Moved(Box<Catalog>),
+}
+
+/// What a bill without returns adds to the catalog.
+pub(super) struct AddedSale {
     products: BTreeMap<u64, Product>,
     records: Vec<((DraftId, usize, u64, usize), Allocation)>,
     shorts: Vec<((DraftId, usize, u64), Short)>,
@@ -342,19 +353,13 @@ impl Catalog {
 
     /// A bill's stock and lot moves, made on a copy of the products only; the allocation records
     /// are not copied (they grow with every bill), only added on commit. Pieces come from the
-    /// lots oldest first; the rest are short (DEC-041), never refused.
+    /// lots oldest first; the rest are short (DEC-041), never refused. Goods that come back go
+    /// through [`Self::stage_returns`]. Also the bill's whole packets and its total.
     pub(super) fn stage_sale(
         &self,
         review: &Review,
-    ) -> Result<(StagedSale, u32, i64), ConfirmationError> {
-        let mut products = self.products.clone();
-        let mut records = Vec::new();
-        let mut shorts = Vec::new();
-        let mut next_short = self.allocations.next_short;
-        let mut line_bases = Vec::new();
+    ) -> Result<(StagedSale, i64, i64), ConfirmationError> {
         let amounts = review.amounts()?;
-        let mut sale_cost = 0_i64;
-        let mut cost_known = true;
         let mut packs = Vec::new();
         for (index, line) in review.draft.lines().iter().enumerate() {
             let pack = match &review.checkout {
@@ -371,7 +376,7 @@ impl Catalog {
                         .get(index)
                         .ok_or(ConfirmationError::InvalidDraft)?,
                     None => {
-                        products
+                        self.products
                             .get(&line.product_id().value())
                             .ok_or(ConfirmationError::InvalidDraft)?
                             .pack
@@ -389,6 +394,26 @@ impl Catalog {
             );
         }
         let demands = review.piece_demands_with_packs(&packs)?;
+        let staged = if demands.iter().any(|line| line.pieces() < 0) {
+            StagedSale::Moved(Box::new(self.stage_returns(review, &demands)?))
+        } else {
+            StagedSale::Added(Box::new(self.stage_added(review, &demands)?))
+        };
+        Ok((staged, amounts.packets, amounts.total.minor_units()))
+    }
+
+    fn stage_added(
+        &self,
+        review: &Review,
+        demands: &[super::PieceDemand],
+    ) -> Result<AddedSale, ConfirmationError> {
+        let mut products = self.products.clone();
+        let mut records = Vec::new();
+        let mut shorts = Vec::new();
+        let mut next_short = self.allocations.next_short;
+        let mut line_bases = Vec::new();
+        let mut sale_cost = 0_i64;
+        let mut cost_known = true;
         for (line_index, line) in demands.iter().enumerate() {
             let mut line_cost = piece_accounting::CostFraction::zero();
             let mut line_known = true;
@@ -397,9 +422,10 @@ impl Catalog {
                 .ok_or(ConfirmationError::InvalidDraft)?;
             product.stock = product
                 .stock
-                .checked_sub(i64::from(line.pieces()))
+                .checked_sub(line.pieces())
                 .ok_or(ConfirmationError::Overflow)?;
-            let mut remaining = line.pieces();
+            let pieces = u32::try_from(line.pieces()).map_err(|_| ConfirmationError::Overflow)?;
+            let mut remaining = pieces;
             for lot_index in product.fifo_lot_indices() {
                 let lot = &mut product.lots[lot_index];
                 let taken = remaining.min(lot.remaining);
@@ -408,6 +434,7 @@ impl Catalog {
                 }
                 let cost = match lot.unit_cost {
                     Some(unit_cost) => {
+                        let taken = i64::from(taken);
                         let cost = piece_accounting::piece_cost(unit_cost, taken, lot.pack)?;
                         line_cost.add(unit_cost, taken, lot.pack)?;
                         Some(cost)
@@ -432,7 +459,7 @@ impl Catalog {
                         line.product().value(),
                         lot_index,
                     ),
-                    (taken, cost),
+                    (i64::from(taken), cost),
                 ));
                 if remaining == 0 {
                     break;
@@ -440,7 +467,7 @@ impl Catalog {
             }
             if remaining != 0 {
                 let unit = product.short_unit();
-                line_cost.add(unit, remaining, line.pack())?;
+                line_cost.add(unit, i64::from(remaining), line.pack())?;
                 shorts.push((
                     (review.draft.id(), line_index, line.product().value()),
                     Short {
@@ -458,34 +485,34 @@ impl Catalog {
                 sale_cost = sale_cost
                     .checked_add(line_cost.rounded()?)
                     .ok_or(ConfirmationError::Overflow)?;
-                line_bases.push((
-                    (review.draft.id(), line_index),
-                    line_cost.basis(line.pieces()),
-                ));
+                line_bases.push(((review.draft.id(), line_index), line_cost.basis(pieces)));
             }
         }
-        Ok((
-            StagedSale {
-                products,
-                records,
-                shorts,
-                next_short,
-                line_bases,
-                packs: demands
-                    .iter()
-                    .enumerate()
-                    .map(|(line, demand)| ((review.draft.id(), line), demand.pack()))
-                    .collect(),
-                sale: review.draft.id(),
-                cost: cost_known.then_some(sale_cost),
-            },
-            amounts.packets,
-            amounts.total.minor_units(),
-        ))
+        Ok(AddedSale {
+            products,
+            records,
+            shorts,
+            next_short,
+            line_bases,
+            packs: demands
+                .iter()
+                .enumerate()
+                .map(|(line, demand)| ((review.draft.id(), line), demand.pack()))
+                .collect(),
+            sale: review.draft.id(),
+            cost: cost_known.then_some(sale_cost),
+        })
     }
 
     /// Applies a staged bill.
     pub(super) fn commit_sale(&mut self, staged: StagedSale) {
+        let staged = match staged {
+            StagedSale::Added(staged) => *staged,
+            StagedSale::Moved(catalog) => {
+                *self = *catalog;
+                return;
+            }
+        };
         self.products = staged.products;
         self.allocations.records.extend(staged.records);
         self.allocations.shorts.extend(staged.shorts);
@@ -496,7 +523,7 @@ impl Catalog {
     }
 
     /// [`Self::stage_sale`] applied to a copy of the whole catalog.
-    pub(super) fn stage(&self, review: &Review) -> Result<(Self, u32, i64), ConfirmationError> {
+    pub(super) fn stage(&self, review: &Review) -> Result<(Self, i64, i64), ConfirmationError> {
         let (sale, quantity, total) = self.stage_sale(review)?;
         let mut staged = self.clone();
         staged.commit_sale(sale);
@@ -559,7 +586,7 @@ impl Catalog {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn allocation_snapshot(&self) -> Vec<(u64, usize, usize, u32, Option<i64>)> {
+    pub fn allocation_snapshot(&self) -> Vec<(u64, usize, usize, i64, Option<i64>)> {
         self.allocations
             .records
             .iter()
@@ -570,7 +597,8 @@ impl Catalog {
                     .get(&(draft, line))
                     .copied()
                     .unwrap_or(NonZeroU32::MIN);
-                (draft.value(), line, lot, quantity / pack.get(), cost)
+                let packets = quantity / i64::from(pack.get());
+                (draft.value(), line, lot, packets, cost)
             })
             .collect()
     }

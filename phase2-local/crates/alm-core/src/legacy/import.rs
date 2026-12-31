@@ -1,6 +1,7 @@
 //! The legacy import mapping (`MAPPING_VERSION`): each migrated legacy record becomes one
 //! authority record of a kind, keyed by its legacy ID, with amounts in paise and quantities
-//! exact: a part one of packets, cases or crates as the text `"0.5"`. A record that cannot be
+//! exact: a part one of packets, cases or crates as the text `"0.5"`, and below zero on a bill
+//! or GST line whose goods came back (`"-0.5"`). A record that cannot be
 //! mapped (no or duplicate legacy ID, tombstoned in the same file, an amount below a paisa, a
 //! quantity that splits a piece) is quarantined with its reason, never dropped or merged.
 //! [`apply`] is the authority's rule: same file again changes nothing; a legacy record already
@@ -15,10 +16,32 @@ use super::LegacyBackup;
 use super::js::{num, string, truthy};
 use super::parts::{Packs, part};
 
-pub const MAPPING_VERSION: &str = "legacy-map-3";
-/// Sets every part quantity aside; an earlier app still sends it.
+pub const MAPPING_VERSION: &str = "legacy-map-4";
+/// Sets a part quantity below zero aside; an earlier app still sends it.
+pub(super) const PART_MAPPING: &str = "legacy-map-3";
+/// Sets every part quantity aside; so does the app before that.
 pub(super) const WHOLE_MAPPING: &str = "legacy-map-2";
 pub(super) const EARLIER_MAPPING: &str = "legacy-map-1";
+
+/// The part quantities a mapping takes.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Parts {
+    Aside,
+    /// Above zero.
+    Sold,
+    /// Below zero too, on a line whose goods can come back.
+    Returned,
+}
+
+impl Parts {
+    fn of(version: &str) -> Self {
+        match version {
+            MAPPING_VERSION => Self::Returned,
+            PART_MAPPING => Self::Sold,
+            _ => Self::Aside,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum F {
@@ -29,6 +52,8 @@ pub(super) enum F {
     Qty,
     /// Packets, cases or crates: may be a part quantity.
     Part,
+    /// A part quantity that is below zero when the goods came back.
+    Signed,
     OptQty,
     Int,
     Bool,
@@ -41,22 +66,26 @@ const COMPONENT: &[(&str, F)] = &[
     ("unit", F::Text),
     ("qty", F::Part),
 ];
-const SALE_LINE: &[(&str, F)] = &[
-    ("item", F::Text),
-    ("pid", F::OptText),
-    ("isCrate", F::Bool),
-    ("name", F::Text),
-    ("components", F::List(COMPONENT)),
-    ("unit", F::Text),
-    ("packSize", F::Text),
-    ("uom", F::Text),
-    ("packetQty", F::Qty),
-    ("mrp", F::Money),
-    ("rate", F::Money),
-    ("qty", F::Part),
-    ("amount", F::Money),
-    ("costAtSale", F::OptMoney),
-];
+const fn bill_line(qty: F) -> [(&'static str, F); 14] {
+    [
+        ("item", F::Text),
+        ("pid", F::OptText),
+        ("isCrate", F::Bool),
+        ("name", F::Text),
+        ("components", F::List(COMPONENT)),
+        ("unit", F::Text),
+        ("packSize", F::Text),
+        ("uom", F::Text),
+        ("packetQty", F::Qty),
+        ("mrp", F::Money),
+        ("rate", F::Money),
+        ("qty", qty),
+        ("amount", F::Money),
+        ("costAtSale", F::OptMoney),
+    ]
+}
+const SALE_LINE: &[(&str, F)] = &bill_line(F::Signed);
+const PURCHASE_LINE: &[(&str, F)] = &bill_line(F::Part);
 const RECEIPT: &[(&str, F)] = &[("date", F::Text), ("qty", F::Part), ("rate", F::Money)];
 const PO_LINE: &[(&str, F)] = &[
     ("item", F::Text),
@@ -72,7 +101,7 @@ const GST_LINE: &[(&str, F)] = &[
     ("pid", F::OptText),
     ("hsn", F::Text),
     ("unit", F::Text),
-    ("qty", F::Part),
+    ("qty", F::Signed),
     ("rate", F::Money),
     ("gst", F::Money),
     ("packetQty", F::Qty),
@@ -152,7 +181,7 @@ pub(super) const KINDS: &[(&str, &str, Fields)] = &[
         &[
             ("date", F::Text),
             ("supplier", F::Text),
-            ("items", F::List(SALE_LINE)),
+            ("items", F::List(PURCHASE_LINE)),
         ],
     ),
     (
@@ -270,22 +299,22 @@ fn whole(x: f64) -> bool {
     x.is_finite() && x.fract() == 0.0 && x.abs() < 9.0e15
 }
 
-/// `packs` judges and takes the part quantities; without it every one is set aside.
+/// `packs` judges the part quantities the mapping takes.
 pub(super) fn encode_record(
     kind: &str,
     record: &Value,
     fields: Fields,
-    packs: Option<&Packs>,
+    (parts, packs): (Parts, &Packs),
     issues: &mut Vec<String>,
 ) -> Value {
-    let body = encode(record, fields, packs.is_some(), issues);
-    if let Some(packs) = packs {
+    let body = encode(record, fields, parts, issues);
+    if parts != Parts::Aside {
         issues.extend(packs.splits(kind, &body));
     }
     body
 }
 
-fn encode(record: &Value, fields: Fields, parts: bool, issues: &mut Vec<String>) -> Value {
+fn encode(record: &Value, fields: Fields, parts: Parts, issues: &mut Vec<String>) -> Value {
     let mut out = Map::new();
     for &(name, f) in fields {
         let raw = record.get(name).filter(|v| !v.is_null());
@@ -302,16 +331,17 @@ fn encode(record: &Value, fields: Fields, parts: bool, issues: &mut Vec<String>)
                     json!(x.round() as i64)
                 }
             },
-            F::Qty | F::Part | F::OptQty => match (f, raw) {
+            F::Qty | F::Part | F::Signed | F::OptQty => match (f, raw) {
                 (F::OptQty, None) => Value::Null,
                 _ => {
                     let x = raw.map_or(0.0, num);
-                    let parts = parts && matches!(f, F::Part);
-                    if let Some(part) = part(x).filter(|_| parts) {
+                    let taken = parts != Parts::Aside && matches!(f, F::Part | F::Signed);
+                    let returned = parts == Parts::Returned && matches!(f, F::Signed);
+                    if let Some(part) = part(x, returned).filter(|_| taken) {
                         part.to_json()
                     } else {
                         if !whole(x) {
-                            let wanted = if parts {
+                            let wanted = if taken {
                                 "a quantity with up to three decimals"
                             } else {
                                 "a whole quantity"
@@ -468,10 +498,10 @@ pub fn check_source(plan: &ImportPlan) -> Result<(), SourceError> {
     Ok(())
 }
 
-/// Whether the authority still takes a new plan of this mapping: the app before this one sends
-/// `legacy-map-2` (DEC-045).
+/// Whether the authority still takes a new plan of this mapping: the apps before this one send
+/// `legacy-map-3` and `legacy-map-2` (DEC-045).
 pub fn is_accepted(version: &str) -> bool {
-    matches!(version, MAPPING_VERSION | WHOLE_MAPPING)
+    matches!(version, MAPPING_VERSION | PART_MAPPING | WHOLE_MAPPING)
 }
 
 /// Whether an incoming plan exactly matches an allowed mapping of its raw bytes.
@@ -679,7 +709,8 @@ fn map_plan(
             )
         })
         .collect();
-    let packs = (version == MAPPING_VERSION).then(|| Packs::of_file(backup.collection("products")));
+    let packs = Packs::of_file(backup.collection("products"));
+    let parts = (Parts::of(version), &packs);
     for &(kind, collection, fields) in KINDS {
         let rows: Vec<(String, Value)> = match collection {
             "meta" => vec![("meta".into(), Value::Object(backup.meta().clone()))],
@@ -738,7 +769,7 @@ fn map_plan(
                 continue;
             }
             let mut issues = Vec::new();
-            let mut body = encode_record(kind, &record, fields, packs.as_ref(), &mut issues);
+            let mut body = encode_record(kind, &record, fields, parts, &mut issues);
             if version != EARLIER_MAPPING
                 && collection == "products"
                 && let Some(quotes) = record.get("supplierPrices")
