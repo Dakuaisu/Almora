@@ -451,13 +451,14 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 - **Default, when:** the app looks for a version when it opens and once a day. It downloads in the background and installs when the app is next closed or opened, or on "Update now", never while a bill is open or a request has no answer yet.
 - **Default, server first:** the server keeps accepting the version before, so a device that was offline can still post.
 - **Signed:** a device installs only files signed with the shop's update key. The private key is never in the repository; without it no installed app can be updated again.
-- **Android:** the Tauri updater's setup is for desktop only. The tablet takes a signed APK from the same GitHub release, not from Google Play; Android may ask the user to confirm each one.
+- **Android:** the Tauri updater's setup is for desktop only. The tablet takes a signed APK from the same GitHub release, not from Google Play; Android may ask the user to confirm each one. The shop's tablet has Android 14 (owner, 2026-12-31), where an app may update itself without a question once installs from it are allowed; to be tried on the tablet.
 
 ## DEC-046 An automatic full backup on the computer
 - Decided by: owner (2026-12-31: "I want automatic full backup on local"). It replaces "Connect Backup Folder" in the list of removed controls in [DEC-038](#dec-038-screen-departures-from-the-html-open-013). The lines marked "default" were added by the reviewer and are open to the owner's change.
 - Status: OWNER DECISION. The folder backup is built ([result](RESULTS.md#an-automatic-full-backup-on-the-computer-2026-12-31)); filling an empty server from a file is not.
 
 - **Default, where:** the Owner chooses a folder once, on Windows or macOS, as in the HTML (L853-945). A folder on a synced drive or a USB disk also survives the loss of the computer. A tablet has no such folder in the first version; the Owner shares a backup from it as today.
+- **The backup computer** is the shop's Windows PC (owner, 2026-12-31).
 - **Default, when:** after changes have reached the device, one current file is written again, and one dated file each day; the last 30 dated files are kept. The app must be open with the Owner signed in. Settings shows when the last one was written, and a failure is said, not hidden.
 - **Default, whole files only:** a file is written beside the old one and then takes its place, so a power cut never leaves half a backup.
 - **What is in it:** everything the Owner's device holds, with costs and profit. The folder is outside the app, so the files stay after sign-out (DEC-037) and whoever opens the folder can read them.
