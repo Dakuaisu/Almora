@@ -15,9 +15,10 @@ use alm_core::projection::stored::{LIST_EDITS, NAMED_LISTS};
 use alm_core::projection::{ProjectionBatch, ProjectionSnapshot};
 use alm_core::{ProductId, Role};
 use alm_sync::{
-    AuthorityError, Intent, LocalAuthority, Outcome, PullSince, RequestId, SalesAuthority,
+    AuthorityError, Intent, LocalAuthority, Lookup, Outcome, PullSince, RequestId, SalesAuthority,
 };
 
+use crate::conformance;
 use crate::pg_authority::{Lot, PgAuthority};
 
 pub mod returns;
@@ -319,20 +320,38 @@ impl Pair {
         let mut shop = fixture().unwrap();
         seed_purchasing(&mut shop).unwrap();
         terms(&mut shop);
-        let mut local = LocalAuthority::new(shop, directory()).with_clock(rising_clock);
+        let local = LocalAuthority::new(shop, directory());
+        let pg = PgAuthority::connect(&local)?;
+        let mut pair = Self::of(scenario, local, pg);
+        pair.check("seed", "ok", "ok");
+        Some(pair)
+    }
+
+    /// Both authorities holding nothing, then filled with the same `rows` of a full backup.
+    pub fn filled(scenario: &'static str, rows: &serde_json::Value) -> Option<Self> {
+        let pg = PgAuthority::connect_empty()?;
+        let mut pair = Self::of(scenario, conformance::filled::empty_shop(), pg);
+        pair.owner("fill", &conformance::filled::fill_with(rows, 40));
+        Some(pair)
+    }
+
+    /// The rows a device of the SQL authority holds, which a full backup keeps.
+    pub fn sql_rows(&self) -> serde_json::Value {
+        conformance::filled::owner_rows(&self.pg)
+    }
+
+    fn of(scenario: &'static str, local: LocalAuthority, pg: PgAuthority) -> Self {
+        let mut local = local.with_clock(rising_clock);
         local.set_caller("diff-device", "diff-owner");
         local.set_role_caller(Role::Manager, "diff-device", "diff-manager");
-        let pg = PgAuthority::connect(&local)?;
-        let mut pair = Self {
+        Self {
             local,
             pg,
             scenario,
             steps: 0,
             report: Vec::new(),
             devices: Default::default(),
-        };
-        pair.check("seed", "ok", "ok");
-        Some(pair)
+        }
     }
 
     fn check(&mut self, step: &str, core: &str, sql: &str) {
@@ -380,17 +399,28 @@ impl Pair {
 
     /// Submits `intent` as `role` under the same request to both and compares.
     pub fn run(&mut self, role: Role, step: &str, intent: &Intent) -> Option<Outcome> {
+        let request = format!("diff-{}-{}", self.scenario, self.steps + 1);
+        let request = RequestId::new(&request).unwrap();
+        self.answer(role, &request, step, intent).ok()
+    }
+
+    fn answer(
+        &mut self,
+        role: Role,
+        request: &RequestId,
+        step: &str,
+        intent: &Intent,
+    ) -> Result<Outcome, AuthorityError> {
         self.steps += 1;
-        let request = RequestId::new(&format!("diff-{}-{}", self.scenario, self.steps)).unwrap();
-        let core = self.local.submit(role, &request, intent);
-        let sql = self.pg.submit(role, &request, intent);
+        let core = self.local.submit(role, request, intent);
+        let sql = self.pg.submit(role, request, intent);
         let (ck, sk) = (kind(&core), kind(&sql));
         self.check(step, &ck, &sk);
         // An identical retry returns the original outcome on both.
         if core.is_ok() {
             let again = (
-                kind(&self.local.submit(role, &request, intent)),
-                kind(&self.pg.submit(role, &request, intent)),
+                kind(&self.local.submit(role, request, intent)),
+                kind(&self.pg.submit(role, request, intent)),
             );
             if again != (ck.clone(), sk.clone()) {
                 self.report.push(format!(
@@ -399,8 +429,8 @@ impl Pair {
                 ));
             }
             let status = (
-                self.local.status(Role::Owner, &request),
-                self.pg.status(Role::Owner, &request),
+                self.local.status(Role::Owner, request),
+                self.pg.status(Role::Owner, request),
             );
             if status.0 != status.1 {
                 self.report.push(format!(
@@ -409,7 +439,7 @@ impl Pair {
                 ));
             }
         }
-        core.ok()
+        core
     }
 
     pub fn owner(&mut self, step: &str, intent: &Intent) -> Option<Outcome> {
@@ -448,5 +478,46 @@ impl Pair {
             "SQL differs from the core:\n{}",
             self.report.join("\n")
         );
+    }
+}
+
+/// Runs a conformance case on both; the core's answers are the case's.
+impl SalesAuthority for Pair {
+    fn submit(
+        &mut self,
+        role: Role,
+        request: &RequestId,
+        intent: &Intent,
+    ) -> Result<Outcome, AuthorityError> {
+        self.answer(role, request, request.as_str(), intent)
+    }
+
+    fn status(&self, role: Role, request: &RequestId) -> Result<Option<Outcome>, AuthorityError> {
+        self.local.status(role, request)
+    }
+
+    fn lookup(
+        &self,
+        role: Role,
+        request: &RequestId,
+        intent: &Intent,
+    ) -> Result<Lookup, AuthorityError> {
+        self.local.lookup(role, request, intent)
+    }
+
+    fn allocate_gst_number(&mut self, role: Role, bill_id: &str) -> Result<u64, AuthorityError> {
+        self.steps += 1;
+        let core = self.local.allocate_gst_number(role, bill_id);
+        let sql = self.pg.allocate_gst_number(role, bill_id);
+        self.check(bill_id, &format!("{core:?}"), &format!("{sql:?}"));
+        core
+    }
+
+    fn pull(
+        &self,
+        role: Role,
+        since: Option<PullSince>,
+    ) -> Result<ProjectionBatch, AuthorityError> {
+        self.local.pull(role, since)
     }
 }

@@ -247,6 +247,13 @@ impl PgAuthority {
     /// `seed`'s shop: products with their FIFO lots, customers, suppliers and quotes, so both
     /// authorities start from the same state.
     pub fn connect(seed: &LocalAuthority) -> Option<Self> {
+        let authority = Self::connect_empty()?;
+        seed_shop(&mut authority.0.borrow_mut(), seed);
+        Some(authority)
+    }
+
+    /// As [`PgAuthority::connect`], holding no shop.
+    pub fn connect_empty() -> Option<Self> {
         let url = match std::env::var("ALM_PG_URL") {
             Ok(url) => url,
             Err(std::env::VarError::NotPresent)
@@ -258,7 +265,6 @@ impl PgAuthority {
         };
         let mut client = Client::connect(&url, NoTls).expect("connect to test database");
         client.batch_execute("BEGIN").expect("begin");
-        seed_shop(&mut client, seed);
         Some(Self(RefCell::new(client)))
     }
 
@@ -371,7 +377,7 @@ impl SalesAuthority for PgAuthority {
         request: &RequestId,
         intent: &Intent,
     ) -> Result<Lookup, AuthorityError> {
-        let (function, terms) = wire::command(intent);
+        let (function, terms) = wire::lookup_terms(intent);
         let value = self.as_role(
             role,
             "SELECT public.request_lookup($1, $2, $3)",

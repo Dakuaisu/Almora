@@ -145,6 +145,9 @@ pub enum Intent {
     SaveShopDetails(ShopDetailsTerms),
     /// The device restored a backup file: the authority logs the HTML's `restore` entry.
     RecordRestore,
+    /// Gives an authority that holds no records the shop of a full backup, after the server's own
+    /// data was lost.
+    FillFromBackup(Box<ShopFill>),
     /// Imports a legacy backup file as the core mapped it (`legacy::import::plan`): the
     /// authority places each record by its legacy ID and records a manifest and quarantine.
     ImportLegacy(Box<alm_core::legacy::import::ImportPlan>),
@@ -239,6 +242,7 @@ impl Intent {
             Self::SetLoadingDefault { .. } => C::SetLoadingDefault,
             Self::SaveShopDetails(_) => C::SaveShopDetails,
             Self::RecordRestore => C::RecordRestore,
+            Self::FillFromBackup(_) => C::FillFromBackup,
             Self::ImportLegacy(_) => C::ImportLegacy,
             Self::ResolveLegacyQuarantine(_) => C::ResolveLegacyQuarantine,
             Self::SaveOpening { .. } => C::SaveOpening,
@@ -365,6 +369,31 @@ impl ShopDetailsTerms {
     }
 }
 
+/// The shop of a full backup: an Owner's rows as the lost server sent them, as JSON text, and the
+/// checkpoint they were sent at.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShopFill {
+    pub checkpoint: u64,
+    pub rows: String,
+}
+
+impl ShopFill {
+    /// What the stored text of its intent starts with.
+    pub const KIND: &str = "backupfill";
+
+    pub fn new(held: &alm_core::synthetic_read_model::HeldBook) -> Self {
+        Self {
+            checkpoint: held.checkpoint,
+            rows: held.rows.to_string(),
+        }
+    }
+
+    /// The SHA-256 of the rows, which stands for them where the authority keeps the request.
+    pub fn digest(&self) -> String {
+        alm_core::legacy::sha256_hex(self.rows.as_bytes())
+    }
+}
+
 /// A crate sale: `quantity` crates of saved template `template` for a directory customer, with
 /// the template's rate and components (`(product, quantity, piece)`) as the Owner reviewed them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -409,6 +438,9 @@ pub enum Lookup {
     Committed(Outcome),
     /// Nothing was committed under the request: retrying it with the same ID is safe.
     NotCommitted,
+    /// Nothing is known of it on an authority filled from a backup, which holds no request from
+    /// before: what it asked for may be among the records already.
+    Filled,
     /// The request ID was used for another intent.
     OtherIntent,
 }

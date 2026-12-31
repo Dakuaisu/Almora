@@ -19,6 +19,10 @@ const MAX_ANSWER_BYTES: u64 = 512 * 1024 * 1024;
 /// The overall time limit of a full projection pull.
 const FULL_PULL_LIMIT: Duration = Duration::from_secs(180);
 
+/// The overall time limit of filling an empty server: a whole shop goes up in one request and the
+/// server may work on it for 150 seconds.
+const FILL_LIMIT: Duration = Duration::from_secs(180);
+
 #[derive(Clone)]
 pub struct RestAuthority {
     base: String,
@@ -219,12 +223,14 @@ impl SalesAuthority for RestAuthority {
         intent: &Intent,
     ) -> Result<Outcome, AuthorityError> {
         let (function, terms) = wire::command(intent);
-        let value = self.rpc(
+        let limit = matches!(intent, Intent::FillFromBackup(_)).then_some(FILL_LIMIT);
+        let (status, value) = self.answer_within(
             role,
             function,
             &json!({"p_request_id": request.as_str(), "p_terms": terms}),
+            limit,
         )?;
-        wire::outcome(&value)
+        wire::outcome(&accepted(status, value)?)
     }
 
     fn status(&self, role: Role, request: &RequestId) -> Result<Option<Outcome>, AuthorityError> {
@@ -242,7 +248,7 @@ impl SalesAuthority for RestAuthority {
         request: &RequestId,
         intent: &Intent,
     ) -> Result<Lookup, AuthorityError> {
-        let (function, terms) = wire::command(intent);
+        let (function, terms) = wire::lookup_terms(intent);
         let value = self.rpc(
             role,
             "request_lookup",

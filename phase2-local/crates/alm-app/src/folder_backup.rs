@@ -100,8 +100,13 @@ impl Job {
 impl Trial {
     /// On Windows and macOS the Owner has a backup folder. A tablet has no such folder, and the
     /// offline shop day leaves nothing outside its own.
-    fn has_folder(&self) -> bool {
+    pub(crate) fn has_folder(&self) -> bool {
         cfg!(desktop) && self.rehearsal.is_none() && self.require(Capability::Backup).is_ok()
+    }
+
+    /// The newest full backup in the folder, if one of this app lies there.
+    pub(crate) fn folder_backup(&mut self) -> Option<PathBuf> {
+        disk::newest(self.folder_kept().record.folder.as_deref()?)
     }
 
     fn folder_file(&self, account: &str) -> PathBuf {

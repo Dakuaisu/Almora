@@ -22,6 +22,22 @@ impl Outbox {
         self.store.conn.execute_batch("VACUUM;")?;
         checkpoint(&self.store.conn)
     }
+
+    /// Removes the payloads of resolved requests whose text starts with `start`: one that holds a
+    /// whole shop would be read again with every later request.
+    ///
+    /// # Errors
+    /// Fails on storage errors.
+    pub fn scrub_resolved_of(&mut self, start: &str) -> Result<(), DraftStorageError> {
+        let tx = self.store.begin()?;
+        tx.execute(
+            "UPDATE confirmation_outbox SET intent = '-'
+             WHERE status IN ('confirmed', 'rejected') AND substr(intent, 1, length(?1)) = ?1",
+            [start],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 fn checkpoint(conn: &rusqlite::Connection) -> Result<(), DraftStorageError> {

@@ -37,7 +37,9 @@ mod suppliers;
 mod updates;
 mod widgets;
 
-pub use backup::{RestoredSummary, backup_section};
+pub use backup::{
+    FILL_WORD, FillReview, FillStage, FillView, RestoredSummary, backup_section, fill_card,
+};
 pub use bill::{
     BillCustomerNote, BillView, OnServer, WALK_IN_CHOICE, bill_body, bill_screen, bill_status,
 };

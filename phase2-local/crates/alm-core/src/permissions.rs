@@ -65,6 +65,8 @@ pub enum Capability {
     /// The whole Business Profile form; the two above save one field of it each.
     SaveShopDetails,
     RecordRestore,
+    /// Giving an empty server the shop of a full backup, after its own data was lost.
+    FillFromBackup,
     ImportLegacy,
     ResolveLegacyQuarantine,
     SaveGodown,
@@ -212,6 +214,7 @@ pub const MATRIX: &[Row] = &[
     ),
     row(C::SaveShopDetails, O, Limit::None, &["save_shop_details"]),
     row(C::RecordRestore, O, Limit::None, &["record_restore"]),
+    row(C::FillFromBackup, O, Limit::None, &["fill_from_backup"]),
     row(C::ImportLegacy, O, Limit::None, &["import_legacy"]),
     row(
         C::ResolveLegacyQuarantine,

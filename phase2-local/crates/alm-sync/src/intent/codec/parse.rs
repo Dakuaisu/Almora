@@ -3,7 +3,7 @@ use alm_core::{BillDate, Money, Quantity};
 
 use super::super::{
     CrateSale, CrateTerms, Intent, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms,
-    ShopDetailsTerms,
+    ShopDetailsTerms, ShopFill,
 };
 use super::{NONE, unescape};
 
@@ -255,6 +255,10 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
             reorder: f.num("reorder")?,
         }),
         "restorelog" => Intent::RecordRestore,
+        ShopFill::KIND => Intent::FillFromBackup(Box::new(ShopFill {
+            checkpoint: f.num("checkpoint")?,
+            rows: f.text("rows")?,
+        })),
         "legacyimport" => Intent::ImportLegacy(Box::new(
             alm_core::legacy::import::ImportPlan::from_json(&f.text("plan")?)?,
         )),

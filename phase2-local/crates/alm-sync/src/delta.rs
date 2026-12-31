@@ -121,6 +121,12 @@ impl Tracker {
         }
     }
 
+    /// Drops the history: every checkpoint before now gets the full rows.
+    #[cfg(feature = "local-authority")]
+    pub(crate) fn forget(&mut self) {
+        *self = Self::new(self.keep);
+    }
+
     pub(crate) fn manager_day(&mut self, today: alm_core::BillDate) {
         if self.manager_day != Some(today) {
             self.roles.retain(|(role, _), _| role != "manager");

@@ -95,6 +95,8 @@ pub(crate) fn again(intent: &Intent) -> (Again, &'static str) {
         | Intent::ImportGstBill { .. } => (Once, "GST invoice"),
         Intent::SaveShopDetails(_) => (Once, "change to the shop's details"),
         Intent::ImportLegacy(_) => (Once, "legacy import"),
+        // Only an empty server takes it.
+        Intent::FillFromBackup(_) => (Once, "filling of the server from the backup"),
         Intent::ResolveLegacyQuarantine(_) => (Once, "decision on the held record"),
         // These IDs are never given out again, so what was deleted stays deleted.
         Intent::DeletePurchaseOrder { .. } => (Once, "deletion of the purchase order"),
@@ -155,6 +157,8 @@ pub(crate) struct LookupSummary {
     pub(crate) confirmed: Vec<&'static str>,
     pub(crate) rejected: usize,
     pub(crate) still_unknown: usize,
+    /// Of those, the ones a server filled from a backup knows nothing of.
+    pub(crate) filled: usize,
 }
 
 /// All background-sync, session-generation and offline-access state kept on `Trial`.
@@ -598,6 +602,10 @@ impl Trial {
             match lookup {
                 Lookup::Committed(outcome) => saved.push((entry.request_id, outcome)),
                 Lookup::NotCommitted => absent = Some(entry.request_id),
+                Lookup::Filled => {
+                    self.after_filling(&entry.request_id, intent)?;
+                    absent = Some(entry.request_id);
+                }
                 Lookup::OtherIntent => {
                     let said = refused(&AuthorityError::Conflict);
                     self.outbox
@@ -611,6 +619,7 @@ impl Trial {
             self.outbox
                 .mark(request, OutboxStatus::Confirmed, Some(&outcome.canonical()))
                 .map_err(refusal)?;
+            self.fill_answered(intent, true);
         }
         let Some((_, first)) = saved.pop() else {
             return self
@@ -784,6 +793,7 @@ impl Trial {
                 self.outbox
                     .mark(request, OutboxStatus::Confirmed, Some(&outcome.canonical()))
                     .map_err(refusal)?;
+                self.fill_answered(intent, true);
                 // Once confirmed, the press must report success even if the follow-up pull fails.
                 if self.refresh().is_err() {
                     self.mark_sync_problem();
@@ -829,6 +839,7 @@ impl Trial {
                 self.outbox
                     .mark(request, OutboxStatus::Rejected, Some(&said))
                     .map_err(refusal)?;
+                self.fill_answered(intent, false);
                 Err(said)
             }
         }
@@ -856,7 +867,10 @@ impl Trial {
             .filter(|e| matches!(e.status, OutboxStatus::Unknown | OutboxStatus::Pending))
             .ok_or("Nothing to retry.")?;
         let intent = Intent::parse(&entry.intent).ok_or("The stored intent is unreadable.")?;
-        self.deliver(role, request, &intent)
+        match self.clear_to_send(request, &intent)? {
+            Some(anew) => self.send_anew(request, &anew),
+            None => self.deliver(role, request, &intent),
+        }
     }
 
     /// Applies lookup answers to the outbox, updating only entries that are still unresolved so
@@ -880,6 +894,10 @@ impl Trial {
                     Some(format!("{UNSEEN_CONFIRMED_PREFIX}{}", outcome.canonical())),
                 ),
                 Lookup::NotCommitted => (OutboxStatus::Unknown, None),
+                Lookup::Filled => {
+                    summary.filled += 1;
+                    (OutboxStatus::Unknown, Some(filled::FILLED.to_owned()))
+                }
                 Lookup::OtherIntent => (
                     OutboxStatus::Rejected,
                     Some(refused(&AuthorityError::Conflict)),
@@ -889,10 +907,15 @@ impl Trial {
                 if self.outbox.mark(req_id, status, note.as_deref()).is_ok() {
                     summary.changed = true;
                     match status {
-                        OutboxStatus::Confirmed => summary.confirmed.push(
-                            Intent::parse(&current.intent)
-                                .map_or("waiting action", |intent| again(&intent).1),
-                        ),
+                        OutboxStatus::Confirmed => {
+                            let intent = Intent::parse(&current.intent);
+                            if let Some(intent) = &intent {
+                                self.fill_answered(intent, true);
+                            }
+                            summary
+                                .confirmed
+                                .push(intent.map_or("waiting action", |intent| again(&intent).1));
+                        }
                         OutboxStatus::Rejected => summary.rejected += 1,
                         OutboxStatus::Pending | OutboxStatus::Unknown => summary.still_unknown += 1,
                     }
@@ -1012,6 +1035,8 @@ impl Trial {
             self.message = "Confirmed: the waiting action was already saved ✓".into();
         } else if !none_saved {
             self.warn("Some waiting actions were saved; others are still not known yet.");
+        } else if summary.filled > 0 {
+            self.warn("The server was filled from a backup since, so it cannot say whether this was saved. See what the card says.");
         } else if summary.still_unknown > 0 {
             self.warn("Not known yet: the server has no record of this request yet.");
         } else if summary.rejected > 0 {
@@ -1668,6 +1693,7 @@ impl Trial {
 
 pub mod account;
 mod background;
+mod filled;
 mod revoke;
 pub use background::SyncReply;
 pub(crate) use background::background_pull;

@@ -2,7 +2,7 @@
 use alm_core::confirmation::owner_billing;
 use alm_core::{DraftId, Money, Role};
 
-use crate::{Trial, backup, gst_print, refusal, views};
+use crate::{Trial, backup, gst_print, refusal, text, views};
 
 impl Trial {
     fn theme_template(&self) -> String {
@@ -281,6 +281,11 @@ impl Trial {
                     Role::Manager => Vec::new(),
                 };
                 let backup = if role == Role::Owner {
+                    if let Err(error) = self.compare_fill() {
+                        self.warn(error);
+                    }
+                    let filling =
+                        (self.fill_view()).map_or_else(String::new, |view| views::fill_card(&view));
                     let restored = match &self.restored {
                         Some((name, store)) => Some((name.as_str(), backup::summary(store)?)),
                         None => None,
@@ -301,6 +306,7 @@ impl Trial {
                         )
                     });
                     views::backup_section(&self.backups(), restored.as_ref().map(|(n, s)| (*n, s)))
+                        + &filling
                         + &views::legacy_card(&self.legacy_files(), legacy, self.simulated())
                         + &if self.rehearsal.is_some() {
                             String::new()
@@ -326,6 +332,7 @@ impl Trial {
                         .present_money(Money::from_minor_units(0))
                         .is_none(),
                     update: &update,
+                    held: (self.projection.checkpoint().map_err(text)?).map(|(number, _)| number),
                     profile: profile.as_ref(),
                     backup: &backup,
                     activity: &activity,

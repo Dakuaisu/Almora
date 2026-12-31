@@ -1,11 +1,12 @@
 //! Scale (development evidence, synthetic data only): a generated legacy file of shop size
 //! (`alm-core/tests/legacy/scale.rs`: 20,000 bills incl. mixed and crate bills, 1,000 customers,
 //! 500 products, 2,000 purchases, 300 GST bills) is parsed, planned, imported into the
-//! LocalAuthority (and, with `ALM_PG_URL`, into Postgres), reconciled and pulled in full; with
-//! `ALM_SCALE_ONE_TRANSACTION` too, 20,000 bills are posted in one Postgres transaction; with
-//! PostgREST, 20,000 bills are posted and pulled through REST. Each step's time is printed and
-//! must stay within 5x the time recorded on the development machine (`BASELINE_MS`, debug
-//! build); set `ALM_SKIP_PERF` to skip that assertion.
+//! LocalAuthority (and, with `ALM_PG_URL`, into Postgres), reconciled and pulled in full; a shop of
+//! 10,000 bills fills an empty LocalAuthority from its rows; with `ALM_SCALE_ONE_TRANSACTION` too,
+//! 20,000 bills are posted in one Postgres transaction; with PostgREST, 20,000 bills are posted and
+//! pulled through REST and fill the emptied server. Each step's time is printed and must stay
+//! within 5x the time recorded on the development machine (`BASELINE_MS`, debug build); set
+//! `ALM_SKIP_PERF` to skip that assertion.
 #![forbid(unsafe_code)]
 
 #[path = "rest/jwt.rs"]
@@ -18,11 +19,15 @@ mod shop;
 
 use std::time::Instant;
 
-use alm_core::Role;
+use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::demo_fixture::{directory, fixture, seed_purchasing};
+use alm_core::confirmation::filled::{FilledShop, difference};
+use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::legacy::import::plan_file;
 use alm_core::legacy::{LegacyBackup, live_numbers, reconcile};
-use alm_sync::{Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
+use alm_core::projection::ProjectionBatch;
+use alm_core::{Money, ProductId, Role};
+use alm_sync::{Intent, LocalAuthority, Outcome, RequestId, SalesAuthority, ShopFill};
 
 /// Milliseconds recorded on the development machine (debug build), per step.
 const BASELINE_MS: &[(&str, u128)] = &[
@@ -40,6 +45,12 @@ const BASELINE_MS: &[(&str, u128)] = &[
     ("pull 20000 bills rest", 7_070),
     ("pull changes after one bill rest", 10_281),
     ("apply changes on the device", 1_520),
+    // Not measured: five times this is the limit the server gives the statement.
+    ("fill 20000 bills rest", 30_000),
+    ("check 10000 bills on the device", 343),
+    ("keep and read 10000 bills", 664),
+    ("fill 10000 bills local", 3_818),
+    ("compare 10000 bills", 178),
 ];
 
 fn check(step: &str, started: Instant, times: &mut Vec<(String, u128)>) {
@@ -258,7 +269,84 @@ fn twenty_thousand_bills_post_and_pull_through_rest_within_their_recorded_times(
         );
     }
     assert!(manager_changes.snapshot.is_none_or(|s| s.owner.is_none()));
+
+    // The server loses the shop, and takes it back from the rows a full backup keeps.
+    let last = rest.pull(Role::Owner, None).unwrap();
+    let rows = file_rows(&last);
     reset(&mut client);
+    let fill = Intent::FillFromBackup(Box::new(ShopFill {
+        checkpoint: last.checkpoint,
+        rows: rows.to_string(),
+    }));
+    let request = RequestId::new("scale-rest-fill").unwrap();
+    let started = Instant::now();
+    let filled = rest.submit(Role::Owner, &request, &fill);
+    check("fill 20000 bills rest", started, &mut times);
+    assert_eq!(filled, Ok(Outcome::Done));
+    let held = file_rows(&rest.pull(Role::Owner, None).unwrap());
+    assert_eq!(difference(&rows, &held), None);
+    reset(&mut client);
+}
+
+/// The Owner's rows as a device holds them.
+fn file_rows(full: &ProjectionBatch) -> serde_json::Value {
+    let held = alm_sync::delta::device_rows(None, full).unwrap();
+    held.unwrap().rows().unwrap()
+}
+
+/// A lost shop of 10,000 bills: its rows go through the device's list of requests and into an
+/// authority that holds nothing, which then sends them again.
+#[test]
+fn ten_thousand_bills_fill_an_empty_authority_within_their_recorded_times() {
+    const BILLS: u64 = 10_000;
+    let (shop, book) = shop::shop();
+    let mut local = LocalAuthority::new(shop, book.clone());
+    let snapshot = local.pull(Role::Owner, None).unwrap().snapshot.unwrap();
+    for bill in 1..=BILLS {
+        let request = RequestId::new(&format!("scale-fill-{bill}")).unwrap();
+        local
+            .submit(Role::Owner, &request, &shop::bill(bill, &book, &snapshot))
+            .unwrap();
+    }
+    let file = local.pull(Role::Owner, None).unwrap();
+    let rows = file_rows(&file);
+    drop(local);
+    let mut times = Vec::new();
+
+    let started = Instant::now();
+    let shop = FilledShop::from_rows(&rows).unwrap();
+    check("check 10000 bills on the device", started, &mut times);
+    drop(shop);
+
+    let fill = Intent::FillFromBackup(Box::new(ShopFill {
+        checkpoint: file.checkpoint,
+        rows: rows.to_string(),
+    }));
+    let started = Instant::now();
+    let kept = fill.canonical();
+    let fill = Intent::parse(&kept).unwrap();
+    check("keep and read 10000 bills", started, &mut times);
+    let (_, terms) = alm_sync::wire::command(&fill);
+    eprintln!(
+        "scale: 10000 bills are {} bytes of rows, {} in the request",
+        rows.to_string().len(),
+        terms.to_string().len()
+    );
+
+    let nothing = ConfirmationFixture::new(ProductId::new(0), 0, Money::from_minor_units(0));
+    let mut empty = LocalAuthority::new(nothing.unwrap(), BillingDirectory::default());
+    let request = RequestId::new("scale-fill").unwrap();
+    let started = Instant::now();
+    let filled = empty.submit(Role::Owner, &request, &fill);
+    check("fill 10000 bills local", started, &mut times);
+    assert_eq!(filled, Ok(Outcome::Done));
+
+    let held = file_rows(&empty.pull(Role::Owner, None).unwrap());
+    let started = Instant::now();
+    assert_eq!(difference(&rows, &held), None);
+    check("compare 10000 bills", started, &mut times);
+    let bills = held["owner"]["book"]["sales"].as_array().unwrap().len();
+    assert_eq!(bills, usize::try_from(BILLS).unwrap());
 }
 
 /// Empties the public tables to the freshly migrated state the other opt-in suites expect.

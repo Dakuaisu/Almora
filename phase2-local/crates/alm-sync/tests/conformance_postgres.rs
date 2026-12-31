@@ -20,3 +20,35 @@ fn postgres() -> Option<PgAuthority> {
 
 conformance_tests!(postgres(), ignore = "requires local ALM_PG_URL");
 legacy_conformance_tests!(postgres(), ignore = "requires local ALM_PG_URL");
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn a_filled_authority_goes_on_as_the_original() {
+    conformance::filled::goes_on_as_the_original(postgres, PgAuthority::connect_empty);
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn only_an_empty_authority_is_filled_and_once() {
+    let Some(seeded) = postgres() else { return };
+    let rows = conformance::filled::owner_rows(&seeded);
+    drop(seeded);
+    let mut empty = PgAuthority::connect_empty().expect("the disposable database");
+    conformance::filled::fills_only_an_empty_authority(&mut empty, &rows);
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn a_file_that_was_changed_is_refused_with_the_fault_named() {
+    conformance::filled::refuses_a_file_that_was_changed(postgres, PgAuthority::connect_empty);
+}
+
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn a_file_without_the_shops_details_leaves_the_authority_its_own() {
+    let Some(seeded) = postgres() else { return };
+    let rows = conformance::filled::owner_rows(&seeded);
+    drop(seeded);
+    let mut empty = PgAuthority::connect_empty().expect("the disposable database");
+    conformance::filled::keeps_its_own_details(&mut empty, &rows);
+}

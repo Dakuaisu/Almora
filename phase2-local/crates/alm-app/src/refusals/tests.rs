@@ -503,6 +503,26 @@ fn a_split_quantity_reads_as_written_whatever_the_items_name() {
     }
 }
 
+/// What a server says of a backup names bills, items and customers, whose names can hold the words
+/// of other refusals.
+#[test]
+fn a_backup_that_was_not_taken_is_said_as_written() {
+    use alm_core::confirmation::filled::FillError;
+    for error in [
+        FillError::Holds("customers"),
+        FillError::Stock("Denied {5 mm}: stale_review".into()),
+        FillError::Differs("owner › book › sales › row 3 › date".into()),
+    ] {
+        let sentence = error.words();
+        for debug in [
+            format!(r#"Rejected("ALM05 invalid_terms: {sentence}")"#),
+            format!("{:?}", AuthorityError::Rejected(sentence.clone())),
+        ] {
+            assert_eq!(user_message(&debug), sentence, "{debug}");
+        }
+    }
+}
+
 /// Review 3: Delete's and a second customer's sentences read as written from the authority and
 /// from the simulation, whatever the customer's name begins with.
 #[test]

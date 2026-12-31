@@ -4295,3 +4295,20 @@ fn purchase_order_delete() {
     }
     p.finish();
 }
+
+/// A shop with every kind of record goes out as a file: both authorities take it holding nothing,
+/// send the same rows, and agree on all the shop does next.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn filled_from_a_backup() {
+    let Some(mut p) = Pair::new("every_kind") else {
+        return;
+    };
+    conformance::filled::every_kind(&mut p);
+    let rows = p.sql_rows();
+    // Two servers' transactions would wait for each other.
+    p.finish();
+    let mut p = Pair::filled("filled", &rows).expect("the disposable database");
+    conformance::filled::goes_on(&mut p);
+    p.finish();
+}

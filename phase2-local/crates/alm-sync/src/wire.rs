@@ -267,6 +267,11 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                 "loading_minor": d.loading.minor_units(), "reorder_level": d.reorder}),
         ),
         Intent::RecordRestore => ("record_restore", json!({})),
+        Intent::FillFromBackup(fill) => {
+            let (function, mut terms) = lookup_terms(intent);
+            terms["rows"] = json!(fill.rows);
+            (function, terms)
+        }
         Intent::ImportLegacy(plan) => (
             "import_legacy",
             serde_json::to_value(plan.as_ref()).unwrap_or(Value::Null),
@@ -345,6 +350,18 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             json!({"bill": bill.as_deref().map(|b| serde_json::from_str::<Value>(b)
                 .unwrap_or(Value::Null)), "deleted": deleted}),
         ),
+    }
+}
+
+/// What a lookup asks for: the terms the authority keeps with the request. They are the ones the
+/// command was sent with, but for the rows of a backup, which their SHA-256 stands for.
+pub fn lookup_terms(intent: &Intent) -> (&'static str, Value) {
+    match intent {
+        Intent::FillFromBackup(fill) => (
+            "fill_from_backup",
+            json!({"checkpoint": fill.checkpoint, "digest": fill.digest()}),
+        ),
+        _ => command(intent),
     }
 }
 
@@ -451,13 +468,15 @@ pub fn status(value: &Value) -> Result<Option<Outcome>, AuthorityError> {
     outcome(&value["outcome"]).map(Some)
 }
 
-/// Reads `request_lookup`: `{"state": "committed" | "absent" | "conflict", "outcome"}`.
+/// Reads `request_lookup`: `{"state": "committed" | "absent" | "conflict", "outcome"}`, with
+/// `"filled": true` beside an absent one on a server filled from a backup.
 ///
 /// # Errors
 /// `Invalid` for another shape.
 pub fn lookup(value: &Value) -> Result<crate::Lookup, AuthorityError> {
     match value["state"].as_str() {
         Some("committed") => outcome(&value["outcome"]).map(crate::Lookup::Committed),
+        Some("absent") if value["filled"] == true => Ok(crate::Lookup::Filled),
         Some("absent") => Ok(crate::Lookup::NotCommitted),
         Some("conflict") => Ok(crate::Lookup::OtherIntent),
         _ => Err(AuthorityError::Invalid),

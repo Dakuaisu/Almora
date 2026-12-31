@@ -100,6 +100,42 @@ fn scrub_resolved_removes_payloads_from_database_and_sidecars_but_preserves_acti
 }
 
 #[test]
+fn the_text_of_one_kind_goes_once_it_was_answered() {
+    let root = Root::new("outbox-scrub-kind");
+    let mut outbox = Outbox::open_scoped(&root.0, "trial").unwrap();
+    let requests = [
+        ("trial-1", "fill rows=1", OutboxStatus::Confirmed, "-"),
+        ("trial-2", "fill rows=2", OutboxStatus::Rejected, "-"),
+        (
+            "trial-3",
+            "fill rows=3",
+            OutboxStatus::Unknown,
+            "fill rows=3",
+        ),
+        (
+            "trial-4",
+            "fill rows=4",
+            OutboxStatus::Pending,
+            "fill rows=4",
+        ),
+        ("trial-5", "sale fill", OutboxStatus::Confirmed, "sale fill"),
+    ];
+    for (id, intent, status, _) in requests {
+        outbox.record(id, intent).unwrap();
+        if status != OutboxStatus::Pending {
+            outbox.mark(id, status, Some("answer")).unwrap();
+        }
+    }
+    outbox.scrub_resolved_of("fill").unwrap();
+    for (id, _, status, kept) in requests {
+        let entry = outbox.get(id).unwrap().unwrap();
+        assert_eq!((entry.intent.as_str(), entry.status), (kept, status));
+        let answered = (status != OutboxStatus::Pending).then_some("answer");
+        assert_eq!(entry.outcome.as_deref(), answered, "{id}");
+    }
+}
+
+#[test]
 fn scrub_reports_busy_checkpoint_and_can_finish_after_reader_releases_snapshot() {
     let root = Root::new("outbox-scrub-busy");
     let mut outbox = Outbox::open_scoped(&root.0, "trial").unwrap();

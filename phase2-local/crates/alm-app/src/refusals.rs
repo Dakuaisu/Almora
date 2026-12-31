@@ -207,7 +207,9 @@ fn named_sentence(text: &str) -> Option<String> {
     (rest.ends_with("— settle it first (Receive Payment or a bill), then delete")
         || rest.ends_with("already exists — add a surname or area to tell them apart")
         || rest.ends_with("would split a piece. Enter one that comes to whole pieces.")
-        || (rest.starts_with("Pieces of ") && rest.ends_with(" must be a whole number.")))
+        || (rest.starts_with("Pieces of ") && rest.ends_with(" must be a whole number."))
+        // What a server says of a backup it did not take names bills, items and customers.
+        || rest.ends_with(alm_core::confirmation::filled::NOTHING_CHANGED))
     .then(|| rest.to_owned())
 }
 

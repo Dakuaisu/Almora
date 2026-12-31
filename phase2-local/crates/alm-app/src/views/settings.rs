@@ -29,6 +29,9 @@ pub struct SettingsView<'a> {
     pub privacy: bool,
     /// This app's own version, for both roles.
     pub update: &'a super::UpdateView,
+    /// The server's number for the data this device holds, for both roles: a server put back from
+    /// its own backup must go on above every device's.
+    pub held: Option<u64>,
     /// The Owner's form.
     pub profile: Option<&'a ProfileForm>,
     /// The Owner's backup folder, on a computer.
@@ -168,6 +171,11 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
         )
     );
     html += &super::updates::update_card(view.update);
+    if let Some(number) = view.held {
+        html += &format!(
+            r#"<div class="help" style="margin:0 4px 14px">The shop's data on this device has the number <b>{number}</b>. It is asked for when the server is put back from its own backup.</div>"#
+        );
+    }
     let Some(form) = view.profile else {
         return html;
     };

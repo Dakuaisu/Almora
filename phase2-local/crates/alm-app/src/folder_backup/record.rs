@@ -12,6 +12,7 @@ pub(crate) enum Trouble {
     InUse,
     Foreign,
     Newer,
+    Empty,
     NotWhole,
     NotMade,
     Forgotten,
@@ -19,13 +20,14 @@ pub(crate) enum Trouble {
 }
 
 impl Trouble {
-    const ALL: [(Self, &'static str); 10] = [
+    const ALL: [(Self, &'static str); 11] = [
         (Self::Gone, "gone"),
         (Self::Full, "full"),
         (Self::Denied, "denied"),
         (Self::InUse, "in-use"),
         (Self::Foreign, "foreign"),
         (Self::Newer, "newer"),
+        (Self::Empty, "empty"),
         (Self::NotWhole, "not-whole"),
         (Self::NotMade, "not-made"),
         (Self::Forgotten, "forgotten"),
@@ -55,6 +57,9 @@ impl Trouble {
             }
             Self::Newer => {
                 "The folder holds a newer backup of this shop than this device's data, so it was left as it is. Choose another folder. If this one is connected and the server's data was put back to an earlier day, Save to Folder Now replaces it."
+            }
+            Self::Empty => {
+                "The server holds no shop data, so the backup in the folder was left as it is. If the data was lost, fill the server from that backup under Backup & Restore."
             }
             Self::NotWhole => {
                 "The new file could not be read back as it was written, so the old one was kept. Check the disk, or choose a folder on another one."

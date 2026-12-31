@@ -131,11 +131,16 @@ impl SalesAuthority for LocalAuthority {
         intent: &Intent,
     ) -> Result<Lookup, AuthorityError> {
         let role = self.gate(role, Capability::RequestLookup)?;
+        let unknown = if self.filled {
+            Lookup::Filled
+        } else {
+            Lookup::NotCommitted
+        };
         if !self.known_to(role, request)? {
-            return Ok(Lookup::NotCommitted);
+            return Ok(unknown);
         }
         Ok(match self.requests.get(request.as_str()) {
-            None => Lookup::NotCommitted,
+            None => unknown,
             Some((stored, _)) if *stored != intent.canonical() => Lookup::OtherIntent,
             Some((_, outcome)) => {
                 Lookup::Committed(Outcome::parse(outcome).ok_or(AuthorityError::Invalid)?)
@@ -200,20 +205,15 @@ impl SalesAuthority for LocalAuthority {
             && (role == Role::Owner || (role == Role::Manager && same_day));
         let snapshot = if unchanged {
             None
+        } else if role == Role::Owner {
+            Some(self.state.owner_snapshot(&self.directory)?)
         } else {
             let mut snapshot = self
                 .state
                 .fixture
                 .projection_on(role, &self.directory, &self.state.cashbook, today)
                 .map_err(rejected)?;
-            if let Some(owner) = snapshot.owner.as_mut() {
-                let start = self.state.activity.len().saturating_sub(200);
-                owner.book.activity = self.state.activity[start..].to_vec();
-                owner.book.legacy.clone_from(&self.state.legacy);
-            }
-            let mut shop = self.state.shop.clone();
-            shop.profile.loading_charge_minor = self.state.fixture.bill_loading().minor_units();
-            snapshot.shop = Some(shop.for_role(role));
+            snapshot.shop = Some(self.state.shop_for(role));
             Some(snapshot)
         };
         // The same per-screen rows `pull_projection` sends, read back through the one decoder

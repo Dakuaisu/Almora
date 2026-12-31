@@ -1,20 +1,22 @@
 //! Canonical text for the catalog, purchasing, stock, opening, godown and GST intents.
 //! Values are escaped; lists join items with `,` and item parts with `:`; `~` is "none".
+use std::fmt::Write as _;
+
 use alm_core::Money;
 use alm_core::confirmation::PaymentMode;
 
-use super::Intent;
+use super::{Intent, ShopFill};
 
 mod parse;
 pub(super) use parse::parse;
 
 pub(super) fn escape(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out
@@ -205,6 +207,12 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
             d.reorder
         ),
         Intent::RecordRestore => "restorelog".into(),
+        Intent::FillFromBackup(fill) => format!(
+            "{} checkpoint={} rows={}",
+            ShopFill::KIND,
+            fill.checkpoint,
+            escape(&fill.rows)
+        ),
         Intent::ImportLegacy(plan) => format!("legacyimport plan={}", escape(&plan.to_json())),
         Intent::ResolveLegacyQuarantine(d) => format!(
             "legacyresolve decision={}",

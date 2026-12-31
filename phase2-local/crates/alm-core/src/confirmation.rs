@@ -27,6 +27,7 @@ pub mod demo_fixture;
 mod edit;
 pub(crate) mod estimate;
 mod estimate_view;
+pub mod filled;
 mod gst_defaults;
 pub(crate) mod gst_invoice;
 mod gst_standalone;

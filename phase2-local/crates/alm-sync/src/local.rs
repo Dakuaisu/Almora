@@ -56,7 +56,34 @@ mod activity;
 mod apply;
 mod authority;
 mod commands;
+mod fill;
 use apply::apply;
+
+impl State {
+    /// What an Owner is sent, with what the authority keeps beside the core state.
+    fn owner_snapshot(
+        &self,
+        directory: &BillingDirectory,
+    ) -> Result<alm_core::projection::ProjectionSnapshot, AuthorityError> {
+        let mut snapshot = self
+            .fixture
+            .projection(Role::Owner, directory, &self.cashbook)
+            .map_err(rejected)?;
+        if let Some(owner) = snapshot.owner.as_mut() {
+            let start = self.activity.len().saturating_sub(200);
+            owner.book.activity = self.activity[start..].to_vec();
+            owner.book.legacy.clone_from(&self.legacy);
+        }
+        snapshot.shop = Some(self.shop_for(Role::Owner));
+        Ok(snapshot)
+    }
+
+    fn shop_for(&self, role: Role) -> alm_core::projection::ShopDetails {
+        let mut shop = self.shop.clone();
+        shop.profile.loading_charge_minor = self.fixture.bill_loading().minor_units();
+        shop.for_role(role)
+    }
+}
 
 pub struct LocalAuthority {
     state: State,
@@ -83,6 +110,8 @@ pub struct LocalAuthority {
     changes: std::sync::Mutex<crate::delta::Tracker>,
     /// The format it answers pulls in.
     format: u64,
+    /// It was filled from a backup, so requests from before that are not known here.
+    filled: bool,
 }
 
 impl LocalAuthority {
@@ -135,6 +164,7 @@ impl LocalAuthority {
             callers: Default::default(),
             changes: std::sync::Mutex::new(crate::delta::Tracker::default()),
             format: alm_core::projection::stored::LIST_EDITS,
+            filled: false,
         }
     }
 
@@ -372,7 +402,10 @@ impl LocalAuthority {
                 Err(AuthorityError::Conflict)
             };
         }
-        let outcome = if let Intent::SaveCustomer(_) | Intent::DeleteCustomer { .. } = intent {
+        let outcome = if let Intent::FillFromBackup(fill) = intent {
+            self.fill(fill)?;
+            Outcome::Done
+        } else if let Intent::SaveCustomer(_) | Intent::DeleteCustomer { .. } = intent {
             use alm_core::confirmation::owner_billing::CustomerFormError;
             // The directory lives beside the state: both change together or not at all.
             let (mut directory, mut next) = (self.directory.clone(), self.state.clone());

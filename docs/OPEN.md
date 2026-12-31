@@ -300,7 +300,7 @@ Left for the owner: whether 72 hours is right ([DEC-043](DECISIONS.md#dec-043-ho
 In a few forms a second tap sent a second request. Cash Book could store a second day, and Receive Goods could receive what remained.
 
 ## OPEN-019 After the server is restored from an older backup
-- Status: OPEN. **Needed before real use**, as a step in the restore instructions.
+- Status: CLOSED 2027-01-01: `restart_changes_above` and the steps in [SERVER_RESTORE.md](SERVER_RESTORE.md).
 
 Devices hold a newer state than a restored server. A device takes a full copy when the server's number is behind its own. If new work has brought the server past that number before the device asks, it is not noticed, and the device could show rows that no longer exist. The restore must therefore raise the server's revision above every device's and clear the change history.
 

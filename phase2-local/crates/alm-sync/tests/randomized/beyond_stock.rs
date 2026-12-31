@@ -1277,6 +1277,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
     n.covered = model.covered;
     n.resold = model.resold;
     n.returns_moved = model.returns_moved;
+    run.fills_an_empty_shop();
     n
 }
 

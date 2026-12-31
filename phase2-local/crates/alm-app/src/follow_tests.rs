@@ -27,6 +27,7 @@ use crate::device::{InitialPull, PullDone};
 use crate::screen_tests::Root;
 
 mod archive;
+pub(crate) mod filled;
 
 /// Every kind of command that changes what a pull brings.
 const KINDS: &[&str] = &[

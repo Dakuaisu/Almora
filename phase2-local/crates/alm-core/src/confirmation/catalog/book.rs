@@ -145,6 +145,24 @@ impl Catalog {
         Ok((cost, units, allocations, shorts))
     }
 
+    /// What a bill's lines cost, each of `pieces` at the cost it is held at: its own exact one,
+    /// else the unit its first edit froze, else that of its lots; `None` when one is unknown.
+    pub(in crate::confirmation) fn cost_of_lines(
+        &self,
+        sale: DraftId,
+        pieces: &[i64],
+    ) -> Option<i64> {
+        let a = &self.allocations;
+        pieces.iter().enumerate().try_fold(0_i64, |sum, (n, &of)| {
+            let cost = match (a.line_bases.get(&(sale, n)), a.line_units.get(&(sale, n))) {
+                (Some(basis), _) => super::piece_accounting::scaled_basis(*basis, of).ok()?,
+                (None, Some(unit)) => (*unit)?.checked_mul(of)?,
+                (None, None) => self.line_cost(sale, n)?,
+            };
+            sum.checked_add(cost)
+        })
+    }
+
     pub(in crate::confirmation) fn from_book(
         products: &[BookProduct],
         sales: &[BookSale],

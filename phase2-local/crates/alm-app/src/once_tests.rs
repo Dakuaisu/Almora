@@ -13,6 +13,7 @@ use crate::screen_tests::{Root, entry};
 /// The commands that save, with the intents that do; "" is a button without one.
 const SAVES: &[(&str, &[&str])] = &[
     ("backup_create", &[""]),
+    ("backup_fill", &[""]),
     ("backup_restore", &[""]),
     ("bill_crate_builder", &["save"]),
     ("bill_header", &["save"]),
@@ -24,6 +25,8 @@ const SAVES: &[(&str, &[&str])] = &[
     ("gst_submit", &["save"]),
     ("legacy_import_confirm", &[""]),
     ("legacy_resolve", &[""]),
+    ("outbox_another", &[""]),
+    ("outbox_remove", &[""]),
     ("outbox_retry", &[""]),
     ("po_form", &["save"]),
     ("po_receive_save", &["receive"]),

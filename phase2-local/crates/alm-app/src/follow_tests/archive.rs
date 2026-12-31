@@ -78,7 +78,7 @@ fn hold_and_decide(trial: &mut Trial) {
 /// Posts every kind of command some times over, and what those leave out: a sale beyond the
 /// stock, a piece line, a crate sold alone, a product with every detail, a held record that was
 /// decided on, and a GST invoice of each state.
-fn one_of_each(trial: &mut Trial) {
+pub(super) fn one_of_each(trial: &mut Trial) {
     let mut shop = Shop {
         dice: 0x5EED_0004,
         made: 0,

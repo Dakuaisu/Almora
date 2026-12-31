@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use alm_core::Role;
 use alm_core::confirmation::ConfirmationFixture;
+use alm_core::confirmation::filled::records_in;
 use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::permissions::Capability;
 use alm_core::projection::rows::decode_rows;
@@ -33,6 +34,8 @@ pub(crate) struct Source {
 pub(crate) struct Made {
     pub(crate) bytes: Vec<u8>,
     pub(crate) checkpoint: u64,
+    /// The shop held no records.
+    pub(crate) empty: bool,
 }
 
 impl Trial {
@@ -46,17 +49,20 @@ impl Trial {
             account: self.account.clone(),
             session_gen: self.sync.session_gen,
             settings: ReadModel::clone(&self.shop),
-            shop: match &self.rest_config {
-                Some(config) => {
-                    let url = config.url.trim_end_matches('/');
-                    let mut name = alm_core::legacy::sha256_hex(url.as_bytes());
-                    name.truncate(16);
-                    name
-                }
-                None => SIMULATION.to_owned(),
-            },
+            shop: self.server_name(),
             reading: self.device_file_reading.clone(),
         })
+    }
+
+    /// The server as a backup names it.
+    pub(crate) fn server_name(&self) -> String {
+        let Some(config) = &self.rest_config else {
+            return SIMULATION.to_owned();
+        };
+        let url = config.url.trim_end_matches('/');
+        let mut name = alm_core::legacy::sha256_hex(url.as_bytes());
+        name.truncate(16);
+        name
     }
 
     /// Whether the session a backup was asked for in still runs.
@@ -112,6 +118,10 @@ impl Source {
                 Some(held),
             )
             .map_err(refusal)?;
-        Ok(Made { bytes, checkpoint })
+        Ok(Made {
+            bytes,
+            checkpoint,
+            empty: records_in(book).is_none(),
+        })
     }
 }

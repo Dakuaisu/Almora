@@ -5603,3 +5603,13 @@ Closes [OPEN-020](OPEN.md#open-020-the-shops-details-are-saved-on-each-device). 
 - **Gates:** format and clippy clean; 1,640 Rust tests passed, 0 failed, 237 ignored; 118 page tests; 26 Chrome tests. A local server gave no update, an older and a newer one, a wrong signature, a cut download and no answer.
 - **Not tried:** any real update, on any device.
 - **Limits:** a computer needs a connection at the moment of the install; Android does not open the app again by itself; an older version refuses files that a newer one has opened.
+
+## An empty server is filled from a backup (2027-01-01)
+
+Closes [OPEN-019](OPEN.md#open-019-after-the-server-is-restored-from-an-older-backup) and the second half of [DEC-046](DECISIONS.md#dec-046-an-automatic-full-backup-on-the-computer). The steps are in [SERVER_RESTORE.md](SERVER_RESTORE.md).
+
+- **How:** the Owner's app sends the rows of a version 2 backup to a server without shop data. The server writes them in one transaction, pulls them again and compares every row with the file; one difference undoes all of it. Numbers go on after the highest used, and every device takes a full copy.
+- **Gates:** format and clippy clean; 1,744 Rust tests passed, 0 failed, 242 ignored (they need a database); 118 page tests; 26 Chrome tests.
+- **Database:** migration `20270116000000_fill_from_backup.sql`. All 46 pgTAP files, 1,586 checks, passed on the hosted test project with it, rolled back.
+- **A slip:** the new pgTAP file sets the tables' counters, which a rollback does not undo. On the test project one was left too low (`purchase_cost_seq`, 2 instead of 9). It was put right the same hour, before anything was saved there, and the scripts now check the counters after each run.
+- **Not tried:** a fill over the internet with a large shop. The request may take up to 150 seconds.

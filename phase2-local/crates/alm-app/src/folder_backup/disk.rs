@@ -30,6 +30,15 @@ fn is_dated(name: &str) -> bool {
         .is_some_and(|date| dated(date) == name)
 }
 
+/// The current file of `folder`, when it is a full backup of this app, whichever shop's.
+pub(super) fn newest(folder: &Path) -> Option<PathBuf> {
+    let path = folder.join(CURRENT);
+    let mut start = Vec::new();
+    let mut file = File::open(&path).ok()?.take(START);
+    file.read_to_end(&mut start).ok()?;
+    HeldBook::of_file_start(&start).map(|_| path)
+}
+
 /// The steps that reach the disk, which a test makes fail.
 pub(super) struct Disk<'a> {
     pub(super) write: &'a dyn Fn(&Path, &[u8]) -> io::Result<()>,
@@ -112,6 +121,8 @@ impl Folder<'_> {
         let (current, of_today) = (self.there(CURRENT)?, self.there(&day)?);
         match current {
             There::Foreign => return Err(Trouble::Foreign),
+            // The file may be all that is left of a shop whose data was lost.
+            There::Ours(_) if made.empty => return Err(Trouble::Empty),
             There::Ours(held) if held > made.checkpoint && !self.over_newer => {
                 return Err(Trouble::Newer);
             }

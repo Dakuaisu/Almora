@@ -637,6 +637,40 @@ fn a_sign_out_leaves_the_folder_and_the_same_account_finds_it_again() {
     assert_eq!(fs::read(file(DATA)).unwrap(), kept);
 }
 
+/// The file in the folder may be all that is left of a shop whose data was lost.
+#[test]
+fn an_empty_shop_never_replaces_the_backup_that_can_fill_it() {
+    let shop = Shop::connected("folder-empty");
+    shop.change();
+    shop.later(BETWEEN_MS);
+    shop.look();
+    let (kept, files) = (shop.read(DATA), shop.files());
+    crate::follow_tests::filled::lose_the_data(&mut shop.trial());
+    shop.later(DAY);
+    shop.look();
+    assert_eq!(shop.trouble(), Some(Trouble::Empty));
+    let page = folder_save(shop.command("folder_save")).unwrap();
+    assert!(page.contains("(last try failed)"));
+    let refused = shop.choose(&shop.out.0).unwrap_err();
+    assert_eq!(refused, Trouble::Empty.words());
+    assert!(shop.read(DATA) == kept);
+    assert_eq!(shop.files(), files);
+
+    let mut trial = shop.trial();
+    let page = trial.render("settings").unwrap();
+    assert!(page.contains(r#"data-action="backup_fill_open" data-q="folder""#));
+    trial.fill_open("folder").unwrap();
+    trial.fill_confirm("FILL").unwrap();
+    let page = trial.render("settings").unwrap();
+    assert!(page.contains("The server took ALM_data.json"));
+    assert!(page.contains("Every row of the server is the file's ✓"));
+    let held = shop.held(&trial);
+    drop(trial);
+    shop.later(BETWEEN_MS);
+    shop.look();
+    assert_eq!((shop.trouble(), shop.at(DATA)), (None, held));
+}
+
 #[test]
 fn an_account_without_a_folder_is_told_that_its_backups_were_removed() {
     let root = Root::new("folder-sign-out-none");

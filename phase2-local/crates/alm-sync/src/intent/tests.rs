@@ -175,6 +175,10 @@ fn canonical_text_round_trips_and_rejects_other_text() {
         Intent::DeleteCrate { id: 1 },
         Intent::SetReorderDefault { level: 7 },
         Intent::RecordRestore,
+        Intent::FillFromBackup(Box::new(crate::ShopFill {
+            checkpoint: 12,
+            rows: r#"{"customers":[{"name":"X = Y, 5%\nठंडा"}]}"#.into(),
+        })),
         Intent::ImportLegacy(Box::new(alm_core::legacy::import::ImportPlan {
             digest: "ab".into(),
             version: "legacy-map-1".into(),

@@ -13,6 +13,7 @@ use alm_store::synthetic_read_model::Store;
 
 use crate::{AppState, Trial, refusal, with};
 
+pub(crate) mod fill;
 pub(crate) mod made;
 mod share;
 #[cfg(test)]

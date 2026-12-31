@@ -248,6 +248,10 @@ fn every_intent() -> Vec<Intent> {
         Intent::SetLoadingDefault { rate: money(150) },
         Intent::SaveShopDetails(ShopDetailsTerms::new(&BusinessProfile::default(), 5)),
         Intent::RecordRestore,
+        Intent::FillFromBackup(Box::new(alm_sync::ShopFill {
+            checkpoint: 1,
+            rows: "{}".into(),
+        })),
         Intent::ImportLegacy(Box::new(plan)),
         Intent::ResolveLegacyQuarantine(Box::new(decision)),
         Intent::SaveOpening {

@@ -29,6 +29,7 @@ use alm_core::confirmation::{
 };
 use alm_core::{DraftId, Money, ProductId, Quantity, Role};
 use alm_sync::{AuthorityError, Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
+use conformance::filled::{checked_fill, empty_shop, owner_rows};
 use differential::script::{
     Bill, CUSTOMER, Component, For, LIME, MARKET, SODA, components_of, part_sale, purchase,
     receipt, receive,
@@ -224,6 +225,18 @@ impl Run {
             self.compare_effects();
         }
         core
+    }
+
+    /// The shop as it is now goes out as a file and into an authority that holds nothing. Two
+    /// servers' transactions would wait for each other, so the first one ends before.
+    fn fills_an_empty_shop(self) {
+        checked_fill(&mut empty_shop(), "random", &owner_rows(&self.local));
+        if let Some(pg) = self.pg {
+            let rows = owner_rows(&pg);
+            drop(pg);
+            let mut pg = PgAuthority::connect_empty().expect("the disposable database");
+            checked_fill(&mut pg, "random", &rows);
+        }
     }
 
     /// Per product: every piece in a lot or held by an active bill, and the value of the pieces
@@ -861,6 +874,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
         }
     }
     n.steps = run.step;
+    run.fills_an_empty_shop();
     n
 }
 

@@ -90,6 +90,7 @@ impl Trial {
         self.awaited = None;
         self.entered = None;
         self.legacy = None;
+        self.fill = None;
         self.stock = Default::default();
         self.order = Default::default();
         self.products = Default::default();
@@ -130,6 +131,10 @@ impl Trial {
             alm_core::permissions::Capability::RequestStatus,
         ) {
             for entry in self.outbox.unresolved().map_err(text)? {
+                if let Some(card) = self.filled_card(&entry) {
+                    html += &card;
+                    continue;
+                }
                 let what = Intent::parse(&entry.intent).map_or("last action", |i| again(&i).1);
                 html += &format!(
                     r#"<div class="card" role="status" style="margin:8px 0;border-left:3px solid var(--warn)"><b>Outcome unknown: the {what} may or may not be saved</b><div class="help">The connection was lost before the server answered. Check its status, or send it again: it is saved only once.</div><div class="row" style="margin-top:6px"><button class="btn sm" data-action="outbox_check">Check status</button><button class="btn sm" data-once data-action="outbox_retry" data-q="{0}">Send again</button></div></div>"#,
@@ -163,6 +168,16 @@ pub fn outbox_retry(state: State<'_, AppState>, q: String) -> Result<String, Str
         };
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn outbox_remove(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "review", |trial| trial.outbox_remove(&q))
+}
+
+#[tauri::command(async)]
+pub fn outbox_another(state: State<'_, AppState>, q: String) -> Result<String, String> {
+    with(&state, "review", |trial| trial.outbox_another(&q))
 }
 
 #[tauri::command(async)]

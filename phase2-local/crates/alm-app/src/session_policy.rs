@@ -54,7 +54,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "settings_theme" | "settings_balance" | "settings_privacy" | "update_check"
         | "update_now" => C::DeviceAppearance,
         "settings_rest" | "settings_rest_off" => C::AuthorityConnection,
-        "outbox_check" | "outbox_retry" => C::RequestStatus,
+        "outbox_check" | "outbox_retry" | "outbox_remove" | "outbox_another" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,
         "sales_filter" | "sales_filter_live" | "sales_detail_close" => C::Sales,
         "sales_detail" => C::CashBookHistory,
@@ -80,6 +80,7 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "settings_profile" => C::Settings,
         "backup_create" | "backup_restore" | "backup_share" | "folder_choose" | "folder_save"
         | "folder_stop" => C::Backup,
+        "backup_fill_open" | "backup_fill" | "backup_fill_close" => C::FillFromBackup,
         "receipt_save"
         | "receipt_customer_search"
         | "receipt_open"

@@ -199,6 +199,8 @@ pub(crate) struct Trial {
     pub(crate) entered: Option<views::EnteredPayment>,
     /// The legacy backup under review (dry run or imported).
     pub(crate) legacy: Option<crate::legacy_import::Review>,
+    /// The backup an empty server is filled from.
+    pub(crate) fill: Option<crate::backup::fill::Fill>,
     #[cfg(test)]
     pub(crate) pull_count: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -368,6 +370,7 @@ impl Trial {
             invoice_stale: None,
             entered: None,
             legacy: None,
+            fill: None,
             #[cfg(test)]
             pull_count: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
