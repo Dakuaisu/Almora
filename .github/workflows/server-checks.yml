@@ -6,6 +6,8 @@ name: server checks
 
 on:
   push:
+    # Not for the tag of a release: its commit was checked before.
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:

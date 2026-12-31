@@ -10,6 +10,8 @@ name: alm-app windows build
 
 on:
   push:
+    # Not for the tag of a release: its commit was checked before.
+    branches: ["**"]
     paths: ["phase2-local/**", ".github/workflows/alm-app-windows.yml"]
   pull_request:
     paths: ["phase2-local/**", ".github/workflows/alm-app-windows.yml"]

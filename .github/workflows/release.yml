@@ -47,11 +47,13 @@ jobs:
       - name: The checks of this commit passed
         run: |
           for checks in alm-app-builds.yml alm-app-windows.yml server-checks.yml; do
-            newest=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$checks" \
-              --commit "$GITHUB_SHA" --limit 50 --json status,conclusion,createdAt \
-              --jq 'sort_by(.createdAt) | last | "\(.status) \(.conclusion)"')
-            if [ "$newest" != "completed success" ]; then
-              echo "::error::$checks has not passed on $GITHUB_SHA ($newest). Run it on main by hand, wait until it passes, and start the release again."
+            # The branch and then main check the same commit: a run that failed stops the release,
+            # one that has not ended does not when another has passed.
+            passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$checks" \
+              --commit "$GITHUB_SHA" --limit 50 --json conclusion \
+              --jq '[.[].conclusion] | any(. == "success") and all(. != "failure")')
+            if [ "$passed" != true ]; then
+              echo "::error::$checks has not passed on $GITHUB_SHA. Run it again, wait until it passes, and start the release again."
               exit 1
             fi
           done

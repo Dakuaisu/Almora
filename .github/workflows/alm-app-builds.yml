@@ -5,6 +5,8 @@ name: alm-app builds
 
 on:
   push:
+    # Not for the tag of a release: its commit was checked before.
+    branches: ["**"]
     paths: ["phase2-local/**", ".github/workflows/alm-app-builds.yml"]
   workflow_dispatch:
 
