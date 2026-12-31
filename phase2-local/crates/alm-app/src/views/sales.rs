@@ -322,7 +322,7 @@ fn bill(
 fn filters(filter: &Filter, today: BillDate) -> String {
     let (from, to) = filter.dates(today);
     format!(
-        r#"<div class="row no-print"><button class="btn" data-action="screen" data-tab="review">Owner review</button></div>
+        r#"<div class="row no-print" style="margin-bottom:10px"><button class="btn" data-action="screen" data-tab="review">Owner review</button></div>
     <div class="card" style="margin-bottom:14px">{}
     <label class="muted">From <input id="sales-from" class="inp" type="date" name="from" value="{}" style="width:150px"></label>
     <label class="muted">To <input id="sales-to" class="inp" type="date" name="to" value="{}" style="width:150px"></label>

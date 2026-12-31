@@ -74,7 +74,7 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
         Ok(priced) => {
             let _ = write!(
                 html,
-                "<div>Draft #{} · Customer: {}</div><table class=\"tbl\" style=\"width:100%;margin-top:8px\"><thead><tr><th>Product</th><th class=\"num\">Qty</th><th class=\"num\">Unit price</th><th class=\"num\">Amount</th></tr></thead><tbody>",
+                "<div>Draft #{} · Customer: {}</div><div class=\"tbl-wrap\" style=\"margin-top:8px\"><table class=\"tbl\"><thead><tr><th>Product</th><th class=\"num\">Qty</th><th class=\"num\">Unit price</th><th class=\"num\">Amount</th></tr></thead><tbody>",
                 draft.id().value(),
                 esc(customer(draft))
             );
@@ -124,7 +124,7 @@ pub fn review_screen(view: &ReviewView<'_>) -> String {
             }
             let _ = write!(
                 html,
-                "</tbody></table><div style=\"margin-top:8px\"><b>Owner total {}</b></div>",
+                "</tbody></table></div><div style=\"margin-top:8px\"><b>Owner total {}</b></div>",
                 rupees(priced.total)
             );
         }
