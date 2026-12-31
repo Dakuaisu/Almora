@@ -1238,3 +1238,58 @@ fn owner_pull_carries_the_last_200_activity_entries_in_order() {
     let expected_refs: Vec<_> = expected.iter().map(String::as_str).collect();
     assert_eq!(subjects, expected_refs);
 }
+
+/// Two products with less than a packet on hand change places by their pieces while both rows
+/// still say 0 packets: the changes still fit what the device holds.
+#[test]
+fn pieces_that_change_no_stock_row_fit_what_a_device_holds() {
+    use alm_sync::delta::device_rows;
+    let mut authority = seeded();
+    authority.answer_in(alm_core::projection::stored::LIST_EDITS);
+    let mut n = 0;
+    let mut send = |authority: &mut LocalAuthority, intent: Intent| {
+        n += 1;
+        authority
+            .submit(Role::Owner, &request(&format!("pieces-{n}")), &intent)
+            .unwrap();
+    };
+    for (id, item) in [(91, "Synthetic Box"), (92, "Synthetic Tray")] {
+        let terms = alm_sync::ProductTerms {
+            id,
+            new: true,
+            item: item.into(),
+            brand: String::new(),
+            buy: Money::from_minor_units(4_800),
+            sell: Money::from_minor_units(5_000),
+            reorder: Some(5),
+            reviewed: None,
+            pack: NonZeroU32::new(24),
+            label: None,
+            tax: None,
+            costs: None,
+        };
+        send(&mut authority, Intent::SaveProduct(terms));
+    }
+    let count = |product, from, to| Intent::CountStock {
+        product,
+        counted: 0,
+        fridge: None,
+        date: day(),
+        reason: Some("count".into()),
+        note: None,
+        on_hand: 0,
+        loose: Some(to),
+        on_hand_pieces: Some(from),
+        pack: Some(24),
+    };
+    send(&mut authority, count(91, 0, 5));
+    send(&mut authority, count(92, 0, 7));
+    let first = authority.pull(Role::Owner, None).unwrap();
+    let held = device_rows(None, &first).unwrap().unwrap();
+    let since = alm_sync::PullSince::new(first.checkpoint, first.as_of_ms);
+    send(&mut authority, count(91, 5, 9));
+    let changes = authority.pull(Role::Owner, Some(since)).unwrap();
+    let held = device_rows(Some(&held), &changes).expect("the changes fit");
+    let fresh = authority.pull(Role::Owner, None).unwrap();
+    assert_eq!(held, device_rows(None, &fresh).unwrap());
+}

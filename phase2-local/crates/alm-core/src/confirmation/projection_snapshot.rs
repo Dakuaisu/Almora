@@ -159,7 +159,7 @@ impl ConfirmationFixture {
         let list = self
             .stock_list(role, "", false)
             .map_err(|_| ConfirmationError::InvalidDraft)?;
-        let stock = list
+        let mut stock: Vec<_> = list
             .rows
             .iter()
             .map(|row| ProjectedStock {
@@ -170,6 +170,14 @@ impl ConfirmationFixture {
                 reorder_level: row.reorder_level,
             })
             .collect();
+        // By what the rows say: a row that did not change must not move, as changes since a
+        // checkpoint cannot tell it. The screens order them by the exact stock.
+        let order: std::collections::BTreeMap<u64, usize> = (self.catalog)
+            .order_planner_stock(self.product_reorder_default)
+            .enumerate()
+            .map(|(place, (id, ..))| (id.value(), place))
+            .collect();
+        stock.sort_by_key(|row| (row.on_hand, order.get(&row.product).copied()));
         let cash_days = cashbook
             .rows(role)
             .map_err(|_| ConfirmationError::AccessDenied)?

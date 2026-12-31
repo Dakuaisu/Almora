@@ -5568,6 +5568,7 @@ Rows 53, 76, 105 and 186: returns on bills and GST invoices, money given back, a
 - **Gates:** format and clippy clean; 1,572 Rust tests passed, 0 failed, 233 ignored (they need a database); 112 page tests; 26 Chrome tests.
 - **Database:** migration `20270113000000_below_zero.sql`. All 44 pgTAP files passed on the hosted test project with it, rolled back; two of them ran in a second pass, because the connection had dropped.
 - **Found by the server checks at `a4fc7ca` and fixed here:** products with less than a packet on hand came in another order from SQL than from the core. Quantities and money were the same.
+- **Found by the server checks at `82ada9f`:** that fix was wrong. Ordered by exact pieces, two stock rows could change places while neither changed, which the changes sent to a device cannot tell, so the device took everything again. Both sides now order the rows by the packets they show (migration `20270115000000_stock_row_order.sql`); the Stock screen still orders by the exact pieces. Two older steps that expected an amount paid below zero to be refused were changed.
 - **By hand in Chrome,** Owner and Manager: a return of 2, paid out and on credit; 0 and a lone minus refused; the return edited to 1 and cancelled (stock 50, 52, 51, 50); ₹25.50 given back.
 - **Not tried by hand:** a GST return and a Cash Book correction (covered by tests); whether a tablet's keyboard offers a minus.
 - **Limit:** a device on an earlier version cannot read such a row until it is updated.

@@ -567,11 +567,14 @@ fn l10_crate_fifo() {
         "crate sale stale",
         &crate_sale(7, template, 3, CUSTOMER, 0, 31_000, &twins),
     );
-    // DEC-040: paying above the total is accepted now; a negative amount is still refused.
-    p.owner(
-        "crate sale paid below zero",
-        &crate_sale(7, template, 1, CUSTOMER, -1, 30_000, &twins),
-    );
+    // DEC-040, DEC-044: any amount paid is taken, one below zero too.
+    let paid = crate_sale(703, template, 1, CUSTOMER, -1, 30_000, &twins);
+    assert!(p.owner("crate sale paid below zero", &paid).is_some());
+    let gone = Intent::CancelSale {
+        draft: alm_core::DraftId::new(703),
+        reason: None,
+    };
+    assert!(p.owner("and cancelled", &gone).is_some());
     p.owner(
         "crate sale typed customer",
         &crate_sale(7, template, 1, ("walk-in", "Walk In"), 0, 30_000, &twins),
@@ -775,11 +778,14 @@ fn l10_mixed_bills() {
             &[lime_twins],
         ),
     );
-    // DEC-040: paying above the total is accepted now; a negative amount is still refused.
-    p.owner(
-        "mixed paid below zero",
-        &mixed_sale(&core, &bill(11, &[(LIME, 2)], -1, 0), &[lime_twins]),
-    );
+    // DEC-040, DEC-044: any amount paid is taken, one below zero too.
+    let paid = mixed_sale(&core, &bill(703, &[(LIME, 2)], -1, 0), &[lime_twins]);
+    assert!(p.owner("mixed paid below zero", &paid).is_some());
+    let gone = Intent::CancelSale {
+        draft: alm_core::DraftId::new(703),
+        reason: None,
+    };
+    assert!(p.owner("and cancelled", &gone).is_some());
     // DEC-041: a mixed bill beyond the stock posts in both; its cancel gives back every piece.
     assert!(
         p.owner(
