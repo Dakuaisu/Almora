@@ -5,6 +5,8 @@ use super::{COLLECTIONS, LegacyBackup, LegacyError, MigrateClock};
 pub(crate) const A: &[u8] = include_bytes!("../../tests/legacy/rehearsal-a.json");
 pub(crate) const B: &[u8] = include_bytes!("../../tests/legacy/rehearsal-b.json");
 
+const PARTS: &[u8] = include_bytes!("../../tests/legacy/part-quantities.json");
+
 pub(crate) const CLOCK: MigrateClock<'static> = MigrateClock {
     now_ms: 1_767_900_000_000,
     today: "2026-01-08",
@@ -400,6 +402,142 @@ mod import {
     }
 }
 
+/// The reasons `plan` sets records aside for, by legacy ID.
+fn aside(plan: &super::import::ImportPlan) -> Vec<(&str, &str)> {
+    plan.quarantine
+        .iter()
+        .map(|entry| (entry.legacy_id.as_str(), entry.reason.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_part_quantity_of_whole_pieces_is_mapped_exactly_and_a_split_is_set_aside() {
+    use super::import::{LegacyImports, apply, is_canonical, plan_file};
+    let (backup, plan) = plan_file(PARTS).unwrap();
+    assert!(is_canonical(&plan));
+    assert_eq!(
+        aside(&plan),
+        [
+            (
+                "l2",
+                "qty 1.5 of Synthetic Juice would split a piece: 5 in a packet"
+            ),
+            (
+                "o2",
+                "received 0.3 of Synthetic Cola would split a piece: 24 in a packet; \
+                 qty 0.3 of Synthetic Cola would split a piece: 24 in a packet"
+            ),
+            (
+                "k2",
+                "qty 0.5 of Synthetic Juice would split a piece: 5 in a packet"
+            ),
+            (
+                "s2",
+                "qty 0.5 of Synthetic Juice would split a piece: 5 in a packet; \
+                 qty 1.5 of Synthetic Juice is a part of a piece"
+            ),
+            (
+                "s3",
+                "qty 0.5 x 5 of Synthetic Cola would split a piece: 24 in a packet"
+            ),
+            (
+                "s4",
+                "qty 0.0625 is not a quantity with up to three decimals"
+            ),
+            ("t2", "qty 2.5 of Synthetic Juice is a part of a piece"),
+        ]
+    );
+    let body = |id: &str| {
+        &plan
+            .records
+            .iter()
+            .find(|r| r.legacy_id == id)
+            .unwrap()
+            .body
+    };
+    assert_eq!(body("l1")["items"][0]["qty"], "1.5");
+    let ordered = &body("o1")["items"][0];
+    assert_eq!(
+        (&ordered["ordered"], &ordered["received"]),
+        (&json!("2.5"), &json!("0.125"))
+    );
+    assert_eq!(ordered["receipts"][0]["qty"], "0.125");
+    assert_eq!(
+        body("o1")["items"][1]["ordered"],
+        "1.125",
+        "no product, no pack"
+    );
+    assert_eq!(body("k1")["components"][0]["qty"], "0.5");
+    assert_eq!(body("s1")["items"][0]["qty"], "0.5");
+    assert_eq!(body("t1")["items"][0]["qty"], "2.5", "cases as typed");
+    assert_eq!(body("g")["qty"], "2.25");
+    // 1.5 bought, 0.125 received and 0.5 sold: 1.125 left, the same in the file and the import.
+    let mut imports = LegacyImports::default();
+    let id = apply(&mut imports, &plan);
+    assert!(super::verify::verify(PARTS, &imports.manifests[0], &imports).is_empty());
+    let report = super::reconcile(&backup, &imports, id, (5, 3)).unwrap();
+    assert_eq!(report.unexplained(), 0, "{report:#?}");
+    let s1 = report
+        .sections
+        .iter()
+        .flat_map(|section| &section.lines)
+        .find(|line| line.key == "#1 (s1)")
+        .unwrap();
+    assert_eq!(s1.status, super::LineStatus::Match);
+}
+
+#[test]
+fn a_plan_of_the_earlier_app_still_sets_every_part_quantity_aside() {
+    use super::import::{
+        LegacyImports, WHOLE_MAPPING, apply, is_accepted, is_canonical, plan_file,
+        plan_file_version,
+    };
+    let (_, plan) = plan_file_version(PARTS, WHOLE_MAPPING).unwrap();
+    assert!(is_accepted(&plan.version) && is_canonical(&plan));
+    for (id, reason) in [
+        ("l1", "qty 1.5 is not a whole quantity"),
+        ("s1", "qty 0.5 is not a whole quantity"),
+        ("s4", "qty 0.0625 is not a whole quantity"),
+        ("t1", "qty 2.5 is not a whole quantity"),
+        ("g", "qty 2.25 is not a whole quantity"),
+    ] {
+        assert!(aside(&plan).contains(&(id, reason)), "{plan:?}");
+    }
+    let mut imports = LegacyImports::default();
+    apply(&mut imports, &plan);
+    assert!(super::verify::verify(PARTS, &imports.manifests[0], &imports).is_empty());
+    // The same file under the new mapping brings in what was set aside.
+    let (_, plan) = plan_file(PARTS).unwrap();
+    assert_eq!(apply(&mut imports, &plan), 2);
+    assert!(
+        imports
+            .records
+            .iter()
+            .any(|r| r.legacy_id == "s1" && r.manifest == 2 && r.body["items"][0]["qty"] == "0.5")
+    );
+    // A file without part quantities maps the same either way.
+    let (_, mut earlier) = plan_file_version(A, WHOLE_MAPPING).unwrap();
+    earlier.version = super::import::MAPPING_VERSION.into();
+    assert_eq!(earlier, plan_file(A).unwrap().1);
+}
+
+#[test]
+fn a_corrected_part_quantity_is_judged_by_the_imported_products() {
+    use super::import::{LegacyImports, apply, plan_file};
+    use super::resolve::map_corrected;
+    let mut imports = LegacyImports::default();
+    apply(&mut imports, &plan_file(PARTS).unwrap().1);
+    let raw: Value = serde_json::from_slice(PARTS).unwrap();
+    let mut split = raw["crates"][1].clone();
+    assert_eq!(
+        map_corrected("crate", &split, &imports).unwrap_err(),
+        "qty 0.5 of Synthetic Juice would split a piece: 5 in a packet"
+    );
+    split["components"][0]["qty"] = json!(0.4);
+    let body = map_corrected("crate", &split, &imports).unwrap();
+    assert_eq!(body["components"][0]["qty"], "0.4", "2 of 5 pieces");
+}
+
 #[test]
 fn a_plan_from_the_file_carries_the_file_and_each_record_place_in_it() {
     use super::import::{SourceError, check_source, plan_file};
@@ -566,8 +704,8 @@ fn the_owner_decides_each_quarantined_record_and_the_report_separates_them() {
     let (_, pay_4) = at("pay_4");
     let mut corrected = raw.pointer(&pay_4.source).unwrap().clone();
     corrected["amount"] = json!(10.01);
-    let body = map_corrected("payment", &corrected).unwrap();
-    assert!(map_corrected("payment", raw.pointer(&pay_4.source).unwrap()).is_err());
+    let body = map_corrected("payment", &corrected, &imports).unwrap();
+    assert!(map_corrected("payment", raw.pointer(&pay_4.source).unwrap(), &imports).is_err());
     let before = imports.clone();
     for (bad, error) in [
         (
@@ -621,7 +759,7 @@ fn the_owner_decides_each_quarantined_record_and_the_report_separates_them() {
     );
     // b_7 still refers to a customer no import placed.
     let (_, b_7) = at("b_7");
-    let sale = map_corrected("sale", raw.pointer(&b_7.source).unwrap()).unwrap();
+    let sale = map_corrected("sale", raw.pointer(&b_7.source).unwrap(), &imports).unwrap();
     assert_eq!(
         resolve(
             &mut imports,

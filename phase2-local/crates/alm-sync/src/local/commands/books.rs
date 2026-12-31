@@ -1,9 +1,8 @@
 //! Crates, openings, godown rows, stock counts and standalone GST bills.
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::{
-    CrateTemplate, GODOWN_ROW_GONE, GstBillId, ManualGodownError, ManualGodownInput,
-    OpeningBalance, PhysicalCountError, PhysicalCountInput, StockCountReason,
+    ConfirmationFixture, CrateTemplate, CrateTemplateError, GODOWN_ROW_GONE, GstBillId,
+    ManualGodownError, ManualGodownInput, OpeningBalance, PhysicalCountError, PhysicalCountInput,
+    StockCountReason,
 };
 use alm_core::{CrateComponent, DraftCustomerId, ProductId, SaleUnit};
 
@@ -19,7 +18,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 .map(|(product, quantity, piece)| {
                     Some(CrateComponent::new(
                         ProductId::new(*product),
-                        NonZeroU32::new(*quantity)?,
+                        quantity.positive()?,
                         if *piece {
                             SaleUnit::Piece
                         } else {
@@ -40,13 +39,13 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                     let id = fixture.crate_template_id(ROLE, value).map_err(rejected)?;
                     fixture
                         .edit_crate_template(ROLE, id, template)
-                        .map_err(rejected)?;
+                        .map_err(|error| crate_refusal(fixture, error))?;
                     Ok(Outcome::Created(value))
                 }
                 None => {
                     let id = fixture
                         .save_crate_template(ROLE, template)
-                        .map_err(rejected)?;
+                        .map_err(|error| crate_refusal(fixture, error))?;
                     Ok(Outcome::Created(id.value()))
                 }
             }
@@ -235,10 +234,20 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
     }
 }
 
+/// A crate whose component does not come to whole pieces is refused in the authority's words.
+fn crate_refusal(fixture: &ConfirmationFixture, error: CrateTemplateError) -> AuthorityError {
+    match error {
+        CrateTemplateError::Quantity(quantity) => fixture
+            .quantity_refusal(quantity)
+            .map_or_else(|| rejected(quantity), AuthorityError::Rejected),
+        other => rejected(other),
+    }
+}
+
 fn godown_error(error: ManualGodownError) -> AuthorityError {
     match error {
         ManualGodownError::ItemNameRequired => said("Type an item name"),
-        ManualGodownError::InvalidCases => said("Enter quantity (whole cases)"),
+        ManualGodownError::InvalidCases => said("Enter quantity (cases)"),
         ManualGodownError::NotFound => said(GODOWN_ROW_GONE),
         ManualGodownError::AccessDenied => AuthorityError::Denied,
     }

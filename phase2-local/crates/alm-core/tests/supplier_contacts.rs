@@ -1,8 +1,6 @@
 //! Suppliers' Mobile and Note / Area, Edit with its rename, and Delete (HTML `editSupplier`
 //! L10433-10512, `renameSupplierRefs` L757-774), through the Owner book and back.
 #![cfg(feature = "demo-fixture")]
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::demo_fixture::{fixture, seed_purchasing};
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::confirmation::{
@@ -42,7 +40,7 @@ fn order(shop: &mut ConfirmationFixture, supplier: &str) {
             items: vec![PurchaseLine {
                 item: "Synthetic Lime".into(),
                 product_id: Some(ProductId::new(1)),
-                ordered: NonZeroU32::new(2).unwrap(),
+                ordered: 2.into(),
                 rate: Money::from_minor_units(6_900),
             }],
         },

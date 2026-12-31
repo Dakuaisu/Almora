@@ -1,5 +1,5 @@
 //! Reads the canonical text of the intents `encode` writes.
-use alm_core::{BillDate, Money};
+use alm_core::{BillDate, Money, Quantity};
 
 use super::super::{
     CrateSale, CrateTerms, Intent, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms,
@@ -48,7 +48,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-fn component(p: &[&str]) -> Option<(u64, u32, bool)> {
+fn component(p: &[&str]) -> Option<(u64, Quantity, bool)> {
     match p {
         [product, qty, unit] => Some((
             product.parse().ok()?,

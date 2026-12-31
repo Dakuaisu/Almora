@@ -1,5 +1,3 @@
-use std::num::NonZeroU32;
-
 use serde::{Deserialize, Serialize};
 
 use super::{Line, LineKind, ReadModel, SaleId};
@@ -67,11 +65,14 @@ impl ReadModel {
                 || line.rate_minor < 0
                 || line.amount_minor < 0
                 || !matches!(line.kind, LineKind::Item)
-                || line.rate_minor.checked_mul(i64::from(line.quantity)) != Some(line.amount_minor)
+                || !line.amount_agrees()
             {
                 return Err(GstArchiveError::InvalidArchive);
             }
-            let quantity = NonZeroU32::new(line.quantity).ok_or(GstArchiveError::InvalidArchive)?;
+            let quantity = line
+                .quantity
+                .positive()
+                .ok_or(GstArchiveError::InvalidArchive)?;
             total = total
                 .checked_add(line.amount_minor)
                 .ok_or(GstArchiveError::InvalidArchive)?;

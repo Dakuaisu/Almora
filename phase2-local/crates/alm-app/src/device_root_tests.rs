@@ -21,7 +21,7 @@ fn received_backup(trial: &mut crate::Trial) -> String {
             lines: vec![PurchaseLineTerms {
                 product: Some(2),
                 item: "Synthetic Soda".into(),
-                ordered: 2,
+                ordered: 2.into(),
                 rate: Money::from_minor_units(100),
             }],
         }))
@@ -34,8 +34,8 @@ fn received_backup(trial: &mut crate::Trial) -> String {
             po,
             date: Some(day()),
             today: day(),
-            lines: vec![(1, Money::from_minor_units(RATE))],
-            remaining: vec![2],
+            lines: vec![(1.into(), Money::from_minor_units(RATE))],
+            remaining: vec![2.into()],
         })
         .unwrap();
     let name = trial.backup_create().unwrap();
@@ -94,7 +94,7 @@ fn assert_session_end_removes_owner_bytes(end: End) {
         lines: vec![PurchaseLineTerms {
             product: Some(2),
             item: "Synthetic Soda".into(),
-            ordered: 1,
+            ordered: 1.into(),
             rate: Money::from_minor_units(QUEUED_RATE),
         }],
     })

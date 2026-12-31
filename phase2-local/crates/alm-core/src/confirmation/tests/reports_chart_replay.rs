@@ -64,7 +64,7 @@ fn schedule_chart(
                 let line_sales: i64 = lines
                     .iter()
                     .zip(review.unit_prices())
-                    .map(|(line, rate)| i64::from(line.quantity().get()) * rate.minor_units())
+                    .map(|(line, rate)| line.quantity().amount(*rate).unwrap().minor_units())
                     .sum();
                 let frozen_cost = fixture.catalog.frozen_cost(*id).unwrap().unwrap();
                 sales += receipt.total.minor_units();

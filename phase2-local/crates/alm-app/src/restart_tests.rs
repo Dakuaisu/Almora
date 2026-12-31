@@ -108,7 +108,7 @@ fn write_everything(trial: &mut Trial) -> ProductId {
         ]))
         .unwrap();
     let po = trial.posted.purchase_orders(Role::Owner).unwrap()[0].id;
-    let remaining: Vec<u32> = trial.posted.purchase_orders(Role::Owner).unwrap()[0]
+    let remaining: Vec<alm_core::Quantity> = trial.posted.purchase_orders(Role::Owner).unwrap()[0]
         .items
         .iter()
         .map(alm_core::confirmation::SavedPurchaseLine::remaining)
@@ -247,7 +247,7 @@ fn every_write_goes_through_the_outbox_and_survives_a_restart() {
     let owner = snapshot.owner.as_ref().unwrap();
     let order = &owner.purchase_orders[0];
     assert_eq!(order.status, "Completed");
-    assert_eq!((order.lines[0].received, order.lines[0].remaining), (4, 0));
+    assert_eq!([order.lines[0].received, order.lines[0].remaining], [4, 0]);
     assert!(
         owner
             .supplier_prices
@@ -332,7 +332,7 @@ fn device_bill(id: u64, number: u64, customer: &str) -> alm_core::confirmation::
     const LINES: [GstBillLineInput<'static>; 1] = [GstBillLineInput {
         item: "Synthetic Water 1 L",
         unit: alm_core::confirmation::GstUnit::Piece,
-        quantity: 1,
+        quantity: alm_core::Quantity::ONE,
         inclusive_rate: Money::from_minor_units(10_500),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK
@@ -641,7 +641,7 @@ fn a_crate_bill_is_listed_viewed_edited_cancelled_restored_and_imaged_in_sales()
                 ("rate_0", "1"),
             ]))
             .unwrap_err()
-            .contains("whole quantity above zero")
+            .contains("quantity above zero")
     );
     trial
         .send(&alm_sync::Intent::CancelSale {

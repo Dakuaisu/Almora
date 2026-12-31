@@ -6,7 +6,7 @@ use crate::confirmation::owner_billing::{BalanceSide, BillingDirectory, Customer
 use crate::confirmation::{
     ConfirmationError, ConfirmationFixture, ReceiptMode, SalesPeriod, StockStatus,
 };
-use crate::{BillDate, DraftCustomer, Money, Role};
+use crate::{BillDate, DraftCustomer, Money, Quantity, Role};
 
 pub mod book;
 pub mod rows;
@@ -147,7 +147,7 @@ pub struct ProjectedCrate {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedGodownRow {
     pub item: String,
-    pub cases: u32,
+    pub cases: Quantity,
     pub note: String,
 }
 
@@ -165,9 +165,9 @@ pub struct ProjectedGstBill {
 pub struct ProjectedPurchaseLine {
     pub item: String,
     pub product: Option<u64>,
-    pub ordered: u32,
-    pub received: u32,
-    pub remaining: u32,
+    pub ordered: Quantity,
+    pub received: Quantity,
+    pub remaining: Quantity,
     pub rate: Money,
 }
 

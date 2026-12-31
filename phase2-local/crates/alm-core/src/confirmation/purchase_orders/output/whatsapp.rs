@@ -1,5 +1,5 @@
 use crate::confirmation::estimate::display_date;
-use crate::confirmation::image_handoff::{append_uri_component, clean_phone, group_indian_digits};
+use crate::confirmation::image_handoff::{append_uri_component, clean_phone};
 use crate::confirmation::{ImageFile, ImageHandoff, ShareRejected, TextHandoffIntent};
 
 use super::super::PurchaseSupplierId;
@@ -52,7 +52,7 @@ impl ConfirmationFixture {
                 text.push_str(&format!(
                     "{} — {} cases\n",
                     saved.line.item,
-                    group_indian_digits(u64::from(saved.line.ordered.get())),
+                    saved.line.ordered.grouped(),
                 ));
             }
             let mut url = format!("https://wa.me/{}?text=", phone.as_deref().unwrap_or(""));

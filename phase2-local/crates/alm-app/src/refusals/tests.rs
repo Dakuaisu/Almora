@@ -28,6 +28,8 @@ const VARIANTS: &[&str] = &[
     "Overflow",
     "UnknownProduct",
     "UnsupportedCrateRow",
+    "SplitsPiece",
+    "PartPiece",
     "UnsupportedRounding",
     "Confirmation",
     "NoSavedDraft",
@@ -282,11 +284,21 @@ fn every_refusal_reads_as_words_not_debug_output() {
         assert_clean(&crate::device::refused(&error), reason);
     }
     assert_eq!(user_message("MissingBillableItems"), NO_ITEM);
+    let shop = alm_core::confirmation::demo_fixture::fixture().unwrap();
     assert_eq!(
-        pricing(&NewBillPricingError::Crates(
-            ConfirmationError::InvalidAmount
-        )),
+        pricing(
+            &shop,
+            &NewBillPricingError::Crates(ConfirmationError::InvalidAmount)
+        ),
         "The crate's pieces don't make whole packets."
+    );
+    let split = ConfirmationError::SplitsPiece {
+        product: ProductId::new(1),
+        pack: NonZeroU32::new(5).unwrap(),
+    };
+    assert_eq!(
+        pricing(&shop, &NewBillPricingError::Crates(split)),
+        "Synthetic Lime has 5 pieces in a packet: this quantity would split a piece. Enter one that comes to whole pieces."
     );
 }
 
@@ -306,10 +318,7 @@ fn add_item_on_an_empty_row_says_what_the_html_says() {
     let line = tauri::ipc::InvokeResponseBody::Json(r#"{"product":"1","quantity":"2"}"#.into())
         .deserialize::<Line>()
         .unwrap();
-    assert_eq!(
-        line.picked().unwrap(),
-        (ProductId::new(1), NonZeroU32::new(2).unwrap())
-    );
+    assert_eq!(line.picked().unwrap(), (ProductId::new(1), 2.into()));
 }
 
 const TABS: &[&str] = &[
@@ -467,6 +476,30 @@ fn the_authoritys_sentences_reach_the_screen() {
         "InvalidReceipt",
     ] {
         assert_eq!(user_message(refusal), super::RECEIVE, "{refusal}");
+    }
+}
+
+/// A refused split names its item, whatever words or quotes the name holds (DEC-044).
+#[test]
+fn a_split_quantity_reads_as_written_whatever_the_items_name() {
+    use alm_core::confirmation::{part_piece, splits_piece};
+    let pack = NonZeroU32::new(5).unwrap();
+    for item in ["Synthetic Lime", "customer date Cola", "1\" stale line"] {
+        for sentence in [splits_piece(item, pack), part_piece(item)] {
+            let sql = AuthorityError::Rejected(format!("ALM05 invalid_terms: {sentence}"));
+            for refusal in [AuthorityError::Rejected(sentence.clone()), sql] {
+                assert_eq!(crate::device::refused(&refusal), sentence, "{refusal:?}");
+            }
+        }
+    }
+    for error in [
+        ConfirmationError::SplitsPiece {
+            product: ProductId::new(1),
+            pack,
+        },
+        ConfirmationError::PartPiece(ProductId::new(1)),
+    ] {
+        assert_clean(&user_message(&format!("{error:?}")), "DEC-044");
     }
 }
 

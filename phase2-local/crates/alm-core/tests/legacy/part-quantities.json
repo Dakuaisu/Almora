@@ -1,0 +1,47 @@
+{
+  "meta": {"schema": 3, "name": "Synthetic Part Shop"},
+  "products": [
+    {"id": "p", "item": "Synthetic Cola", "packetQty": 24, "avgCost": 240, "openingCost": 240},
+    {"id": "q", "item": "Synthetic Juice", "packetQty": 5, "avgCost": 50, "openingCost": 50}
+  ],
+  "purchases": [
+    {"id": "l1", "date": "2026-01-02", "items": [{"item": "Synthetic Cola", "pid": "p", "qty": 1.5, "rate": 240}]},
+    {"id": "l2", "date": "2026-01-02", "items": [{"item": "Synthetic Juice", "pid": "q", "qty": 1.5, "rate": 50}]}
+  ],
+  "purchaseOrders": [
+    {"id": "o1", "no": 1, "date": "2026-01-02", "items": [
+      {"item": "Synthetic Cola", "pid": "p", "rate": 240, "ordered": 2.5, "received": 0.125, "receipts": [{"date": "2026-01-03", "qty": 0.125, "rate": 240}]},
+      {"item": "Synthetic Unlisted", "ordered": 1.125}
+    ]},
+    {"id": "o2", "no": 2, "date": "2026-01-02", "items": [
+      {"item": "Synthetic Cola", "pid": "p", "ordered": 1, "received": 0.30000000000000004, "receipts": [{"qty": 0.3}]}
+    ]}
+  ],
+  "crates": [
+    {"id": "k1", "name": "Synthetic Half", "price": 200, "components": [{"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "qty": 0.5}]},
+    {"id": "k2", "name": "Synthetic Split", "price": 200, "components": [{"item": "Synthetic Juice", "pid": "q", "unit": "Packet", "qty": 0.5}]}
+  ],
+  "sales": [
+    {"id": "s1", "no": 1, "date": "2026-01-04", "subtotal": 150, "total": 150, "paid": 150, "items": [
+      {"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "packetQty": 24, "rate": 300, "qty": 0.5, "amount": 150}
+    ]},
+    {"id": "s2", "no": 2, "date": "2026-01-04", "items": [
+      {"item": "Synthetic Juice", "unit": "Packet", "qty": 0.5},
+      {"item": "Synthetic Juice", "unit": "Piece", "qty": 1.5}
+    ]},
+    {"id": "s3", "no": 3, "date": "2026-01-04", "items": [
+      {"isCrate": true, "name": "Synthetic Mix", "qty": 0.5, "components": [
+        {"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "qty": 0.25},
+        {"item": "Synthetic Cola", "pid": "p", "unit": "Piece", "qty": 5}
+      ]}
+    ]},
+    {"id": "s4", "no": 4, "date": "2026-01-04", "items": [
+      {"item": "Synthetic Cola", "pid": "p", "unit": "Packet", "qty": 0.0625}
+    ]}
+  ],
+  "gstBills": [
+    {"id": "t1", "no": 1, "date": "2026-01-04", "items": [{"item": "Synthetic Juice", "unit": "Case", "qty": 2.5, "rate": 60, "amount": 150}]},
+    {"id": "t2", "no": 2, "date": "2026-01-04", "items": [{"item": "Synthetic Juice", "unit": "Piece", "qty": 2.5, "rate": 12, "amount": 30}]}
+  ],
+  "godown": [{"id": "g", "item": "Synthetic Ice", "qty": 2.25}]
+}

@@ -149,7 +149,7 @@ fn l07_03_view_progress_differs_from_the_shared_supplier_html() {
     assert_eq!(line.mrp, Some(Money::from_minor_units(6_750)));
     assert_eq!(
         (line.ordered, line.received, line.cancelled, line.remaining),
-        (4, 1, 0, 3)
+        (4.into(), 1.into(), 0.into(), 3.into())
     );
 
     assert_eq!(print.target, "_p");
@@ -219,14 +219,17 @@ fn l07_03_status_and_remaining_follow_receipt_and_cancellation_priority() {
         let mut seeded = fixture.clone();
         let order = &mut seeded.purchases.orders[0];
         order.cancelled = order_cancelled;
-        order.items[0].received = received;
-        order.items[0].cancelled = cancelled;
+        order.items[0].received = received.into();
+        order.items[0].cancelled = cancelled.into();
         let before = seeded.clone();
         let view = seeded
             .view_purchase_order(output_request(&seeded).selection, &[])
             .unwrap();
         let line = &view.lines[0];
-        assert_eq!((line.cancelled, line.remaining), (cancelled, remaining));
+        assert_eq!(
+            (line.cancelled, line.remaining),
+            (cancelled.into(), remaining.into())
+        );
         assert_eq!((line.pack.as_deref(), line.mrp), (None, None));
         assert_eq!(
             (view.status, view.status.can_receive()),

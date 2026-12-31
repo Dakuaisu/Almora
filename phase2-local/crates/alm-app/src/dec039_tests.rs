@@ -597,7 +597,10 @@ fn a_crate_saves_on_mrp_what_its_items_would_have_cost() {
                 id: None,
                 name: name.into(),
                 price: Money::from_minor_units(6_000),
-                components,
+                components: components
+                    .into_iter()
+                    .map(|(product, quantity, piece)| (product, quantity.into(), piece))
+                    .collect(),
             }))
             .unwrap();
         let template = trial

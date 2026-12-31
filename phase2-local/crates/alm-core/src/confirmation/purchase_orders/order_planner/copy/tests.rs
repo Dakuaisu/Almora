@@ -1,7 +1,7 @@
 use super::super::{OrderPlanner, OrderPlannerError};
 use super::{CopyPlanFeedback, CopyPlanRejected};
 use crate::confirmation::{ConfirmationFixture, ProductPriceInput, SupplierPriceEdit};
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 mod format;
 
@@ -58,10 +58,10 @@ fn set_quote(fixture: &mut ConfirmationFixture, product: ProductId, cents: i64) 
 
 fn cart(fixture: &ConfirmationFixture) -> OrderPlanner {
     let mut plan = fixture.open_order_planner(OWNER).unwrap();
-    assert!(plan.add_item(BELOW, Some(1)));
-    assert!(plan.add_item(ABOVE, Some(1)));
-    assert!(plan.set_quantity(ABOVE, 0));
-    assert!(plan.add_item(EQUAL, Some(1)));
+    assert!(plan.add_item(BELOW, Some(1.into())));
+    assert!(plan.add_item(ABOVE, Some(1.into())));
+    assert!(plan.set_quantity(ABOVE, 0.into()));
+    assert!(plan.add_item(EQUAL, Some(1.into())));
     plan
 }
 
@@ -115,7 +115,7 @@ fn l13_03_copy_cart_puts_canonical_array_index_names_first() {
     }
     let mut plan = fixture.open_order_planner(OWNER).unwrap();
     for (index, _) in (1..).zip(names.split_ascii_whitespace()) {
-        assert!(plan.add_item(ProductId::new(index), Some(1)));
+        assert!(plan.add_item(ProductId::new(index), Some(1.into())));
     }
     let before = (fixture.clone(), plan.clone());
     let payload = copy_payload(&fixture, &plan);
@@ -159,6 +159,7 @@ fn l13_03_copy_total_matches_frozen_number_arithmetic() {
         }
         let mut plan = fixture.open_order_planner(OWNER).unwrap();
         for ((id, _), (_, quantity)) in keys.into_iter().zip(lines) {
+            let quantity = Quantity::from_thousandths(quantity * 1_000);
             assert!(plan.add_item(ProductId::new(id), Some(quantity)));
         }
 
@@ -267,7 +268,7 @@ fn l13_03_copy_denies_manager_before_using_an_owner_cart_or_writer() {
 fn l13_03_copy_does_not_write_a_partial_payload_when_cart_overflows() {
     let fixture = fixture();
     let mut plan = cart(&fixture);
-    assert!(plan.set_quantity(BELOW, i64::MAX));
+    assert!(plan.set_quantity(ABOVE, Quantity::from_thousandths(i64::MAX)));
     let before = (fixture.clone(), plan.clone());
     let mut calls = 0;
 

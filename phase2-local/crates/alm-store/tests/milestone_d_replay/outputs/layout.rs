@@ -22,7 +22,7 @@ pub(super) fn render(
                 assert_eq!(line.product, label.product);
                 EstimateRow {
                     label: std::borrow::Cow::Borrowed(label.label),
-                    quantity: line.quantity.get(),
+                    quantity: line.quantity,
                     price: line.price,
                     amount: line.amount,
                     piece: false,

@@ -218,7 +218,7 @@ fn period_receipts_keep_the_pack_recorded_when_stock_was_received() {
                 items: vec![PurchaseLine {
                     item: "Synthetic item".into(),
                     product_id: Some(product),
-                    ordered: NonZeroU32::MIN,
+                    ordered: 1.into(),
                     rate: Money::from_minor_units(600),
                 }],
             },
@@ -231,7 +231,7 @@ fn period_receipts_keep_the_pack_recorded_when_stock_was_received() {
             date: Some(day(5, 3)),
             today: day(5, 3),
             lines: &[ReceiveLine {
-                quantity: 1,
+                quantity: 1.into(),
                 rate: Money::from_minor_units(600),
             }],
         })

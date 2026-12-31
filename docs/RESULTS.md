@@ -5549,3 +5549,14 @@ Rows 36, 37 and 43 of the comparison. New Bill has the HTML's payment form for t
 - **Against a test server that counts bills,** both roles: no server (nothing sent, also after the connection came back, until Save Bill was pressed), an answer lost and the app closed and opened, a request that never arrived, and a refusal for changed terms. Each ended with one bill.
 - **Not tested:** the hosted project, a tablet, a Windows PC. The Postgres and REST suites run in the GitHub server checks.
 - **Known limits:** a bill typed anew after Clear is a new bill, also when the first one was posted without an answer. "Full + Old" uses the balance this device holds; a payment taken on another device at that moment leaves the customer an advance.
+
+## Half crates and part packets (DEC-044, 2026-12-31)
+
+Rows 53, 76, 112, 208, 231 and 238. A quantity of packets, cases or crates takes up to three decimals when it comes to whole pieces for every product in it; anything else is refused with the product and its pack size. Quantities are exact thousandths, never floating point, and stock stays in whole pieces. GST cases and the Godown list keep decimals as typed: neither moves stock.
+
+- **Gates:** format and clippy clean; 1,539 Rust tests passed, 0 failed, 220 ignored (they need a database); 112 page tests; 26 Chrome tests.
+- **Database:** migration `20270112000000_part_quantities.sql`. All 43 pgTAP files, 1,374 checks, passed on the hosted test project with it, rolled back. Two older checks that expected 1.5 cases to be refused were changed.
+- **Found in review and fixed:** an import without a version was no longer refused, and an imported GST invoice with a line without a quantity was.
+- **By hand in Chrome,** a 24-piece packet at ₹120.50: 0.5 and 2.5 packets, 0.3 refused, the printed bill, an edit from 2.5 to 1.5, a crate of half a packet and half of that crate. Stock went 50, 47 + 12pc, 48 + 12pc, 48 + 6pc.
+- **Not tried by hand:** part quantities on orders, receipts and GST invoices (covered by tests), and a tablet's keyboard.
+- **Limit:** a device on an earlier version cannot read a part quantity until it is updated.

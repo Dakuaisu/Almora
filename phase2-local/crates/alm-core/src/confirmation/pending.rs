@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use super::{ProposedPayment, RequestId, Review};
 use crate::{
     DraftCustomer, DraftCustomerId, DraftId, DraftLine, DraftStore, DraftStoreFailure,
-    InvalidStoredText, Money, ProductId, ProvisionalDraft, Role, SalesSession,
+    InvalidStoredText, Money, ProductId, ProvisionalDraft, Quantity, Role, SalesSession,
 };
 
 /// Local precondition, authorization or persistence failure, not an authority outcome.
@@ -383,7 +383,11 @@ fn decode_payload(snapshot: &str, crate_only: bool) -> Result<Review, InvalidSto
             let (product, quantity) = line.split_once(',').ok_or_else(invalid)?;
             decoded.push(DraftLine::new(
                 ProductId::new(product.parse().map_err(|_| invalid())?),
-                quantity.parse::<NonZeroU32>().map_err(|_| invalid())?,
+                quantity
+                    .parse::<Quantity>()
+                    .ok()
+                    .and_then(Quantity::positive)
+                    .ok_or_else(invalid)?,
             ));
         }
     }

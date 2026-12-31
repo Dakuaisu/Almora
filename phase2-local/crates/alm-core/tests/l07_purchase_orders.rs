@@ -3,7 +3,6 @@ use alm_core::confirmation::{
     PurchaseSupplier,
 };
 use alm_core::{BillDate, Money, ProductId, Role};
-use std::num::NonZeroU32;
 
 const OWNER: Role = Role::Owner;
 const PRODUCT: ProductId = ProductId::new(81);
@@ -45,7 +44,7 @@ fn draft() -> PurchaseDraft {
         items: vec![PurchaseLine {
             item: "Prior item".into(),
             product_id: None,
-            ordered: NonZeroU32::new(12).unwrap(),
+            ordered: 12.into(),
             rate: Money::from_minor_units(530),
         }],
     }
@@ -71,12 +70,12 @@ fn l07_01_mixed_paste_replaces_items_and_reports_warnings_before_save() {
     };
     assert_eq!(lime.item, "Fixture Lime");
     assert_eq!(lime.product_id, Some(PRODUCT));
-    assert_eq!((lime.ordered.get(), lime.rate.minor_units()), (3, 230));
+    assert_eq!((lime.ordered, lime.rate.minor_units()), (3.into(), 230));
     assert_eq!(unknown.item, "Fixture Unknown");
     assert_eq!(unknown.product_id, None);
     assert_eq!(
-        (unknown.ordered.get(), unknown.rate.minor_units()),
-        (4, 105)
+        (unknown.ordered, unknown.rate.minor_units()),
+        (4.into(), 105)
     );
     assert_eq!(warnings.unmatched, ["Fixture Unknown"]);
     assert_eq!(warnings.total_mismatches, ["Fixture Unknown"]);
@@ -110,7 +109,7 @@ fn l07_01_no_usable_rows_preserve_the_entire_draft() {
     });
     let before = draft.clone();
 
-    let text = format!("{HEADER}2025-02-03\tOther\tFixture Lime\t12\t1.23\t1.5\t3.00\n");
+    let text = format!("{HEADER}2025-02-03\tOther\tFixture Lime\t12\t1.23\t1.5005\t3.00\n");
     assert_eq!(
         fixture.parse_purchase_paste(OWNER, &mut draft, &text),
         Err(PurchaseError::NoUsableRows)

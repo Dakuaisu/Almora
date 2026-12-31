@@ -257,10 +257,9 @@ pub fn invoice_image_layout(
         row.push(Cell::text(rupees(line.amount), 14, Regular, num));
         body.push(row);
     }
-    let quantity = Money::from_minor_units(i64::from(bill.items_quantity) * 100);
     let foot = [
         Cell::text("Items Total", 14, Bold, Right).over(header.len() - 2),
-        Cell::text(format_amount(quantity), 14, Bold, num),
+        Cell::text(bill.items_quantity.grouped(), 14, Bold, num),
         Cell::text(rupees(bill.items_total), 14, Bold, num),
     ];
     // Paddings: th 7px, td 6px 8px, and the footer's 8px.
@@ -495,20 +494,20 @@ mod tests {
             lines: vec![
                 EstimateRow {
                     label: Cow::Borrowed("Synthetic Lime"),
-                    quantity: 2,
+                    quantity: 2.into(),
                     price: rs(12_050),
                     amount: rs(24_100),
                     piece: false,
                 },
                 EstimateRow {
                     label: Cow::Borrowed("Crate: Party"),
-                    quantity: 1,
+                    quantity: 1.into(),
                     price: rs(40_000),
                     amount: rs(40_000),
                     piece: false,
                 },
             ],
-            items_quantity: 3,
+            items_quantity: 3.into(),
             items_total: rs(64_100),
             loading: rs(1_050),
             total: rs(65_150),

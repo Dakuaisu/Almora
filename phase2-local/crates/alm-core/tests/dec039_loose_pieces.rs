@@ -83,7 +83,7 @@ fn shop() -> ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: "Synthetic Six Pack".into(),
                     product_id: Some(SIX),
-                    ordered: n(5),
+                    ordered: 5.into(),
                     rate: money(3_000),
                 }],
             },
@@ -95,7 +95,7 @@ fn shop() -> ConfirmationFixture {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: 5,
+            quantity: 5.into(),
             rate: money(3_000),
         }],
     })

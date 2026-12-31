@@ -63,7 +63,7 @@ fn a_crate_is_built_priced_saved_as_a_template_and_changed_on_the_bill() {
         r#"aria-label="Build a Crate""#,
         r#"<option value="">— Load a saved crate —</option>"#,
         r#"<input id="crate-name" class="inp" name="name" value="Mixed Crate""#,
-        r#"name="qty_0" inputmode="numeric" value="6""#,
+        r#"name="qty_0" inputmode="decimal" value="6""#,
         r#"<option value="Piece" selected>Piece</option><option value="Case">Case</option>"#,
         "Suggested price (sum of contents): ₹0",
         "Pieces sell near MRP, Cases at your sell rate. Edit the price if you give a deal.",
@@ -133,9 +133,9 @@ fn a_crate_is_built_priced_saved_as_a_template_and_changed_on_the_bill() {
         (
             row.name(),
             row.rate().map(alm_core::Money::minor_units),
-            row.quantity().get()
+            row.quantity()
         ),
-        (Some("Lunch Crate"), Some(25_000), 1)
+        (Some("Lunch Crate"), Some(25_000), 1.into())
     );
     assert_eq!(row.components().len(), 2);
     let saved = trial.projected().unwrap().snapshot.crates;
@@ -179,7 +179,7 @@ fn a_crate_is_built_priced_saved_as_a_template_and_changed_on_the_bill() {
         1,
         "the row was changed, not added"
     );
-    assert_eq!(draft.crate_rows()[0].components()[0].quantity.get(), 3);
+    assert_eq!(draft.crate_rows()[0].components()[0].quantity, 3);
     assert_eq!(
         trial.projected().unwrap().snapshot.crates.len(),
         2,
@@ -680,7 +680,7 @@ fn the_crates_screen_builds_a_crate_by_new_bills_rules() {
         // The first submit button is a dead one, so Enter does nothing.
         r#"<form data-action="crate_submit" data-payload="terms" data-live="bill_crate_live" data-target="crate-builder"><button type="submit" disabled hidden"#,
         r#"name="name" value="Mixed Crate""#,
-        r#"name="qty_0" inputmode="numeric" value="6""#,
+        r#"name="qty_0" inputmode="decimal" value="6""#,
         r#"<option value="Piece" selected>Piece</option><option value="Case">Case</option>"#,
         r#"name="intent" value="remove:0" aria-label="Remove crate item 1" formnovalidate>×</button>"#,
         "Suggested price (sum of contents): ₹0",

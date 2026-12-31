@@ -95,7 +95,7 @@ impl ConfirmationFixture {
                 receipt.invoice,
                 line.product_id().value(),
                 price.minor_units(),
-                line.quantity().get()
+                line.quantity()
             ));
         }
         Ok(rows.join("\n"))

@@ -183,7 +183,7 @@ fn supplier_po_routes_null_to_text_without_second_render() {
                 items: vec![PurchaseLine {
                     item: ITEM_A.into(),
                     product_id: None,
-                    ordered: qty(3),
+                    ordered: qty(3).into(),
                     rate: money(100),
                 }],
             },

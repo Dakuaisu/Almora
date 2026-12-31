@@ -3,7 +3,8 @@ use std::num::NonZeroU64;
 
 use crate::confirmation::ConfirmationFixture;
 use crate::confirmation::estimate::display_date;
-use crate::confirmation::image_handoff::{format_amount, group_indian_digits};
+use crate::confirmation::image_handoff::format_amount;
+use crate::quantity::group_indian_digits;
 use crate::{BillDate, Money, ProductId, Role};
 
 use super::Catalog;

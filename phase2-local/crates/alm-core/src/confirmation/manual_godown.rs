@@ -1,28 +1,14 @@
 use std::collections::btree_map::Entry;
 
 use super::ConfirmationFixture;
-use crate::Role;
-
-/// A whole-case count for this synthetic fixture, not a production quantity restriction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
-pub struct GodownCases(u32);
-
-impl GodownCases {
-    pub const fn new(whole_cases: u32) -> Self {
-        Self(whole_cases)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
+use crate::{Quantity, Role};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct ManualGodownRow {
     pub item: String,
-    pub cases: GodownCases,
+    /// Kept as typed: a row has no pack size, so nothing says what a whole piece is (DEC-044).
+    pub cases: Quantity,
     pub note: Option<String>,
 }
 
@@ -48,11 +34,11 @@ fn gate(role: Role, capability: crate::permissions::Capability) -> Result<(), Ma
     crate::permissions::require(role, capability).map_err(|_| ManualGodownError::AccessDenied)
 }
 
-/// The Godown screen's filtered list: rows by name and the total of their whole cases.
+/// The Godown screen's filtered list: rows by name and the total of their cases.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManualGodownList<'a> {
     pub rows: Vec<&'a ManualGodownRow>,
-    pub total_cases: u64,
+    pub total_cases: Quantity,
 }
 
 impl ConfirmationFixture {
@@ -70,7 +56,8 @@ impl ConfirmationFixture {
             .filter(|row| row.item.to_lowercase().contains(&needle))
             .collect();
         rows.sort_by(|a, b| crate::compare_names(&a.item, &b.item));
-        let total_cases = rows.iter().map(|row| u64::from(row.cases.get())).sum();
+        let total_cases = Quantity::sum(rows.iter().map(|row| row.cases))
+            .ok_or(ManualGodownError::InvalidCases)?;
         Ok(ManualGodownList { rows, total_cases })
     }
 
@@ -93,7 +80,7 @@ impl ConfirmationFixture {
             text.push_str(&format!(
                 "{} — {} cases{note}\n",
                 row.item,
-                super::image_handoff::group_indian_digits(u64::from(row.cases.get()))
+                row.cases.grouped()
             ));
         }
         text.push_str(&format!("\nTotal: {} items", list.rows.len()));
@@ -125,7 +112,7 @@ impl ConfirmationFixture {
     }
 
     /// Adds or updates a manual row by trimmed, case-insensitive name. A blank update note
-    /// leaves the previous note intact. The synthetic form accepts only whole decimal cases.
+    /// leaves the previous note intact. Cases are 0 or more; a blank box is refused (L10985).
     pub fn save_manual_godown(
         &mut self,
         role: Role,
@@ -136,11 +123,7 @@ impl ConfirmationFixture {
         if item.is_empty() {
             return Err(ManualGodownError::ItemNameRequired);
         }
-        let text = input.cases.trim();
-        if !text.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(ManualGodownError::InvalidCases);
-        }
-        let cases = GodownCases::new(text.parse().map_err(|_| ManualGodownError::InvalidCases)?);
+        let cases = Quantity::parse(input.cases).map_err(|_| ManualGodownError::InvalidCases)?;
         let note = input.note.trim();
         match self.manual_godown.entry(item.to_lowercase()) {
             Entry::Occupied(mut entry) => {
@@ -182,8 +165,8 @@ impl ConfirmationFixture {
     /// new one. The HTML can then list two rows of the new name; here a name has one row, so
     /// both rows' cases are added and both notes kept.
     pub(super) fn rename_manual_godown(&mut self, old: &str, new: &str) {
-        // The most a row can be saved with, so that no rename fails on it.
-        const MOST_CASES: u32 = 999_999_999;
+        // The most whole cases a row can be saved with, so that no rename fails on it.
+        const MOST_CASES: Quantity = Quantity::from_thousandths(999_999_999_000);
         let key = old.to_lowercase();
         if self.manual_godown.get(&key).is_none_or(|r| r.item != old) {
             return;
@@ -193,8 +176,10 @@ impl ConfirmationFixture {
         };
         row.item = new.to_owned();
         if let Some(other) = self.manual_godown.remove(&new.to_lowercase()) {
-            let cases = other.cases.get().saturating_add(row.cases.get());
-            row.cases = GodownCases::new(cases.min(MOST_CASES));
+            row.cases = other
+                .cases
+                .checked_add(row.cases)
+                .map_or(MOST_CASES, |cases| cases.min(MOST_CASES));
             row.note = match (other.note, row.note) {
                 (Some(kept), Some(moved)) if kept != moved => Some(format!("{kept}, {moved}")),
                 (kept, moved) => kept.or(moved),
@@ -214,8 +199,8 @@ mod list_tests {
     fn godown_list_filters_sorts_and_totals_without_touching_billing_stock() {
         let mut fixture = fixture().unwrap();
         for (item, cases) in [
-            ("Synthetic Soda", "4"),
-            ("synthetic lime", "7"),
+            ("Synthetic Soda", "3.75"),
+            ("synthetic lime", "7.250"),
             ("Ice", "2"),
         ] {
             fixture
@@ -290,7 +275,11 @@ mod copy_tests {
         let mut f = fixture().unwrap();
         let day = BillDate::new(2025, 4, 30).unwrap();
         assert_eq!(f.manual_godown_copy_text(Role::Owner, day), Ok(None));
-        for (item, cases, note) in [("Soda", "1200", "back rack"), ("Ice", "2", "")] {
+        for (item, cases, note) in [
+            ("Soda", "1200", "back rack"),
+            ("Ice", "2", ""),
+            ("Lime", "0.5", ""),
+        ] {
             f.save_manual_godown(Role::Owner, ManualGodownInput { item, cases, note })
                 .unwrap();
         }
@@ -299,7 +288,7 @@ mod copy_tests {
                 .unwrap()
                 .as_deref(),
             Some(
-                "*Godown Stock* (30-Apr-2025)\n\nIce — 2 cases\nSoda — 1,200 cases (back rack)\n\nTotal: 2 items"
+                "*Godown Stock* (30-Apr-2025)\n\nIce — 2 cases\nLime — 0.5 cases\nSoda — 1,200 cases (back rack)\n\nTotal: 3 items"
             )
         );
         // DEC-034: a Manager copies the same list.

@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use super::*;
 use alm_core::confirmation::owner_billing::{OwnerPosting, SaleTerms};
 use alm_core::{DraftCustomer, Money, Role};
@@ -206,7 +208,7 @@ fn live_quantity_returns_core_totals_fragment_and_marks_the_draft_unsaved() {
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
     let html = trial.bill_live(&LineTerms::quantity("1", "3")).unwrap();
     assert!(html.starts_with(r#"<div id="bill-body">"#));
-    assert!(html.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="3""#));
+    assert!(html.contains(r#"id="bill-qty-1" name="qty" inputmode="decimal" value="3""#));
     assert!(
         html.contains("Items total (3 pkt)</span><b>₹361.50</b>"),
         "{html}"
@@ -479,7 +481,7 @@ fn a_header_changed_after_the_save_leaves_the_bill_unsaved_for_every_post() {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     let template = trial.bill_crates()[0].0;
@@ -650,16 +652,16 @@ fn bill_line_changed_list_applies_unit_and_rate_in_typed_order() {
         .unwrap();
     let got = trial.current.as_ref().unwrap().0.lines()[0];
     assert_eq!(
-        (got.quantity().get(), got.rate()),
-        (4, Some(Money::from_minor_units(7_700)))
+        (got.quantity(), got.rate()),
+        (4.into(), Some(Money::from_minor_units(7_700)))
     );
 
     // Qty alone ignores a stale rate sitting in the box.
     trial.bill_line(&line("5", "Packet", "99", "qty")).unwrap();
     let got = trial.current.as_ref().unwrap().0.lines()[0];
     assert_eq!(
-        (got.quantity().get(), got.rate()),
-        (5, Some(Money::from_minor_units(7_700)))
+        (got.quantity(), got.rate()),
+        (5.into(), Some(Money::from_minor_units(7_700)))
     );
 
     // Unit changed to Piece then rate 9 typed straight after keeps Piece and 9.
@@ -700,7 +702,7 @@ fn new_bill_marks_focus_once_select_on_rate_qty_and_drop_controls() {
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
     let first = trial.render("bill").unwrap();
     assert!(first.contains(r#"id="bill-rate-1" name="rate" inputmode="decimal" value="120.50" aria-label="Rate for item 1" data-select>"#), "{first}");
-    assert!(first.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "{first}");
+    assert!(first.contains(r#"id="bill-qty-1" name="qty" inputmode="decimal" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "{first}");
     assert!(first.contains(r#"data-drop data-action="bill_fresh">Clear</button>"#));
     assert!(first.contains(r#"data-drop data-action="bill_fresh">＋ Fresh Bill</button>"#));
     assert!(first.contains(r#"data-drop data-action="screen" data-tab="sales">"#));
@@ -710,7 +712,7 @@ fn new_bill_marks_focus_once_select_on_rate_qty_and_drop_controls() {
         .bill_header(header("batch1-customer", Intent::Save))
         .unwrap();
     let saved_html = trial.render("bill").unwrap();
-    assert!(!saved_html.contains(r#"id="bill-qty-1" name="qty" inputmode="numeric" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "data-focus is for one draw only");
+    assert!(!saved_html.contains(r#"id="bill-qty-1" name="qty" inputmode="decimal" value="1" aria-label="Quantity for item 1" placeholder="crates" required data-select data-focus>"#), "data-focus is for one draw only");
     assert!(
         saved_html.contains(r#"data-drop data-action="screen" data-tab="review">"#),
         "sidebar nav carries data-drop"
@@ -739,7 +741,7 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     let template = trial.bill_crates()[0].0;
@@ -754,7 +756,7 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
         "{html}"
     );
     assert!(html.contains(r#"id="bill-crate-rate-0" name="rate" inputmode="decimal" value="400.00" aria-label="Rate for crate Party" data-select>"#), "{html}");
-    assert!(html.contains(r#"id="bill-crates-0" name="quantity" inputmode="numeric" value="1" aria-label="Crates for Party" data-select required>"#), "{html}");
+    assert!(html.contains(r#"id="bill-crates-0" name="quantity" inputmode="decimal" value="1" aria-label="Crates for Party" data-select required>"#), "{html}");
     assert!(
         html.contains(r#"data-drop="self" data-action="bill_crate_remove""#),
         "{html}"
@@ -769,7 +771,13 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
     );
 
     // Bad quantities and rates are refused, naming the exact wrong box, without changing the draft.
-    for bad in ["0", "2.5", ""] {
+    let split = |item| alm_core::confirmation::splits_piece(item, NonZeroU32::MIN);
+    for (bad, words) in [
+        ("0", crate::refusals::BAD_QUANTITY.to_owned()),
+        ("2.5005", crate::refusals::BAD_QUANTITY.to_owned()),
+        ("", crate::refusals::BAD_QUANTITY.to_owned()),
+        ("2.25", split("Synthetic Lime")),
+    ] {
         assert_eq!(
             trial
                 .bill_crate_row_live(&CrateRowTerms {
@@ -779,7 +787,7 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
                     changed: "quantity rate".into(),
                 })
                 .unwrap_err(),
-            crate::field_error("bill-crates-0", "Quantity must be a positive whole number."),
+            crate::field_error("bill-crates-0", &words),
             "should refuse qty {bad:?}"
         );
     }
@@ -835,18 +843,23 @@ fn crate_row_live_updates_rate_and_crates_and_changed_rate_goes_to_owner_review(
 
     // Ordinary bill_line names the wrong box too, even when another box was edited after it.
     trial.bill_add(ProductId::new(1), NonZeroU32::MIN).unwrap();
-    assert_eq!(
-        trial
-            .bill_live(&LineTerms {
-                line: "1".into(),
-                qty: "2.5".into(),
-                unit: Some("Packet".into()),
-                rate: Some("99".into()),
-                changed: "qty rate".into(),
-            })
-            .unwrap_err(),
-        crate::field_error("bill-qty-1", "Quantity must be a positive whole number.")
-    );
+    for (bad, words) in [
+        ("2.5005", crate::refusals::BAD_QUANTITY.to_owned()),
+        ("2.5", split("Synthetic Lime")),
+    ] {
+        assert_eq!(
+            trial
+                .bill_live(&LineTerms {
+                    line: "1".into(),
+                    qty: bad.into(),
+                    unit: Some("Packet".into()),
+                    rate: Some("99".into()),
+                    changed: "qty rate".into(),
+                })
+                .unwrap_err(),
+            crate::field_error("bill-qty-1", &words)
+        );
+    }
     assert_eq!(
         trial
             .bill_live(&LineTerms {
@@ -875,7 +888,7 @@ fn new_bill_live_replies_update_saved_status_tag_without_redrawing_header() {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     let template = trial.bill_crates()[0].0;

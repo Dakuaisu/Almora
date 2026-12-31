@@ -1,4 +1,4 @@
-use std::num::{IntErrorKind, NonZeroU32, ParseIntError};
+use std::num::{IntErrorKind, ParseIntError};
 
 use super::super::super::PurchaseOrderStatus;
 use super::{
@@ -25,7 +25,10 @@ fn l08_06_raw_receipt_rates_on_independent_partial_po_clones() {
             id,
             date: Some(date(10)),
             today: date(25),
-            lines: &[ReceiveLine { quantity: 1, rate }],
+            lines: &[ReceiveLine {
+                quantity: 1.into(),
+                rate,
+            }],
         })
     };
 
@@ -82,7 +85,7 @@ fn l08_06_raw_receipt_rates_on_independent_partial_po_clones() {
         let order = &f.purchase_orders(OWNER).unwrap()[0];
         let line = &order.items[0];
         assert_eq!(order.status(), PurchaseOrderStatus::PartiallyReceived);
-        assert_eq!(line.line.ordered.get(), 5);
+        assert_eq!(line.line.ordered, 5);
         assert_eq!(line.cancelled, 0);
         assert_eq!(line.received, received);
         assert_eq!(line.remaining(), remaining);
@@ -97,12 +100,12 @@ fn l08_06_raw_receipt_rates_on_independent_partial_po_clones() {
 
     let first = PurchaseReceipt {
         date: date(20),
-        quantity: NonZeroU32::new(2).unwrap(),
+        quantity: 2.into(),
         rate: money(1300),
     };
     let second = PurchaseReceipt {
         date: date(10),
-        quantity: NonZeroU32::MIN,
+        quantity: 1.into(),
         rate: money(0),
     };
     assert_eq!(
@@ -121,12 +124,15 @@ fn l08_06_raw_receipt_rates_on_independent_partial_po_clones() {
         zero.catalog.receipt_lots(PRODUCT),
         vec![(date(10), 1, 1300), (date(20), 2, 1300)]
     );
-    assert_eq!(base.purchase_movements(OWNER, id), Ok(vec![(date(20), 2)]));
+    assert_eq!(
+        base.purchase_movements(OWNER, id),
+        Ok(vec![(date(20), 2.into())])
+    );
     assert_eq!(
         zero.purchase_movements(OWNER, id),
-        Ok(vec![(date(20), 2), (date(10), 1)])
+        Ok(vec![(date(20), 2.into()), (date(10), 1.into())])
     );
-    assert_eq!(base.purchase_received_on(OWNER, id, date(10)), Ok(0));
-    assert_eq!(zero.purchase_received_on(OWNER, id, date(10)), Ok(1));
-    assert_eq!(zero.purchase_received_on(OWNER, id, date(20)), Ok(2));
+    assert_eq!(base.purchase_received_on(OWNER, id, date(10)), Ok(0.into()));
+    assert_eq!(zero.purchase_received_on(OWNER, id, date(10)), Ok(1.into()));
+    assert_eq!(zero.purchase_received_on(OWNER, id, date(20)), Ok(2.into()));
 }

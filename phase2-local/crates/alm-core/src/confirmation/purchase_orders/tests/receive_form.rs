@@ -28,7 +28,7 @@ fn mixed_order() -> (ConfirmationFixture, PurchaseOrderId) {
         items.push(PurchaseLine {
             item: item.into(),
             product_id: Some(id),
-            ordered: NonZeroU32::new(ordered).unwrap(),
+            ordered: ordered.into(),
             rate: Money::from_minor_units(rate),
         });
     }
@@ -55,15 +55,15 @@ fn mixed_order() -> (ConfirmationFixture, PurchaseOrderId) {
                 today: BillDate::new(2025, 1, 7).unwrap(),
                 lines: &[
                     ReceiveLine {
-                        quantity: 3,
+                        quantity: 3.into(),
                         rate: Money::from_minor_units(1125),
                     },
                     ReceiveLine {
-                        quantity: 2,
+                        quantity: 2.into(),
                         rate: Money::from_minor_units(890),
                     },
                     ReceiveLine {
-                        quantity: 0,
+                        quantity: 0.into(),
                         rate: Money::from_minor_units(999),
                     },
                 ],
@@ -92,11 +92,11 @@ fn l08_10_receive_form_projects_saved_rows_in_order() {
         .map(|row| {
             (
                 row.item.as_str(),
-                row.ordered.get(),
-                row.received,
-                row.remaining,
+                row.ordered.whole().unwrap(),
+                row.received.whole().unwrap(),
+                row.remaining.whole().unwrap(),
                 row.rate.minor_units(),
-                row.receive_now,
+                row.receive_now.whole().unwrap(),
                 row.rate_editable,
                 row.quantity_editable,
             )
@@ -125,7 +125,7 @@ fn l08_10_receive_form_open_and_discard_leave_fixture_unchanged() {
 
     form.received_on = BillDate::new(2025, 1, 19).unwrap();
     form.rows[0].rate = Money::from_minor_units(1400);
-    form.rows[0].receive_now = 1;
+    form.rows[0].receive_now = 1.into();
     drop(form);
 
     assert_eq!(fixture, before);

@@ -19,7 +19,7 @@ pub use new_bill::{NewBillCrate, NewBillItem, NewBillPricing, NewBillPricingErro
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PricedLine {
     pub product_id: crate::ProductId,
-    pub quantity: std::num::NonZeroU32,
+    pub quantity: crate::Quantity,
     pub unit: crate::SaleUnit,
     /// The rate was typed on New Bill (DEC-039), not the current price.
     pub typed: bool,
@@ -31,7 +31,7 @@ pub struct PricedLine {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PricedCrate {
     pub name: String,
-    pub quantity: std::num::NonZeroU32,
+    pub quantity: crate::Quantity,
     pub rate: Money,
     pub amount: Money,
 }
@@ -58,17 +58,14 @@ pub fn priced_draft(
     let (prices, crate_packs) = authority.sale_terms(draft)?;
     let mut lines = Vec::with_capacity(draft.lines().len());
     for (line, &unit_price) in draft.lines().iter().zip(&prices) {
-        let amount = unit_price
-            .minor_units()
-            .checked_mul(i64::from(line.quantity().get()))
-            .ok_or(ConfirmationError::Overflow)?;
+        let amount = (line.quantity().amount(unit_price)).ok_or(ConfirmationError::Overflow)?;
         lines.push(PricedLine {
             product_id: line.product_id(),
             quantity: line.quantity(),
             unit: line.unit(),
             typed: line.rate().is_some(),
             unit_price,
-            amount: Money::from_minor_units(amount),
+            amount,
         });
     }
     let mut crates = Vec::with_capacity(draft.crate_rows().len());
@@ -77,15 +74,12 @@ pub fn priced_draft(
         .iter()
         .zip(&prices[draft.lines().len()..])
     {
-        let amount = rate
-            .minor_units()
-            .checked_mul(i64::from(row.quantity().get()))
-            .ok_or(ConfirmationError::Overflow)?;
+        let amount = (row.quantity().amount(rate)).ok_or(ConfirmationError::Overflow)?;
         crates.push(PricedCrate {
             name: row.name().unwrap_or_default().to_owned(),
             quantity: row.quantity(),
             rate,
-            amount: Money::from_minor_units(amount),
+            amount,
         });
     }
     let review = Review {
@@ -434,7 +428,7 @@ mod walk_in_tests;
 pub struct CrateSaleTerms<'a> {
     pub draft: crate::DraftId,
     pub template: super::CrateTemplateId,
-    pub quantity: std::num::NonZeroU32,
+    pub quantity: crate::Quantity,
     pub customer: &'a crate::DraftCustomer,
     pub date: BillDate,
     pub paid: Money,

@@ -241,6 +241,47 @@ fn dec039_piece_and_typed_lines_survive_reopen_and_older_files_read_as_packet_li
 }
 
 #[test]
+fn part_quantities_survive_reopen_and_an_older_files_whole_ones_stay() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("older.sqlite3");
+    cli_database(&path, "");
+    let half = |text| alm_core::Quantity::parse(text).unwrap();
+    let mut draft = ProvisionalDraft::new(
+        DraftId::new(47),
+        vec![
+            DraftLine::new(ProductId::new(1), half("0.5")),
+            DraftLine::new(ProductId::new(12), half("2.25")).with_rate(Some(rs(5_500))),
+            line(12, 3),
+        ],
+    );
+    draft.add_crate_row(decode_crate_row("0.5;2,9,0;1,2.125,1").unwrap());
+    draft.add_crate_row(decode_crate_row("1;2,9,0").unwrap());
+    let mut store = SqliteDraftStore::open(&path).unwrap();
+    store.save_rows(&draft).unwrap();
+    drop(store);
+    let store = SqliteDraftStore::open(&path).unwrap();
+    assert_eq!(store.reopen_rows(DraftId::new(47)).unwrap(), Some(draft));
+    for expected in expected_drafts() {
+        assert_eq!(store.reopen_rows(expected.id()).unwrap(), Some(expected));
+    }
+    let left: i64 = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'whole_*'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0, "the older tables are gone");
+    let float = "UPDATE provisional_draft_lines SET quantity = '1e3' WHERE draft_id = '47'";
+    assert!(store.conn.execute(float, []).is_err());
+}
+
+const fn rs(paise: i64) -> Money {
+    Money::from_minor_units(paise)
+}
+
+#[test]
 fn a_draft_payment_survives_reopen_and_older_files_read_as_unpaid_in_cash() {
     // An older file bound to the account, without the payments table.
     let scratch = Scratch::new();

@@ -144,7 +144,7 @@ fn a_manager_adds_a_crate_row_and_edits_and_cancels_posted_bills() {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial.set_owner(false).unwrap();
@@ -381,7 +381,7 @@ fn owner_purchase(trial: &mut Trial) {
             lines: vec![alm_sync::PurchaseLineTerms {
                 item: "Synthetic Soda".into(),
                 product: Some(2),
-                ordered: 10,
+                ordered: 10.into(),
                 rate: Money::from_minor_units(3_610),
             }],
         }))
@@ -450,8 +450,8 @@ fn a_manager_receives_counts_and_lists_stock_without_costs() {
                 po: 0,
                 date: None,
                 today: day(),
-                lines: vec![(1, Money::from_minor_units(1))],
-                remaining: vec![6],
+                lines: vec![(1.into(), Money::from_minor_units(1))],
+                remaining: vec![6.into()],
             })
             .is_err()
     );
@@ -491,7 +491,7 @@ fn a_manager_receives_counts_and_lists_stock_without_costs() {
             id: None,
             name: "Soda Pair".into(),
             price: Money::from_minor_units(12_000),
-            components: vec![(2, 2, false)],
+            components: vec![(2, 2.into(), false)],
         }))
         .unwrap();
     assert!(trial.render("crates").unwrap().contains("Soda Pair"));
@@ -502,7 +502,7 @@ fn a_manager_receives_counts_and_lists_stock_without_costs() {
     for refused in [
         Intent::ClosePurchaseOrder {
             po: 0,
-            remaining: vec![6],
+            remaining: vec![6.into()],
         },
         Intent::SetSupplierPrices {
             product: 2,
@@ -535,8 +535,8 @@ fn no_manager_screen_shows_a_cost() {
             po: 0,
             date: Some(day()),
             today: day(),
-            lines: vec![(4, Money::from_minor_units(3_620))],
-            remaining: vec![10],
+            lines: vec![(4.into(), Money::from_minor_units(3_620))],
+            remaining: vec![10.into()],
         })
         .unwrap();
     trial
@@ -544,7 +544,7 @@ fn no_manager_screen_shows_a_cost() {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial.set_owner(false).unwrap();

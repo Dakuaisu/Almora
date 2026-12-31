@@ -3,6 +3,7 @@ use super::{
     BalanceMode, BillPreview, ConfirmationError, ConfirmationFixture, EstimateDisplay,
     EstimateError, EstimateRequest, Money, Role,
 };
+use crate::quantity::group_indian_digits;
 use crate::{DraftCustomer, DraftId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -193,7 +194,7 @@ fn invoice_text(preview: &BillPreview, request: InvoiceHandoffRequest<'_>) -> St
         text.push_str(&format!(
             "{}  ×{} = ₹{}\n",
             display.label,
-            group_indian_digits(u64::from(line.quantity.get())),
+            line.quantity.grouped(),
             format_amount(line.amount),
         ));
     }
@@ -221,19 +222,6 @@ fn invoice_text(preview: &BillPreview, request: InvoiceHandoffRequest<'_>) -> St
         format_amount(preview.balance),
     ));
     text
-}
-
-pub(super) fn group_indian_digits(value: u64) -> String {
-    let digits = value.to_string();
-    let prefix = digits.len().saturating_sub(3);
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index != 0 && index <= prefix && (prefix - index).is_multiple_of(2) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 pub(super) fn format_amount(amount: Money) -> String {

@@ -1220,7 +1220,7 @@ fn product_save_checks_reviewed_rates_and_omits_unchanged_costs() {
             lines: vec![alm_sync::PurchaseLineTerms {
                 item: "Synthetic Lime".into(),
                 product: Some(1),
-                ordered: 5,
+                ordered: 5.into(),
                 rate: alm_core::Money::from_minor_units(90_000),
             }],
         });
@@ -1239,8 +1239,8 @@ fn product_save_checks_reviewed_rates_and_omits_unchanged_costs() {
                     po: po_id,
                     date: Some(day()),
                     today: day(),
-                    lines: vec![(5, alm_core::Money::from_minor_units(90_000))],
-                    remaining: vec![5],
+                    lines: vec![(5.into(), alm_core::Money::from_minor_units(90_000))],
+                    remaining: vec![5.into()],
                 },
             )
             .unwrap();
@@ -4085,7 +4085,7 @@ fn order() -> Intent {
         lines: vec![alm_sync::PurchaseLineTerms {
             item: "Synthetic Lime".into(),
             product: Some(1),
-            ordered: 5,
+            ordered: 5.into(),
             rate: alm_core::Money::from_minor_units(10_000),
         }],
     })
@@ -4185,7 +4185,7 @@ fn what_adds_one_more_each_time_is_added_once_after_a_lost_answer() {
                 id: None,
                 name: "Twice Crate".into(),
                 price: alm_core::Money::from_minor_units(10_000),
-                components: vec![(1, 1, false)],
+                components: vec![(1, 1.into(), false)],
             }),
         ),
     ];

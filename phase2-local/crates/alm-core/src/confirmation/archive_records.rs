@@ -145,10 +145,7 @@ impl ConfirmationFixture {
                     .posted_line_label(*id, index)
                     .cloned()
                     .unwrap_or_default();
-                let amount = price
-                    .minor_units()
-                    .checked_mul(i64::from(quantity))
-                    .ok_or(ConfirmationError::Overflow)?;
+                let amount = quantity.amount(price).ok_or(ConfirmationError::Overflow)?;
                 lines.push(Line {
                     item: self.frozen_item_name(*id, index).to_owned(),
                     pack: label.pack_size,
@@ -157,7 +154,7 @@ impl ConfirmationFixture {
                     kind: LineKind::Item,
                     rate_minor: price.minor_units(),
                     quantity,
-                    amount_minor: amount,
+                    amount_minor: amount.minor_units(),
                     piece: line.unit() == crate::SaleUnit::Piece,
                     mrp_minor: label.mrp.map(Money::minor_units),
                 });
@@ -165,7 +162,7 @@ impl ConfirmationFixture {
             let mut component_index = review.draft.lines().len();
             for (index, row) in review.draft.crate_rows().iter().enumerate() {
                 let price = review.crate_rate(index)?;
-                let quantity = row.quantity().get();
+                let quantity = row.quantity();
                 lines.push(Line {
                     item: row.name().unwrap_or_default().to_owned(),
                     pack: String::new(),
@@ -180,7 +177,7 @@ impl ConfirmationFixture {
                                 component_index += 1;
                                 crate::synthetic_read_model::Component {
                                     item,
-                                    quantity: component.quantity.get(),
+                                    quantity: component.quantity,
                                     piece: component.unit == crate::SaleUnit::Piece,
                                 }
                             })
@@ -188,10 +185,10 @@ impl ConfirmationFixture {
                     },
                     rate_minor: price.minor_units(),
                     quantity,
-                    amount_minor: price
-                        .minor_units()
-                        .checked_mul(i64::from(quantity))
-                        .ok_or(ConfirmationError::Overflow)?,
+                    amount_minor: quantity
+                        .amount(price)
+                        .ok_or(ConfirmationError::Overflow)?
+                        .minor_units(),
                     piece: false,
                     mrp_minor: None,
                 });

@@ -3,13 +3,14 @@
 //! saved as a template; the same dialog for a crate row already on the bill; and the Crates
 //! screen's own (`crates.rs`).
 use std::collections::HashMap;
-use std::num::NonZeroU32;
 
 use crate::ipc::State;
-use alm_core::confirmation::{CrateTemplateId, crate_component_from_text, crate_name};
+use alm_core::confirmation::{
+    CrateTemplateError, CrateTemplateId, crate_component_from_text, crate_name,
+};
 use alm_core::permissions::Capability;
 use alm_core::projection::ProjectedProductTerms;
-use alm_core::{CrateComponent, CrateRow, Money, ProductId, SaleUnit};
+use alm_core::{CrateComponent, CrateRow, Money, ProductId, Quantity, SaleUnit};
 
 use crate::views::plain_rupees;
 use crate::{AppState, Trial, refusal, with};
@@ -91,13 +92,7 @@ impl BuiltCrate {
             components: self
                 .components
                 .iter()
-                .map(|c| {
-                    (
-                        c.product.value(),
-                        c.quantity.get(),
-                        c.unit == SaleUnit::Piece,
-                    )
-                })
+                .map(|c| (c.product.value(), c.quantity, c.unit == SaleUnit::Piece))
                 .collect(),
         })
     }
@@ -378,7 +373,7 @@ impl Trial {
                 continue;
             }
             let qty = row.qty.trim();
-            if qty.bytes().all(|digit| digit == b'0') {
+            if qty.is_empty() || Quantity::parse(qty).is_ok_and(Quantity::is_zero) {
                 continue;
             }
             let product = row
@@ -388,11 +383,16 @@ impl Trial {
                 .map_err(|_| format!("Unknown item: {}", row.item.trim()))?;
             components.push(
                 crate_component_from_text(product, qty, &row.unit)
-                    .map_err(|_| "Each item needs a whole quantity above zero.".to_owned())?,
+                    .map_err(|_| crate::refusals::BAD_QUANTITY.to_owned())?,
             );
         }
         if components.is_empty() {
             return Err("Add at least one item to the crate".into());
+        }
+        if let Err(CrateTemplateError::Quantity(error)) =
+            self.drafting().check_crate_pieces(&components)
+        {
+            self.quantity_refusal(Err(error))?;
         }
         // `+priceIn.value || Math.round(suggestedPrice())`: text that is no number is the
         // suggestion too. A number that is no price (below zero, part of a paisa) is refused.
@@ -443,22 +443,29 @@ impl Trial {
                     let keep = old
                         .keep
                         .filter(|_| old.row.components() == row.components());
-                    copy.edit.crates[i] = alm_core::confirmation::EditedCrate { keep, row };
+                    if keep.is_none() {
+                        self.check_crate(&row)?;
+                    }
+                    self.sale_edit_copy()?.edit.crates[i] =
+                        alm_core::confirmation::EditedCrate { keep, row };
                 }
                 None => copy.edit.crates.push(alm_core::confirmation::EditedCrate {
                     keep: None,
-                    row: CrateRow::new(NonZeroU32::MIN, components).with_price(name, rate),
+                    row: CrateRow::new(Quantity::ONE, components).with_price(name, rate),
                 }),
             }
             self.crate_builder = None;
             return Ok(());
         }
         let mut added = false;
+        let crates = self
+            .current
+            .as_ref()
+            .and_then(|(draft, _)| draft.crate_rows().get(index?))
+            .map_or(Quantity::ONE, CrateRow::quantity);
+        let row = CrateRow::new(crates, components).with_price(name, rate);
+        self.check_crate(&row)?;
         self.edit_bill(|draft| {
-            let crates = index
-                .and_then(|i| draft.crate_rows().get(i))
-                .map_or(NonZeroU32::MIN, CrateRow::quantity);
-            let row = CrateRow::new(crates, components).with_price(name, rate);
             match index {
                 Some(i) if i < draft.crate_rows().len() => {
                     draft.replace_crate_row(i, row);

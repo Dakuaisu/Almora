@@ -1,10 +1,8 @@
 //! The canonical text of intents and the hosted `post_sale` terms.
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
-    ProvisionalDraft,
+    ProvisionalDraft, Quantity,
 };
 
 use super::codec::{self, escape, unescape};
@@ -123,7 +121,7 @@ fn parse_bill_edit<'a>(
         let price = Money::from_minor_units(marks.next()?.parse().ok()?);
         let mut line = DraftLine::new(
             ProductId::new(product.parse().ok()?),
-            qty.parse::<NonZeroU32>().ok()?,
+            qty.parse::<Quantity>().ok()?.positive()?,
         );
         for mark in marks {
             line = match mark {
@@ -333,7 +331,7 @@ impl Intent {
                     let price = Money::from_minor_units(marks.next()?.parse().ok()?);
                     let mut line = DraftLine::new(
                         ProductId::new(product.parse().ok()?),
-                        qty.parse::<NonZeroU32>().ok()?,
+                        qty.parse::<Quantity>().ok()?.positive()?,
                     );
                     for mark in marks {
                         line = match mark {
@@ -468,7 +466,7 @@ impl Intent {
                 format!(
                     r#"{{"product_id": {}, "quantity": {}, "unit_price_minor": {}{}{}}}"#,
                     line.product_id().value(),
-                    line.quantity(),
+                    line.quantity().to_json(),
                     price.minor_units(),
                     if line.unit() == alm_core::SaleUnit::Piece {
                         r#", "piece": true"#

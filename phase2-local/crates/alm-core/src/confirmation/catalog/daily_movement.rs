@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroI64;
 
 use crate::confirmation::ConfirmationFixture;
-use crate::{BillDate, ProductId, Role};
+use crate::{BillDate, ProductId, Quantity, Role};
 
 /// One product's daily billing movements, in whole packets. Location counts are not movements.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,9 +33,18 @@ pub enum DailyMovementError {
 
 #[derive(Default)]
 struct Movements {
-    received: i64,
+    received: Quantity,
     dispatched: i64,
     adjustment: i64,
+}
+
+impl Movements {
+    /// The whole packets received, as [`DailyMovementRow`] counts them.
+    fn received(&self) -> i64 {
+        self.received
+            .thousandths()
+            .div_euclid(Quantity::ONE.thousandths())
+    }
 }
 
 #[derive(Default)]
@@ -45,7 +54,7 @@ struct ProductMovements {
 }
 
 enum Movement {
-    Receipt(u32),
+    Receipt(Quantity),
     Dispatch(u32),
     Adjustment(i64),
 }
@@ -68,7 +77,13 @@ impl Register {
             Ordering::Greater => return Ok(()),
         };
         let (bucket, delta) = match movement {
-            Movement::Receipt(packets) => (&mut totals.received, i64::from(packets)),
+            Movement::Receipt(packets) => {
+                totals.received = totals
+                    .received
+                    .checked_add(packets)
+                    .ok_or(DailyMovementError::Overflow)?;
+                return Ok(());
+            }
             Movement::Dispatch(packets) => (&mut totals.dispatched, i64::from(packets)),
             Movement::Adjustment(delta) => (&mut totals.adjustment, delta),
         };
@@ -112,7 +127,7 @@ impl ConfirmationFixture {
             for receipt in line.receipts() {
                 register.record(
                     id.value(),
-                    (receipt.date, Movement::Receipt(receipt.quantity.get())),
+                    (receipt.date, Movement::Receipt(receipt.quantity)),
                 )?;
             }
         }
@@ -187,12 +202,12 @@ impl ConfirmationFixture {
             }
             let ProductMovements { before, on } = register.totals.remove(&id).unwrap_or_default();
             let opening = i64::from(product.seeded_opening)
-                .checked_add(before.received)
+                .checked_add(before.received())
                 .and_then(|stock| stock.checked_sub(before.dispatched))
                 .and_then(|stock| stock.checked_add(before.adjustment))
                 .ok_or(DailyMovementError::Overflow)?;
             let received = on
-                .received
+                .received()
                 .checked_add(on.adjustment.max(0))
                 .ok_or(DailyMovementError::Overflow)?;
             let dispatched = on
@@ -210,7 +225,7 @@ impl ConfirmationFixture {
                 product: ProductId::new(id),
                 item: product.item_name(),
                 opening,
-                received: on.received,
+                received: on.received(),
                 dispatched: on.dispatched,
                 adjustment: on.adjustment,
                 display_received: NonZeroI64::new(received),

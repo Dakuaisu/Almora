@@ -495,7 +495,7 @@ fn godown_renders_the_core_manual_list_and_leaves_billing_stock_alone() {
         cases: cases.into(),
         note: "back rack".into(),
     };
-    assert!(crate::godown::save(&mut trial, &row("Synthetic Soda", "1.5")).is_err());
+    assert!(crate::godown::save(&mut trial, &row("Synthetic Soda", "1.5005")).is_err());
     crate::godown::save(&mut trial, &row("Synthetic Soda", "12")).unwrap();
     crate::godown::save(&mut trial, &row("Synthetic Lime", "1000")).unwrap();
     let list = trial.authority.manual_godown_list(Role::Owner, "").unwrap();
@@ -871,8 +871,8 @@ fn purchases_delete_asks_the_htmls_question_and_takes_the_goods_back_out() {
             po: 1,
             date: None,
             today: day(),
-            lines: vec![(1, alm_core::Money::from_minor_units(0))],
-            remaining: vec![10],
+            lines: vec![(1.into(), alm_core::Money::from_minor_units(0))],
+            remaining: vec![10.into()],
         })
         .unwrap();
     for _ in 0..2 {
@@ -975,7 +975,7 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
     assert!(
         html.contains(r#"name="date" value="2025-05-04""#)
             && html.contains(r#"name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="38">"#)
-            && html.contains(r#"name="qty_0" inputmode="numeric" aria-label="Receive now, Synthetic Soda" value="2">"#),
+            && html.contains(r#"name="qty_0" inputmode="decimal" aria-label="Receive now, Synthetic Soda" value="2">"#),
         "{html}"
     );
     assert!(trial.po_close().is_err(), "only once it is asked");
@@ -1159,7 +1159,7 @@ fn reports_lists_add_up_to_the_other_screens() {
                 items: vec![PurchaseLine {
                     item: "Synthetic Soda".into(),
                     product_id: Some(alm_core::ProductId::new(2)),
-                    ordered: std::num::NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: Money::from_minor_units(3_050),
                 }],
             },
@@ -1172,7 +1172,7 @@ fn reports_lists_add_up_to_the_other_screens() {
             date: Some(day),
             today: day,
             lines: &[ReceiveLine {
-                quantity: 3,
+                quantity: 3.into(),
                 rate: Money::from_minor_units(3_050),
             }],
         })
@@ -1645,7 +1645,7 @@ fn newly_received_products_are_billable_by_either_role() {
             lines: vec![PurchaseLineTerms {
                 product: Some(sku.value()),
                 item: item.into(),
-                ordered: 2,
+                ordered: 2.into(),
                 rate: buy,
             }],
         }))
@@ -1658,8 +1658,8 @@ fn newly_received_products_are_billable_by_either_role() {
             po,
             date: Some(day()),
             today: day(),
-            lines: vec![(2, buy)],
-            remaining: vec![2],
+            lines: vec![(2.into(), buy)],
+            remaining: vec![2.into()],
         })
         .unwrap();
     let state = std::sync::Mutex::new(trial);

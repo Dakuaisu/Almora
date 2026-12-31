@@ -10,7 +10,7 @@ fn standalone_gst_rounds_a_fractional_rupee_total_with_a_round_off() {
         let lines = [GstBillLineInput {
             inclusive_rate: Money::from_minor_units(rate),
             gst_basis_points: 0,
-            quantity: 1,
+            quantity: 1.into(),
             ..WATER
         }];
         let draft = gst_draft(&lines);
@@ -105,5 +105,95 @@ fn standalone_gst_view_calculates_from_saved_amount_and_rate() {
         })
         .unwrap();
     assert_eq!(amounts(emitted[0].totals), [40_000, 0, 0, 12_500, 52_500]);
-    assert_eq!(emitted[0].record.lines[0].quantity.get(), 2);
+    assert_eq!(emitted[0].record.lines[0].quantity, 2);
+}
+
+/// DEC-044 on an invoice, which moves no stock: a case may be a part one whatever its pack, as
+/// `+li.qty` allows (L5773); its amount is to the paisa, halves up; pieces are whole.
+#[test]
+fn standalone_gst_takes_part_cases_and_whole_pieces() {
+    let mut fixture = gst_invoice::fixture(3_000);
+    let before = fixture.clone();
+    let part = |text: &str| crate::Quantity::parse(text).unwrap();
+    let lines = [
+        GstBillLineInput {
+            quantity: part("0.5"),
+            inclusive_rate: Money::from_minor_units(1_001),
+            packet_qty: 5,
+            ..COLA
+        },
+        GstBillLineInput {
+            quantity: part("2.125"),
+            packet_qty: 24,
+            ..WATER
+        },
+    ];
+    let mut invoice = None;
+    fixture
+        .save_gst_bill(Role::Owner, &gst_draft(&lines), &mut |saved| {
+            invoice = Some(saved.clone());
+        })
+        .unwrap();
+    assert_ordinary_unchanged(&fixture, &before);
+    let invoice = invoice.unwrap();
+    // 0.5 × 10.01 = 5.005 and 2.125 × 105.00 = 223.125.
+    let amounts: Vec<_> = (invoice.record.lines.iter())
+        .map(|line| line.amount.minor_units())
+        .collect();
+    assert_eq!(amounts, [501, 22_313]);
+    let printed: Vec<_> = (invoice.lines().unwrap().iter())
+        .map(|line| (line.quantity.to_string(), line.pieces.unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        printed,
+        [
+            ("0.5".into(), "2.5".to_owned()),
+            ("2.125".into(), "51".into())
+        ]
+    );
+    assert_eq!(invoice.total_quantity().unwrap().to_string(), "2.625");
+    let text = invoice.record.to_record_text().unwrap();
+    assert!(text.contains(r#""quantity":"0.5""#), "{text}");
+    assert_eq!(GstBill::from_record_text(&text), Ok(invoice.record.clone()));
+
+    let pieces = [GstBillLineInput {
+        unit: crate::confirmation::GstUnit::Piece,
+        quantity: part("1.5"),
+        ..WATER
+    }];
+    let refused = fixture.save_gst_bill(Role::Owner, &gst_draft(&pieces), &mut |_| {});
+    assert_eq!(
+        refused.unwrap_err().warning(),
+        Some("A quantity of pieces must be a whole number")
+    );
+    let mut record = invoice.record;
+    record.id = GstBillId(2);
+    record.lines[0].unit = crate::confirmation::GstUnit::Piece;
+    assert_eq!(
+        fixture.put_gst_bill_record(Role::Owner, record),
+        Err(GstBillError::PartPiece)
+    );
+    let mut typed = crate::confirmation::GstLineFields {
+        item: "Water".into(),
+        quantity: "1.5".into(),
+        gst: "5".into(),
+        ..crate::confirmation::GstLineFields::blank()
+    };
+    assert_eq!(
+        fixture
+            .gst_line_input(Role::Owner, &typed)
+            .unwrap()
+            .quantity,
+        part("1.5")
+    );
+    typed.unit = "Piece".into();
+    assert_eq!(
+        fixture.gst_line_input(Role::Owner, &typed).unwrap_err(),
+        GstBillError::PartPiece
+    );
+    typed.quantity = "1.0005".into();
+    assert_eq!(
+        fixture.gst_line_input(Role::Owner, &typed).unwrap_err(),
+        GstBillError::InvalidAmount
+    );
 }

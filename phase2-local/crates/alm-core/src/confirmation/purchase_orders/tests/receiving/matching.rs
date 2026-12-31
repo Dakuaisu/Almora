@@ -8,11 +8,11 @@ fn l08_later_invalid_line_rolls_back_earlier_staged_receipt() {
     let before = f.clone();
     let lines = [
         ReceiveLine {
-            quantity: 1,
+            quantity: 1.into(),
             rate: money(1200),
         },
         ReceiveLine {
-            quantity: 1,
+            quantity: 1.into(),
             rate: money(-1),
         },
     ];

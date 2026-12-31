@@ -4,7 +4,7 @@
 //! 1308–1337, movement register 10866–10880.
 //! The model isolates named, product-linked PO lines with positive rates and no other stock activity.
 
-use super::{BillDate, Money, NonZeroU32, ProductId, PurchaseLine, PurchaseReceipt};
+use super::{BillDate, Money, ProductId, PurchaseLine, PurchaseReceipt};
 
 const ALPHA: ProductId = ProductId::new(1);
 const BETA: ProductId = ProductId::new(2);
@@ -56,8 +56,9 @@ impl SourceOrder {
         for line in self.product_lines(product) {
             let mut logged = 0;
             for receipt in line.receipts.as_deref().unwrap_or_default() {
-                movements.push((receipt.date, receipt.quantity.get()));
-                logged += receipt.quantity.get();
+                let quantity = receipt.quantity.whole().unwrap();
+                movements.push((receipt.date, quantity));
+                logged += quantity;
             }
             let remainder = line.received.saturating_sub(logged);
             if remainder > 0 {
@@ -73,7 +74,7 @@ impl SourceOrder {
             .map(|line| match line.receipts.as_deref() {
                 Some(receipts) if !receipts.is_empty() => receipts
                     .iter()
-                    .map(|receipt| i64::from(receipt.quantity.get()) * receipt.rate.minor_units())
+                    .map(|receipt| receipt.quantity.amount(receipt.rate).unwrap().minor_units())
                     .sum(),
                 Some(_) | None => i64::from(line.received) * line.draft.rate.minor_units(),
             });
@@ -94,14 +95,14 @@ fn prior_order() -> SourceOrder {
                 draft: PurchaseLine {
                     item: "Alpha".into(),
                     product_id: Some(ALPHA),
-                    ordered: NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: Money::from_minor_units(1_000),
                 },
                 received: 1,
                 cancelled: 1,
                 receipts: Some(vec![PurchaseReceipt {
                     date: jan(12),
-                    quantity: NonZeroU32::MIN,
+                    quantity: 1.into(),
                     rate: Money::from_minor_units(1_400),
                 }]),
             },
@@ -109,7 +110,7 @@ fn prior_order() -> SourceOrder {
                 draft: PurchaseLine {
                     item: "Beta".into(),
                     product_id: Some(BETA),
-                    ordered: NonZeroU32::new(4).unwrap(),
+                    ordered: 4.into(),
                     rate: Money::from_minor_units(2_000),
                 },
                 received: 2,
@@ -146,7 +147,7 @@ fn l08_04_static_legacy_note_only_keeps_quantity_but_rebooks_and_reprices_fifo()
             beta.clone(),
         ]
     );
-    assert_eq!(after.lines[0].draft.ordered.get(), 5);
+    assert_eq!(after.lines[0].draft.ordered, 5);
     assert_eq!(after.quantity(ALPHA), 1);
     assert_eq!(after.movements(ALPHA), vec![(jan(10), 1)]);
     assert_eq!(after.fifo_value(ALPHA), Money::from_minor_units(1_000));
@@ -176,7 +177,7 @@ fn l08_04_static_legacy_case_rename_with_same_id_loses_counts_and_stock_effects(
             beta.clone(),
         ]
     );
-    assert_eq!(after.lines[0].draft.ordered.get(), 5);
+    assert_eq!(after.lines[0].draft.ordered, 5);
     assert_eq!(after.quantity(ALPHA), 0);
     assert!(after.movements(ALPHA).is_empty());
     assert_eq!(after.fifo_value(ALPHA), Money::from_minor_units(0));

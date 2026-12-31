@@ -1,4 +1,4 @@
-use super::{InvalidStoredText, Money, Review, hex, unhex};
+use super::{InvalidStoredText, Money, ProvisionalDraft, Review, hex, unhex};
 use crate::confirmation::{CheckoutTerms, LineTerms, ProductTerms, SaleUnit};
 
 pub(super) fn encode(base: &str, terms: &CheckoutTerms, review: &Review) -> String {
@@ -19,25 +19,30 @@ pub(super) fn encode(base: &str, terms: &CheckoutTerms, review: &Review) -> Stri
         })
         .collect::<Vec<_>>()
         .join(";");
-    let fractional = review
-        .draft
-        .lines()
-        .iter()
-        .zip(&terms.lines)
-        .any(|(line, terms)| {
-            terms.unit == SaleUnit::Piece
-                && !line
-                    .quantity()
-                    .get()
-                    .is_multiple_of(terms.product.pack.get())
-        });
     format!(
         "{}|{}|{}|{}",
-        if fractional { 11 } else { 4 },
+        if part_packets(&review.draft, &terms.lines) {
+            11
+        } else {
+            4
+        },
         hex(base),
         terms.loading_rate.minor_units(),
         lines
     )
+}
+
+/// Whether a line is a part of a packet, by its pieces or as typed.
+fn part_packets(draft: &ProvisionalDraft, terms: &[LineTerms]) -> bool {
+    draft.lines().iter().zip(terms).any(|(line, terms)| {
+        let pack = match terms.unit {
+            SaleUnit::Piece => terms.product.pack.get(),
+            SaleUnit::Case => 1,
+        };
+        line.quantity()
+            .whole()
+            .is_none_or(|count| !count.is_multiple_of(pack))
+    })
 }
 
 pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
@@ -84,20 +89,7 @@ pub(super) fn decode(snapshot: &str) -> Result<Review, InvalidStoredText> {
     if lines.len() != review.draft.lines().len() {
         return Err(invalid());
     }
-    if *version == "4"
-        && review
-            .draft
-            .lines()
-            .iter()
-            .zip(&lines)
-            .any(|(line, terms)| {
-                terms.unit == SaleUnit::Piece
-                    && !line
-                        .quantity()
-                        .get()
-                        .is_multiple_of(terms.product.pack.get())
-            })
-    {
+    if *version == "4" && part_packets(&review.draft, &lines) {
         return Err(invalid());
     }
     review.checkout = Some(CheckoutTerms {

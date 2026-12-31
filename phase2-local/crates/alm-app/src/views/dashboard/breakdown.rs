@@ -11,7 +11,7 @@ use alm_core::projection::time_of_day;
 use alm_core::{BillDate, Money, Role};
 
 use super::{DashDetail, empty_row, period_labels};
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
 use crate::refusal;
 use crate::views::sales::Filter;
 use crate::views::{modal, money_r};
@@ -50,7 +50,7 @@ fn profit_list(list: &ProfitBreakdown, close: &str) -> String {
             } else {
                 esc(&row.name)
             },
-            indian_digits(row.quantity),
+            row.quantity.grouped(),
             money_r(row.revenue),
             money_r(row.cost),
             sign(row.profit.minor_units()),

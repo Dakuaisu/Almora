@@ -1,7 +1,20 @@
 use std::num::NonZeroU32;
 
-use super::{ConfirmationError, Review};
-use crate::{ProductId, SaleUnit};
+use super::{ConfirmationError, ConfirmationFixture, Review};
+use crate::{ProductId, ProvisionalDraft, Quantity, SaleUnit};
+
+/// What a quantity that would split a piece is refused with (DEC-044), in the authority's words.
+pub fn splits_piece(item: &str, pack: NonZeroU32) -> String {
+    let pieces = if pack.get() == 1 { "piece" } else { "pieces" };
+    format!(
+        "{item} has {pack} {pieces} in a packet: this quantity would split a piece. Enter one that comes to whole pieces."
+    )
+}
+
+/// What a part of a piece is refused with (DEC-044), in the authority's words.
+pub fn part_piece(item: &str) -> String {
+    format!("Pieces of {item} must be a whole number.")
+}
 
 /// A stock demand with its original pack size, independent of later product changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,23 +28,41 @@ impl PieceDemand {
     /// Converts a positive quantity into integer pieces.
     ///
     /// # Errors
-    /// Returns overflow when a case quantity cannot be represented as pieces.
+    /// Refuses a quantity that splits a piece or is a part of one (DEC-044); returns overflow
+    /// when a case quantity cannot be represented as pieces.
     pub fn new(
         product: ProductId,
-        quantity: NonZeroU32,
+        quantity: impl Into<Quantity>,
         unit: SaleUnit,
         pack: NonZeroU32,
     ) -> Result<Self, ConfirmationError> {
-        let pieces = match unit {
-            SaleUnit::Piece => quantity.get(),
-            SaleUnit::Case => quantity
-                .get()
-                .checked_mul(pack.get())
-                .ok_or(ConfirmationError::Overflow)?,
+        Self::in_crates(product, Quantity::ONE, quantity.into(), unit, pack)
+    }
+
+    /// As [`Self::new`], for `crates` crates of `each`.
+    pub(in crate::confirmation) fn in_crates(
+        product: ProductId,
+        crates: Quantity,
+        each: Quantity,
+        unit: SaleUnit,
+        pack: NonZeroU32,
+    ) -> Result<Self, ConfirmationError> {
+        if crates.positive().is_none() || each.positive().is_none() {
+            return Err(ConfirmationError::InvalidAmount);
+        }
+        let size = match unit {
+            SaleUnit::Piece if each.whole().is_none() => {
+                return Err(ConfirmationError::PartPiece(product));
+            }
+            SaleUnit::Piece => NonZeroU32::MIN,
+            SaleUnit::Case => pack,
         };
+        let pieces = crates
+            .crate_pieces(each, size)
+            .ok_or(ConfirmationError::SplitsPiece { product, pack })?;
         Ok(Self {
             product,
-            pieces,
+            pieces: u32::try_from(pieces).map_err(|_| ConfirmationError::Overflow)?,
             pack,
         })
     }
@@ -65,6 +96,54 @@ pub(in crate::confirmation) fn kept_pieces(held: u32, was: u32, now: u32) -> u32
     u32::try_from(scaled / u64::from(was)).unwrap_or(now)
 }
 
+impl ConfirmationFixture {
+    /// Refuses a draft whose ordinary lines do not all come to whole pieces.
+    pub(in crate::confirmation) fn check_line_pieces(
+        &self,
+        draft: &ProvisionalDraft,
+    ) -> Result<(), ConfirmationError> {
+        draft
+            .lines()
+            .iter()
+            .try_for_each(|line| self.check_pieces(line.product_id(), line.quantity(), line.unit()))
+    }
+
+    /// Refuses a quantity of a product that does not come to whole pieces at its pack now; a
+    /// whole quantity always does.
+    ///
+    /// # Errors
+    /// [`ConfirmationError::SplitsPiece`] or [`ConfirmationError::PartPiece`], whose words are
+    /// [`Self::quantity_refusal`]'s.
+    pub fn check_pieces(
+        &self,
+        product: ProductId,
+        quantity: Quantity,
+        unit: SaleUnit,
+    ) -> Result<(), ConfirmationError> {
+        if quantity.whole().is_some() {
+            return Ok(());
+        }
+        let pack = self.component_pack(product, unit)?;
+        PieceDemand::new(product, quantity, unit, pack).map(|_| ())
+    }
+
+    /// The words of a refused quantity (DEC-044), naming its product; `None` for any other error.
+    pub fn quantity_refusal(&self, error: ConfirmationError) -> Option<String> {
+        let name = |product: ProductId| {
+            self.catalog
+                .item_name(product)
+                .map_or_else(|| format!("Product {product}"), str::to_owned)
+        };
+        match error {
+            ConfirmationError::SplitsPiece { product, pack } => {
+                Some(splits_piece(&name(product), pack))
+            }
+            ConfirmationError::PartPiece(product) => Some(part_piece(&name(product))),
+            _ => None,
+        }
+    }
+}
+
 impl Review {
     /// Converts ordinary lines followed by crate components to piece demands.
     ///
@@ -72,7 +151,8 @@ impl Review {
     /// persist those packs with the sale; current product terms are not historical data.
     ///
     /// # Errors
-    /// Rejects a mismatched pack list, malformed checkout, or piece-count overflow.
+    /// Rejects a mismatched pack list, malformed checkout, a split piece, or piece-count
+    /// overflow.
     pub fn piece_demands_with_packs(
         &self,
         packs: &[NonZeroU32],
@@ -118,15 +198,10 @@ impl Review {
                 return Err(ConfirmationError::InvalidDraft);
             }
             for component in row.components() {
-                let quantity = component
-                    .quantity
-                    .get()
-                    .checked_mul(row.quantity().get())
-                    .and_then(NonZeroU32::new)
-                    .ok_or(ConfirmationError::Overflow)?;
-                demands.push(PieceDemand::new(
+                demands.push(PieceDemand::in_crates(
                     component.product,
-                    quantity,
+                    row.quantity(),
+                    component.quantity,
                     component.unit,
                     packs[index],
                 )?);

@@ -158,7 +158,7 @@ pub fn bill_body(view: &BillView<'_>) -> String {
             let _ = write!(
                 html,
                 r#"<div class="card" role="alert">Totals unavailable: {}</div>"#,
-                esc(&crate::refusals::pricing(&error))
+                esc(&crate::refusals::pricing(view.authority, &error))
             );
         }
     }
@@ -198,7 +198,7 @@ fn add_crate(html: &mut String, crates: &[(u64, String)]) {
     }
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" id="bill-crate-template" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="bill-crate-qty" name="quantity" inputmode="numeric" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
+        r#"<form class="bill-line" data-action="bill_crate_add" data-payload="line"><select class="inp" id="bill-crate-template" name="template" aria-label="Crate template" required><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="bill-crate-qty" name="quantity" inputmode="decimal" value="1" aria-label="Crates" required><span class="num muted">—</span><button class="btn sm" type="submit">📦 Add Crate</button></form>"#
     );
 }
 
@@ -219,7 +219,7 @@ fn crate_line(
     let line = priced.map_or_else(|| "—".to_owned(), |p| format!("<b>₹{}</b>", inr(p.amount)));
     let _ = write!(
         html,
-        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}" data-product="crate:{}" data-live="bill_crate_row_live" data-target="bill-body" data-flush><input type="hidden" name="line" value="{index}"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="button" style="display:block;font-size:11px;text-align:left" data-action="bill_crate_build" data-line="{index}" aria-label="Edit crate {}">{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="bill-crate-rate-{index}" name="rate" inputmode="decimal" value="{rate}" aria-label="Rate for crate {}" data-select><input class="inp num" id="bill-crates-{index}" name="quantity" inputmode="numeric" value="{}" aria-label="Crates for {}" data-select required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="x" type="button" data-drop="self" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
+        r#"<form class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px" data-action="bill_crate_quantity" data-payload="terms" data-line="{index}" data-product="crate:{}" data-live="bill_crate_row_live" data-target="bill-body" data-flush><input type="hidden" name="line" value="{index}"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="button" style="display:block;font-size:11px;text-align:left" data-action="bill_crate_build" data-line="{index}" aria-label="Edit crate {}">{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="bill-crate-rate-{index}" name="rate" inputmode="decimal" value="{rate}" aria-label="Rate for crate {}" data-select><input class="inp num" id="bill-crates-{index}" name="quantity" inputmode="decimal" value="{}" aria-label="Crates for {}" data-select required><span class="num">{line}</span><span class="row" style="gap:4px"><button class="x" type="button" data-drop="self" data-action="bill_crate_remove" data-line="{index}" aria-label="Remove crate {}">×</button></span></form>"#,
         esc(name),
         esc(name),
         esc(name),
@@ -237,12 +237,9 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
     let mut html = String::from(r#"<div id="bill-body">"#);
     items_top(&mut html, " data-busy");
     let amounts = view.authority.crate_line_amounts(view.role, row);
-    let priced = amounts.as_ref().ok().map(|a| NewBillCrate {
-        rate: row.rate().unwrap_or_else(|| {
-            alm_core::Money::from_minor_units(
-                a.subtotal.minor_units() / i64::from(row.quantity().get()),
-            )
-        }),
+    let rate = view.authority.crate_row_rate(row);
+    let priced = (amounts.as_ref().ok().zip(rate)).map(|(a, rate)| NewBillCrate {
+        rate,
         amount: a.subtotal,
     });
     crate_line(&mut html, view, 0, row, priced.as_ref());
@@ -265,7 +262,7 @@ fn crate_body(view: &BillView<'_>, row: &alm_core::CrateRow) -> String {
             let _ = write!(
                 html,
                 r#"<div class="card" role="alert">Crate totals unavailable: {}</div>"#,
-                esc(&crate::refusals::crate_pricing(&error))
+                esc(&crate::refusals::crate_pricing(view.authority, &error))
             );
         }
     }
@@ -279,7 +276,7 @@ fn blank_row(html: &mut String, row: &BlankRow, focus: bool) {
     let n = row.number;
     let _ = write!(
         html,
-        r#"<form id="bill-item-{n}" class="bill-line" data-action="bill_add" data-payload="line" data-live="bill_row_typed" data-target="bill-status" data-flush{}><input type="hidden" name="row" value="{n}"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list-{n}" id="bill-item-q-{n}" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off" value="{}"{}{}><input type="hidden" name="product" value="{}">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="bill-item-qty-{n}" name="quantity" inputmode="numeric" value="{}" placeholder="crates" aria-label="New item quantity" data-select><span class="num muted">—</span><span class="row" style="gap:4px"><button type="submit" hidden aria-hidden="true" tabindex="-1"></button><button class="x" type="button" data-drop="self" data-action="bill_row_remove" data-id="{n}" aria-label="Remove blank row">×</button></span></form>"#,
+        r#"<form id="bill-item-{n}" class="bill-line" data-action="bill_add" data-payload="line" data-live="bill_row_typed" data-target="bill-status" data-flush{}><input type="hidden" name="row" value="{n}"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bill-item-list-{n}" id="bill-item-q-{n}" name="product_q" data-search="bill_item_search" placeholder="Type item…" aria-label="Item" autocomplete="off" value="{}"{}{}><input type="hidden" name="product" value="{}">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="bill-item-qty-{n}" name="quantity" inputmode="decimal" value="{}" placeholder="crates" aria-label="New item quantity" data-select><span class="num muted">—</span><span class="row" style="gap:4px"><button type="submit" hidden aria-hidden="true" tabindex="-1"></button><button class="x" type="button" data-drop="self" data-action="bill_row_remove" data-id="{n}" aria-label="Remove blank row">×</button></span></form>"#,
         if row.leaving { " data-leaving" } else { "" },
         esc(&row.item),
         if row.product.is_empty() {
@@ -429,7 +426,7 @@ fn item_row(
     };
     let _ = write!(
         html,
-        r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{} data-select><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="numeric" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-drop="self" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
+        r#"<form class="bill-line" data-action="bill_quantity" data-payload="terms" data-line="{index}" data-product="{}" data-live="bill_live" data-target="bill-body"><input type="hidden" name="line" value="{index}"><b>{}</b><input class="inp num" value="{mrp}" readonly tabindex="-1" aria-label="MRP for item {index}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="bill-unit-{index}" name="unit" aria-label="Unit for item {index}" style="padding:9px 4px">{}{}</select><input class="inp num" id="bill-rate-{index}" name="rate" inputmode="decimal" value="{shown}" aria-label="Rate for item {index}"{} data-select><input class="inp num" id="bill-qty-{index}" name="qty" inputmode="decimal" value="{}" aria-label="Quantity for item {index}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="btn sm" type="submit">Set</button><button class="x" type="button" data-drop="self" data-action="bill_remove" data-id="{index}" aria-label="Remove item {index}">×</button></span></form>"#,
         line.product_id,
         esc(&line.name),
         pack_label(line.pack.get()),

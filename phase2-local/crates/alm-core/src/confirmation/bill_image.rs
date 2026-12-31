@@ -5,6 +5,7 @@ use super::estimate::display_date;
 use super::estimate::{EstimateDocument, estimate_document};
 use super::image_handoff::format_amount;
 use super::{BalanceMode, ConfirmationFixture, EstimateError, EstimateRequest, Money};
+use crate::Quantity;
 use crate::synthetic_read_model::BusinessProfile;
 
 pub const BILL_IMAGE_WIDTH: i32 = 760;
@@ -112,22 +113,30 @@ pub struct BillImageLine {
 /// One crate's worth at MRP, `mrpSavings` opening it into its items (L4339): Σ pieces × MRP
 /// over `(quantity, by the piece, MRP, pieces a packet)`, when every item has an MRP.
 pub fn crate_worth(
-    items: impl IntoIterator<Item = (u32, bool, Option<Money>, u32)>,
+    items: impl IntoIterator<Item = (Quantity, bool, Option<Money>, u32)>,
 ) -> Option<Money> {
     let mut total: i128 = 0;
     let mut any = false;
     for (quantity, piece, mrp, pack) in items {
         let mrp = mrp.filter(|mrp| mrp.minor_units() > 0)?;
         let pieces = if piece { 1 } else { pack.max(1) };
-        total += i128::from(quantity) * i128::from(pieces) * i128::from(mrp.minor_units());
+        total += worth(quantity, i128::from(pieces) * i128::from(mrp.minor_units()));
         any = true;
     }
     any.then(|| Money::from_minor_units(i64::try_from(total).unwrap_or(i64::MAX)))
 }
 
+/// `quantity` at `each` paise, to the paisa with halves up.
+fn worth(quantity: Quantity, each: i128) -> i128 {
+    let one = i128::from(Quantity::ONE.thousandths());
+    (i128::from(quantity.thousandths()) * each + one / 2).div_euclid(one)
+}
+
 /// A crate's contents as the full invoice lists them: `fmtN(qty)` then `pc` or `cs`, the item,
 /// joined with ` + `.
-pub fn crate_contents<'a>(components: impl IntoIterator<Item = (&'a str, u32, bool)>) -> String {
+pub fn crate_contents<'a>(
+    components: impl IntoIterator<Item = (&'a str, Quantity, bool)>,
+) -> String {
     components
         .into_iter()
         .map(|(item, quantity, piece)| {
@@ -143,8 +152,8 @@ pub fn crate_contents<'a>(components: impl IntoIterator<Item = (&'a str, u32, bo
 pub fn mrp_savings(bill: &EstimateDocument<'_>, details: &[BillImageLine]) -> Money {
     let mut total: i128 = 0;
     for (row, detail) in bill.lines.iter().zip(details) {
-        let value = if let Some(each) = detail.crate_mrp {
-            i128::from(row.quantity) * i128::from(each.minor_units())
+        let each = if let Some(each) = detail.crate_mrp {
+            i128::from(each.minor_units())
         } else {
             let Some(mrp) = detail.mrp.filter(|mrp| mrp.minor_units() > 0) else {
                 continue;
@@ -155,9 +164,9 @@ pub fn mrp_savings(bill: &EstimateDocument<'_>, details: &[BillImageLine]) -> Mo
             } else {
                 detail.packet_quantity.max(1)
             };
-            i128::from(row.quantity) * i128::from(per_unit) * i128::from(mrp.minor_units())
+            i128::from(per_unit) * i128::from(mrp.minor_units())
         };
-        total += (value - i128::from(row.amount.minor_units())).max(0);
+        total += (worth(row.quantity, each) - i128::from(row.amount.minor_units())).max(0);
     }
     let paise = i64::try_from(total).unwrap_or(i64::MAX);
     Money::from_minor_units(

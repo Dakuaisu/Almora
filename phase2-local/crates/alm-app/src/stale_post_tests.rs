@@ -189,7 +189,7 @@ fn a_crate_bill_refused_as_stale_pulls_and_is_drawn_again_for_the_next_press() {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial.set_owner(false).unwrap();

@@ -40,7 +40,7 @@ pub fn title(invoice: &GstBillInvoice) -> String {
 }
 
 fn row(index: usize, line: &alm_core::confirmation::GstBillLine) -> String {
-    let quantity = line.quantity.get();
+    let quantity = line.quantity;
     let inclusive = inr(line.inclusive_rate.minor_units());
     let taxable_rate = inr(line.taxable_rate().unwrap().minor_units());
     let taxable_amount = inr(line.taxable_amount().unwrap().minor_units());
@@ -73,11 +73,11 @@ fn summary(invoice: &GstBillInvoice) -> String {
         GstJurisdiction::Inter => tax_row("IGST", totals.igst),
     };
     let grand = inr(totals.total.minor_units());
-    let quantity: u64 = invoice
+    let quantity: u32 = invoice
         .record
         .lines
         .iter()
-        .map(|line| u64::from(line.quantity.get()))
+        .map(|line| line.quantity.whole().unwrap())
         .sum();
     format!(
         "{tax_rows}\n       <tr style=\"font-weight:800;background:#eef1f6\"><td style=\"padding:6px 7px;text-align:right;border-top:1.5px solid #c2c8d2;border-bottom:1.5px solid #c2c8d2\" colspan=\"3\">Grand Total</td><td style=\"padding:6px 7px;text-align:right;border-top:1.5px solid #c2c8d2;border-bottom:1.5px solid #c2c8d2\">{quantity} CASE</td><td style=\"border-top:1.5px solid #c2c8d2;border-bottom:1.5px solid #c2c8d2\" colspan=\"3\"></td><td style=\"padding:6px 7px;text-align:right;font-size:12px;border-top:1.5px solid #c2c8d2;border-bottom:1.5px solid #c2c8d2\">&#8377; {grand}</td></tr>"

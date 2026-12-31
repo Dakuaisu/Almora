@@ -76,7 +76,7 @@ fn busy() -> alm_core::confirmation::ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: "Synthetic Soda".into(),
                     product_id: Some(ProductId::new(2)),
-                    ordered: NonZeroU32::new(10).unwrap(),
+                    ordered: 10.into(),
                     rate: Money::from_minor_units(3_610),
                 }],
             },
@@ -88,7 +88,7 @@ fn busy() -> alm_core::confirmation::ConfirmationFixture {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: 4,
+            quantity: 4.into(),
             rate: Money::from_minor_units(3_620),
         }],
     })

@@ -14,7 +14,7 @@ const OWNER: Role = Role::Owner;
 fn synthetic_receipt() -> PurchaseReceipt {
     PurchaseReceipt {
         date: BillDate::new(2025, 1, 6).unwrap(),
-        quantity: NonZeroU32::MIN,
+        quantity: 1.into(),
         rate: Money::from_minor_units(330),
     }
 }
@@ -43,13 +43,13 @@ fn fixture_with_prior_receipt() -> (ConfirmationFixture, PurchaseDraft) {
         items: vec![PurchaseLine {
             item: "Synthetic Orange".into(),
             product_id: Some(PRODUCT),
-            ordered: NonZeroU32::new(4).unwrap(),
+            ordered: 4.into(),
             rate: Money::from_minor_units(300),
         }],
     };
     fixture.save_purchase_order(OWNER, &draft).unwrap();
     let line = &mut fixture.purchases.orders[0].items[0];
-    line.received = 1;
+    line.received = 1.into();
     line.receipts.push(synthetic_receipt());
     (fixture, draft)
 }
@@ -83,7 +83,7 @@ fn l07_01_parse_preserves_prior_receipt_records_received_count_and_stock() {
         .parse_purchase_paste(OWNER, &mut draft, paste)
         .unwrap();
 
-    assert_eq!(draft.items[0].ordered.get(), 2);
+    assert_eq!(draft.items[0].ordered, 2);
     let line = &fixture.purchase_orders(OWNER).unwrap()[0].items[0];
     assert_eq!(line.received, 1);
     assert_eq!(line.receipts(), &[synthetic_receipt()]);
@@ -137,7 +137,7 @@ fn l13_02_manager_denials_leave_entire_fixture_and_cart_unchanged() {
         .unwrap();
     let date = BillDate::new(2025, 1, 7).unwrap();
     let mut plan = fixture.open_order_planner(OWNER).unwrap();
-    assert!(plan.add_item(PRODUCT, Some(2)));
+    assert!(plan.add_item(PRODUCT, Some(2.into())));
     let mut draft = plan.checkout(OWNER, date).unwrap();
     draft.supplier = Some(PurchaseSupplier {
         id: None,

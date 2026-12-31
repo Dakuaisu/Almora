@@ -2,7 +2,7 @@
 //! drawn as the bill's picture is and with the words of the order's page.
 use crate::confirmation::bill_image::{BillImage, FontStyle, TextAlign};
 use crate::confirmation::estimate::display_date;
-use crate::confirmation::image_handoff::{format_amount, group_indian_digits};
+use crate::confirmation::image_handoff::format_amount;
 use crate::confirmation::painter::{
     BLUE, CONTENT, Cell, INK, LEFT, Measure, Painter, RIGHT, RULE, TOP, baseline, line_height, run,
 };
@@ -54,7 +54,6 @@ pub(super) fn order_picture(order: &SupplierDocument<'_>, measure: Measure<'_>) 
 
     let cell = |text: String, style, align| Cell::text(text, 14, style, align);
     let none = || "—".to_owned();
-    let mut total = 0;
     let mut rows = vec![vec![
         cell("#".into(), Bold, Center),
         cell("Item".into(), Bold, Left),
@@ -63,18 +62,16 @@ pub(super) fn order_picture(order: &SupplierDocument<'_>, measure: Measure<'_>) 
         cell("Qty (cases)".into(), Bold, Right),
     ]];
     for (index, line) in order.rows.iter().enumerate() {
-        let ordered = u64::from(line.ordered.get());
-        total += ordered;
         let mrp = (line.mrp).map_or_else(none, |mrp| format!("₹{}", format_amount(mrp)));
         rows.push(vec![
             cell((index + 1).to_string(), Regular, Center),
             cell(line.item.to_owned(), Regular, Left),
             cell(line.pack.clone().unwrap_or_else(none), Regular, Right),
             cell(mrp, Regular, Right),
-            cell(group_indian_digits(ordered), Bold, Right),
+            cell(line.ordered.grouped(), Bold, Right),
         ]);
     }
-    let total = format!("{} cases", group_indian_digits(total));
+    let total = format!("{} cases", order.total_cases());
     rows.push(vec![
         cell("Total".into(), Bold, Right).over(4),
         cell(total, Bold, Right),

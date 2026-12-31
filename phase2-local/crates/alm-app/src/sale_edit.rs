@@ -3,18 +3,17 @@
 //! Undo (`undoCancelSale` L6228-6239). The edit works on its own copy of the bill: the New Bill
 //! draft is never touched (L4134-4136).
 use std::collections::HashMap;
-use std::num::NonZeroU32;
 
 use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine, PaymentMode};
 use alm_core::permissions::Capability;
-use alm_core::{DraftCustomer, DraftId, DraftLine, Money, ProductId, Role, SaleUnit};
+use alm_core::{DraftCustomer, DraftId, DraftLine, Money, ProductId, Quantity, Role, SaleUnit};
 use alm_sync::{AuthorityError, Intent, Outcome};
 
 use crate::{Trial, refusal, views};
 
-/// A line's quantity, or a rate, that is not a whole number above zero or rupees.
+/// A line's quantity that is no number above zero, or a rate that is no rupees.
 pub(crate) const BAD_LINE: &str =
-    "Each line needs a whole quantity above zero and a rate in rupees.";
+    "Each line needs a quantity above zero, with up to three decimals, and a rate in rupees.";
 
 /// What a save made from an older copy of the bill, or at a price no longer current, reads.
 pub(crate) const STALE_EDIT: &str =
@@ -82,8 +81,8 @@ fn field<'a>(terms: &'a HashMap<String, String>, name: &str) -> Option<&'a str> 
     terms.get(name).map(String::as_str)
 }
 
-fn quantity(text: &str) -> Option<NonZeroU32> {
-    text.trim().parse().ok()
+fn quantity(text: &str) -> Option<Quantity> {
+    Quantity::parse_positive(text).ok()
 }
 
 fn rupees(text: &str) -> Option<Money> {
@@ -327,6 +326,14 @@ impl Trial {
                 }
             }
         }
+        // A bill that cannot be judged here draws no totals, and the authority refuses it.
+        if let Ok(Some((index, error))) =
+            self.posted
+                .bill_edit_split(self.role(), next.id, &next.edit)
+        {
+            self.quantity_refusal(Err(error))
+                .map_err(|words| crate::field_error(&format!("edit-qty-{index}"), &words))?;
+        }
         *self.sale_edit_copy()? = next;
         // On Save, keep untouched untyped rates as they were shown so the authority refuses a
         // rate that moved meanwhile (STALE_EDIT) instead of silently saving the newer price.
@@ -467,11 +474,15 @@ impl Trial {
                 let n = match field(&terms, "add_qty") {
                     Some(text) => quantity(text)
                         .ok_or_else(|| crate::field_error("edit-add-qty", BAD_LINE))?,
-                    None => NonZeroU32::MIN,
+                    None => Quantity::ONE,
                 };
+                let line = DraftLine::new(product, n);
+                self.check_line(line)
+                    .map_err(|words| crate::field_error("edit-add-qty", &words))?;
+                let copy = self.sale_edit_copy()?;
                 copy.edit.lines.push(EditedLine {
                     keep: None,
-                    line: DraftLine::new(product, n),
+                    line,
                     price: Money::from_minor_units(0),
                 });
                 copy.focus_line = Some(copy.edit.lines.len() - 1);
@@ -483,7 +494,7 @@ impl Trial {
                     .and_then(|id| id.trim().parse::<u64>().ok())
                     .ok_or("Choose a crate.")?;
                 let n = field(&terms, "add_crates")
-                    .map_or(Some(NonZeroU32::MIN), quantity)
+                    .map_or(Some(Quantity::ONE), quantity)
                     .ok_or_else(|| crate::field_error("edit-add-crates", BAD_LINE))?;
                 let role = self.role();
                 let mut draft = alm_core::ProvisionalDraft::new(DraftId::new(0), Vec::new());
@@ -499,6 +510,8 @@ impl Trial {
                     .first()
                     .cloned()
                     .ok_or("Choose a crate.")?;
+                self.check_crate(&row)
+                    .map_err(|words| crate::field_error("edit-add-crates", &words))?;
                 self.sale_edit_copy()?
                     .edit
                     .crates

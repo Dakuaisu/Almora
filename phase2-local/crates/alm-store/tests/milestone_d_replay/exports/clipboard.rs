@@ -50,8 +50,8 @@ pub(super) fn exercise(fixture: &ConfirmationFixture) {
             "Synthetic B — 13 pkt (Synthetic Supplier ₹25)\n",
         )]
     );
-    assert!(plan.add_item(A, Some(2)));
-    assert!(plan.add_item(B, Some(1)));
+    assert!(plan.add_item(A, Some(2.into())));
+    assert!(plan.add_item(B, Some(1.into())));
     let before = plan.clone();
     let mut forbidden = |_: &str| panic!("Manager order plan invoked the copy callback");
     assert_eq!(

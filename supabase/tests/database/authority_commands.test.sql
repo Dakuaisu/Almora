@@ -198,7 +198,7 @@ select is((select stock from public.products where id = 2), 44, 'the partial rec
 select * from pg_temp.battery('close', 'close_purchase_order',
     '{"po": 0, "remaining": [6]}', '{"po": 0, "remaining": [5]}', '{"po": 0, "remaining": [10]}',
     '{"po": 99, "remaining": [6]}', 'ALM07');
-select is((select ordered - received - closed from public.purchase_lines where po_id = 0), 0,
+select is((select ordered - received - closed from public.purchase_lines where po_id = 0), 0::numeric,
     'close remainder leaves nothing to receive');
 select * from pg_temp.battery('crate', 'save_crate',
     '{"id": null, "name": "Tap Crate", "price_minor": 40000, "components": [{"product_id": 1, "quantity": 2, "piece": false}]}',
@@ -213,7 +213,7 @@ select * from pg_temp.battery('opening', 'save_opening',
 select * from pg_temp.battery('godown', 'save_godown',
     '{"item": "Tap Soda", "cases": "9", "note": "back room"}',
     '{"item": "Tap Soda", "cases": "10", "note": "back room"}', null,
-    '{"item": "Tap Soda", "cases": "1.5", "note": ""}', 'ALM05', true);
+    '{"item": "Tap Soda", "cases": "1.0005", "note": ""}', 'ALM05', true);
 select * from pg_temp.battery('count', 'count_stock',
     '{"product_id": 2, "counted": 41, "fridge": 2, "date": "2025-05-02", "reason": "damage", "note": "tap", "on_hand": 44}',
     '{"product_id": 2, "counted": 40, "fridge": 2, "date": "2025-05-02", "reason": "damage", "note": "tap", "on_hand": 44}',

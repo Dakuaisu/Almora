@@ -1,3 +1,4 @@
+use alm_core::Quantity;
 use alm_core::confirmation::{
     ConfirmationFixture, PurchaseError, PurchaseOrderSelection, PurchaseOrderStatus,
     PurchaseOrderView, PurchaseReceipt, ReceiveLine, ReceiveRequest, ReceiveResult,
@@ -16,7 +17,7 @@ pub(crate) fn post_partials(
     ]
     .map(|(day, inputs, outstanding, on_hand, value)| {
         let lines = inputs.map(|(quantity, rate)| ReceiveLine {
-            quantity,
+            quantity: Quantity::from(quantity),
             rate: money(rate),
         });
         let request = ReceiveRequest {
@@ -45,16 +46,14 @@ pub(crate) fn post_partials(
                 .map(|line| {
                     (
                         line.item.as_str(),
-                        line.ordered,
-                        line.received,
-                        line.cancelled,
-                        line.remaining,
+                        [line.ordered, line.received, line.cancelled, line.remaining],
                     )
                 })
                 .eq([
-                    (ITEM_A, 12, on_hand[0], 0, outstanding[0]),
-                    (ITEM_B, 9, on_hand[1], 0, outstanding[1]),
-                ]),
+                    (ITEM_A, [12, on_hand[0], 0, outstanding[0]]),
+                    (ITEM_B, [9, on_hand[1], 0, outstanding[1]]),
+                ]
+                .map(|(item, cases)| (item, cases.map(Quantity::from)))),
             "Unexpected PO progress: {view:?}"
         );
         let order = fixture
@@ -66,7 +65,7 @@ pub(crate) fn post_partials(
         for (saved, (quantity, rate)) in order.items.iter().zip(inputs) {
             let receipt = PurchaseReceipt {
                 date: feb(day),
-                quantity: qty(quantity),
+                quantity: qty(quantity).into(),
                 rate: money(rate),
             };
             assert_eq!(saved.receipts().last(), Some(&receipt));

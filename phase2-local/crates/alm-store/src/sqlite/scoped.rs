@@ -87,7 +87,6 @@ impl SqliteDraftStore {
         // A crash can leave the reservation or an empty SQLite database. Never adopt a
         // nonempty database without a matching binding.
         if uninitialized(&tx)? {
-            tx.execute_batch(schema::DRAFT_TABLES)?;
             tx.execute_batch(&format!(
                 "CREATE TABLE {SCOPE_TABLE} (account_hex TEXT PRIMARY KEY NOT NULL) STRICT;"
             ))?;
@@ -95,6 +94,7 @@ impl SqliteDraftStore {
         } else {
             check_scope(&tx, key)?;
         }
+        schema::draft_tables(&tx)?;
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         tx.execute_batch(schema::NOTE_TABLE)?;

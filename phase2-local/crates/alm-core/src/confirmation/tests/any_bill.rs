@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::{CrateComponent, CrateRow, DraftCustomerId, ProvisionalDraft, SaleUnit};
+use crate::{CrateComponent, CrateRow, DraftCustomerId, ProvisionalDraft, Quantity, SaleUnit};
 
 const K: i128 = 27_720;
 
@@ -168,19 +168,20 @@ fn consistent(f: &ConfirmationFixture) {
             .collect();
         let mut demands = Vec::new();
         for line in &sale.lines {
-            demands.push((line.quantity, line.piece));
+            demands.push((Quantity::ONE, line.quantity, line.piece));
         }
         for row in &sale.crate_rows {
-            for &(_, n, piece) in &row.components {
-                demands.push((n * row.quantity, piece));
+            for &(_, each, piece) in &row.components {
+                demands.push((row.quantity, each, piece));
             }
         }
-        for (index, (n, piece)) in demands.into_iter().enumerate() {
+        for (index, (crates, each, piece)) in demands.into_iter().enumerate() {
             let line = u64::try_from(index).unwrap();
-            let pieces = if piece { n } else { n * packs[&line] };
+            let size = if piece { 1 } else { packs[&line] };
+            let pieces = crates.crate_pieces(each, qty(size)).unwrap();
             assert_eq!(
                 held.get(&line).copied(),
-                Some(pieces),
+                Some(u32::try_from(pieces).unwrap()),
                 "bill lines are held"
             );
         }
@@ -276,7 +277,7 @@ fn an_old_bill_is_cancelled_after_later_sales_a_receipt_and_a_count() {
         .receive_lot(
             ProductId::new(1),
             test_bill_date().unwrap(),
-            4,
+            4.into(),
             rs(80),
             crate::confirmation::LotSource::Count,
         )
@@ -319,7 +320,7 @@ fn a_restore_after_its_lots_sold_takes_the_rest_oldest_first_and_keeps_its_cost(
         .receive_lot(
             ProductId::new(1),
             test_bill_date().unwrap(),
-            5,
+            5.into(),
             rs(80),
             crate::confirmation::LotSource::Count,
         )
@@ -645,7 +646,7 @@ fn a_randomised_sequence_conserves_lots_value_and_ledgers() {
                             product,
                             BillDate::new(2024, 3, 1 + u8::try_from(next(20)).unwrap()).unwrap(),
                             // DEC-041: sales never fail now, so receipts keep up with them.
-                            1 + u32::try_from(next(40)).unwrap(),
+                            (1 + u32::try_from(next(40)).unwrap()).into(),
                             rs(10 + i64::try_from(next(90)).unwrap()),
                             crate::confirmation::LotSource::Count,
                         )

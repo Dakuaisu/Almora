@@ -85,7 +85,7 @@ pub fn bill_text(
         };
         text.push_str(&format!(
             "{label}  ×{}{} = ₹{}\n",
-            super::image_handoff::group_indian_digits(u64::from(row.quantity)),
+            row.quantity.grouped(),
             if row.piece { "pc" } else { "" },
             format_amount(row.amount),
         ));

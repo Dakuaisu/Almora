@@ -3,8 +3,8 @@ use std::fmt::Write;
 use super::{OrderPlanner, OrderPlannerError, owner};
 use crate::confirmation::ConfirmationFixture;
 use crate::confirmation::estimate::display_date;
-use crate::confirmation::image_handoff::group_indian_digits;
-use crate::{BillDate, Money, Role};
+use crate::quantity::group_indian_digits;
+use crate::{BillDate, Money, Quantity, Role};
 
 #[cfg(test)]
 mod tests;
@@ -51,10 +51,10 @@ impl ConfirmationFixture {
 
         let mut text = format!("*ALM Order Plan* ({})\n\n", display_date(today));
         let mut append_line = |item: &str,
-                               quantity: f64,
+                               quantity: Quantity,
                                quote: Option<(&str, f64)>|
          -> Result<(), OrderPlannerError> {
-            let _ = write!(text, "{item} — {} pkt", fmt_number(quantity)?);
+            let _ = write!(text, "{item} — {} pkt", quantity.grouped());
             if let Some((supplier, rate)) = quote {
                 let _ = write!(text, " ({supplier} ₹{})", fmt_number(rate)?);
             }
@@ -69,7 +69,7 @@ impl ConfirmationFixture {
                     Some(supplier) => Some((supplier.name.as_str(), rupee_number(row.unit_rate)?)),
                     None => None,
                 };
-                append_line(&row.item, packet_number(row.suggested_quantity), quote)?;
+                append_line(&row.item, row.suggested_quantity, quote)?;
             }
         } else {
             plan.cart_total()?;
@@ -81,14 +81,22 @@ impl ConfirmationFixture {
             });
             let mut total = 0.0;
             for line in lines {
-                let quantity = packet_number(line.quantity);
                 let rate = rupee_number(line.unit_rate)?;
                 let quote = line
                     .best_supplier
                     .as_ref()
                     .map(|supplier| (supplier.name.as_str(), rate));
-                append_line(&line.item, quantity, quote)?;
-                total += quantity * rate;
+                append_line(&line.item, line.quantity, quote)?;
+                // Whole packets keep the HTML's `qty*rate`; a part packet is never a float, so
+                // its line is its amount to the paisa.
+                total += match line.quantity.whole() {
+                    Some(packets) => f64::from(packets) * rate,
+                    None => rupee_number(
+                        line.quantity
+                            .amount(line.unit_rate)
+                            .ok_or(OrderPlannerError::AmountOverflow)?,
+                    )?,
+                };
             }
             let _ = write!(text, "\nTotal ₹{}", fmt_number(js_round(total))?);
         }
@@ -98,11 +106,6 @@ impl ConfirmationFixture {
             Err(CopyPlanRejected) => CopyPlanFeedback::Rejected,
         })
     }
-}
-
-const fn packet_number(quantity: i64) -> f64 {
-    // Legacy Number rounds large whole-packet counts to binary64 for display.
-    quantity as f64
 }
 
 fn rupee_number(rate: Money) -> Result<f64, OrderPlannerError> {

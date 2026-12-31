@@ -1,5 +1,6 @@
 use super::{Catalog, ConfirmationError, Lot, Money, ProductId};
-use crate::BillDate;
+use crate::confirmation::PieceDemand;
+use crate::{BillDate, Quantity, SaleUnit};
 
 impl Catalog {
     pub(in crate::confirmation) fn record_receipt_buy(
@@ -18,7 +19,7 @@ impl Catalog {
         &mut self,
         id: ProductId,
         date: BillDate,
-        quantity: u32,
+        quantity: Quantity,
         rate: Money,
         source: super::LotSource,
     ) -> Result<(), ConfirmationError> {
@@ -26,9 +27,7 @@ impl Catalog {
             .products
             .get_mut(&id.value())
             .ok_or(ConfirmationError::InvalidDraft)?;
-        let pieces = quantity
-            .checked_mul(product.pack.get())
-            .ok_or(ConfirmationError::Overflow)?;
+        let pieces = PieceDemand::new(id, quantity, SaleUnit::Case, product.pack)?.pieces();
         product.stock = product
             .stock
             .checked_add(i64::from(pieces))

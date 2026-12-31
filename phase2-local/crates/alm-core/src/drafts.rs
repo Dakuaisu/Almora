@@ -1,6 +1,6 @@
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroUsize;
 
-use crate::{BillDate, Money};
+use crate::{BillDate, Money, Quantity};
 
 /// Longest origin (`<account>:<device>`) a draft ID carries; with `-` and a 20-digit sequence
 /// the text stays within the 64 bytes a request ID may use.
@@ -224,6 +224,7 @@ mod id_tests {
 #[cfg(test)]
 mod quantity_tests {
     use super::*;
+    use std::num::NonZeroU32;
 
     #[test]
     fn replaces_only_the_selected_ordinary_line_quantity() {
@@ -246,7 +247,7 @@ mod quantity_tests {
         let previous = draft.replace_line_quantity(NonZeroUsize::new(2).unwrap(), two);
 
         // Then only its quantity changes.
-        assert_eq!(previous, Some(one));
+        assert_eq!(previous, Some(one.into()));
         assert_eq!(draft, expected);
     }
 }
@@ -281,7 +282,11 @@ impl std::fmt::Display for ProductId {
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct DraftLine {
     product_id: ProductId,
-    quantity: NonZeroU32,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(deserialize_with = "crate::quantity::positive")
+    )]
+    quantity: Quantity,
     /// Lines saved before DEC-039 are Packet lines at the current price.
     #[cfg_attr(
         feature = "demo-fixture",
@@ -307,11 +312,11 @@ fn is_packet(unit: &SaleUnit) -> bool {
 }
 
 impl DraftLine {
-    /// Builds a Packet line with a positive whole-unit quantity at the current price.
-    pub const fn new(product_id: ProductId, quantity: NonZeroU32) -> Self {
+    /// Builds a Packet line with a positive quantity at the current price.
+    pub fn new(product_id: ProductId, quantity: impl Into<Quantity>) -> Self {
         Self {
             product_id,
-            quantity,
+            quantity: quantity.into(),
             unit: SaleUnit::Case,
             rate: None,
         }
@@ -352,7 +357,7 @@ impl DraftLine {
     }
 
     /// Returns the requested quantity.
-    pub const fn quantity(self) -> NonZeroU32 {
+    pub const fn quantity(self) -> Quantity {
         self.quantity
     }
 }
@@ -369,15 +374,19 @@ pub enum SaleUnit {
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct CrateComponent {
     pub product: ProductId,
-    pub quantity: NonZeroU32,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(deserialize_with = "crate::quantity::positive")
+    )]
+    pub quantity: Quantity,
     pub unit: SaleUnit,
 }
 
 impl CrateComponent {
-    pub const fn new(product: ProductId, quantity: NonZeroU32, unit: SaleUnit) -> Self {
+    pub fn new(product: ProductId, quantity: impl Into<Quantity>, unit: SaleUnit) -> Self {
         Self {
             product,
-            quantity,
+            quantity: quantity.into(),
             unit,
         }
     }
@@ -387,7 +396,11 @@ impl CrateComponent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct CrateRow {
-    quantity: NonZeroU32,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(deserialize_with = "crate::quantity::positive")
+    )]
+    quantity: Quantity,
     components: Vec<CrateComponent>,
     price: Option<CrateRowPrice>,
 }
@@ -400,9 +413,9 @@ struct CrateRowPrice {
 }
 
 impl CrateRow {
-    pub const fn new(quantity: NonZeroU32, components: Vec<CrateComponent>) -> Self {
+    pub fn new(quantity: impl Into<Quantity>, components: Vec<CrateComponent>) -> Self {
         Self {
-            quantity,
+            quantity: quantity.into(),
             components,
             price: None,
         }
@@ -423,7 +436,7 @@ impl CrateRow {
         self.price.as_ref().map(|price| price.rate)
     }
 
-    pub const fn quantity(&self) -> NonZeroU32 {
+    pub const fn quantity(&self) -> Quantity {
         self.quantity
     }
 
@@ -433,9 +446,9 @@ impl CrateRow {
 
     /// The same crate line (contents, name and rate) at another number of crates.
     #[must_use]
-    pub fn with_quantity(&self, quantity: NonZeroU32) -> Self {
+    pub fn with_quantity(&self, quantity: impl Into<Quantity>) -> Self {
         Self {
-            quantity,
+            quantity: quantity.into(),
             ..self.clone()
         }
     }
@@ -605,10 +618,10 @@ impl ProvisionalDraft {
     pub fn replace_line_quantity(
         &mut self,
         line_number: NonZeroUsize,
-        quantity: NonZeroU32,
-    ) -> Option<NonZeroU32> {
+        quantity: impl Into<Quantity>,
+    ) -> Option<Quantity> {
         let line = self.lines.get_mut(line_number.get() - 1)?;
-        Some(std::mem::replace(&mut line.quantity, quantity))
+        Some(std::mem::replace(&mut line.quantity, quantity.into()))
     }
 
     /// Replaces an ordinary line (by one-based position) with `line`, returning the previous.

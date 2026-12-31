@@ -42,9 +42,7 @@ fn l16_05_direct_and_crate_follow_retained_product_id_after_rename() {
                 .review_checkout(Role::Owner, DraftId::new(1), &[], money(1))
                 .unwrap();
             assert_eq!(
-                review.crate_packet_demands().unwrap().unwrap()[0]
-                    .quantity()
-                    .get(),
+                review.crate_packet_demands().unwrap().unwrap()[0].quantity(),
                 1
             );
             f.confirm(Role::Owner, RequestId::new(1), &review).unwrap();

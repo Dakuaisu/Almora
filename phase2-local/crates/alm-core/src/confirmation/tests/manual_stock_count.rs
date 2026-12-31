@@ -45,7 +45,7 @@ fn billing_fixture() -> ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: qty(9),
+                    ordered: 9.into(),
                     rate: Money::from_minor_units(75),
                 }],
             },
@@ -59,7 +59,7 @@ fn billing_fixture() -> ConfirmationFixture {
                 date: Some(date(day)),
                 today: date(12),
                 lines: &[ReceiveLine {
-                    quantity,
+                    quantity: quantity.into(),
                     rate: Money::from_minor_units(rate),
                 }],
             }),
@@ -121,7 +121,7 @@ fn form<'a>(item: &'a str, cases: &'a str, note: &'a str) -> ManualGodownInput<'
 fn row(item: &str, cases: u32, note: Option<&str>) -> ManualGodownRow {
     ManualGodownRow {
         item: item.into(),
-        cases: GodownCases::new(cases),
+        cases: cases.into(),
         note: note.map(str::to_owned),
     }
 }
@@ -235,7 +235,7 @@ fn owner_saves_manual_only_names_and_rejects_invalid_input_atomically() {
         (" ", "3", ItemNameRequired),
         (ITEM, " ", InvalidCases),
         (ITEM, "-1", InvalidCases),
-        (ITEM, "1.5", InvalidCases),
+        (ITEM, "1.5005", InvalidCases),
         (ITEM, "NaN", InvalidCases),
         (ITEM, "4294967296", InvalidCases),
     ] {

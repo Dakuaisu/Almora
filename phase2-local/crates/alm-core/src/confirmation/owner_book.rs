@@ -11,8 +11,7 @@ use super::preview::PreviewPayment;
 use super::purchase_orders::PurchaseBook;
 use super::{
     Catalog, ConfirmationError, ConfirmationFixture, CreationKey, CustomerReceiptMetadata,
-    GodownCases, GstBillId, ManualGodownRow, PostedLineItem, ProposedPayment, Receipt, ReceiptMode,
-    Review,
+    GstBillId, ManualGodownRow, PostedLineItem, ProposedPayment, Receipt, ReceiptMode, Review,
 };
 use super::{CheckoutTerms, LineTerms, ProductTerms};
 use crate::projection::book::{
@@ -21,7 +20,7 @@ use crate::projection::book::{
 };
 use crate::{
     CrateComponent, CrateRow, DraftCustomer, DraftCustomerId, DraftLine, Money, ProductId,
-    ProvisionalDraft, Role, SaleUnit,
+    ProvisionalDraft, Quantity, Role, SaleUnit,
 };
 
 fn customer_ref(customer: &DraftCustomer) -> BookCustomerRef {
@@ -66,6 +65,10 @@ fn nonzero(value: u32) -> Result<NonZeroU32, ConfirmationError> {
     NonZeroU32::new(value).ok_or(ConfirmationError::InvalidDraft)
 }
 
+fn positive(value: Quantity) -> Result<Quantity, ConfirmationError> {
+    value.positive().ok_or(ConfirmationError::InvalidDraft)
+}
+
 const fn unit(piece: bool) -> SaleUnit {
     if piece {
         SaleUnit::Piece
@@ -81,12 +84,12 @@ fn crate_row(row: &BookCrateRow) -> Result<CrateRow, ConfirmationError> {
         .map(|&(product, quantity, piece)| {
             Ok(CrateComponent::new(
                 ProductId::new(product),
-                nonzero(quantity)?,
+                positive(quantity)?,
                 unit(piece),
             ))
         })
         .collect::<Result<_, ConfirmationError>>()?;
-    let base = CrateRow::new(nonzero(row.quantity)?, components);
+    let base = CrateRow::new(positive(row.quantity)?, components);
     Ok(match &row.price {
         Some((name, rate)) => base.with_price(name.clone(), *rate),
         None => base,
@@ -146,7 +149,7 @@ impl ConfirmationFixture {
                     .iter()
                     .map(|line| BookSaleLine {
                         product: line.product_id().value(),
-                        quantity: line.quantity().get(),
+                        quantity: line.quantity(),
                         piece: line.unit() == SaleUnit::Piece,
                     })
                     .collect(),
@@ -160,17 +163,11 @@ impl ConfirmationFixture {
                     .crate_rows()
                     .iter()
                     .map(|row| BookCrateRow {
-                        quantity: row.quantity().get(),
+                        quantity: row.quantity(),
                         components: row
                             .components()
                             .iter()
-                            .map(|c| {
-                                (
-                                    c.product.value(),
-                                    c.quantity.get(),
-                                    c.unit == SaleUnit::Piece,
-                                )
-                            })
+                            .map(|c| (c.product.value(), c.quantity, c.unit == SaleUnit::Piece))
                             .collect(),
                         price: row.name().zip(row.rate()).map(|(n, r)| (n.to_owned(), r)),
                     })
@@ -295,7 +292,7 @@ impl ConfirmationFixture {
                 .values()
                 .map(|r| crate::projection::book::BookGodownRow {
                     item: r.item.clone(),
-                    cases: r.cases.get(),
+                    cases: r.cases,
                     note: r.note.clone(),
                 })
                 .collect(),
@@ -344,11 +341,10 @@ impl ConfirmationFixture {
                 .lines
                 .iter()
                 .map(|l| {
-                    Ok(DraftLine::new(
-                        ProductId::new(l.product),
-                        NonZeroU32::new(l.quantity).ok_or(ConfirmationError::InvalidDraft)?,
+                    Ok(
+                        DraftLine::new(ProductId::new(l.product), positive(l.quantity)?)
+                            .with_unit(unit(l.piece)),
                     )
-                    .with_unit(unit(l.piece)))
                 })
                 .collect::<Result<_, ConfirmationError>>()?;
             let mut draft = ProvisionalDraft::new(id, lines)
@@ -465,7 +461,7 @@ impl ConfirmationFixture {
                     r.item.to_lowercase(),
                     ManualGodownRow {
                         item: r.item.clone(),
-                        cases: GodownCases::new(r.cases),
+                        cases: r.cases,
                         note: r.note.clone(),
                     },
                 )

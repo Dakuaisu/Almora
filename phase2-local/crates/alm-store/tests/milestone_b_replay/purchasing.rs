@@ -112,7 +112,7 @@ fn receive_partials_closes_only_the_unreceived_quantities() {
         closed
             .lines
             .iter()
-            .map(|line| (line.ordered, line.received, line.cancelled, line.remaining))
-            .eq([(12, 8, 4, 0), (9, 5, 4, 0)])
+            .map(|line| [line.ordered, line.received, line.cancelled, line.remaining])
+            .eq([[12, 8, 4, 0], [9, 5, 4, 0]])
     );
 }

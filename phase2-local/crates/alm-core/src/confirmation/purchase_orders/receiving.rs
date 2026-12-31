@@ -1,14 +1,15 @@
 use super::{
-    BillDate, ConfirmationFixture, Money, ProductId, PurchaseError, PurchaseOrderId,
-    PurchaseReceipt, ReceiptInventory, Role, owner,
+    BillDate, ConfirmationError, ConfirmationFixture, Money, ProductId, PurchaseError,
+    PurchaseLine, PurchaseOrderId, PurchaseProduct, PurchaseReceipt, Quantity, ReceiptInventory,
+    Role, SaleUnit, owner,
 };
-use std::num::NonZeroU32;
+use crate::confirmation::PieceDemand;
 
 mod close_remaining;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReceiveLine {
-    pub quantity: u32,
+    pub quantity: Quantity,
     pub rate: Money,
 }
 
@@ -76,7 +77,34 @@ impl PurchaseCost {
     }
 }
 
+/// The product a line's goods go to: its own, else the one of its item's name.
+fn product_of(products: &[PurchaseProduct], line: &PurchaseLine) -> Option<usize> {
+    let own = |id| products.iter().position(|p| p.id == id);
+    (line.product_id.and_then(own)).or_else(|| products.iter().position(|p| p.item == line.item))
+}
+
 impl ConfirmationFixture {
+    /// Whether receiving `cases` of each line of the order, as far as they remain, would split a
+    /// piece (DEC-044): the form asks before anything is sent.
+    ///
+    /// # Errors
+    /// [`PurchaseError::Quantity`] as [`Self::check_cases`], or an unknown order.
+    pub fn check_receipt(
+        &self,
+        id: PurchaseOrderId,
+        cases: &[Quantity],
+    ) -> Result<(), PurchaseError> {
+        let order = (self.purchases.orders.get(id.0))
+            .filter(|order| !order.deleted)
+            .ok_or(PurchaseError::OrderNotFound)?;
+        order.items.iter().zip(cases).try_for_each(|(line, cases)| {
+            product_of(&self.purchases.products, &line.line).map_or(Ok(()), |index| {
+                let product = self.purchases.products[index].id;
+                self.check_cases(product, (*cases).min(line.remaining()))
+            })
+        })
+    }
+
     /// Synthetic staged receiving; historical allocations are not recalculated.
     /// Zero-rate FIFO fallback is captured on receipt, not repriced after a later line-rate change.
     pub fn receive_purchase_order(
@@ -103,11 +131,10 @@ impl ConfirmationFixture {
         }
         let mut any = false;
         for (position, (line, input)) in order.items.iter_mut().zip(request.lines).enumerate() {
-            if input.rate.minor_units() < 0 {
+            if input.rate.minor_units() < 0 || input.quantity < Quantity::ZERO {
                 return Err(PurchaseError::InvalidReceipt);
             }
-            let quantity = input.quantity.min(line.remaining());
-            let Some(quantity) = NonZeroU32::new(quantity) else {
+            let Some(quantity) = input.quantity.min(line.remaining()).positive() else {
                 continue;
             };
             let rate = input.rate;
@@ -119,16 +146,7 @@ impl ConfirmationFixture {
             if rate.minor_units() > 0 {
                 line.line.rate = rate;
             }
-            let product_index = line
-                .line
-                .product_id
-                .and_then(|id| purchases.products.iter().position(|p| p.id == id))
-                .or_else(|| {
-                    purchases
-                        .products
-                        .iter()
-                        .position(|p| p.item == line.line.item)
-                });
+            let product_index = product_of(&purchases.products, &line.line);
             let mut inventory = ReceiptInventory::Unmatched;
             if let Some(product) = product_index.map(|index| &mut purchases.products[index]) {
                 let pack = self
@@ -141,10 +159,12 @@ impl ConfirmationFixture {
                     .stock_pieces(product.id)
                     .ok_or(PurchaseError::InvalidReceipt)?
                     .max(0);
-                let added = quantity
-                    .get()
-                    .checked_mul(pack.get())
-                    .ok_or(PurchaseError::ReceiptOverflow)?;
+                let added = PieceDemand::new(product.id, quantity, SaleUnit::Case, pack)
+                    .map_err(|error| match error {
+                        ConfirmationError::Overflow => PurchaseError::ReceiptOverflow,
+                        error => PurchaseError::Quantity(error),
+                    })?
+                    .pieces();
                 let cost = match purchases
                     .costs
                     .iter_mut()
@@ -204,7 +224,7 @@ impl ConfirmationFixture {
                     .receive_lot(
                         product.id,
                         request.date.unwrap_or(request.today),
-                        quantity.get(),
+                        quantity,
                         fifo_rate,
                         source,
                     )
@@ -212,7 +232,7 @@ impl ConfirmationFixture {
             }
             line.received = line
                 .received
-                .checked_add(quantity.get())
+                .checked_add(quantity)
                 .ok_or(PurchaseError::ReceiptOverflow)?;
             line.receipt_inventory.resize(line.receipts.len(), None);
             line.receipt_inventory.push(Some(inventory));
@@ -265,7 +285,7 @@ impl ConfirmationFixture {
         &self,
         role: Role,
         id: PurchaseOrderId,
-    ) -> Result<Vec<(BillDate, u32)>, PurchaseError> {
+    ) -> Result<Vec<(BillDate, Quantity)>, PurchaseError> {
         owner(role)?;
         let order = self
             .purchases
@@ -278,7 +298,7 @@ impl ConfirmationFixture {
             .flat_map(|line| {
                 line.receipts
                     .iter()
-                    .map(|receipt| (receipt.date, receipt.quantity.get()))
+                    .map(|receipt| (receipt.date, receipt.quantity))
             })
             .collect())
     }
@@ -288,22 +308,19 @@ impl ConfirmationFixture {
         role: Role,
         id: PurchaseOrderId,
         date: BillDate,
-    ) -> Result<u32, PurchaseError> {
+    ) -> Result<Quantity, PurchaseError> {
         owner(role)?;
         let order = self
             .purchases
             .orders
             .get(id.0)
             .ok_or(PurchaseError::OrderNotFound)?;
-        order
+        let received = order
             .items
             .iter()
             .flat_map(|line| &line.receipts)
             .filter(|receipt| receipt.date == date)
-            .try_fold(0_u32, |total, receipt| {
-                total
-                    .checked_add(receipt.quantity.get())
-                    .ok_or(PurchaseError::ReceiptOverflow)
-            })
+            .map(|receipt| receipt.quantity);
+        Quantity::sum(received).ok_or(PurchaseError::ReceiptOverflow)
     }
 }

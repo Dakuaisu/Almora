@@ -1,3 +1,4 @@
+use alm_core::Quantity;
 use alm_core::confirmation::order_planner::OrderPlannerError;
 use alm_core::confirmation::{
     ConfirmationFixture, PurchaseError, PurchaseLine, PurchaseOrderSelection, PurchaseOrderStatus,
@@ -122,7 +123,7 @@ pub(crate) fn save_planned_order(fixture: &mut ConfirmationFixture) -> PurchaseO
         assert_eq!((row.product, row.item.as_str()), (id, item));
         assert_eq!(
             (row.on_hand, row.reorder_level, row.suggested_quantity),
-            (0, level, i64::from(suggested))
+            (0, level, Quantity::from(suggested))
         );
         assert_eq!(
             (&row.best_supplier, row.unit_rate),
@@ -145,7 +146,7 @@ pub(crate) fn save_planned_order(fixture: &mut ConfirmationFixture) -> PurchaseO
         products.map(|(id, name, _, count, (_, _, rate))| PurchaseLine {
             item: name.into(),
             product_id: Some(id),
-            ordered: qty(count),
+            ordered: qty(count).into(),
             rate: money(rate),
         })
     );
@@ -158,13 +159,7 @@ pub(crate) fn save_planned_order(fixture: &mut ConfirmationFixture) -> PurchaseO
     let planned: Vec<_> = draft
         .items
         .iter()
-        .map(|line| {
-            (
-                line.item.as_str(),
-                line.ordered.get(),
-                line.rate.minor_units(),
-            )
-        })
+        .map(|line| (line.item.as_str(), line.ordered, line.rate.minor_units()))
         .collect();
     println!("Live plan selected {WINNER}: {planned:?}, total={total}; stock=[0, 0], FIFO=0");
 
@@ -202,8 +197,8 @@ pub(crate) fn save_planned_order(fixture: &mut ConfirmationFixture) -> PurchaseO
         pending
             .lines
             .iter()
-            .map(|line| (line.ordered, line.received, line.cancelled, line.remaining))
-            .eq([(12, 0, 0, 12), (9, 0, 0, 9)])
+            .map(|line| [line.ordered, line.received, line.cancelled, line.remaining])
+            .eq([[12, 0, 0, 12], [9, 0, 0, 9]])
     );
     assert_empty_inventory(fixture);
     println!(

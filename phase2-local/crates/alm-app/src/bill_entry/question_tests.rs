@@ -1,5 +1,7 @@
 //! The "Unsaved bill" question (`openNewBill`, L3369-3410) before each press that would throw the
 //! open bill away.
+use std::num::NonZeroU32;
+
 use super::*;
 use crate::billing_tests::day;
 use crate::counter_dashboard_tests::{cmd, dialog};
@@ -142,7 +144,7 @@ fn opening_a_saved_draft_asks_before_an_unsaved_bill_goes() {
     assert_eq!(dialog(&discard(&state).unwrap()), "");
     let (draft, is_saved, _) = work(&state);
     assert_eq!((draft.id(), is_saved), (saved, true));
-    assert_eq!(draft.lines()[0].quantity().get(), 2);
+    assert_eq!(draft.lines()[0].quantity(), 2);
 }
 
 #[test]

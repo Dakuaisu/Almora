@@ -58,7 +58,7 @@ impl ArchivedPurchaseOrder {
                 });
             let internal = display(internal);
             if progress.item != line.item
-                || progress.ordered != line.ordered.get()
+                || progress.ordered != line.ordered
                 || progress.received != saved.received
                 || progress.remaining != saved.remaining()
                 || progress.pack != internal.pack

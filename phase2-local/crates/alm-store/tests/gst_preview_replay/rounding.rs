@@ -5,7 +5,7 @@ use alm_core::confirmation::{
     GstBillLineInput, GstBillNumber, GstBillTotals,
 };
 use alm_core::synthetic_read_model::Records;
-use alm_core::{BillDate, DraftId, Money, ProductId, Role};
+use alm_core::{BillDate, DraftId, Money, ProductId, Quantity, Role};
 use alm_store::synthetic_read_model::Store;
 
 use super::artifacts::Sandbox;
@@ -16,7 +16,7 @@ const BILL: GstBillId = GstBillId(91);
 const OWNER: Role = Role::Owner;
 const ITEM: GstBillLineInput<'static> = GstBillLineInput {
     item: "Synthetic Standalone 18%",
-    quantity: 1,
+    quantity: Quantity::ONE,
     inclusive_rate: Money::from_minor_units(10_500),
     gst_basis_points: 1_800,
     ..GstBillLineInput::BLANK
@@ -116,14 +116,14 @@ fn l06_02_105_inclusive_standalone_save_readback_and_reprint() {
             assert_eq!(
                 (
                     line.item.as_str(),
-                    line.quantity.get(),
+                    line.quantity,
                     line.inclusive_rate,
                     line.gst_basis_points,
                     line.amount
                 ),
                 (
                     ITEM.item,
-                    1,
+                    Quantity::ONE,
                     ITEM.inclusive_rate,
                     1_800,
                     ITEM.inclusive_rate

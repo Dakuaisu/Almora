@@ -1,6 +1,5 @@
 use super::*;
 use crate::{Money, ProductId, Role};
-use std::num::NonZeroU32;
 
 const OWNER: Role = Role::Owner;
 const MANAGER: Role = Role::Manager;
@@ -72,7 +71,7 @@ fn l13_01_fresh_preview_follows_populated_book_without_reserving_next_number() {
         items: vec![super::super::super::PurchaseLine {
             item: "Synthetic Orange".into(),
             product_id: Some(PRODUCT),
-            ordered: NonZeroU32::new(3).unwrap(),
+            ordered: 3.into(),
             rate: BUY_RATE,
         }],
     };

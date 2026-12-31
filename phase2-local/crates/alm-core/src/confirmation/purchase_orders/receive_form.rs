@@ -1,5 +1,5 @@
 use super::{
-    BillDate, ConfirmationFixture, Money, NonZeroU32, PurchaseError, PurchaseOrderId, Role, fmt,
+    BillDate, ConfirmationFixture, Money, PurchaseError, PurchaseOrderId, Quantity, Role, fmt,
 };
 
 /// Detached defaults for the Receive Goods form, in saved purchase-order row order.
@@ -14,11 +14,11 @@ pub struct ReceiveForm {
 #[derive(Debug, Eq, PartialEq)]
 pub struct ReceiveFormRow {
     pub item: String,
-    pub ordered: NonZeroU32,
-    pub received: u32,
-    pub remaining: u32,
+    pub ordered: Quantity,
+    pub received: Quantity,
+    pub remaining: Quantity,
     pub rate: Money,
-    pub receive_now: u32,
+    pub receive_now: Quantity,
     pub rate_editable: bool,
     pub quantity_editable: bool,
 }
@@ -75,8 +75,8 @@ impl ConfirmationFixture {
                         Money::from_minor_units(0)
                     },
                     receive_now: remaining,
-                    rate_editable: remaining > 0 && role == Role::Owner,
-                    quantity_editable: remaining > 0,
+                    rate_editable: !remaining.is_zero() && role == Role::Owner,
+                    quantity_editable: !remaining.is_zero(),
                 }
             })
             .collect();

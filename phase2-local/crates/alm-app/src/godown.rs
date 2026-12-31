@@ -1,8 +1,8 @@
 use crate::ipc::State;
+use alm_core::Quantity;
 use alm_core::confirmation::GODOWN_ROW_GONE;
 use alm_core::permissions::Capability;
 
-use crate::gst_print::indian_digits;
 use crate::{AppState, Trial, with};
 
 #[derive(Default, serde::Deserialize)]
@@ -38,7 +38,7 @@ pub fn save(trial: &mut Trial, row: &Row) -> Result<(), String> {
     trial.godown = Default::default();
     let cases = row.cases.trim();
     trial.message = if listed {
-        let cases = cases.parse().map_or(cases.to_owned(), indian_digits);
+        let cases = Quantity::parse(cases).map_or(cases.to_owned(), Quantity::grouped);
         format!("{name} updated → {cases} cases")
     } else {
         format!("{name} added ✓")

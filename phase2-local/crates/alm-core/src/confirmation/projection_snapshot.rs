@@ -321,7 +321,7 @@ impl ConfirmationFixture {
                     .map(|line| ProjectedPurchaseLine {
                         item: line.line.item.clone(),
                         product: line.line.product_id.map(crate::ProductId::value),
-                        ordered: line.line.ordered.get(),
+                        ordered: line.line.ordered,
                         received: line.received,
                         remaining: line.remaining(),
                         rate: line.line.rate,
@@ -347,7 +347,7 @@ impl ConfirmationFixture {
         {
             snapshot.godown.push(ProjectedGodownRow {
                 item: row.item.clone(),
-                cases: row.cases.get(),
+                cases: row.cases,
                 note: row.note.clone().unwrap_or_default(),
             });
         }

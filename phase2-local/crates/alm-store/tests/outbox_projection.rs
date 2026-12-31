@@ -129,7 +129,7 @@ fn owner_snapshot() -> ProjectionSnapshot {
         }],
         godown: vec![ProjectedGodownRow {
             item: "Synthetic Soda".into(),
-            cases: 4,
+            cases: 4.into(),
             note: "back room".into(),
         }],
         gst_bills: vec![ProjectedGstBill {
@@ -156,9 +156,9 @@ fn owner_snapshot() -> ProjectionSnapshot {
                 lines: vec![ProjectedPurchaseLine {
                     item: "Synthetic Lime".into(),
                     product: Some(1),
-                    ordered: 10,
-                    received: 4,
-                    remaining: 6,
+                    ordered: 10.into(),
+                    received: 4.into(),
+                    remaining: 6.into(),
                     rate: money(6_900),
                 }],
             }],

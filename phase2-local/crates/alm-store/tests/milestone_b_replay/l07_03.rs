@@ -138,6 +138,9 @@ fn l07_03_supplier_outputs_preserve_milestone_b_progress_and_inventory() {
 fn progress_rows(view: &alm_core::confirmation::PurchaseOrderView) -> Vec<(u32, u32, u32, u32)> {
     view.lines
         .iter()
-        .map(|line| (line.ordered, line.received, line.cancelled, line.remaining))
+        .map(|line| {
+            let cases = [line.ordered, line.received, line.cancelled, line.remaining];
+            cases.map(|cases| cases.whole().unwrap()).into()
+        })
         .collect()
 }

@@ -1,9 +1,7 @@
 //! Provisional pricing for the fixed synthetic sales catalog.
 
-use std::num::NonZeroU32;
-
-use crate::bill_math::{ExactGstError, checked_line_amount, exact_intra_half, exact_taxable};
-use crate::{Money, ProductId, ProvisionalDraft};
+use crate::bill_math::{ExactGstError, exact_intra_half, exact_taxable};
+use crate::{Money, ProductId, ProvisionalDraft, Quantity};
 
 pub(crate) const LIME_ID: ProductId = ProductId::new(1);
 pub(crate) const LIME_NAME: &str = "Synthetic Lime";
@@ -22,7 +20,7 @@ pub struct PreviewAmounts {
 pub struct ProvisionalPreviewLine {
     pub product_id: ProductId,
     pub name: String,
-    pub quantity: NonZeroU32,
+    pub quantity: Quantity,
     pub inclusive_unit_price: Money,
     pub gst_basis_points: u32,
     pub amounts: PreviewAmounts,
@@ -74,15 +72,8 @@ pub fn preview(
 /// # Errors
 /// Rejects overflow.
 pub fn loading_charge(draft: &ProvisionalDraft) -> Result<Money, ProvisionalPreviewError> {
-    let packets = draft.lines().iter().try_fold(0_i64, |sum, line| {
-        sum.checked_add(i64::from(line.quantity().get()))
-            .ok_or(ProvisionalPreviewError::Overflow)
-    })?;
-    draft
-        .loading_rate()
-        .minor_units()
-        .checked_mul(packets)
-        .map(Money::from_minor_units)
+    Quantity::sum(draft.lines().iter().map(|line| line.quantity()))
+        .and_then(|packets| packets.amount(draft.loading_rate()))
         .ok_or(ProvisionalPreviewError::Overflow)
 }
 
@@ -120,8 +111,9 @@ pub(crate) fn with_catalog(
         let (name, rate, gst_basis_points) =
             lookup(product_id).ok_or(ProvisionalPreviewError::UnknownProduct(product_id))?;
         let quantity = line.quantity();
-        let inclusive =
-            checked_line_amount(rate, quantity.get()).ok_or(ProvisionalPreviewError::Overflow)?;
+        let inclusive = quantity
+            .amount(rate)
+            .ok_or(ProvisionalPreviewError::Overflow)?;
         let taxable = exact_taxable(inclusive, gst_basis_points)?;
         let tax = inclusive
             .minor_units()

@@ -31,8 +31,8 @@ impl SourceLedger {
 
     fn open(&self, id: PurchaseOrderId) -> DeleteDialog {
         let selected = self.0.orders.iter().find(|order| order.id == id).unwrap();
-        let received: u32 = selected.items.iter().map(|line| line.received).sum();
-        let warning = if received > 0 {
+        let received = Quantity::sum(selected.items.iter().map(|line| line.received)).unwrap();
+        let warning = if !received.is_zero() {
             format!(
                 "⚠ {received} case(s) were received on this PO. Deleting it removes those receipts from the records, \
                  so stock goes back DOWN by {received} case(s) — as if the goods were never received. \
@@ -69,14 +69,15 @@ impl SourceLedger {
     }
 
     fn on_hand(&self) -> u32 {
-        OPENING + self.product_lines().map(|line| line.received).sum::<u32>()
+        let received = Quantity::sum(self.product_lines().map(|line| line.received));
+        OPENING + received.and_then(Quantity::whole).unwrap()
     }
 
     fn inbound_on(&self, date: BillDate) -> u32 {
         self.product_lines()
             .flat_map(SavedPurchaseLine::receipts)
             .filter(|receipt| receipt.date == date)
-            .map(|receipt| receipt.quantity.get())
+            .map(|receipt| receipt.quantity.whole().unwrap())
             .sum()
     }
 }
@@ -116,7 +117,7 @@ fn save(fixture: &mut ConfirmationFixture, supplier: &str, date: BillDate) -> Pu
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: OPENING_COST,
                 }],
             },
@@ -135,7 +136,10 @@ fn received_fixture() -> (ConfirmationFixture, PurchaseOrderId, PurchaseOrderId)
                 id,
                 date: Some(jan(day)),
                 today: jan(31),
-                lines: &[ReceiveLine { quantity, rate }],
+                lines: &[ReceiveLine {
+                    quantity: quantity.into(),
+                    rate
+                }],
             }),
             Ok(ReceiveResult::Received)
         );
@@ -201,7 +205,7 @@ fn l08_05_owner_confirmation_drops_only_target_receipts_from_derived_views() {
         target_order.items[0].receipts(),
         &[PurchaseReceipt {
             date: jan(4),
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             rate: TARGET_RATE,
         }]
     );
@@ -210,7 +214,7 @@ fn l08_05_owner_confirmation_drops_only_target_receipts_from_derived_views() {
         control_order.items[0].receipts(),
         &[PurchaseReceipt {
             date: jan(2),
-            quantity: NonZeroU32::MIN,
+            quantity: 1.into(),
             rate: OPENING_COST,
         }]
     );

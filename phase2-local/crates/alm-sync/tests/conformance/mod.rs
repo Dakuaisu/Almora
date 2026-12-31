@@ -8,12 +8,12 @@
 
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::confirmation::{
-    GODOWN_ROW_GONE, GstBillDraft, GstBillId, GstBillLineInput, GstBillNumber, GstUnit,
+    GODOWN_ROW_GONE, GstBill, GstBillDraft, GstBillId, GstBillLineInput, GstBillNumber, GstUnit,
 };
 use alm_core::projection::ProjectionSnapshot;
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
-    ProvisionalDraft, Role,
+    ProvisionalDraft, Quantity, Role,
 };
 use alm_sync::{
     AuthorityError, CrateTerms, Intent, Outcome, ProductTerms, PurchaseLineTerms,
@@ -1661,7 +1661,10 @@ pub fn rename_product_godown<A: SalesAuthority>(a: &mut A) {
         s.godown
             .iter()
             .filter(|row| row.item.contains("Conformance") || row.item == w.item)
-            .map(|row| (row.item.clone(), row.cases, row.note.clone()))
+            .map(|row| {
+                let cases = row.cases.whole().unwrap();
+                (row.item.clone(), cases, row.note.clone())
+            })
             .collect()
     };
     setup(a, "rename", "row", &row(&w.item, "7", "back rack"));
@@ -2028,7 +2031,7 @@ fn purchase(w: &World, supplier: Option<&str>, ordered: u32) -> Intent {
         lines: vec![PurchaseLineTerms {
             item: w.item.clone(),
             product: Some(w.product),
-            ordered,
+            ordered: ordered.into(),
             rate: money(3_600),
         }],
     })
@@ -2059,7 +2062,10 @@ pub fn save_purchase_order<A: SalesAuthority>(a: &mut A) {
         .into_iter()
         .find(|o| o.id == id)
         .unwrap();
-    assert_eq!((order.lines[0].ordered, order.lines[0].remaining), (10, 10));
+    assert_eq!(
+        (order.lines[0].ordered, order.lines[0].remaining),
+        (10.into(), 10.into())
+    );
 }
 
 /// E3: the PO form saved over a Pending order opened at its edits count; a stale count is a stale
@@ -2153,12 +2159,13 @@ fn receive(po: u64, quantity: u32, remaining: u32) -> Intent {
         po,
         date: Some(day()),
         today: day(),
-        lines: vec![(quantity, money(3_500))],
-        remaining: vec![remaining],
+        lines: vec![(quantity.into(), money(3_500))],
+        remaining: vec![remaining.into()],
     }
 }
 
-fn order_line(s: &ProjectionSnapshot, po: u64) -> Option<(u32, u32)> {
+/// `(received, remaining)` of the order's first line.
+fn order_line(s: &ProjectionSnapshot, po: u64) -> Option<(Quantity, Quantity)> {
     let owner = s.owner.as_ref()?;
     let order = owner.purchase_orders.iter().find(|o| o.id == po)?;
     order.lines.first().map(|l| (l.received, l.remaining))
@@ -2180,7 +2187,10 @@ pub fn receive_purchase_order<A: SalesAuthority>(a: &mut A) {
         &receive(po, 5, 10),
         Some(&receive(po, 4, 9)),
         Some(&receive(po, 0, 10)),
-        |s| order_line(s, po) == Some((4, 6)) && stock_of(s, product) == Some(on_hand + 4),
+        |s| {
+            order_line(s, po) == Some((4.into(), 6.into()))
+                && stock_of(s, product) == Some(on_hand + 4)
+        },
     );
 }
 
@@ -2289,21 +2299,21 @@ pub fn close_purchase_order<A: SalesAuthority>(a: &mut A) {
         "close",
         &Intent::ClosePurchaseOrder {
             po,
-            remaining: vec![6],
+            remaining: vec![6.into()],
         },
         &Intent::ClosePurchaseOrder {
             po,
-            remaining: vec![5],
+            remaining: vec![5.into()],
         },
         Some(&Intent::ClosePurchaseOrder {
             po,
-            remaining: vec![10],
+            remaining: vec![10.into()],
         }),
         Some(&Intent::ClosePurchaseOrder {
             po: 999,
-            remaining: vec![6],
+            remaining: vec![6.into()],
         }),
-        |s| order_line(s, po) == Some((4, 0)),
+        |s| order_line(s, po) == Some((4.into(), 0.into())),
     );
 }
 
@@ -2313,7 +2323,7 @@ fn crate_terms(w: &World, id: Option<u64>, price: i64, components: bool) -> Inte
         name: "Conformance Crate".into(),
         price: money(price),
         components: if components {
-            vec![(w.product, 2, false)]
+            vec![(w.product, 2.into(), false)]
         } else {
             Vec::new()
         },
@@ -2360,12 +2370,12 @@ fn crate_sale(w: &World, template: u64, draft: u64, quantity: u32, rate: i64) ->
     Intent::SellCrate(alm_sync::CrateSale {
         draft: alm_core::DraftId::new(draft),
         template,
-        quantity,
+        quantity: quantity.into(),
         customer: w.customer.clone(),
         date: day(),
         paid: money(20_000),
         rate: money(rate),
-        components: vec![(w.product, 2, false)],
+        components: vec![(w.product, 2.into(), false)],
         mode: alm_core::confirmation::PaymentMode::Cash,
         note: String::new(),
     })
@@ -2419,7 +2429,7 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
             id: None,
             name: "Piece Crate".into(),
             price: money(9_000),
-            components: vec![(w.product, 3, true)],
+            components: vec![(w.product, 3.into(), true)],
         }),
     ));
     let (product, on_hand) = (w.product, w.on_hand);
@@ -2427,12 +2437,12 @@ pub fn sell_piece_crate<A: SalesAuthority>(a: &mut A) {
         Intent::SellCrate(alm_sync::CrateSale {
             draft: alm_core::DraftId::new(draft),
             template,
-            quantity,
+            quantity: quantity.into(),
             customer: w.customer.clone(),
             date: day(),
             paid: money(0),
             rate: money(9_000),
-            components: vec![(w.product, 3, true)],
+            components: vec![(w.product, 3.into(), true)],
             mode: alm_core::confirmation::PaymentMode::Cash,
             note: String::new(),
         })
@@ -2596,6 +2606,91 @@ pub fn import_legacy_below_zero<A: SalesAuthority>(a: &mut A) {
             .all(|l| !matches!(l.status, LineStatus::Unexplained(_))),
         "{report:?}"
     );
+}
+
+const LEGACY_PARTS: &[u8] = include_bytes!("../../../alm-core/tests/legacy/part-quantities.json");
+
+/// A part quantity of an old file is imported as it is, and one that would split a piece is set
+/// aside. The app before this one sets every part quantity aside, and its plan is still taken.
+pub fn import_legacy_parts<A: SalesAuthority>(a: &mut A) {
+    use alm_core::legacy::import::{EntryStatus, PlannedQuarantine, is_canonical, plan_file};
+    use alm_core::legacy::{live_numbers, reconcile};
+    let (backup, plan) = plan_file(LEGACY_PARTS).unwrap();
+    let outcome = exercise(
+        a,
+        "legacyparts",
+        &Intent::ImportLegacy(Box::new(plan)),
+        &legacy_plan(LEGACY_A),
+        None,
+        None,
+        |s| !legacy(s).records.is_empty(),
+    );
+    let Outcome::Created(id) = outcome else {
+        panic!("a manifest, got {outcome:?}")
+    };
+    let (_, s) = state(a);
+    let book = &s.owner.as_ref().expect("the Owner's book").book;
+    let body = |kind: &str, key: &str| {
+        let record = book.legacy.records.iter().find(|r| r.kind == kind);
+        record
+            .filter(|r| r.legacy_id == key)
+            .map(|r| r.body.clone())
+            .unwrap()
+    };
+    assert_eq!(body("sale", "s1")["items"][0]["qty"], "0.5");
+    assert_eq!(body("purchase_order", "o1")["items"][0]["ordered"], "2.5");
+    assert_eq!(body("godown", "g")["qty"], "2.25");
+    let aside = book.legacy.manifests[0].entries.iter();
+    let aside: Vec<_> = aside
+        .filter(|e| e.status == EntryStatus::Quarantined)
+        .map(|e| e.legacy_id.as_str())
+        .collect();
+    assert_eq!(aside, ["l2", "o2", "k2", "s2", "s3", "s4", "t2"]);
+    let report = reconcile(&backup, &book.legacy, id, live_numbers(book)).unwrap();
+    assert!(
+        report.sections.iter().all(|section| {
+            section.name == "Numbering (shown, not issued)"
+                || section
+                    .lines
+                    .iter()
+                    .all(|l| !matches!(l.status, alm_core::legacy::LineStatus::Unexplained(_)))
+        }),
+        "{report:?}"
+    );
+
+    let file = br#"{"meta":{"schema":3,"name":"Synthetic Part Shop"},"products":[],
+        "godown":[{"id":"ice","item":"Synthetic Block","qty":2.25}]}"#;
+    let (_, plan) = plan_file(file).unwrap();
+    let mut earlier = plan.clone();
+    earlier.version = "legacy-map-2".into();
+    let block = earlier.records.iter().position(|r| r.legacy_id == "ice");
+    let block = earlier.records.remove(block.unwrap());
+    earlier.quarantine.push(PlannedQuarantine {
+        kind: block.kind,
+        legacy_id: block.legacy_id,
+        reason: "qty 2.25 is not a whole quantity".into(),
+        source: block.source,
+    });
+    assert!(is_canonical(&earlier));
+    let held = |a: &mut A| {
+        let records = legacy(&state(a).1).records;
+        let block = records.into_iter().find(|r| r.legacy_id == "ice");
+        block.map(|r| r.body["qty"].clone())
+    };
+    setup(
+        a,
+        "legacyparts",
+        "earlier",
+        &Intent::ImportLegacy(Box::new(earlier)),
+    );
+    assert_eq!(held(a), None);
+    setup(
+        a,
+        "legacyparts",
+        "now",
+        &Intent::ImportLegacy(Box::new(plan)),
+    );
+    assert_eq!(held(a), Some("2.25".into()));
 }
 
 pub fn import_legacy_b<A: SalesAuthority>(a: &mut A) {
@@ -2775,7 +2870,8 @@ pub fn resolve_legacy_quarantine<A: SalesAuthority>(a: &mut A) {
         .source;
     let mut corrected = raw.pointer(source).unwrap().clone();
     corrected["amount"] = serde_json::json!(10.01);
-    let body = map_corrected("payment", &corrected).unwrap();
+    let imports = legacy(&state(a).1);
+    let body = map_corrected("payment", &corrected, &imports).unwrap();
     setup(
         a,
         "legacyres",
@@ -3300,7 +3396,7 @@ pub fn save_godown<A: SalesAuthority>(a: &mut A) {
         &row("9"),
         &row("10"),
         None,
-        Some(&row("1.5")),
+        Some(&row("1.5005")),
         |s| {
             s.godown
                 .iter()
@@ -3475,7 +3571,7 @@ pub fn gst_bill_priced(id: u64, number: u64, customer: &str, rate: i64) -> Strin
     let lines = [GstBillLineInput {
         item: "Synthetic Water 1 L",
         unit: GstUnit::Piece,
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(rate),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK
@@ -4180,6 +4276,562 @@ pub fn two_devices_first_draft<A: SalesAuthority>(a: &mut A) {
     assert!(!cancelled(DraftId::new(1)));
 }
 
+/// 24 pieces to a packet, and 5.
+const BOX: u64 = 791;
+const FIVE: u64 = 792;
+const SPLIT_BOX: &str = "Conformance Box has 24 pieces in a packet: this quantity would split a \
+                         piece. Enter one that comes to whole pieces.";
+const SPLIT_FIVE: &str = "Conformance Five has 5 pieces in a packet: this quantity would split a \
+                          piece. Enter one that comes to whole pieces.";
+const PART_PIECE: &str = "Pieces of Conformance Box must be a whole number.";
+
+fn q(text: &str) -> Quantity {
+    Quantity::parse(text).unwrap()
+}
+
+/// The box at ₹100.01 a packet and the five-piece one at ₹55, with nothing in stock.
+fn part_products<A: SalesAuthority>(a: &mut A) -> World {
+    for (id, tag, item, pack, sell) in [
+        (BOX, "box", "Conformance Box", 24, 10_001),
+        (FIVE, "five", "Conformance Five", 5, 5_500),
+    ] {
+        let terms = ProductTerms {
+            pack: std::num::NonZeroU32::new(pack),
+            ..product(id, true, item, sell)
+        };
+        setup(a, "part", tag, &Intent::SaveProduct(terms));
+    }
+    world(a)
+}
+
+fn part_order(product: Option<u64>, item: &str, cases: &str) -> PurchaseOrderTerms {
+    PurchaseOrderTerms {
+        supplier: Some((None, "Conformance Depot".into())),
+        date: Some(day()),
+        note: String::new(),
+        lines: vec![PurchaseLineTerms {
+            item: item.into(),
+            product,
+            ordered: q(cases),
+            rate: money(4_800),
+        }],
+    }
+}
+
+fn part_receive(po: u64, cases: &str, rate: i64, remaining: &str) -> Intent {
+    Intent::ReceivePurchaseOrder {
+        po,
+        date: Some(day()),
+        today: day(),
+        lines: vec![(q(cases), money(rate))],
+        remaining: vec![q(remaining)],
+    }
+}
+
+/// Refused for both roles in these words, with nothing changed.
+fn refused<A: SalesAuthority>(a: &mut A, tag: &str, intent: &Intent, words: &str) {
+    let before = state(a);
+    for (role, tag) in [
+        (Role::Owner, format!("{tag}-owner")),
+        (Role::Manager, format!("{tag}-manager")),
+    ] {
+        if role == Role::Owner || manager_may(intent) {
+            // The hosted function's words come after its SQLSTATE and `invalid_terms`.
+            let result = a.submit(role, &req("part-refused", &tag), intent);
+            assert!(
+                matches!(&result, Err(AuthorityError::Rejected(why)) if why.ends_with(words)),
+                "{tag}: {result:?}"
+            );
+        }
+    }
+    assert_eq!(state(a), before, "{tag}: a refusal left an effect");
+}
+
+/// Pieces of `product` in stock, and in each lot received.
+fn pieces(s: &ProjectionSnapshot, product: u64) -> (i64, Vec<u32>) {
+    let book = &s.owner.as_ref().unwrap().book;
+    let row = book.products.iter().find(|p| p.id == product).unwrap();
+    let lots = row.lots.iter().filter(|lot| lot.date.is_some());
+    (row.piece_qty, lots.map(|lot| lot.piece_qty).collect())
+}
+
+/// DEC-044: a part of a packet is ordered and received by either role when it comes to whole
+/// pieces, and is kept as typed; an item that is not in the list has no pack to split.
+pub fn part_purchase_orders<A: SalesAuthority>(a: &mut A) {
+    part_products(a);
+    let save =
+        |cases: &str| Intent::SavePurchaseOrder(part_order(Some(BOX), "Conformance Box", cases));
+    let ordered = |s: &ProjectionSnapshot| {
+        let orders = &s.owner.as_ref().unwrap().purchase_orders;
+        orders.iter().any(|o| o.lines[0].ordered == q("1.5"))
+    };
+    let po = created(exercise(
+        a,
+        "part-po",
+        &save("1.5"),
+        &save("1.25"),
+        None,
+        Some(&save("0.01")),
+        ordered,
+    ));
+    refused(a, "po", &save("0.01"), SPLIT_BOX);
+    let edit = |product, item: &str, cases: &str| Intent::EditPurchaseOrder {
+        po,
+        edits: 0,
+        terms: part_order(Some(product), item, cases),
+    };
+    refused(
+        a,
+        "po-edit",
+        &edit(FIVE, "Conformance Five", "2.5"),
+        SPLIT_FIVE,
+    );
+    setup(a, "part-po", "edit", &edit(BOX, "Conformance Box", "2.5"));
+
+    let goods = |cases: &str, remaining: &str| Intent::ReceiveGoods {
+        po,
+        date: Some(day()),
+        today: day(),
+        lines: vec![q(cases)],
+        remaining: vec![q(remaining)],
+    };
+    exercise(
+        a,
+        "part-goods",
+        &goods("0.25", "2.5"),
+        &goods("0.5", "2.5"),
+        Some(&goods("0.25", "2.25")),
+        Some(&goods("0.01", "2.5")),
+        |s| order_line(s, po) == Some((q("0.25"), q("2.25"))) && pieces(s, BOX) == (6, vec![6]),
+    );
+    refused(a, "goods", &goods("0.01", "2.25"), SPLIT_BOX);
+    let split = part_receive(po, "0.01", 9_600, "2.25");
+    refused(a, "receive", &split, SPLIT_BOX);
+    setup(
+        a,
+        "part-po",
+        "receive",
+        &part_receive(po, "1.125", 9_600, "2.25"),
+    );
+    let (_, s) = state(a);
+    assert_eq!(order_line(&s, po), Some((q("1.375"), q("1.125"))));
+    assert_eq!(pieces(&s, BOX), (33, vec![6, 27]));
+    let book = &s.owner.as_ref().unwrap().book;
+    let row = book.products.iter().find(|p| p.id == BOX).unwrap();
+    assert_eq!(row.stock, 1, "a whole packet and nine pieces");
+    let order = book.purchasing.orders.iter().find(|o| o.id == po).unwrap();
+    let received: Vec<_> = order.lines[0].receipts.iter().map(|r| r.quantity).collect();
+    assert_eq!(received, [q("0.25"), q("1.125")]);
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    assert!(manager.owner.is_none(), "a Manager pulls no Owner values");
+    let seen = &manager.manager.unwrap().book.purchasing.orders;
+    let seen = seen.iter().find(|o| o.id == po).unwrap();
+    assert_eq!(
+        (seen.lines[0].ordered, seen.lines[0].received),
+        (q("2.5"), q("1.375"))
+    );
+    assert_eq!(seen.lines[0].rate, money(0), "a Manager pulls no rate");
+
+    setup(
+        a,
+        "part-po",
+        "close",
+        &Intent::ClosePurchaseOrder {
+            po,
+            remaining: vec![q("1.125")],
+        },
+    );
+    assert_eq!(order_line(&state(a).1, po), Some((q("1.375"), q("0"))));
+    // More than is left takes what is left.
+    let unlisted = part_order(None, "Conformance Unlisted", "0.333");
+    let po = created(setup(
+        a,
+        "part-po",
+        "unlisted",
+        &Intent::SavePurchaseOrder(unlisted),
+    ));
+    let all = part_receive(po, "9.5", 0, "0.333");
+    setup(a, "part-po", "unlisted-receive", &all);
+    assert_eq!(order_line(&state(a).1, po), Some((q("0.333"), q("0"))));
+}
+
+/// Lots of 6 pieces at ₹2 and 48 at ₹3.
+fn part_stock<A: SalesAuthority>(a: &mut A) -> World {
+    let w = part_products(a);
+    let po = created(setup(
+        a,
+        "part",
+        "po",
+        &Intent::SavePurchaseOrder(part_order(Some(BOX), "Conformance Box", "2.25")),
+    ));
+    let first = part_receive(po, "0.25", 4_800, "2.25");
+    setup(a, "part", "first-lot", &first);
+    setup(a, "part", "second-lot", &part_receive(po, "2", 7_200, "2"));
+    w
+}
+
+fn part_line(product: u64, quantity: &str) -> DraftLine {
+    DraftLine::new(ProductId::new(product), q(quantity))
+}
+
+fn part_row(quantity: &str, components: &[(u64, &str, alm_core::SaleUnit)]) -> alm_core::CrateRow {
+    let components = components
+        .iter()
+        .map(|&(product, each, unit)| {
+            alm_core::CrateComponent::new(ProductId::new(product), q(each), unit)
+        })
+        .collect();
+    alm_core::CrateRow::new(q(quantity), components)
+        .with_price("Conformance Party".into(), money(20_101))
+}
+
+fn part_sale(
+    w: &World,
+    draft: u64,
+    lines: Vec<(DraftLine, i64)>,
+    crates: Vec<alm_core::CrateRow>,
+) -> Intent {
+    let Intent::PostSale(mut sale) = sale(w, draft, 1, w.sell) else {
+        unreachable!("a sale")
+    };
+    let (lines, prices): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+    let mut bill = ProvisionalDraft::new(sale.draft.id(), lines)
+        .with_customer(sale.draft.customer().clone())
+        .with_bill_date(sale.draft.bill_date())
+        .with_loading_rate(money(149));
+    for row in crates {
+        bill.add_crate_row(row);
+    }
+    sale.draft = bill;
+    sale.prices = prices.into_iter().map(money).collect();
+    sale.paid = money(0);
+    Intent::PostSale(sale)
+}
+
+fn part_edit(
+    w: &World,
+    draft: u64,
+    revision: u64,
+    lines: Vec<alm_core::confirmation::EditedLine>,
+    crates: Vec<alm_core::confirmation::EditedCrate>,
+) -> Intent {
+    Intent::EditBill {
+        draft: DraftId::new(draft),
+        edit: Box::new(alm_core::confirmation::BillEdit {
+            revision,
+            customer: DraftCustomer::Selected {
+                id: DraftCustomerId::new(w.customer.0.clone()),
+                name: w.customer.1.clone(),
+            },
+            date: day(),
+            mode: alm_core::confirmation::PaymentMode::Cash,
+            paid: money(0),
+            loading_rate: money(149),
+            lines,
+            crates,
+            note: None,
+        }),
+    }
+}
+
+/// `(line, lot pieces)` in the order the bill took them.
+fn taken(sale: &alm_core::projection::book::BookSale) -> Vec<(u64, u32)> {
+    let taken = sale.allocations.iter();
+    taken.map(|x| (x.line, x.piece_qty)).collect()
+}
+
+/// DEC-044: half a packet out of two lots, its amount and its loading rounded once each; then
+/// edited, cancelled and restored, always in whole pieces; one that splits a piece is refused.
+pub fn part_packet_over_two_lots<A: SalesAuthority>(a: &mut A) {
+    use alm_core::confirmation::EditedLine;
+    let w = part_stock(a);
+    let half = |draft: u64, quantity: &str, price: i64| {
+        part_sale(&w, draft, vec![(part_line(BOX, quantity), price)], vec![])
+    };
+    let outcome = exercise(
+        a,
+        "part-sale",
+        &half(301, "0.5", 10_001),
+        &half(301, "0.75", 10_001),
+        Some(&half(302, "0.5", 10_002)),
+        Some(&half(303, "0.01", 10_001)),
+        |s| sale_of(s, 301).is_some() && pieces(s, BOX) == (42, vec![0, 42]),
+    );
+    // ₹50.005 → ₹50.01 and ₹0.745 → ₹0.75; no whole packet.
+    assert!(
+        matches!(outcome, Outcome::Sale(r) if r.total == money(5_076) && r.quantity == 0),
+        "{outcome:?}"
+    );
+    let (_, s) = state(a);
+    let sold = book_sale(&s, 301);
+    assert_eq!(sold.lines[0].quantity, q("0.5"));
+    assert_eq!(taken(&sold), [(0, 6), (0, 6)]);
+    assert_eq!(sold.cost, Some(money(6 * 200 + 6 * 300)));
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    let book = manager.manager.unwrap().book;
+    let seen = book.sales.iter().find(|x| x.draft == DraftId::new(301));
+    let seen = seen.unwrap();
+    assert_eq!((seen.lines[0].quantity, seen.cost), (q("0.5"), None));
+
+    let five = |quantity: &str| vec![(part_line(FIVE, quantity), 5_500)];
+    refused(
+        a,
+        "sale",
+        &part_sale(&w, 304, five("0.5"), vec![]),
+        SPLIT_FIVE,
+    );
+    let piece = part_line(BOX, "1.5").with_unit(alm_core::SaleUnit::Piece);
+    let piece = piece.with_rate(Some(money(500)));
+    let piece = part_sale(&w, 304, vec![(piece, 500)], vec![]);
+    refused(a, "piece", &piece, PART_PIECE);
+
+    let kept = |quantity: &str| EditedLine {
+        keep: Some(0),
+        line: part_line(BOX, quantity),
+        price: money(10_001),
+    };
+    let added = |quantity: &str| EditedLine {
+        keep: None,
+        line: part_line(FIVE, quantity),
+        price: money(5_500),
+    };
+    let edit = |lines| part_edit(&w, 301, 0, lines, vec![]);
+    refused(a, "edit-kept", &edit(vec![kept("0.01")]), SPLIT_BOX);
+    refused(
+        a,
+        "edit-added",
+        &edit(vec![kept("0.5"), added("0.5")]),
+        SPLIT_FIVE,
+    );
+    // Beyond the stock too (DEC-041): one piece of the five-piece packet, short.
+    let edited = edit(vec![kept("0.75"), added("0.2")]);
+    let outcome = a.submit(Role::Manager, &req("part-sale", "edit"), &edited);
+    // ₹75.0075, ₹11, and 0.95 packets at ₹1.49.
+    assert!(
+        matches!(outcome, Ok(Outcome::Sale(r)) if r.total == money(7_501 + 1_100 + 142)),
+        "{outcome:?}"
+    );
+    let (_, s) = state(a);
+    let edited = book_sale(&s, 301);
+    assert_eq!(pieces(&s, BOX), (36, vec![0, 36]));
+    assert_eq!(pieces(&s, FIVE).0, -1);
+    assert_eq!(edited.lines[0].quantity, q("0.75"));
+    assert_eq!(edited.lines[1].quantity, q("0.2"));
+
+    let cancel = Intent::CancelSale {
+        draft: DraftId::new(301),
+        reason: None,
+    };
+    setup(a, "part-sale", "cancel", &cancel);
+    assert_eq!(pieces(&state(a).1, BOX), (54, vec![6, 48]));
+    assert_eq!(pieces(&state(a).1, FIVE).0, 0);
+    let restore = Intent::RestoreSale {
+        draft: DraftId::new(301),
+    };
+    setup(a, "part-sale", "restore", &restore);
+    let (_, s) = state(a);
+    let restored = book_sale(&s, 301);
+    assert_eq!(pieces(&s, BOX), (36, vec![0, 36]));
+    assert_eq!(pieces(&s, FIVE).0, -1);
+    assert_eq!((restored.total, restored.cost), (edited.total, edited.cost));
+    assert_eq!(restored.lines, edited.lines);
+}
+
+/// DEC-044: half a crate takes half of each thing in it, a repeated product line by line, and is
+/// refused when one of them would be split; a saved crate holds part packets the same way.
+pub fn part_crates<A: SalesAuthority>(a: &mut A) {
+    use alm_core::SaleUnit::{Case, Piece};
+    use alm_core::confirmation::EditedCrate;
+    let w = part_stock(a);
+    let contents = [
+        (BOX, "1", Case),
+        (FIVE, "2", Case),
+        (BOX, "0.5", Case),
+        (BOX, "6", Piece),
+    ];
+    let bill =
+        |draft: u64, crates: &str| part_sale(&w, draft, vec![], vec![part_row(crates, &contents)]);
+    let outcome = exercise(
+        a,
+        "part-crate",
+        &bill(311, "0.5"),
+        &bill(311, "1"),
+        None,
+        Some(&bill(312, "0.25")),
+        |s| sale_of(s, 311).is_some() && pieces(s, BOX) == (33, vec![0, 33]),
+    );
+    // Half of ₹201.01 → ₹100.51; ½ + 1 + ¼ + ⅛ packets at ₹1.49 → ₹2.79.
+    assert!(
+        matches!(outcome, Outcome::Sale(r) if r.total == money(10_330) && r.quantity == 1),
+        "{outcome:?}"
+    );
+    let (_, s) = state(a);
+    let sold = book_sale(&s, 311);
+    assert_eq!(sold.crate_rows[0].quantity, q("0.5"));
+    assert_eq!(sold.crate_rows[0].components[2], (BOX, q("0.5"), false));
+    assert_eq!(taken(&sold), [(0, 6), (0, 6), (2, 6), (3, 3)]);
+    assert_eq!(pieces(&s, FIVE).0, -5);
+
+    let split = [(BOX, "1", Case), (FIVE, "1", Case)];
+    let split = part_sale(
+        &w,
+        312,
+        vec![(part_line(BOX, "0.5"), 10_001)],
+        vec![part_row("0.5", &split)],
+    );
+    refused(a, "crate", &split, SPLIT_FIVE);
+    let half_piece = part_row("2", &[(BOX, "0.5", Piece)]);
+    let half_piece = part_sale(&w, 312, vec![], vec![half_piece]);
+    refused(a, "crate-piece", &half_piece, PART_PIECE);
+    let more = |quantity: &str| {
+        let row = EditedCrate {
+            keep: Some(0),
+            row: part_row(quantity, &contents),
+        };
+        part_edit(&w, 311, 0, vec![], vec![row])
+    };
+    refused(a, "crate-edit", &more("0.25"), SPLIT_FIVE);
+    setup(a, "part-crate", "edit", &more("1.5"));
+    let (_, s) = state(a);
+    // 63 pieces of the box: nine beyond the stock.
+    assert_eq!(pieces(&s, BOX), (-9, vec![0, 0]));
+    assert_eq!(sale_of(&s, 311).unwrap().total, money(30_152 + 838));
+
+    let saved = |cases: &str| {
+        Intent::SaveCrate(CrateTerms {
+            id: None,
+            name: "Conformance Half".into(),
+            price: money(12_001),
+            components: vec![(BOX, q(cases), false), (BOX, q("6"), true)],
+        })
+    };
+    refused(a, "saved", &saved("0.01"), SPLIT_BOX);
+    let template = created(setup(a, "part-crate", "save", &saved("0.5")));
+    let sell = |draft: u64, crates: &str| {
+        Intent::SellCrate(alm_sync::CrateSale {
+            draft: DraftId::new(draft),
+            template,
+            quantity: q(crates),
+            customer: w.customer.clone(),
+            date: day(),
+            paid: money(0),
+            rate: money(12_001),
+            components: vec![(BOX, q("0.5"), false), (BOX, q("6"), true)],
+            mode: alm_core::confirmation::PaymentMode::Cash,
+            note: String::new(),
+        })
+    };
+    refused(a, "saved-sale", &sell(313, "0.25"), SPLIT_BOX);
+    let outcome = a.submit(Role::Manager, &req("part-crate", "sell"), &sell(313, "0.5"));
+    assert!(
+        matches!(outcome, Ok(Outcome::Sale(r)) if r.total == money(6_001)),
+        "{outcome:?}"
+    );
+    assert_eq!(pieces(&state(a).1, BOX).0, -18);
+
+    // The edit an earlier app left waiting names whole crates only.
+    let waiting = |draft: u64, crates: u32| Intent::EditSale {
+        draft: DraftId::new(draft),
+        lines: vec![(crates, 20_101)],
+    };
+    setup(a, "part-crate", "waiting", &waiting(311, 1));
+    let (_, s) = state(a);
+    assert_eq!(pieces(&s, BOX).0, 3, "42 pieces of the box instead of 63");
+    assert_eq!(sale_of(&s, 311).unwrap().total, money(20_101 + 559));
+    let thin = part_row("2", &[(FIVE, "0.1", Case)]);
+    let thin = part_sale(&w, 314, vec![], vec![thin]);
+    setup(a, "part-crate", "thin", &thin);
+    refused(a, "crate-waiting", &waiting(314, 1), SPLIT_FIVE);
+}
+
+/// Godown rows have no pack: cases are kept as typed, and a rename adds them exactly.
+pub fn part_godown<A: SalesAuthority>(a: &mut A) {
+    let row = |item: &str, cases: &str| Intent::SaveGodown {
+        item: item.into(),
+        cases: cases.into(),
+        note: String::new(),
+    };
+    let cases = |s: &ProjectionSnapshot, item: &str| {
+        s.godown.iter().find(|g| g.item == item).map(|g| g.cases)
+    };
+    part_products(a);
+    exercise(
+        a,
+        "part-godown",
+        &row("Conformance Box", "2.25"),
+        &row("Conformance Box", "2.5"),
+        None,
+        Some(&row("Conformance Box", "")),
+        |s| cases(s, "Conformance Box") == Some(q("2.25")),
+    );
+    for bad in ["1.0005", "-1", "1e2", "0,5", "."] {
+        refused(
+            a,
+            &format!("godown-{}", bad.len()),
+            &row("Conformance Box", bad),
+            "Enter quantity (cases)",
+        );
+    }
+    setup(a, "part-godown", "other", &row("Conformance Crated", ".5"));
+    let renamed = Intent::SaveProduct(ProductTerms {
+        reviewed: Some((money(3_000), money(10_001))),
+        ..product(BOX, false, "Conformance Crated", 10_001)
+    });
+    setup(a, "part-godown", "rename", &renamed);
+    let (_, s) = state(a);
+    assert_eq!(cases(&s, "Conformance Crated"), Some(q("2.75")));
+    assert_eq!(cases(&s, "Conformance Box"), None);
+}
+
+/// DEC-044 on a GST invoice, which moves no stock: a part case is kept as typed with its amount
+/// to the paisa, whatever its pack; a part piece is refused.
+pub fn part_gst<A: SalesAuthority>(a: &mut A) {
+    let number = a
+        .allocate_gst_number(Role::Owner, &gst_bill_key(61))
+        .unwrap();
+    let bill = |unit: GstUnit, quantity: &str, amount: i64| {
+        let text = gst_bill_priced(61, number, "Part Buyer", 1_001);
+        let mut bill = GstBill::from_record_text(&text).unwrap();
+        let line = &mut bill.lines[0];
+        (line.unit, line.quantity, line.amount) = (unit, q(quantity), money(amount));
+        Intent::SaveReviewedGstBill {
+            bill: bill.to_record_text().unwrap(),
+            previous: None,
+        }
+    };
+    for (tag, unit, quantity, amount, words) in [
+        (
+            "piece",
+            GstUnit::Piece,
+            "1.5",
+            1_502,
+            "A quantity of pieces must be a whole number",
+        ),
+        ("none", GstUnit::Case, "0", 0, ""),
+    ] {
+        refused_gst(a, tag, &bill(unit, quantity, amount), words);
+    }
+    // 0.5 × ₹10.01 is ₹5.005, half up.
+    setup(a, "part-gst", "save", &bill(GstUnit::Case, "0.5", 501));
+    let (_, s) = state(a);
+    let saved = &s.owner.as_ref().unwrap().book.gst_bills;
+    let line = &saved.iter().find(|bill| bill.id.0 == 61).unwrap().lines[0];
+    assert_eq!((line.quantity, line.amount), (q("0.5"), money(501)));
+}
+
+fn refused_gst<A: SalesAuthority>(a: &mut A, tag: &str, intent: &Intent, words: &str) {
+    let before = state(a);
+    let result = a.submit(Role::Owner, &req("part-gst-refused", tag), intent);
+    match words {
+        "" => assert!(result.is_err(), "{tag}: {result:?}"),
+        _ => assert!(
+            matches!(&result, Err(AuthorityError::Rejected(why)) if why.ends_with(words)),
+            "{tag}: {result:?}"
+        ),
+    }
+    assert_eq!(state(a), before, "{tag}: a refusal left an effect");
+}
+
 /// One `#[test]` per case for an authority built by `$make`.
 #[macro_export]
 macro_rules! conformance_tests {
@@ -4193,7 +4845,7 @@ macro_rules! conformance_tests {
             close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown, delete_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
-            selling_more_than_stock
+            selling_more_than_stock, part_purchase_orders, part_packet_over_two_lots, part_crates, part_godown, part_gst
         );
     };
     ($make:expr; $mode:tt; $($case:ident),+ $(,)?) => {
@@ -4218,6 +4870,7 @@ macro_rules! legacy_conformance_tests {
         $crate::legacy_conformance_tests!(@case $make; legacy_import_old_map; import_legacy_old_map_refused; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_resolution; resolve_legacy_quarantine; [$($mode)?]);
         $crate::legacy_conformance_tests!(@case $make; legacy_import_below_zero; import_legacy_below_zero; [$($mode)?]);
+        $crate::legacy_conformance_tests!(@case $make; legacy_import_parts; import_legacy_parts; [$($mode)?]);
     };
     (@case $make:expr; $name:ident; $case:ident; [$($mode:meta)?]) => {
         #[test]

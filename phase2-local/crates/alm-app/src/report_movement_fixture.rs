@@ -104,7 +104,7 @@ pub(super) fn movement_fixture() -> ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: "Synthetic Lime".into(),
                     product_id: Some(ProductId::new(1)),
-                    ordered: NonZeroU32::MIN,
+                    ordered: 1.into(),
                     rate: Money::from_minor_units(300),
                 }],
             },
@@ -117,7 +117,7 @@ pub(super) fn movement_fixture() -> ConfirmationFixture {
             date: Some(date(4, 30)),
             today: date(4, 30),
             lines: &[ReceiveLine {
-                quantity: 1,
+                quantity: 1.into(),
                 rate: Money::from_minor_units(300),
             }],
         })

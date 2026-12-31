@@ -1,7 +1,7 @@
 //! The simulation's catalog, purchasing, stock, opening, godown and GST commands: each runs
 //! the same core rule the screens used to call directly, on the state copy `commit` rolls back.
-use alm_core::Role;
 use alm_core::confirmation::{GstBill, PurchaseOrderId, PurchaseSupplierId};
+use alm_core::{Quantity, Role};
 
 use super::{State, rejected};
 use crate::{AuthorityError, Intent, Outcome};
@@ -43,7 +43,7 @@ fn supplier_id(state: &State, index: u64) -> Result<PurchaseSupplierId, Authorit
 fn check_remaining(
     state: &State,
     id: PurchaseOrderId,
-    remaining: &[u32],
+    remaining: &[Quantity],
 ) -> Result<(), AuthorityError> {
     let order = state
         .fixture
@@ -52,7 +52,7 @@ fn check_remaining(
         .iter()
         .find(|order| order.id == id)
         .ok_or_else(|| said("Purchase order not found"))?;
-    let current: Vec<u32> = order
+    let current: Vec<Quantity> = order
         .items
         .iter()
         .map(alm_core::confirmation::SavedPurchaseLine::remaining)

@@ -1,10 +1,8 @@
 //! Products, supplier quotes and purchase orders.
-use std::num::NonZeroU32;
-
 use alm_core::ProductId;
 use alm_core::confirmation::{
-    ProductText, PurchaseDraft, PurchaseLine, PurchaseSupplier, ReceiveLine, ReceiveRequest,
-    SupplierContact, SupplierContactError, SupplierPriceEdit,
+    ConfirmationFixture, ProductText, PurchaseDraft, PurchaseError, PurchaseLine, PurchaseSupplier,
+    ReceiveLine, ReceiveRequest, SupplierContact, SupplierContactError, SupplierPriceEdit,
 };
 
 use super::{ROLE, State, check_remaining, index, order_id, rejected, said, supplier_id};
@@ -135,29 +133,21 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             let id = state
                 .fixture
                 .save_purchase_order(ROLE, &draft)
-                .map_err(|e| said(e.to_string()))?;
+                .map_err(|e| order_refusal(&state.fixture, e))?;
             Ok(Outcome::Created(index(id.index())?))
         }
         Intent::DeletePurchaseOrder { po, edits } => {
             let id = order_id(state, *po)?;
-            match state.fixture.delete_purchase_order(ROLE, id, *edits) {
-                Ok(()) => Ok(Outcome::Done),
-                Err(alm_core::confirmation::PurchaseError::StaleOrder) => {
-                    Err(AuthorityError::StaleReview)
-                }
-                Err(e) => Err(said(e.to_string())),
-            }
+            (state.fixture.delete_purchase_order(ROLE, id, *edits))
+                .map(|()| Outcome::Done)
+                .map_err(|e| order_refusal(&state.fixture, e))
         }
         Intent::EditPurchaseOrder { po, edits, terms } => {
             let draft = purchase_draft(state, terms)?;
             let id = order_id(state, *po)?;
-            match state.fixture.edit_purchase_order(ROLE, id, *edits, &draft) {
-                Ok(()) => Ok(Outcome::Done),
-                Err(alm_core::confirmation::PurchaseError::StaleOrder) => {
-                    Err(AuthorityError::StaleReview)
-                }
-                Err(e) => Err(said(e.to_string())),
-            }
+            (state.fixture.edit_purchase_order(ROLE, id, *edits, &draft))
+                .map(|()| Outcome::Done)
+                .map_err(|e| order_refusal(&state.fixture, e))
         }
         Intent::ReceivePurchaseOrder {
             po,
@@ -184,7 +174,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                     today: *today,
                     lines: &lines,
                 })
-                .map_err(|e| said(e.to_string()))?;
+                .map_err(|e| order_refusal(&state.fixture, e))?;
             match result.warning() {
                 Some(warning) => Err(said(warning)),
                 None => Ok(Outcome::Done),
@@ -215,7 +205,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                     today: *today,
                     lines: &lines,
                 })
-                .map_err(|e| said(e.to_string()))?;
+                .map_err(|e| order_refusal(&state.fixture, e))?;
             match result.warning() {
                 Some(warning) => Err(said(warning)),
                 None => Ok(Outcome::Done),
@@ -231,6 +221,17 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
             Ok(Outcome::Done)
         }
         _ => Err(AuthorityError::Invalid),
+    }
+}
+
+/// The same words as the SQL authority's purchase functions.
+fn order_refusal(fixture: &ConfirmationFixture, error: PurchaseError) -> AuthorityError {
+    match error {
+        PurchaseError::StaleOrder => AuthorityError::StaleReview,
+        PurchaseError::Quantity(split) => fixture
+            .quantity_refusal(split)
+            .map_or_else(|| said(error.to_string()), said),
+        error => said(error.to_string()),
     }
 }
 
@@ -262,7 +263,7 @@ fn purchase_draft(
             Ok(PurchaseLine {
                 item: line.item.clone(),
                 product_id: line.product.map(ProductId::new),
-                ordered: NonZeroU32::new(line.ordered).ok_or(AuthorityError::Invalid)?,
+                ordered: line.ordered.positive().ok_or(AuthorityError::Invalid)?,
                 rate: line.rate,
             })
         })

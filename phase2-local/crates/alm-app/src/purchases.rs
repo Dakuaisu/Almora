@@ -2,9 +2,9 @@
 //! Close Remaining, and Delete's question. One is open at a time, over Purchases.
 use std::collections::HashMap;
 
-use alm_core::Role;
 use alm_core::confirmation::{PurchaseOrderId, ReceiveLine};
 use alm_core::permissions::Capability;
+use alm_core::{Quantity, Role};
 use alm_sync::{Intent, Outcome};
 
 use crate::ipc::State;
@@ -22,7 +22,7 @@ const NOT_OPEN: &str = "Receive Goods is closed — nothing was saved. Open it a
 pub struct Receiving {
     pub id: PurchaseOrderId,
     pub edits: u64,
-    pub remaining: Vec<u32>,
+    pub remaining: Vec<Quantity>,
     pub date: String,
     /// `(Receive now, Rate ₹)` of each line.
     pub rows: Vec<(String, String)>,
@@ -139,6 +139,10 @@ impl Trial {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
+        let cases: Vec<_> = lines.iter().map(|line| line.quantity).collect();
+        self.posted
+            .check_receipt(id, &cases)
+            .map_err(|error| crate::refusals::purchase(&self.posted, error))?;
         let remaining = open.remaining;
         let (intent, said) = match role {
             Role::Owner => (
@@ -156,7 +160,7 @@ impl Trial {
                     po,
                     date,
                     today,
-                    lines: lines.iter().map(|l| l.quantity).collect(),
+                    lines: cases,
                     remaining,
                 },
                 "Goods received ✓ stock updated",

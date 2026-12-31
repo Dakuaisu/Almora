@@ -33,7 +33,7 @@ fn order(shop: &mut ConfirmationFixture, rate: i64) -> PurchaseOrderId {
     let line = PurchaseLine {
         item: "Synthetic Lime".into(),
         product_id: Some(LIME),
-        ordered: NonZeroU32::new(30).unwrap(),
+        ordered: 30.into(),
         rate: Money::from_minor_units(rate),
     };
     let draft = PurchaseDraft {
@@ -50,7 +50,7 @@ fn order(shop: &mut ConfirmationFixture, rate: i64) -> PurchaseOrderId {
 
 fn receive(shop: &mut ConfirmationFixture, id: PurchaseOrderId, quantity: u32, rate: i64) {
     let lines = [ReceiveLine {
-        quantity,
+        quantity: quantity.into(),
         rate: Money::from_minor_units(rate),
     }];
     let request = ReceiveRequest {
@@ -283,7 +283,7 @@ fn new_product_received(shop: &mut ConfirmationFixture, new: ProductId) -> Purch
         items: vec![PurchaseLine {
             item,
             product_id: Some(new),
-            ordered: NonZeroU32::new(10).unwrap(),
+            ordered: 10.into(),
             rate: Money::from_minor_units(6_500),
         }],
     };

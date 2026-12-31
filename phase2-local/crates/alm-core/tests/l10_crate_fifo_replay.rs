@@ -66,7 +66,7 @@ fn received_layers() -> ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: qty(8),
+                    ordered: 8.into(),
                     rate: money(300),
                 }],
             },
@@ -80,7 +80,7 @@ fn received_layers() -> ConfirmationFixture {
                 date: Some(feb(day)),
                 today: feb(12),
                 lines: &[ReceiveLine {
-                    quantity,
+                    quantity: quantity.into(),
                     rate: money(rate)
                 }]
             }),
@@ -114,7 +114,7 @@ fn docket(fixture: &mut ConfirmationFixture, components: [CrateComponent; 2]) {
     fixture.register_draft(draft).unwrap();
 }
 
-const fn component(count: u32, unit: SaleUnit) -> CrateComponent {
+fn component(count: u32, unit: SaleUnit) -> CrateComponent {
     CrateComponent::new(PRODUCT, qty(count), unit)
 }
 

@@ -8,7 +8,7 @@ mod text;
 
 use alm_core::confirmation::PaymentMode;
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
-use alm_core::{BillDate, DraftId, Money, ProvisionalDraft};
+use alm_core::{BillDate, DraftId, Money, ProvisionalDraft, Quantity};
 
 /// A reviewed sale: the saved draft, the confirmed date and payment, and the unit price of
 /// every line as reviewed. The authority rejects it as stale if any price changed. A line sold
@@ -111,8 +111,8 @@ pub enum Intent {
         po: u64,
         date: Option<BillDate>,
         today: BillDate,
-        lines: Vec<(u32, Money)>,
-        remaining: Vec<u32>,
+        lines: Vec<(Quantity, Money)>,
+        remaining: Vec<Quantity>,
     },
     /// Receives quantities only (DEC-034: a Manager's receiving): each line at the order's own
     /// rate, with each line's remaining quantity as reviewed.
@@ -120,13 +120,13 @@ pub enum Intent {
         po: u64,
         date: Option<BillDate>,
         today: BillDate,
-        lines: Vec<u32>,
-        remaining: Vec<u32>,
+        lines: Vec<Quantity>,
+        remaining: Vec<Quantity>,
     },
     /// "Close remaining", with each line's remaining quantity as reviewed.
     ClosePurchaseOrder {
         po: u64,
-        remaining: Vec<u32>,
+        remaining: Vec<Quantity>,
     },
     SaveCrate(CrateTerms),
     DeleteCrate {
@@ -282,7 +282,7 @@ pub struct ProductTerms {
 pub struct PurchaseLineTerms {
     pub item: String,
     pub product: Option<u64>,
-    pub ordered: u32,
+    pub ordered: Quantity,
     pub rate: Money,
 }
 
@@ -301,7 +301,7 @@ pub struct CrateTerms {
     pub name: String,
     pub price: Money,
     /// `(product, quantity, piece)`.
-    pub components: Vec<(u64, u32, bool)>,
+    pub components: Vec<(u64, Quantity, bool)>,
 }
 
 /// A crate sale: `quantity` crates of saved template `template` for a directory customer, with
@@ -310,13 +310,13 @@ pub struct CrateTerms {
 pub struct CrateSale {
     pub draft: DraftId,
     pub template: u64,
-    pub quantity: u32,
+    pub quantity: Quantity,
     /// `(directory ID, name)`.
     pub customer: (String, String),
     pub date: BillDate,
     pub paid: Money,
     pub rate: Money,
-    pub components: Vec<(u64, u32, bool)>,
+    pub components: Vec<(u64, Quantity, bool)>,
     /// The bill's Payment Mode (DEC-040); a request from before it is a cash bill.
     pub mode: PaymentMode,
     /// The bill's note; blank in a request from before it.

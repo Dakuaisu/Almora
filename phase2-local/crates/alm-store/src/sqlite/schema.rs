@@ -1,5 +1,58 @@
-// IDs use canonical decimal text because SQLite integers are signed 64-bit.
-pub(super) const DRAFT_TABLES: &str = "
+use rusqlite::Transaction;
+
+pub(super) fn draft_tables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    with_part_quantities(
+        tx,
+        DRAFT_TABLES,
+        &[
+            (
+                "provisional_draft_lines",
+                "quantity TEXT",
+                "draft_id, position, product_id, quantity",
+            ),
+            (
+                "provisional_draft_crates",
+                "0-9,;.-",
+                "draft_id, definition",
+            ),
+        ],
+    )
+}
+
+/// Creates `tables`. A file from before part quantities (DEC-044) has a line's quantity in a
+/// column, and a crate's in a check, that no part fits: the rows of each table in `held` (its
+/// name, what its definition holds now, its columns) move into the new one as they are, a whole
+/// number as its text. A table the file never had is only created.
+pub(super) fn with_part_quantities(
+    tx: &Transaction<'_>,
+    tables: &str,
+    held: &[(&str, &str, &str)],
+) -> rusqlite::Result<()> {
+    let mut older = Vec::new();
+    for (table, now, columns) in held {
+        let is_older: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?1 AND instr(sql, ?2) = 0)",
+            [table, now],
+            |row| row.get(0),
+        )?;
+        if is_older {
+            tx.execute_batch(&format!("ALTER TABLE {table} RENAME TO whole_{table}"))?;
+            older.push((table, columns));
+        }
+    }
+    tx.execute_batch(tables)?;
+    for (table, columns) in older {
+        tx.execute_batch(&format!(
+            "INSERT INTO {table} ({columns}) SELECT {columns} FROM whole_{table};
+             DROP TABLE whole_{table};"
+        ))?;
+    }
+    Ok(())
+}
+
+// IDs use canonical decimal text because SQLite integers are signed 64-bit; a quantity is the
+// text a person entered, because a part one is no integer.
+const DRAFT_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS provisional_drafts (
     id TEXT PRIMARY KEY NOT NULL CHECK (
         length(id) BETWEEN 1 AND 20 AND instr(id, char(0)) = 0
@@ -16,7 +69,10 @@ CREATE TABLE IF NOT EXISTS provisional_draft_lines (
         AND (product_id = '0' OR product_id NOT GLOB '0*')
         AND (length(product_id) < 20 OR product_id <= '18446744073709551615')
     ),
-    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 4294967295),
+    quantity TEXT NOT NULL CHECK (
+        length(quantity) BETWEEN 1 AND 20 AND instr(quantity, char(0)) = 0
+        AND quantity NOT GLOB '*[^0-9.-]*'
+    ),
     PRIMARY KEY (draft_id, position)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS provisional_draft_customers (
@@ -30,7 +86,7 @@ CREATE TABLE IF NOT EXISTS provisional_draft_crates (
     draft_id TEXT PRIMARY KEY NOT NULL REFERENCES provisional_drafts(id),
     definition TEXT NOT NULL CHECK (
         length(definition) > 0 AND instr(definition, char(0)) = 0
-        AND definition NOT GLOB '*[^0-9,;]*'
+        AND definition NOT GLOB '*[^0-9,;.-]*'
     )
 ) STRICT;
 CREATE TABLE IF NOT EXISTS provisional_draft_dates (

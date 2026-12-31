@@ -3,6 +3,8 @@ use std::num::NonZeroU32;
 use crate::{DraftLine, ProductId, SaleUnit};
 
 use super::PacketRatio;
+use crate::confirmation::PieceDemand;
+
 use super::{
     CheckoutAmounts, CheckoutTerms, ConfirmationError, ConfirmationFixture, DraftId, Money,
     ProposedPayment, Review,
@@ -52,20 +54,17 @@ impl Review {
             .flat_map(|row| row.components().iter().map(move |c| (row, c)))
             .zip(packs)
             .map(|((row, component), pack)| {
-                let quantity =
-                    u64::from(component.quantity.get()) * u64::from(row.quantity().get());
-                let divisor = match component.unit {
-                    SaleUnit::Piece => u64::from(pack.get()),
-                    SaleUnit::Case => 1,
-                };
-                if !quantity.is_multiple_of(divisor) {
+                let demand = PieceDemand::in_crates(
+                    component.product,
+                    row.quantity(),
+                    component.quantity,
+                    component.unit,
+                    *pack,
+                )?;
+                if demand.loose_pieces() != 0 {
                     return Err(ConfirmationError::InvalidAmount);
                 }
-                let packets = u32::try_from(quantity / divisor)
-                    .ok()
-                    .and_then(NonZeroU32::new)
-                    .ok_or(ConfirmationError::Overflow)?;
-                Ok(DraftLine::new(component.product, packets))
+                Ok(DraftLine::new(component.product, demand.whole_packets()))
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
@@ -109,20 +108,19 @@ impl Review {
             })
             .zip(packs)
         {
-            let numerator = u128::from(row.quantity().get()) * u128::from(component.quantity.get());
-            let denominator = match component.unit {
-                SaleUnit::Piece => pack.get(),
-                SaleUnit::Case => 1,
-            };
-            packets = packets.add(PacketRatio::new(numerator, u128::from(denominator)))?;
+            let pieces_of = (component.unit == SaleUnit::Piece).then_some(*pack);
+            packets = packets.add(PacketRatio::of(
+                row.quantity(),
+                component.quantity,
+                pieces_of,
+            )?)?;
         }
         let mut subtotal = 0_i64;
         for (index, row) in self.draft.crate_rows().iter().enumerate() {
-            subtotal = self
-                .crate_rate(index)?
-                .minor_units()
-                .checked_mul(i64::from(row.quantity().get()))
-                .and_then(|amount| subtotal.checked_add(amount))
+            subtotal = row
+                .quantity()
+                .amount(self.crate_rate(index)?)
+                .and_then(|amount| subtotal.checked_add(amount.minor_units()))
                 .ok_or(ConfirmationError::Overflow)?;
         }
         Ok((packets, subtotal))
@@ -144,7 +142,8 @@ impl ConfirmationFixture {
     }
 
     /// Each crate row's rate (its copied rate, else the authority's crate rate) and every
-    /// component's pack, crate rows in order; both empty without crate rows.
+    /// component's pack, crate rows in order; both empty without crate rows. Refuses crates that
+    /// would split a piece of any product in them (DEC-044).
     pub(in crate::confirmation) fn crate_terms(
         &self,
         draft: &crate::ProvisionalDraft,
@@ -153,12 +152,19 @@ impl ConfirmationFixture {
         let mut packs = Vec::new();
         for row in draft.crate_rows() {
             rates.push(
-                row.rate()
-                    .or(self.crate_rate)
+                self.crate_row_rate(row)
                     .ok_or(ConfirmationError::InvalidDraft)?,
             );
             for component in row.components() {
-                packs.push(self.component_pack(component.product, component.unit)?);
+                let pack = self.component_pack(component.product, component.unit)?;
+                PieceDemand::in_crates(
+                    component.product,
+                    row.quantity(),
+                    component.quantity,
+                    component.unit,
+                    pack,
+                )?;
+                packs.push(pack);
             }
         }
         Ok((rates, packs))
@@ -192,6 +198,11 @@ impl ConfirmationFixture {
             crate_packs: Some(packs),
             line_packs: None,
         })
+    }
+
+    /// The rate a crate row is billed at: its own, else the authority's crate rate.
+    pub fn crate_row_rate(&self, row: &crate::CrateRow) -> Option<Money> {
+        row.rate().or(self.crate_rate)
     }
 
     /// New Bill's crate line totals before posting: crates times the rate, and the authority's

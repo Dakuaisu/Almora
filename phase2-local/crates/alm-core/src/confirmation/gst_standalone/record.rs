@@ -4,11 +4,11 @@ use serde::Deserialize;
 
 use super::{
     GstBill, GstBillDraft, GstBillError, GstBillId, GstBillInvoice, GstBillLine, GstBillNumber,
-    GstBillTotals, GstUnit, amount, totals, validate_references,
+    GstBillTotals, GstUnit, amount, check_unit, totals, validate_references,
 };
 use crate::confirmation::GstJurisdiction;
 use crate::synthetic_read_model::{date, money};
-use crate::{BillDate, Money, ProductId};
+use crate::{BillDate, Money, ProductId, Quantity};
 
 pub(super) const DEFAULT_STATE: &str = "Uttar Pradesh";
 pub(super) const DEFAULT_STATE_CODE: &str = "09";
@@ -86,11 +86,11 @@ impl GstBill {
             .lines
             .iter()
             .filter_map(|line| {
-                let quantity = NonZeroU32::new(line.quantity)?;
+                let quantity = line.quantity.positive()?;
                 if line.item.is_empty() {
                     return None;
                 }
-                let value = amount(line.inclusive_rate, quantity.get());
+                let value = amount(line.inclusive_rate, quantity);
                 Some(value.map(|value| GstBillLine {
                     item: line.item.to_owned(),
                     product: line.product.or_else(|| product_named(line.item)),
@@ -177,12 +177,19 @@ impl GstBill {
             return Err(GstBillError::MissingCustomer);
         }
         validate_references(self.gstin.as_deref(), self.eway_number.as_deref())?;
+        self.check_units()?;
         for line in &self.lines {
-            if amount(line.inclusive_rate, line.quantity.get())? != line.amount.minor_units() {
+            if amount(line.inclusive_rate, line.quantity)? != line.amount.minor_units() {
                 return Err(GstBillError::InvalidAmount);
             }
         }
         self.totals().map(|_| ())
+    }
+
+    fn check_units(&self) -> Result<(), GstBillError> {
+        self.lines
+            .iter()
+            .try_for_each(|line| check_unit(line.unit, line.quantity))
     }
 
     /// Invoice data with the keyword `gstInfo` HSN guess for blank line HSNs.
@@ -199,6 +206,7 @@ impl GstBill {
         &self,
         fallback_hsn: impl Fn(&str) -> String,
     ) -> Result<GstBillInvoice, GstBillError> {
+        self.check_units()?;
         let invoice = GstBillInvoice {
             record: self.clone(),
             totals: self.totals_against(DEFAULT_STATE_CODE)?,
@@ -349,7 +357,8 @@ pub(super) struct ArchivedLine {
     hsn: String,
     #[serde(default)]
     unit: GstUnit,
-    quantity: NonZeroU32,
+    #[serde(deserialize_with = "crate::quantity::positive")]
+    quantity: Quantity,
     #[serde(with = "money")]
     inclusive_rate: Money,
     gst_basis_points: u32,

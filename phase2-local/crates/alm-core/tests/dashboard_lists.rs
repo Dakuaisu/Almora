@@ -102,7 +102,7 @@ fn with_six(shop: &mut ConfirmationFixture) {
                 items: vec![PurchaseLine {
                     item: "Synthetic Six Pack".into(),
                     product_id: Some(SIX),
-                    ordered: n(5),
+                    ordered: 5.into(),
                     rate: rs(3_100),
                 }],
             },
@@ -114,7 +114,7 @@ fn with_six(shop: &mut ConfirmationFixture) {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: 5,
+            quantity: 5.into(),
             rate: rs(3_100),
         }],
     })
@@ -138,7 +138,7 @@ fn profit_rows(shop: &ConfirmationFixture) -> Vec<(String, bool, u64, i64, i64, 
             (
                 row.name.clone(),
                 row.is_crate,
-                row.quantity,
+                u64::from(row.quantity.whole().unwrap()),
                 row.revenue.minor_units(),
                 row.cost.minor_units(),
                 row.profit.minor_units(),

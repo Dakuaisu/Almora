@@ -2,11 +2,9 @@
 //! Owner adds a saved crate template as a line beside the bill's items, changes its crates or
 //! removes it. A bill of one crate row and no items posts through the authority's crate-sale
 //! command; any other bill with crate rows goes through the sale command.
-use std::num::NonZeroU32;
-
 use crate::ipc::State;
 use alm_core::confirmation::ConfirmationFixture;
-use alm_core::{CrateRow, DraftCustomer, DraftId, Money, ProvisionalDraft, Role};
+use alm_core::{CrateRow, DraftCustomer, DraftId, Money, ProvisionalDraft, Quantity, Role};
 use alm_sync::{AuthorityError, CrateSale, Intent, Outcome};
 
 use super::quantity;
@@ -73,7 +71,7 @@ impl Trial {
     pub(crate) fn bill_crate_add(
         &mut self,
         template: u64,
-        crates: NonZeroU32,
+        crates: impl Into<Quantity>,
     ) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::NewBill)?;
         let id = self
@@ -85,6 +83,8 @@ impl Trial {
             .load_crate_template(role, id, crates, &mut loaded)
             .map_err(refusal)?;
         let row = loaded.remove_crate_row(0).ok_or("Choose a saved crate.")?;
+        self.check_crate(&row)
+            .map_err(|words| crate::field_error("bill-crate-qty", &words))?;
         self.edit_bill(|draft| {
             draft.add_crate_row(row);
             Ok(true)
@@ -93,12 +93,18 @@ impl Trial {
         Ok(())
     }
 
+    /// A number of crates must come to whole pieces for every product in the crate (DEC-044).
+    pub(crate) fn check_crate(&self, row: &CrateRow) -> Result<(), String> {
+        self.quantity_refusal(self.drafting().check_crate_row(row))
+    }
+
     #[cfg(test)]
     pub(crate) fn bill_crate_quantity(
         &mut self,
         index: usize,
-        crates: NonZeroU32,
+        crates: impl Into<Quantity>,
     ) -> Result<(), String> {
+        let crates = crates.into();
         self.require(alm_core::permissions::Capability::NewBill)?;
         self.edit_bill(|draft| {
             let row = draft
@@ -139,23 +145,24 @@ impl Trial {
         } else {
             None
         };
+        let (draft, _) = self.current.as_ref().ok_or("No draft is open.")?;
+        let row = draft
+            .crate_rows()
+            .get(index)
+            .ok_or("No such crate on this bill.")?;
+        let mut updated = row.with_quantity(crates);
+        if let Some(rate) = rate
+            && Some(rate) != row.rate()
+        {
+            let name = row.name().unwrap_or("Crate").to_owned();
+            updated = updated.with_price(name, rate);
+        }
+        self.check_crate(&updated)
+            .map_err(|words| crate::field_error(&format!("bill-crates-{index}"), &words))?;
         self.edit_bill(|draft| {
-            let row = draft
-                .crate_rows()
-                .get(index)
-                .ok_or("No such crate on this bill.")?;
-            let mut updated = row.with_quantity(crates);
-            if let Some(rate) = rate
-                && Some(rate) != row.rate()
-            {
-                let name = row.name().unwrap_or("Crate").to_owned();
-                updated = updated.with_price(name, rate);
-            }
-            if updated == *row {
-                return Ok(false);
-            }
-            draft.replace_crate_row(index, updated);
-            Ok(true)
+            Ok(draft
+                .replace_crate_row(index, updated.clone())
+                .is_some_and(|was| was != updated))
         })
     }
 
@@ -224,7 +231,7 @@ impl Trial {
         let intent = Intent::SellCrate(CrateSale {
             draft: draft.id(),
             template: template.value(),
-            quantity: row.quantity().get(),
+            quantity: row.quantity(),
             customer: (id.value().to_owned(), name.clone()),
             date,
             paid,
@@ -235,7 +242,7 @@ impl Trial {
                 .map(|c| {
                     (
                         c.product.value(),
-                        c.quantity.get(),
+                        c.quantity,
                         c.unit == alm_core::SaleUnit::Piece,
                     )
                 })
@@ -250,6 +257,12 @@ impl Trial {
             self.refused_stale(&crate::device::refused(&AuthorityError::StaleReview), None)?;
             return Ok(None);
         }
+        // The receipt counts whole packets: half a crate would read as 0.
+        let shop = self.drafting();
+        let packets = shop
+            .crate_line_amounts(role, row)
+            .map_err(|error| crate::refusals::crate_pricing(shop, &error))?
+            .exact_packets;
         match self.send(&intent) {
             Ok(Outcome::Sale(receipt)) => {
                 self.current = None;
@@ -257,7 +270,8 @@ impl Trial {
                 self.open_saved_bill(draft.id());
                 self.message = format!(
                     "Crate bill #{} posted: {} packets ✓",
-                    receipt.invoice, receipt.quantity
+                    receipt.invoice,
+                    crate::quantity_display::packet_ratio(packets)
                 );
                 Ok(Some(receipt.invoice))
             }
@@ -281,7 +295,9 @@ pub fn bill_crate_add(state: State<'_, AppState>, line: CrateLine) -> Result<Str
             .trim()
             .parse()
             .map_err(|_| "Choose a saved crate.".to_owned())?;
-        trial.bill_crate_add(template, quantity(&line.quantity)?)
+        let crates = quantity(&line.quantity)
+            .map_err(|message| crate::field_error("bill-crate-qty", &message))?;
+        trial.bill_crate_add(template, crates)
     })
 }
 
@@ -337,7 +353,7 @@ pub(crate) fn sell_on_new_bill(
     trial.current = None;
     trial.render("bill")?;
     trial.bill_header(Header::new(customer, date, None, HeaderIntent::Select))?;
-    trial.bill_crate_add(template, NonZeroU32::new(crates).ok_or("crates")?)?;
+    trial.bill_crate_add(template, crates)?;
     trial.bill_header(Header::new(customer, date, None, HeaderIntent::Save))?;
     trial.bill_crate_post(paid)
 }

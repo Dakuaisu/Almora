@@ -1,7 +1,7 @@
-use std::num::NonZeroU32;
-
 use crate::provisional_preview::{self, ProvisionalBillPreview, ProvisionalPreviewError};
-use crate::{DraftCustomer, DraftCustomerId, DraftLine, Money, ProductId, ProvisionalDraft};
+use crate::{
+    DraftCustomer, DraftCustomerId, DraftLine, Money, ProductId, ProvisionalDraft, Quantity,
+};
 
 use super::{ConfirmationFixture, OwnerBillingError};
 
@@ -387,7 +387,7 @@ impl BillingDirectory {
         &self,
         authority: &ConfirmationFixture,
         id: ProductId,
-        qty: NonZeroU32,
+        qty: impl Into<Quantity>,
     ) -> Result<DraftLine, ProvisionalPreviewError> {
         authority
             .catalog
@@ -490,7 +490,7 @@ impl BillingDirectory {
     pub fn select_catalog_line(
         catalog: &[crate::projection::ProjectedProduct],
         id: ProductId,
-        qty: NonZeroU32,
+        qty: impl Into<Quantity>,
     ) -> Result<DraftLine, ProvisionalPreviewError> {
         catalog
             .iter()

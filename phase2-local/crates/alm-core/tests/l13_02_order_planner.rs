@@ -4,7 +4,7 @@ use alm_core::confirmation::{
     PurchaseOrder, PurchaseOrderSelection, PurchaseOrderStatus, PurchaseSupplier,
     PurchaseSupplierId, StockLots, SupplierPriceComparison, SupplierPriceEdit,
 };
-use alm_core::{BillDate, Money, ProductId, Role};
+use alm_core::{BillDate, Money, ProductId, Quantity, Role};
 
 #[path = "l13_02_order_planner/controls.rs"]
 mod controls;
@@ -75,8 +75,8 @@ fn supplier(id: PurchaseSupplierId, name: &str) -> Option<PurchaseSupplier> {
 
 fn filled(fixture: &ConfirmationFixture) -> OrderPlanner {
     let mut plan = fixture.open_order_planner(OWNER).unwrap();
-    assert!(plan.add_item(RATED, Some(3)));
-    assert!(plan.add_item(SECOND, Some(4)));
+    assert!(plan.add_item(RATED, Some(3.into())));
+    assert!(plan.add_item(SECOND, Some(4.into())));
     plan
 }
 
@@ -88,7 +88,7 @@ fn assert_cart(plan: &OrderPlanner, expected: &[CartReadback<'_>], expected_tota
         .cart()
         .iter()
         .map(|line| {
-            let qty = line.quantity;
+            let qty = i64::from(line.quantity.whole().unwrap());
             let rate = line.unit_rate.minor_units();
             (
                 line.product,
@@ -109,7 +109,7 @@ fn assert_cart(plan: &OrderPlanner, expected: &[CartReadback<'_>], expected_tota
 fn line_readback(line: &PurchaseLine) -> LineReadback<'_> {
     let product = line.product_id;
     let item = line.item.as_str();
-    let qty = line.ordered.get();
+    let qty = line.ordered.whole().unwrap();
     let rate = line.rate.minor_units();
     (product, item, qty, rate, i64::from(qty) * rate)
 }
@@ -183,7 +183,7 @@ fn l13_02_live_minimum_and_buy_fallback_survive_detached_override_and_save() {
         assert_eq!((row.product, row.item.as_str()), (id, item));
         assert_eq!(
             (row.on_hand, row.reorder_level, row.suggested_quantity),
-            (stock, level, suggested)
+            (stock, level, Quantity::from(suggested))
         );
         assert_eq!(row.unit_rate, money(rate));
         assert_eq!(row.best_supplier.as_ref().map(|s| s.name.as_str()), best);
@@ -254,7 +254,14 @@ fn l13_02_live_minimum_and_buy_fallback_survive_detached_override_and_save() {
             )
         })
         .collect();
-    assert_eq!(counts, [(LIME, 3, 0, 0, 3), (SODA, 4, 0, 0, 4)]);
+    let [none, three, four] = [0, 3, 4].map(Quantity::from);
+    assert_eq!(
+        counts,
+        [
+            (LIME, three, none, none, three),
+            (SODA, four, none, none, four)
+        ]
+    );
     assert_cart(&plan, &[], 0);
     let stock_after = [RATED, SECOND].map(|id| fixture.product_stock(id));
     let fifo_after = fifo(&fixture);

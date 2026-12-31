@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::super::book::{self, BookFormatError};
 use super::super::{OwnerValues, ProjectedPurchaseLine, ProjectedPurchaseOrder};
-use super::{date, list, money, number, small, text};
+use super::{date, list, money, number, quantity, text};
 use crate::Money;
 
 pub(super) fn decode_owner(o: &Value) -> Result<OwnerValues, BookFormatError> {
@@ -41,9 +41,9 @@ pub(super) fn decode_owner(o: &Value) -> Result<OwnerValues, BookFormatError> {
                             Ok(ProjectedPurchaseLine {
                                 item: text(&l["item"]),
                                 product: l["product"].as_u64(),
-                                ordered: small(&l["ordered"])?,
-                                received: small(&l["received"])?,
-                                remaining: small(&l["remaining"])?,
+                                ordered: quantity(&l["ordered"])?,
+                                received: quantity(&l["received"])?,
+                                remaining: quantity(&l["remaining"])?,
                                 rate: money(&l["rate"]),
                             })
                         })

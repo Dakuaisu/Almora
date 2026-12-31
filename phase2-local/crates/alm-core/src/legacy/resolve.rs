@@ -7,7 +7,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::import::{EntryStatus, ImportedRecord, KINDS, LegacyImports, encode, record_refs};
+use super::import::{
+    EntryStatus, ImportedRecord, KINDS, LegacyImports, encode_record, record_refs,
+};
+use super::parts::Packs;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,11 +60,12 @@ pub enum ResolveError {
     Unresolved(String, String),
 }
 
-/// Maps a corrected legacy record (the HTML's shape) of `kind` as the import mapping does.
+/// Maps a corrected legacy record (the HTML's shape) of `kind` as the import mapping does; the
+/// pack sizes are those of the products in `imports`.
 ///
 /// # Errors
-/// The mapping's issues (unknown kind, amounts below a paisa, fractional quantities, …).
-pub fn map_corrected(kind: &str, record: &Value) -> Result<Value, String> {
+/// The mapping's issues (unknown kind, amounts below a paisa, a split piece, …).
+pub fn map_corrected(kind: &str, record: &Value, imports: &LegacyImports) -> Result<Value, String> {
     let (_, _, fields) = KINDS
         .iter()
         .find(|(k, ..)| *k == kind)
@@ -70,7 +74,8 @@ pub fn map_corrected(kind: &str, record: &Value) -> Result<Value, String> {
         return Err("the corrected record must be a JSON object".into());
     }
     let mut issues = Vec::new();
-    let body = encode(record, fields, &mut issues);
+    let packs = Packs::of_imports(&imports.records);
+    let body = encode_record(kind, record, fields, Some(&packs), &mut issues);
     if issues.is_empty() {
         Ok(body)
     } else {
@@ -175,8 +180,12 @@ pub fn source_record(source: &str, pointer: &str) -> Option<String> {
 ///
 /// # Errors
 /// Not JSON, or the mapping's issues.
-pub fn map_corrected_text(kind: &str, text: &str) -> Result<Value, String> {
+pub fn map_corrected_text(
+    kind: &str,
+    text: &str,
+    imports: &LegacyImports,
+) -> Result<Value, String> {
     let record: Value =
         serde_json::from_str(text).map_err(|e| format!("the corrected record is not JSON: {e}"))?;
-    map_corrected(kind, &record)
+    map_corrected(kind, &record, imports)
 }

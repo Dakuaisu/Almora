@@ -7,19 +7,29 @@ use alm_core::confirmation::owner_billing::{
 };
 
 /// The core's refusal as SQL raises it: a bill whose customer was renamed since it was read is
-/// a stale review, a Piece line without a rate the authority's own words.
-fn bill_refusal(error: OwnerBillingError) -> AuthorityError {
+/// a stale review; a Piece line without a rate and a quantity that splits a piece are said in
+/// the authority's own words.
+fn bill_refusal(fixture: &ConfirmationFixture, error: OwnerBillingError) -> AuthorityError {
     match error {
         OwnerBillingError::Confirmation(ConfirmationError::StaleReview) => {
             AuthorityError::StaleReview
         }
-        OwnerBillingError::Confirmation(ConfirmationError::PieceRateRequired) => {
-            AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
-        }
+        OwnerBillingError::Confirmation(error) => line_refusal(fixture, error),
         other => rejected(other),
     }
 }
-use alm_core::confirmation::{ConfirmationError, LineEdit, ReceiptMode};
+
+fn line_refusal(fixture: &ConfirmationFixture, error: ConfirmationError) -> AuthorityError {
+    match error {
+        ConfirmationError::PieceRateRequired => {
+            AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
+        }
+        other => fixture
+            .quantity_refusal(other)
+            .map_or_else(|| rejected(other), AuthorityError::Rejected),
+    }
+}
+use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, LineEdit, ReceiptMode};
 
 use super::{State, commands, rejected};
 use crate::{AuthorityError, Intent, Outcome, SaleReceipt};
@@ -53,13 +63,8 @@ pub(super) fn apply(
             {
                 return Err(rejected("crate row"));
             }
-            let priced = priced_draft(fixture, role, &sale.draft).map_err(|error| match error {
-                // The authority's own words, as SQL raises them.
-                alm_core::confirmation::ConfirmationError::PieceRateRequired => {
-                    AuthorityError::Rejected(alm_core::confirmation::PIECE_RATE_REQUIRED.into())
-                }
-                other => rejected(other),
-            })?;
+            let priced = priced_draft(fixture, role, &sale.draft)
+                .map_err(|error| line_refusal(fixture, error))?;
             let current: Vec<_> = priced.lines.iter().map(|line| line.unit_price).collect();
             if current != sale.prices {
                 return Err(AuthorityError::StaleReview);
@@ -77,7 +82,7 @@ pub(super) fn apply(
                 },
                 Some(stamp),
             )
-            .map_err(bill_refusal)?;
+            .map_err(|error| bill_refusal(fixture, error))?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: id,
                 invoice: receipt.invoice,
@@ -96,7 +101,7 @@ pub(super) fn apply(
                 .map(|x| {
                     (
                         x.product.value(),
-                        x.quantity.get(),
+                        x.quantity,
                         x.unit == alm_core::SaleUnit::Piece,
                     )
                 })
@@ -115,8 +120,7 @@ pub(super) fn apply(
                 &CrateSaleTerms {
                     draft: c.draft,
                     template,
-                    quantity: std::num::NonZeroU32::new(c.quantity)
-                        .ok_or(AuthorityError::Invalid)?,
+                    quantity: c.quantity.positive().ok_or(AuthorityError::Invalid)?,
                     customer: &customer,
                     date: c.date,
                     paid: c.paid,
@@ -129,7 +133,7 @@ pub(super) fn apply(
                 OwnerBillingError::Confirmation(ConfirmationError::DraftAlreadyPosted) => {
                     AuthorityError::AlreadyPosted
                 }
-                other => bill_refusal(other),
+                other => bill_refusal(fixture, other),
             })?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: c.draft,
@@ -143,8 +147,8 @@ pub(super) fn apply(
             .map(|()| Outcome::Done)
             .map_err(rejected),
         Intent::EditBill { draft, edit } => {
-            let receipt =
-                edit_saved_bill(fixture, directory, role, *draft, edit).map_err(bill_refusal)?;
+            let receipt = edit_saved_bill(fixture, directory, role, *draft, edit)
+                .map_err(|error| bill_refusal(fixture, error))?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: *draft,
                 invoice: receipt.invoice,
@@ -170,7 +174,7 @@ pub(super) fn apply(
             let id = *draft;
             let receipt = fixture
                 .edit_posted_lines(role, id, &edits)
-                .map_err(rejected)?;
+                .map_err(|error| line_refusal(fixture, error))?;
             Ok(Outcome::Sale(SaleReceipt {
                 draft: *draft,
                 invoice: receipt.invoice,

@@ -45,7 +45,7 @@ fn fixture() -> ConfirmationFixture {
         items: vec![PurchaseLine {
             item: ITEM.into(),
             product_id: Some(PRODUCT),
-            ordered: NonZeroU32::new(5).unwrap(),
+            ordered: 5.into(),
             rate: money(950),
         }],
     };
@@ -56,7 +56,7 @@ fn fixture() -> ConfirmationFixture {
         date: Some(date(2)),
         today: date(3),
         lines: &[ReceiveLine {
-            quantity: 2,
+            quantity: 2.into(),
             rate: money(1_000),
         }],
     })
@@ -144,10 +144,10 @@ fn l09_02_comparison_reopens_with_new_cheapest_after_direct_edit_and_preserves_h
     );
     assert_eq!(f.product_stock(PRODUCT), Some(9));
     let orders = f.purchase_orders(OWNER).unwrap().to_vec();
-    assert_eq!(orders[0].items[0].line.ordered.get(), 5);
+    assert_eq!(orders[0].items[0].line.ordered, 5);
     let receipt = PurchaseReceipt {
         date: date(2),
-        quantity: NonZeroU32::new(2).unwrap(),
+        quantity: 2.into(),
         rate: money(1_000),
     };
     assert_eq!(orders[0].items[0].receipts(), &[receipt]);

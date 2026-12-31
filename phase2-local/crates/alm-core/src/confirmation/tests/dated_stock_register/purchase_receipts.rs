@@ -14,7 +14,7 @@ fn save_order(fixture: &mut ConfirmationFixture, product_id: Option<ProductId>) 
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id,
-                    ordered: qty(20),
+                    ordered: 20.into(),
                     rate: BUY,
                 }],
             },
@@ -30,7 +30,7 @@ fn receive(fixture: &mut ConfirmationFixture, id: PurchaseOrderId, (day, quantit
             date: Some(date(day)),
             today: date(25),
             lines: &[ReceiveLine {
-                quantity,
+                quantity: quantity.into(),
                 rate: BUY,
             }],
         }),
@@ -83,12 +83,12 @@ fn l12_02_name_only_receipt_logs_follow_the_current_exact_catalog_name() {
         &[
             PurchaseReceipt {
                 date: date(10),
-                quantity: qty(3),
+                quantity: 3.into(),
                 rate: BUY,
             },
             PurchaseReceipt {
                 date: date(11),
-                quantity: qty(5),
+                quantity: 5.into(),
                 rate: BUY,
             },
         ]
@@ -116,7 +116,7 @@ fn l12_02_stale_stored_receipt_key_never_rekeys_to_the_name_match() {
         line.receipts(),
         &[PurchaseReceipt {
             date: date(11),
-            quantity: qty(5),
+            quantity: 5.into(),
             rate: BUY,
         }]
     );

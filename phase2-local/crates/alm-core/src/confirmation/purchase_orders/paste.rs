@@ -1,6 +1,4 @@
-use std::num::NonZeroU32;
-
-use crate::Money;
+use crate::{Money, Quantity};
 
 use super::{
     PurchaseBook, PurchaseDraft, PurchaseError, PurchaseLine, PurchaseProduct, PurchaseSupplier,
@@ -222,9 +220,9 @@ fn supplier_key(name: &str) -> String {
     ascii_name_key(name)
 }
 
-fn total_mismatch(quantity: NonZeroU32, rate: Money, pasted_total: Money) -> bool {
-    let total = i128::from(pasted_total.minor_units());
-    let actual = i128::from(rate.minor_units()) * i128::from(quantity.get());
-    // Compare in hundredths of a minor unit so the 1% tolerance needs no rounding.
-    (actual - total).abs() * 100 > 20_000.max(total)
+fn total_mismatch(quantity: Quantity, rate: Money, pasted_total: Money) -> bool {
+    let total = i128::from(pasted_total.minor_units()) * 1_000;
+    let actual = i128::from(rate.minor_units()) * i128::from(quantity.thousandths());
+    // Compare in hundredths of a thousandth of a paisa, so neither side is rounded.
+    (actual - total).abs() * 100 > 20_000_000.max(total)
 }

@@ -1,5 +1,3 @@
-use std::num::NonZeroU32;
-
 use super::{BUSINESS, fixture_with_prior_receipt, output_request};
 use crate::confirmation::bill_image::{BillImage, DrawOp, FontStyle, TextAlign};
 use crate::confirmation::{ConfirmationFixture, PurchaseBusiness, PurchaseOutputRequest};
@@ -106,7 +104,7 @@ fn long_words_wrap_inside_the_paper() {
     let mut plain = order.items[0].clone();
     plain.line.item = "Synthetic Extra Strong Soda ".repeat(5).trim().into();
     plain.line.product_id = Some(ProductId::new(77));
-    plain.line.ordered = NonZeroU32::new(123_456).unwrap();
+    plain.line.ordered = 123_456.into();
     order.items.push(plain);
     let business = PurchaseBusiness {
         name: "Synthetic Beverages And Cold Drinks Of Lucknow",

@@ -191,7 +191,7 @@ fn order(
             items: vec![PurchaseLine {
                 item: item.into(),
                 product_id: Some(product),
-                ordered: n(ordered),
+                ordered: ordered.into(),
                 rate: rs(rate),
             }],
         },
@@ -206,7 +206,7 @@ fn receive(shop: &mut ConfirmationFixture, order: PurchaseOrderId, quantity: u32
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity,
+            quantity: quantity.into(),
             rate: rs(rate),
         }],
     })

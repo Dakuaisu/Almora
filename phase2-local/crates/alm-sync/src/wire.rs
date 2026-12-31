@@ -67,9 +67,9 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
                     .map(|row| {
                         json!({"name": row.name().unwrap_or_default(),
                             "rate_minor": row.rate().map(Money::minor_units),
-                            "quantity": row.quantity().get(),
+                            "quantity": row.quantity(),
                             "components": row.components().iter().map(|c| json!({
-                                "product_id": c.product.value(), "quantity": c.quantity.get(),
+                                "product_id": c.product.value(), "quantity": c.quantity,
                                 "piece": c.unit == alm_core::SaleUnit::Piece}))
                                 .collect::<Vec<_>>()})
                     })
@@ -385,9 +385,9 @@ fn bill_edit_terms(draft: alm_core::DraftId, edit: &alm_core::confirmation::Bill
                 let row = &edited.row;
                 let mut terms = json!({"name": row.name().unwrap_or_default(),
                     "rate_minor": row.rate().map(Money::minor_units),
-                    "quantity": row.quantity().get(),
+                    "quantity": row.quantity(),
                     "components": row.components().iter().map(|c| json!({
-                        "product_id": c.product.value(), "quantity": c.quantity.get(),
+                        "product_id": c.product.value(), "quantity": c.quantity,
                         "piece": c.unit == alm_core::SaleUnit::Piece}))
                         .collect::<Vec<_>>()});
                 if let Some(keep) = edited.keep {

@@ -100,8 +100,8 @@ fn revenue(bill: &BookSale) -> Result<Money, BookFormatError> {
     let mut sum = 0_i64;
     for (index, quantity) in quantities.enumerate() {
         sum = charged(index)
-            .and_then(|price| price.minor_units().checked_mul(i64::from(quantity)))
-            .and_then(|amount| sum.checked_add(amount))
+            .and_then(|price| quantity.amount(price))
+            .and_then(|amount| sum.checked_add(amount.minor_units()))
             .ok_or(BookFormatError)?;
     }
     Ok(Money::from_minor_units(sum))

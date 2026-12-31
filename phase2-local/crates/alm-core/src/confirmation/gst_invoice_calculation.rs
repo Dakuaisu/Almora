@@ -1,8 +1,6 @@
-use std::num::NonZeroU32;
-
 use super::{GstError, GstGroup, GstInvoice, GstJurisdiction, GstLine};
 use crate::bill_math::{exact_intra_half, exact_taxable};
-use crate::{BillDate, Money, ProductId};
+use crate::{BillDate, Money, ProductId, Quantity};
 
 pub(crate) struct GstCalculationHeader<'a> {
     pub invoice: u64,
@@ -19,7 +17,7 @@ pub(crate) struct GstCalculationHeader<'a> {
 pub(crate) struct GstResolvedLine<'a> {
     pub product: ProductId,
     pub name: &'a str,
-    pub quantity: NonZeroU32,
+    pub quantity: Quantity,
     pub hsn: &'a str,
     pub rate: u32,
     pub cess: u32,

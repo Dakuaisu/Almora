@@ -49,7 +49,7 @@ fn purchase_fixture() -> (ConfirmationFixture, PurchaseOrderId) {
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(2).unwrap(),
+                    ordered: 2.into(),
                     rate: money(1100),
                 }],
             },
@@ -66,7 +66,7 @@ fn receive_and_clear(fixture: &mut ConfirmationFixture, order: PurchaseOrderId, 
             date: Some(date()),
             today: date(),
             lines: &[ReceiveLine {
-                quantity: 1,
+                quantity: 1.into(),
                 rate: received,
             }],
         }),

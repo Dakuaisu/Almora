@@ -248,7 +248,7 @@ fn lists_by_name_have_the_browsers_order_and_look_for_what_was_typed() {
         let line = PurchaseLine {
             item: "Synthetic Lime".into(),
             product_id: Some(ProductId::new(1)),
-            ordered: NonZeroU32::MIN,
+            ordered: 1.into(),
             rate: Money::from_minor_units(100),
         };
         let order = PurchaseDraft {

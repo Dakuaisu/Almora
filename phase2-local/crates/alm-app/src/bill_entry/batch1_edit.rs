@@ -273,7 +273,7 @@ fn in_place_line_edit_flows_through_sales_customers_cash_book_and_dashboard() {
     let form = trial.render("sales").unwrap();
     assert!(
         form.contains(
-            r#"name="qty_0" inputmode="numeric" value="2" aria-label="Quantity for item 1""#
+            r#"name="qty_0" inputmode="decimal" value="2" aria-label="Quantity for item 1""#
         ),
         "{form}"
     );

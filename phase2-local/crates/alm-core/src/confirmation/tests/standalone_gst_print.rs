@@ -1,5 +1,6 @@
 //! Legacy case L06-02: `gstInvoiceHTML` (HTML L4989-5134) values worked out by hand.
 use super::*;
+use crate::Quantity;
 use crate::confirmation::{GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstUnit};
 
 const OWNER: Role = Role::Owner;
@@ -8,15 +9,15 @@ fn line(
     hsn: &str,
     unit: GstUnit,
     quantity: u32,
-    pieces: Option<u64>,
+    pieces: Option<u32>,
     rates: [i64; 3],
 ) -> GstInvoiceLine {
     let [inclusive, taxable_rate, taxable] = rates.map(Money::from_minor_units);
     GstInvoiceLine {
         hsn: hsn.into(),
         unit,
-        quantity,
-        pieces,
+        quantity: quantity.into(),
+        pieces: pieces.map(Quantity::from),
         inclusive_rate: inclusive,
         taxable_rate,
         taxable_amount: taxable,
@@ -50,7 +51,7 @@ fn named_fixture() -> ConfirmationFixture {
 const GOLDEN: [GstBillLineInput<'static>; 4] = [
     GstBillLineInput {
         item: "Cola",
-        quantity: 2,
+        quantity: Quantity::from_thousandths(2_000),
         inclusive_rate: Money::from_minor_units(14_000),
         gst_basis_points: 4_000,
         packet_qty: 24,
@@ -58,7 +59,7 @@ const GOLDEN: [GstBillLineInput<'static>; 4] = [
     },
     GstBillLineInput {
         item: "Pepsi",
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(7_000),
         gst_basis_points: 4_000,
         packet_qty: 12,
@@ -67,7 +68,7 @@ const GOLDEN: [GstBillLineInput<'static>; 4] = [
     GstBillLineInput {
         item: "Water",
         unit: GstUnit::Piece,
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(10_500),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK
@@ -75,7 +76,7 @@ const GOLDEN: [GstBillLineInput<'static>; 4] = [
     GstBillLineInput {
         item: "Limca",
         hsn: "22021010",
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(7_000),
         gst_basis_points: 4_000,
         packet_qty: 0,
@@ -163,7 +164,7 @@ fn standalone_gst_intrastate_invoice_prints_html_rows_summary_and_meta() {
         ]
     );
     assert_eq!(amounts(invoice.totals), [40_000, 6_250, 6_250, 0, 52_500]);
-    assert_eq!(invoice.total_quantity(), 5);
+    assert_eq!(invoice.total_quantity().unwrap(), 5);
     assert_eq!(
         invoice.meta(),
         [

@@ -502,7 +502,7 @@ const billBody = () => {
     + '<input type="hidden" name="line" value="1">'
     + '<select id="bill-unit-1" name="unit"><option value="Packet"' + (s.unit === "Packet" ? " selected" : "") + '>Packet</option><option value="Piece"' + (s.unit === "Piece" ? " selected" : "") + '>Piece</option></select>'
     + '<input id="bill-rate-1" name="rate" inputmode="decimal" value="' + esc(s.rate) + '" data-select>'
-    + '<input id="bill-qty-1" name="qty" inputmode="numeric" value="' + esc(s.qty) + '" data-select>'
+    + '<input id="bill-qty-1" name="qty" inputmode="decimal" value="' + esc(s.qty) + '" data-select>'
     + '</form>'
     + s.rows.map(blankRow).join("")
     + '<input id="bill-loading" form="bill-header" name="loading" inputmode="decimal" value="' + esc(s.loading) + '">'
@@ -535,9 +535,9 @@ const editParts = () => {
     + '<div id="edit-items">'
     + '<select id="edit-unit-0" name="unit_0"><option value="Packet"' + (s.unit === "Packet" ? " selected" : "") + '>Packet</option><option value="Piece"' + (s.unit === "Piece" ? " selected" : "") + '>Piece</option></select>'
     + '<input id="edit-rate-0" name="rate_0" inputmode="decimal" value="' + esc(s.rate) + '" data-select>'
-    + '<input id="edit-qty-0" name="qty_0" inputmode="numeric" value="' + esc(s.qty) + '" data-select>'
+    + '<input id="edit-qty-0" name="qty_0" inputmode="decimal" value="' + esc(s.qty) + '" data-select>'
     + '<div class="autobox"><input id="edit-item-q" name="add_q" data-search="sale_edit_item_search" aria-controls="edit-item-list" value="" data-keep><button type="button" data-search-open>Browse</button><div class="autolist" id="edit-item-list"></div></div>'
-    + '<input id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" data-keep>'
+    + '<input id="edit-add-qty" name="add_qty" inputmode="decimal" value="1" data-keep>'
     + '</div>'
     + '<div id="edit-totals"></div>';
 };

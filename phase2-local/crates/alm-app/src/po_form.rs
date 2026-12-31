@@ -8,7 +8,7 @@ use alm_core::confirmation::{
     cases_from_text, rate_from_text,
 };
 use alm_core::permissions::Capability;
-use alm_core::{BillDate, Money, ProductId};
+use alm_core::{BillDate, Money, ProductId, Quantity};
 use alm_sync::{Intent, Outcome, PurchaseLineTerms, PurchaseOrderTerms};
 
 use crate::gst_print::fmt_rupees;
@@ -73,7 +73,7 @@ fn rows_of<'a>(lines: impl IntoIterator<Item = &'a PurchaseLine>) -> Vec<PoRow> 
 
 /// `li.item && (+li.ordered)`: a row without an item or a quantity is no line of the order.
 fn is_line(row: &PoRow) -> bool {
-    !row.item.trim().is_empty() && cases_from_text(&row.ordered) != Ok(0)
+    !row.item.trim().is_empty() && cases_from_text(&row.ordered) != Ok(Quantity::ZERO)
 }
 
 impl Trial {
@@ -281,11 +281,17 @@ impl Trial {
             .map(|row| {
                 let item = row.item.trim();
                 let said = |error: PurchaseError| format!("{item}: {error}");
+                let ordered = cases_from_text(&row.ordered).map_err(said)?;
+                let rate = rate_from_text(&row.rate).map_err(said)?;
+                if let Some(product) = row.product {
+                    (self.posted.check_cases(ProductId::new(product), ordered))
+                        .map_err(|error| crate::refusals::purchase(&self.posted, error))?;
+                }
                 Ok(PurchaseLineTerms {
                     item: item.to_owned(),
                     product: row.product,
-                    ordered: cases_from_text(&row.ordered).map_err(said)?,
-                    rate: rate_from_text(&row.rate).map_err(said)?,
+                    ordered,
+                    rate,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

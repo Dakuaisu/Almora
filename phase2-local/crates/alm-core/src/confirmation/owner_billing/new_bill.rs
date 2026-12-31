@@ -2,10 +2,10 @@
 //! every row amount, the loading charge and the bill amount New Bill shows come from here.
 
 use crate::provisional_preview::{ProvisionalBillPreview, ProvisionalPreviewError};
-use crate::{Money, ProductId, ProvisionalDraft};
+use crate::{Money, ProductId, ProvisionalDraft, Quantity};
 use std::num::NonZeroU32;
 
-use super::super::{ConfirmationError, ConfirmationFixture, ProposedPayment, Review};
+use super::super::{ConfirmationError, ConfirmationFixture, PieceDemand, ProposedPayment, Review};
 use super::BillingDirectory;
 
 /// One crate row as New Bill shows it: its rate and `rate × crates`.
@@ -20,7 +20,7 @@ pub struct NewBillItem {
     pub product_id: ProductId,
     pub name: String,
     /// In the line's unit: pieces for a Piece line.
-    pub quantity: NonZeroU32,
+    pub quantity: Quantity,
     /// The rate per unit the line is billed at: the typed rate, else the unit's default.
     pub inclusive_unit_price: Money,
     pub amount: Money,
@@ -88,7 +88,8 @@ impl BillingDirectory {
     /// loading at the draft's rate per packet; the total is the rows plus loading.
     ///
     /// # Errors
-    /// Rejects unknown products, invalid crate components, and overflow.
+    /// Rejects unknown products, invalid crate components, a quantity that would split a piece
+    /// (DEC-044), and overflow.
     pub fn new_bill_pricing(
         &self,
         authority: &ConfirmationFixture,
@@ -138,16 +139,16 @@ impl BillingDirectory {
                 ));
             }
             let quantity = line.quantity();
-            let amount = rate
-                .minor_units()
-                .checked_mul(i64::from(quantity.get()))
+            PieceDemand::new(id, quantity, line.unit(), pack)?;
+            let amount = quantity
+                .amount(rate)
                 .ok_or(ProvisionalPreviewError::Overflow)?;
             items.push(NewBillItem {
                 product_id: id,
                 name,
                 quantity,
                 inclusive_unit_price: rate,
-                amount: Money::from_minor_units(amount),
+                amount,
                 unit: line.unit(),
                 typed: line.rate().is_some(),
                 pack,
@@ -176,14 +177,8 @@ impl BillingDirectory {
         let amounts = review.amounts()?;
         let mut crates = Vec::with_capacity(rates.len());
         for (row, rate) in draft.crate_rows().iter().zip(rates) {
-            let amount = rate
-                .minor_units()
-                .checked_mul(i64::from(row.quantity().get()))
-                .ok_or(ConfirmationError::Overflow)?;
-            crates.push(NewBillCrate {
-                rate,
-                amount: Money::from_minor_units(amount),
-            });
+            let amount = (row.quantity().amount(rate)).ok_or(ConfirmationError::Overflow)?;
+            crates.push(NewBillCrate { rate, amount });
         }
         let ordinary_total = items.iter().try_fold(0_i64, |sum, row| {
             sum.checked_add(row.amount.minor_units())

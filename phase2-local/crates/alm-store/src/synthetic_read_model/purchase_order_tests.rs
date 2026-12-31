@@ -9,7 +9,6 @@ use alm_core::synthetic_read_model::{
     validate_orders,
 };
 use alm_core::{BillDate, Money, ProductId};
-use std::num::NonZeroU32;
 
 #[test]
 fn purchase_order_access_denies_manager_before_lookup() {
@@ -51,7 +50,7 @@ fn captured_purchase_order_survives_rewrite_and_reopens_without_fixture() {
         items: vec![PurchaseLine {
             item: "Original".into(),
             product_id: Some(ProductId::new(1)),
-            ordered: NonZeroU32::new(5).unwrap(),
+            ordered: 5.into(),
             rate: Money::from_minor_units(123),
         }],
     };
@@ -63,7 +62,7 @@ fn captured_purchase_order_survives_rewrite_and_reopens_without_fixture() {
             date: Some(receipt_date),
             today: receipt_date,
             lines: &[ReceiveLine {
-                quantity: 2,
+                quantity: 2.into(),
                 rate: Money::from_minor_units(145),
             }],
         })
@@ -176,13 +175,13 @@ fn captured_purchase_order_survives_rewrite_and_reopens_without_fixture() {
         Some("name pack pcs")
     );
     let mut inconsistent = snapshot.clone();
-    inconsistent.lines[0].receipts[0].quantity = NonZeroU32::new(3).unwrap();
+    inconsistent.lines[0].receipts[0].quantity = 3.into();
     assert!(matches!(
         validate_orders(Some(&[inconsistent])),
         Err(Error::InvalidArchive)
     ));
     let mut overflowing = snapshot.clone();
-    overflowing.lines[0].receipts[0].quantity = NonZeroU32::new(u32::MAX).unwrap();
+    overflowing.lines[0].receipts[0].quantity = u32::MAX.into();
     overflowing.lines[0]
         .receipts
         .push(snapshot.lines[0].receipts[0].clone());

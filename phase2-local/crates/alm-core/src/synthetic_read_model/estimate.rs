@@ -2,7 +2,7 @@ use super::{Error, EstimateDocument, EstimateRow, LineKind, ReadModel, SaleId};
 use crate::bill_math::round_balance;
 use crate::confirmation::estimate::render_estimate;
 use crate::confirmation::{BalanceMode, PreviousBalance};
-use crate::{BillDate, Money, Role};
+use crate::{BillDate, Money, Quantity, Role};
 
 impl ReadModel {
     pub fn estimate_html(&self, role: Role, id: &SaleId, today: BillDate) -> Result<String, Error> {
@@ -26,17 +26,14 @@ impl ReadModel {
             return Err(Error::InvalidArchive);
         }
         let mut total = 0_i64;
-        let mut quantity = 0_u32;
+        let mut quantity = Quantity::ZERO;
         let mut rows = Vec::with_capacity(sale.lines.len());
         for line in &sale.lines {
             match &line.kind {
                 LineKind::Item => {}
                 LineKind::Crate { .. } => return Err(Error::InvalidArchive),
             }
-            if line.item.trim().is_empty()
-                || line.quantity == 0
-                || line.rate_minor.checked_mul(i64::from(line.quantity)) != Some(line.amount_minor)
-            {
+            if line.item.trim().is_empty() || line.quantity.is_zero() || !line.amount_agrees() {
                 return Err(Error::InvalidArchive);
             }
             total = total
@@ -137,10 +134,10 @@ impl ReadModel {
             return Err(Error::InvalidArchive);
         }
         let mut total = 0_i64;
-        let mut quantity = 0_u32;
+        let mut quantity = Quantity::ZERO;
         let mut rows = Vec::with_capacity(sale.lines.len());
         for line in &sale.lines {
-            if line.rate_minor.checked_mul(i64::from(line.quantity)) != Some(line.amount_minor) {
+            if !line.amount_agrees() {
                 return Err(Error::InvalidArchive);
             }
             total = total

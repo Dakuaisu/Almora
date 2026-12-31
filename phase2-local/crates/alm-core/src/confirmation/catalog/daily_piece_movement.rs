@@ -131,9 +131,11 @@ impl ConfirmationFixture {
                 if !self.catalog.products.contains_key(&product.value()) {
                     continue;
                 }
-                let pieces =
-                    i64::try_from(u64::from(receipt.quantity.get()) * u64::from(pack.get()))
-                        .map_err(|_| PieceMovementError::Overflow)?;
+                let pieces = receipt
+                    .quantity
+                    .pieces(pack)
+                    .and_then(|pieces| i64::try_from(pieces).ok())
+                    .ok_or(PieceMovementError::Overflow)?;
                 record(
                     &mut totals,
                     range,

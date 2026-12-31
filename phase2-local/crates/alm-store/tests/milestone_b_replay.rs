@@ -142,7 +142,7 @@ fn milestone_b_reconciles_planned_purchase_backdated_receipts_and_crate_sale() {
             note: "back rack",
         };
         let rows = fixture.open_manual_godown(OWNER).unwrap();
-        assert_eq!(rows.first().map(|row| row.cases.get()), previous);
+        assert_eq!(rows.first().and_then(|row| row.cases.whole()), previous);
         // DEC-034: a Manager keeps the godown list too (it saves the same row here).
         fixture.save_manual_godown(MANAGER, input).unwrap();
         assert_eq!(
@@ -153,7 +153,8 @@ fn milestone_b_reconciles_planned_purchase_backdated_receipts_and_crate_sale() {
         let [row] = rows.as_slice() else {
             panic!("Godown Save or edit should leave exactly one row");
         };
-        assert_eq!((row.item.as_str(), row.cases.get()), (ITEM_A, expected));
+        assert_eq!(row.item, ITEM_A);
+        assert_eq!(row.cases.whole(), Some(expected));
         assert_eq!(fixture.current_sale(OWNER, sale), Ok((&review, &receipt)));
         assert_eq!(
             (fixture.ledger(), fixture.received_ledger()),
@@ -166,8 +167,7 @@ fn milestone_b_reconciles_planned_purchase_backdated_receipts_and_crate_sale() {
         let _ = checked_register(&fixture);
         println!(
             "Godown reopened: {} cases for {}; billing, FIFO, register and PO unchanged",
-            row.cases.get(),
-            row.item
+            row.cases, row.item
         );
     }
 

@@ -132,12 +132,16 @@ fn a_new_order_is_typed_in_one_form_and_saved_to_purchases() {
         "Add at least one item with an order quantity"
     );
     assert_eq!(
-        refused(&mut trial, &[("ordered_0", "2.5")]),
+        refused(&mut trial, &[("ordered_0", "2.5005")]),
         "Pick the order date"
     );
     assert_eq!(
         refused(&mut trial, &[("date", "2025-04-30")]),
-        "Synthetic Soda: Quantity must be a whole number."
+        "Synthetic Soda: Quantity must be a number with up to three decimals."
+    );
+    assert_eq!(
+        refused(&mut trial, &[("ordered_0", "2.5")]),
+        "Synthetic Soda has 1 piece in a packet: this quantity would split a piece. Enter one that comes to whole pieces."
     );
     assert_eq!(
         refused(&mut trial, &[("ordered_0", "4"), ("rate_0", "x")]),
@@ -168,7 +172,7 @@ fn a_new_order_is_typed_in_one_form_and_saved_to_purchases() {
             (
                 line.item.as_str(),
                 line.product_id.map(ProductId::value),
-                line.ordered.get(),
+                line.ordered.whole().unwrap(),
                 line.rate.minor_units(),
             )
         })
@@ -344,9 +348,9 @@ fn a_pending_order_is_edited_in_the_same_form() {
             order.edits(),
             order.note.as_str(),
             line.product_id,
-            line.ordered.get()
+            line.ordered
         ),
-        (1, "first", Some(ProductId::new(2)), 12)
+        (1, "first", Some(ProductId::new(2)), 12.into())
     );
     // Typed over, the line drops its product.
     trial.po_edit(0).unwrap();
@@ -366,8 +370,8 @@ fn a_pending_order_is_edited_in_the_same_form() {
             po: 0,
             date: None,
             today: day(),
-            lines: vec![(5, Money::from_minor_units(0))],
-            remaining: vec![12],
+            lines: vec![(5.into(), Money::from_minor_units(0))],
+            remaining: vec![12.into()],
         })
         .unwrap();
     assert_eq!(
@@ -471,8 +475,8 @@ fn view_and_receive_goods_read_as_the_htmls_for_both_roles() {
         "Enter <b>cases received now</b> per item — stock increases by that amount. Check the <b>Rate ₹</b> column if the delivered price changed: it is saved back to the PO line, to the product's last buy price, and as this supplier's price in the comparison list. Leave 0 for items that didn't arrive. PO-001 · <b>Synthetic &lt;Depot&gt;</b>",
         "(backdate if the truck came earlier — keeps FIFO order right)",
         r#"<div>Item</div><div class="num">Ord</div><div class="num">Recvd</div><div class="num">Remaining</div><div class="num">Rate ₹</div><div class="num">Receive now</div>"#,
-        r#"<div class="num">10</div><div class="num">4</div><div class="num neg">6</div><input class="inp num" name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="36.5"><input class="inp num" name="qty_0" inputmode="numeric" aria-label="Receive now, Synthetic Soda" value="6">"#,
-        r#"name="qty_1" inputmode="numeric" aria-label="Receive now, Synthetic Lime" value="0" disabled>"#,
+        r#"<div class="num">10</div><div class="num">4</div><div class="num neg">6</div><input class="inp num" name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="36.5"><input class="inp num" name="qty_0" inputmode="decimal" aria-label="Receive now, Synthetic Soda" value="6">"#,
+        r#"name="qty_1" inputmode="decimal" aria-label="Receive now, Synthetic Lime" value="0" disabled>"#,
         r#"name="intent" value="close">Close Remaining</button>"#,
     ] {
         assert!(html.contains(part), "{part}: {html}");
@@ -480,8 +484,12 @@ fn view_and_receive_goods_read_as_the_htmls_for_both_roles() {
     let refused =
         |trial: &mut Trial, terms: &[(&str, &str)]| trial.po_receive_save(map(terms)).unwrap_err();
     assert_eq!(
+        refused(&mut trial, &[("po", "0"), ("qty_0", "1.5005")]),
+        "Quantity must be a number with up to three decimals."
+    );
+    assert_eq!(
         refused(&mut trial, &[("po", "0"), ("qty_0", "1.5")]),
-        "Quantity must be a whole number."
+        "Synthetic Soda has 1 piece in a packet: this quantity would split a piece. Enter one that comes to whole pieces."
     );
     assert_eq!(
         refused(&mut trial, &[("po", "0"), ("qty_0", "0")]),

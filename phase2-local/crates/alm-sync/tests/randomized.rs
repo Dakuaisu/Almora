@@ -27,10 +27,11 @@ use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::confirmation::{
     BalanceMode, BillEdit, EditedCrate, EditedLine, PaymentMode, ProductTerms,
 };
-use alm_core::{DraftId, Money, ProductId, Role};
+use alm_core::{DraftId, Money, ProductId, Quantity, Role};
 use alm_sync::{AuthorityError, Intent, LocalAuthority, Outcome, RequestId, SalesAuthority};
 use differential::script::{
-    Bill, CUSTOMER, For, LIME, MARKET, SODA, crate_terms, mixed_sale, purchase, receipt, receive,
+    Bill, CUSTOMER, Component, For, LIME, MARKET, SODA, components_of, part_sale, purchase,
+    receipt, receive,
 };
 use differential::{compare, kind, local_effects, pg_effects};
 use pg_authority::PgAuthority;
@@ -71,7 +72,31 @@ impl Rng {
     }
 }
 
-type Components = Vec<(u64, u32, bool)>;
+type Components = Vec<Component>;
+
+/// `quantity` in thousandths, for sums of its own.
+fn thousandths(quantity: Quantity) -> u64 {
+    u64::try_from(quantity.thousandths()).unwrap()
+}
+
+/// `quantity × rate`, half up to the paisa.
+fn amount(quantity: Quantity, rate: i64) -> i64 {
+    (quantity.thousandths() * rate + 500).div_euclid(1_000)
+}
+
+/// `1..=most`; `halves` (DEC-044: one that comes to whole pieces) sometimes adds a half.
+fn quantity(rng: &mut Rng, most: u64, halves: bool) -> Quantity {
+    let whole = 1_000 * (1 + i64::try_from(rng.below(most)).unwrap());
+    let half = if halves && rng.chance(25) { 500 } else { 0 };
+    Quantity::from_thousandths(whole + half)
+}
+
+/// Whether half a crate of `components` splits no piece.
+fn halved(components: &[Component]) -> bool {
+    components.iter().all(|(product, quantity, piece)| {
+        (thousandths(*quantity) * u64::from(size(*product, *piece))).is_multiple_of(2_000)
+    })
+}
 
 /// A saved crate template: its ID, name, price and components.
 struct Template {
@@ -84,9 +109,18 @@ struct Template {
 /// A posted bill as the generator knows it: its lines, crate rows and loading rate.
 #[derive(Clone)]
 struct Posted {
-    lines: Vec<(u64, u32, i64)>,
-    crates: Vec<(String, i64, u32, Components)>,
+    lines: Vec<(u64, Quantity, i64)>,
+    crates: Vec<(String, i64, Quantity, Components)>,
     loading: i64,
+}
+
+/// Pieces in one of a quantity: a packet's, or the piece itself.
+fn size(product: u64, piece: bool) -> u32 {
+    if !piece && product == SODA {
+        SODA_PACK
+    } else {
+        1
+    }
 }
 
 fn pack(product: u64, piece: bool) -> u32 {
@@ -100,12 +134,12 @@ fn pack(product: u64, piece: bool) -> u32 {
 impl Posted {
     /// Half-packets for loading; this fixture has only pack sizes one and two.
     fn half_packets(&self) -> u64 {
-        let mut packets: u64 = self.lines.iter().map(|l| 2 * u64::from(l.1)).sum();
+        let mut packets: u64 = self.lines.iter().map(|l| thousandths(l.1) / 500).sum();
         for (_, _, crates, components) in &self.crates {
             for (product, qty, piece) in components {
-                let demand = u64::from(*qty) * u64::from(*crates);
+                let demand = thousandths(*qty) * thousandths(*crates);
                 let pack = u64::from(pack(*product, *piece));
-                packets += demand * 2 / pack;
+                packets += demand / 500_000 / pack;
             }
         }
         packets
@@ -113,12 +147,8 @@ impl Posted {
 
     /// Rows plus loading: `Σ qty × rate + Σ crates × rate + packets × loading`.
     fn total(&self) -> Option<i64> {
-        let rows: i64 = self.lines.iter().map(|l| i64::from(l.1) * l.2).sum::<i64>()
-            + self
-                .crates
-                .iter()
-                .map(|c| i64::from(c.2) * c.1)
-                .sum::<i64>();
+        let rows: i64 = self.lines.iter().map(|l| amount(l.1, l.2)).sum::<i64>()
+            + self.crates.iter().map(|c| amount(c.2, c.1)).sum::<i64>();
         let half_packets = i64::try_from(self.half_packets()).ok()?;
         Some(rows + (half_packets * self.loading + 1) / 2)
     }
@@ -278,6 +308,19 @@ impl Run {
     }
 }
 
+fn components_as_sent(row: &alm_core::CrateRow) -> Components {
+    row.components()
+        .iter()
+        .map(|x| {
+            (
+                x.product.value(),
+                x.quantity,
+                x.unit == alm_core::SaleUnit::Piece,
+            )
+        })
+        .collect()
+}
+
 /// A whole-bill edit of `draft` made from the core's copy of it: lines and crate rows kept,
 /// changed, dropped or added (Case lines at today's price, crates from a template), with
 /// another customer, date, mode, payment and loading. One in six is made from a copy one
@@ -296,9 +339,6 @@ fn whole_bill_edit(
     }
     let (review, _) = fixture.current_sale(Role::Owner, draft).ok()?;
     let mut revision = fixture.sale_revision(Role::Owner, draft).ok()?;
-    let quantity = |rng: &mut Rng, most: u64| {
-        NonZeroU32::new(1 + u32::try_from(rng.below(most)).unwrap()).unwrap()
-    };
     let mut lines: Vec<EditedLine> = review
         .draft()
         .lines()
@@ -316,7 +356,9 @@ fn whole_bill_edit(
     }
     for edited in &mut lines {
         if rng.chance(40) {
-            edited.line = alm_core::DraftLine::new(edited.line.product_id(), quantity(rng, 6));
+            let product = edited.line.product_id();
+            let halves = product.value() == SODA;
+            edited.line = alm_core::DraftLine::new(product, quantity(rng, 6, halves));
         }
         if rng.chance(20) {
             edited.price = Money::from_minor_units(edited.price.minor_units() + 50);
@@ -326,7 +368,10 @@ fn whole_bill_edit(
         let product = *rng.pick(&[LIME, SODA]);
         lines.push(EditedLine {
             keep: None,
-            line: alm_core::DraftLine::new(ProductId::new(product), quantity(rng, 4)),
+            line: alm_core::DraftLine::new(
+                ProductId::new(product),
+                quantity(rng, 4, product == SODA),
+            ),
             price: Money::from_minor_units(sell[&product]),
         });
     }
@@ -345,29 +390,16 @@ fn whole_bill_edit(
     }
     for edited in &mut crates {
         if rng.chance(40) {
-            edited.row = edited.row.with_quantity(quantity(rng, 3));
+            let halves = halved(&components_as_sent(&edited.row));
+            edited.row = edited.row.with_quantity(quantity(rng, 3, halves));
         }
     }
     if rng.chance(30) {
         let template = rng.pick(templates);
-        let components = template
-            .components
-            .iter()
-            .map(|&(product, qty, piece)| {
-                alm_core::CrateComponent::new(
-                    ProductId::new(product),
-                    NonZeroU32::new(qty).unwrap(),
-                    if piece {
-                        alm_core::SaleUnit::Piece
-                    } else {
-                        alm_core::SaleUnit::Case
-                    },
-                )
-            })
-            .collect();
+        let quantity = quantity(rng, 2, halved(&template.components));
         crates.push(EditedCrate {
             keep: None,
-            row: alm_core::CrateRow::new(quantity(rng, 2), components).with_price(
+            row: alm_core::CrateRow::new(quantity, components_of(&template.components)).with_price(
                 template.name.into(),
                 Money::from_minor_units(template.price),
             ),
@@ -376,7 +408,7 @@ fn whole_bill_edit(
     if lines.is_empty() && crates.is_empty() {
         lines.push(EditedLine {
             keep: None,
-            line: alm_core::DraftLine::new(ProductId::new(LIME), quantity(rng, 2)),
+            line: alm_core::DraftLine::new(ProductId::new(LIME), quantity(rng, 2, false)),
             price: Money::from_minor_units(sell[&LIME]),
         });
     }
@@ -391,7 +423,7 @@ fn whole_bill_edit(
             .map(|l| {
                 (
                     l.line.product_id().value(),
-                    l.line.quantity().get(),
+                    l.line.quantity(),
                     l.price.minor_units(),
                 )
             })
@@ -402,18 +434,8 @@ fn whole_bill_edit(
                 (
                     c.row.name().unwrap_or_default().to_owned(),
                     c.row.rate().map_or(0, Money::minor_units),
-                    c.row.quantity().get(),
-                    c.row
-                        .components()
-                        .iter()
-                        .map(|x| {
-                            (
-                                x.product.value(),
-                                x.quantity.get(),
-                                x.unit == alm_core::SaleUnit::Piece,
-                            )
-                        })
-                        .collect(),
+                    c.row.quantity(),
+                    components_as_sent(&c.row),
                 )
             })
             .collect(),
@@ -502,24 +524,36 @@ fn setup(seed: u64, with_sql: bool) -> (Run, Vec<Template>) {
         &[(1_000_000, 0), (1_000_000, 0)],
     ))
     .unwrap_or_else(|e| run.fail(&format!("receive: {e:?}")));
-    let specs: [(&'static str, i64, Components); 4] = [
+    let half = Quantity::from_thousandths(500);
+    let specs: [(&'static str, i64, Components); 5] = [
         (
             "Case Crate",
             40_000,
-            vec![(LIME, 2, false), (SODA, 3, false)],
+            vec![(LIME, 2.into(), false), (SODA, 3.into(), false)],
         ),
-        ("Lime Pieces", 9_000, vec![(LIME, 3, true)]),
+        ("Lime Pieces", 9_000, vec![(LIME, 3.into(), true)]),
         (
             "Soda Pieces",
             15_000,
-            vec![(SODA, 4, true), (LIME, 1, false)],
+            vec![(SODA, 4.into(), true), (LIME, 1.into(), false)],
         ),
-        ("Odd Soda", 5_000, vec![(SODA, 3, true)]),
+        ("Odd Soda", 5_000, vec![(SODA, 3.into(), true)]),
+        (
+            "Half Soda",
+            7_325,
+            vec![(SODA, half, false), (LIME, 1.into(), false)],
+        ),
     ];
     run.held = Some(run.holdings());
     let mut templates = Vec::new();
     for (name, price, components) in specs {
-        let id = match run.submit(&crate_terms(None, name, price, &components)) {
+        let terms = Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: name.into(),
+            price: Money::from_minor_units(price),
+            components: components.clone(),
+        });
+        let id = match run.submit(&terms) {
             Ok(Outcome::Created(id)) => id,
             other => run.fail(&format!("template {name}: {other:?}")),
         };
@@ -583,10 +617,10 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 let draft = DraftId::new(next_draft);
                 let customer = *rng.pick(&[CUSTOMER, MARKET]);
                 let date = *rng.pick(DATES);
-                let lines: Vec<(u64, u32, i64)> = (0..rng.below(4))
+                let lines: Vec<(u64, Quantity, i64)> = (0..rng.below(4))
                     .map(|_| {
                         let p = *rng.pick(&[LIME, SODA]);
-                        (p, 1 + u32::try_from(rng.below(6)).unwrap(), sell[&p])
+                        (p, quantity(&mut rng, 6, p == SODA), sell[&p])
                     })
                     .collect();
                 let crates: Vec<&Template> =
@@ -604,7 +638,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                             (
                                 t.name.to_owned(),
                                 t.price,
-                                1 + u32::try_from(rng.below(3)).unwrap(),
+                                quantity(&mut rng, 3, halved(&t.components)),
                                 t.components.clone(),
                             )
                         })
@@ -634,7 +668,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         note: String::new(),
                     })
                 } else {
-                    let line_refs: Vec<(u64, u32)> = lines.iter().map(|l| (l.0, l.1)).collect();
+                    let line_refs: Vec<_> = lines.iter().map(|l| (l.0, l.1)).collect();
                     let crate_rows: Vec<_> = bill
                         .crates
                         .iter()
@@ -642,16 +676,17 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                             (Some(name.as_str()), *rate, *qty, comps.as_slice())
                         })
                         .collect();
-                    mixed_sale(
+                    part_sale(
                         &core,
                         &Bill {
                             draft: next_draft,
                             to: For::Customer(customer),
-                            lines: &line_refs,
+                            lines: &[],
                             date,
                             paid,
                             loading,
                         },
+                        &line_refs,
                         &crate_rows,
                     )
                 };
@@ -687,11 +722,11 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 let (draft, bill) = posted[index].clone();
                 let mut edited = bill.clone();
                 for line in &mut edited.lines {
-                    line.1 = 1 + u32::try_from(rng.below(6)).unwrap();
+                    line.1 = quantity(&mut rng, 6, false);
                     line.2 += i64::try_from(rng.below(3)).unwrap() * 50;
                 }
                 for row in &mut edited.crates {
-                    row.2 = 1 + u32::try_from(rng.below(3)).unwrap();
+                    row.2 = quantity(&mut rng, 3, false);
                     row.1 -= i64::try_from(rng.below(3)).unwrap() * 100;
                 }
                 let lines = edited
@@ -699,6 +734,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     .iter()
                     .map(|l| (l.1, l.2))
                     .chain(edited.crates.iter().map(|c| (c.2, c.1)))
+                    .map(|(q, rate)| (q.whole().expect("a whole quantity"), rate))
                     .collect();
                 if run
                     .submit_as(role, &Intent::EditSale { draft, lines })

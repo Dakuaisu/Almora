@@ -6,7 +6,7 @@ use alm_core::confirmation::{
     ConfirmationFixture, GstBillDraft, GstBillError, GstBillId, GstBillInvoice, GstBillLedger,
     GstBillLineInput, GstBillNumber, GstBillStoreError, GstUnit,
 };
-use alm_core::{BillDate, DraftId, LocalSales, Money, ProductId, ProvisionalDraft, Role};
+use alm_core::{BillDate, DraftId, LocalSales, Money, ProductId, ProvisionalDraft, Quantity, Role};
 use alm_store::{DraftStorageError, GstBillDatabase, SqliteSales};
 
 #[path = "gst_bill_store/archive.rs"]
@@ -20,7 +20,7 @@ const LINES: [GstBillLineInput<'static>; 2] = [
         item: "Synthetic Cola",
         product: Some(ProductId::new(1)),
         hsn: "22029090",
-        quantity: 2,
+        quantity: Quantity::from_thousandths(2_000),
         inclusive_rate: Money::from_minor_units(14_000),
         gst_basis_points: 4_000,
         packet_qty: 24,
@@ -29,7 +29,7 @@ const LINES: [GstBillLineInput<'static>; 2] = [
     GstBillLineInput {
         item: "Synthetic Water",
         unit: GstUnit::Piece,
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(10_500),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK
@@ -264,6 +264,64 @@ fn stored_lines_keep_unit_pack_size_and_inert_product_reference() {
     );
     assert_eq!(fixture.product_stock(ProductId::new(1)), stock);
     assert_eq!(fixture.without_gst_bills(), before.without_gst_bills());
+}
+
+/// A file from before part quantities keeps its bills when it is opened, and takes a part case
+/// (DEC-044) from then on.
+#[test]
+fn an_older_file_keeps_its_bills_and_takes_part_cases() {
+    let scratch = target_scratch::Scratch::new("gst-bill-parts-");
+    let path = scratch.path().join("parts.sqlite3");
+    let mut fixture = fixture();
+    let mut database = GstBillDatabase::open(&path).unwrap();
+    fixture
+        .save_gst_bill_to(OWNER, &full_draft(&fixture, 1), &mut database, &mut |_| {})
+        .unwrap();
+    let whole = database_ledger(&database);
+    drop(database);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE older (
+                 bill_id TEXT NOT NULL REFERENCES standalone_gst_bills(id),
+                 position INTEGER NOT NULL CHECK (position >= 0),
+                 item TEXT NOT NULL CHECK (length(item) > 0),
+                 product_id TEXT, hsn TEXT NOT NULL, unit TEXT NOT NULL,
+                 quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 4294967295),
+                 inclusive_rate INTEGER NOT NULL, gst_basis_points INTEGER NOT NULL,
+                 packet_qty INTEGER NOT NULL, amount INTEGER NOT NULL,
+                 PRIMARY KEY (bill_id, position)
+             ) STRICT;
+             INSERT INTO older SELECT * FROM standalone_gst_bill_lines;
+             DROP TABLE standalone_gst_bill_lines;
+             ALTER TABLE older RENAME TO standalone_gst_bill_lines;",
+        )
+        .unwrap();
+
+    let mut database = GstBillDatabase::open(&path).unwrap();
+    assert_eq!(database_ledger(&database), whole);
+    let lines = [GstBillLineInput {
+        quantity: Quantity::from_thousandths(2_250),
+        ..LINES[0]
+    }];
+    let part = GstBillDraft {
+        lines: &lines,
+        ..full_draft(&fixture, 2)
+    };
+    fixture
+        .save_gst_bill_to(OWNER, &part, &mut database, &mut |_| {})
+        .unwrap();
+    drop(database);
+    let stored = database_ledger(&GstBillDatabase::open(&path).unwrap());
+    assert_eq!(stored, fixture.gst_bill_ledger(OWNER).unwrap());
+    let line = &stored.bills[1].lines[0];
+    assert_eq!(
+        (
+            line.quantity.to_string().as_str(),
+            line.amount.minor_units()
+        ),
+        ("2.25", 31_500)
+    );
 }
 
 fn database_ledger(database: &GstBillDatabase) -> GstBillLedger {

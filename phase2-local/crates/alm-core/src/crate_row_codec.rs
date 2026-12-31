@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{CrateComponent, CrateRow, InvalidStoredText, Money, ProductId, SaleUnit};
+use crate::{CrateComponent, CrateRow, InvalidStoredText, Money, ProductId, Quantity, SaleUnit};
 
 pub fn encode(row: &CrateRow) -> String {
     let mut definition = row.quantity().to_string();
@@ -30,15 +30,17 @@ pub fn decode(definition: &str) -> Result<CrateRow, InvalidStoredText> {
     let invalid = || InvalidStoredText;
     let mut parts = definition.split(';');
     let mut header = parts.next().ok_or_else(invalid)?.split(',');
-    let quantity = header
-        .next()
-        .ok_or_else(invalid)?
-        .parse()
-        .map_err(|_| invalid())?;
+    let quantity = |text: &str| {
+        text.parse::<Quantity>()
+            .ok()
+            .and_then(Quantity::positive)
+            .ok_or_else(invalid)
+    };
+    let crates = quantity(header.next().ok_or_else(invalid)?)?;
     let components = parts
         .map(|component| {
             let mut fields = component.split(',');
-            let (Some(product), Some(quantity), Some(unit), None) =
+            let (Some(product), Some(each), Some(unit), None) =
                 (fields.next(), fields.next(), fields.next(), fields.next())
             else {
                 return Err(invalid());
@@ -50,12 +52,12 @@ pub fn decode(definition: &str) -> Result<CrateRow, InvalidStoredText> {
             };
             Ok(CrateComponent::new(
                 ProductId::new(product.parse().map_err(|_| invalid())?),
-                quantity.parse().map_err(|_| invalid())?,
+                quantity(each)?,
                 unit,
             ))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let row = CrateRow::new(quantity, components);
+    let row = CrateRow::new(crates, components);
     match (header.next(), header.next(), header.next()) {
         (None, None, None) => Ok(row),
         (Some(rate), Some(name), None) if rate.bytes().all(|b| b.is_ascii_digit()) => {
@@ -95,6 +97,23 @@ mod tests {
         assert_eq!(row.name(), None);
         assert_eq!(row.rate(), None);
         assert_eq!(encode(&row), definition);
+    }
+
+    #[test]
+    fn a_part_crate_and_a_part_packet_keep_their_text() {
+        let definition = "0.5;2,6,0;1,2.25,1";
+        let row = decode(definition).unwrap();
+        assert_eq!(row.quantity(), Quantity::parse("0.5").unwrap());
+        assert_eq!(encode(&row), definition);
+        for invalid in [
+            "0;1,1,1",
+            "0.50;1,1,1",
+            "1;1,0,1",
+            "1;1,1.0001,1",
+            "-1;1,1,1",
+        ] {
+            assert!(decode(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

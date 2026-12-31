@@ -1,5 +1,7 @@
 //! New Bill's form as the HTML has it: its blank rows (L3553-3592, L3602-3609, L3644-3648), the
 //! item suggestions (L3663-3670), Pcs/Pkt (L3695-3698) and what Save asks for first (L4026-4038).
+use std::num::NonZeroU32;
+
 use super::*;
 use crate::billing_tests::day;
 use crate::refusals::{NO_BILL_DATE, NO_CUSTOMER, NO_ITEM};
@@ -58,7 +60,7 @@ fn lines(trial: &Trial) -> Vec<(u64, u32)> {
     draft
         .lines()
         .iter()
-        .map(|line| (line.product_id().value(), line.quantity().get()))
+        .map(|line| (line.product_id().value(), line.quantity().whole().unwrap()))
         .collect()
 }
 
@@ -122,7 +124,7 @@ fn a_picked_item_or_a_crate_takes_the_place_of_a_blank_row() {
             id: None,
             name: "Party".into(),
             price: alm_core::Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     let template = trial.bill_crates()[0].0;
@@ -245,12 +247,19 @@ fn a_row_never_filled_is_dropped_at_save_and_one_with_text_stays_to_be_seen() {
 fn an_item_picked_before_its_quantity_could_be_read_is_added_once_it_can() {
     let (_root, mut trial) = opened("form-quantity");
     let row = numbers(&mut trial)[0];
-    for wrong in ["0", "-1", "1.5", "two"] {
+    let split = alm_core::confirmation::splits_piece("Synthetic Soda", NonZeroU32::MIN);
+    for (wrong, words) in [
+        ("0", crate::refusals::BAD_QUANTITY),
+        ("-1", crate::refusals::BAD_QUANTITY),
+        ("1.0005", crate::refusals::BAD_QUANTITY),
+        ("two", crate::refusals::BAD_QUANTITY),
+        ("1.5", split.as_str()),
+    ] {
         let line = typed(row, "Synthetic Soda", "2", wrong);
         let refused = trial.bill_row_typed(&line).unwrap_err();
         assert_eq!(
             refused,
-            format!("FIELD\tbill-item-qty-{row}\tQuantity must be a positive whole number."),
+            format!("FIELD\tbill-item-qty-{row}\t{words}"),
             "{wrong}"
         );
         assert_eq!(trial.bill_row_pick(&line).unwrap_err(), refused);

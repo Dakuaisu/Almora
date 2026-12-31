@@ -242,16 +242,24 @@ fn the_customer_contact_is_the_listed_customer_by_id() {
 #[test]
 fn a_crate_is_worth_its_items_at_mrp_only_when_every_item_has_one() {
     let mrp = |paise| Some(crate::Money::from_minor_units(paise));
+    let one = || crate::Quantity::ONE;
     assert_eq!(
-        super::crate_worth([(1, false, mrp(1_250), 6), (3, true, mrp(500), 6)]),
+        super::crate_worth([(one(), false, mrp(1_250), 6), (3.into(), true, mrp(500), 6)]),
         mrp(6 * 1_250 + 3 * 500)
     );
     assert_eq!(
-        super::crate_worth([(1, false, mrp(1_250), 6), (1, false, None, 6)]),
+        super::crate_worth([
+            (crate::Quantity::parse("0.5").unwrap(), false, mrp(1_250), 6),
+            (one(), true, mrp(500), 6)
+        ]),
+        mrp(3 * 1_250 + 500)
+    );
+    assert_eq!(
+        super::crate_worth([(one(), false, mrp(1_250), 6), (one(), false, None, 6)]),
         None
     );
     assert_eq!(
-        super::crate_worth([(1, false, mrp(1_250), 6), (1, false, mrp(0), 6)]),
+        super::crate_worth([(one(), false, mrp(1_250), 6), (one(), false, mrp(0), 6)]),
         None
     );
     assert_eq!(super::crate_worth(std::iter::empty()), None);

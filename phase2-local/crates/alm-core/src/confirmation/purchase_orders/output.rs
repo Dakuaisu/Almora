@@ -5,7 +5,7 @@ mod whatsapp;
 use crate::confirmation::PopupDocument;
 use crate::confirmation::bill_image::BillImage;
 use crate::confirmation::painter::Measure;
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 use super::{ConfirmationFixture, PurchaseError, PurchaseOrder, PurchaseOrderId, owner};
 pub(crate) use supplier_html::{SupplierDocument, SupplierRow, render_supplier_print};
@@ -91,12 +91,12 @@ impl PurchaseOrder {
     pub fn status(&self) -> PurchaseOrderStatus {
         if self.cancelled {
             PurchaseOrderStatus::Cancelled
-        } else if self.items.iter().all(|line| line.remaining() == 0) {
+        } else if self.items.iter().all(|line| line.remaining().is_zero()) {
             PurchaseOrderStatus::Completed
         } else if self
             .items
             .iter()
-            .any(|line| line.received > 0 || line.cancelled > 0)
+            .any(|line| !line.received.is_zero() || !line.cancelled.is_zero())
         {
             PurchaseOrderStatus::PartiallyReceived
         } else {
@@ -119,10 +119,10 @@ pub struct PurchaseProgressLine {
     pub item: String,
     pub pack: Option<String>,
     pub mrp: Option<Money>,
-    pub ordered: u32,
-    pub received: u32,
-    pub cancelled: u32,
-    pub remaining: u32,
+    pub ordered: Quantity,
+    pub received: Quantity,
+    pub cancelled: Quantity,
+    pub remaining: Quantity,
 }
 
 impl ConfirmationFixture {
@@ -148,12 +148,11 @@ impl ConfirmationFixture {
                     .iter()
                     .find(|product| product.item == item)
                     .copied();
-                let ordered = saved.line.ordered.get();
                 PurchaseProgressLine {
                     item: item.clone(),
                     pack: product.and_then(PurchaseProductDisplay::pack),
                     mrp: product.and_then(PurchaseProductDisplay::displayed_mrp),
-                    ordered,
+                    ordered: saved.line.ordered,
                     received: saved.received,
                     cancelled: saved.cancelled,
                     remaining: saved.remaining(),

@@ -7,11 +7,11 @@ use super::{
     PurchaseBook, PurchaseLine, PurchaseOrder, PurchaseOrderId, PurchaseProduct, PurchaseReceipt,
     PurchaseSupplierId, ReceiptInventory, SavedPurchaseLine, SavedPurchaseSupplier,
 };
-use crate::ProductId;
 use crate::confirmation::ConfirmationError;
 use crate::projection::book::{
     BookOrder, BookOrderLine, BookOrderReceipt, BookPurchasing, BookReceiptInventory, BookSupplier,
 };
+use crate::{ProductId, Quantity};
 
 fn index(value: usize) -> Result<u64, ConfirmationError> {
     u64::try_from(value).map_err(|_| ConfirmationError::Overflow)
@@ -21,8 +21,8 @@ fn position(value: u64) -> Result<usize, ConfirmationError> {
     usize::try_from(value).map_err(|_| ConfirmationError::Overflow)
 }
 
-fn positive(value: u32) -> Result<NonZeroU32, ConfirmationError> {
-    NonZeroU32::new(value).ok_or(ConfirmationError::InvalidDraft)
+fn positive(value: Quantity) -> Result<Quantity, ConfirmationError> {
+    value.positive().ok_or(ConfirmationError::InvalidDraft)
 }
 
 impl PurchaseBook {
@@ -80,7 +80,7 @@ impl PurchaseBook {
                             .map(|l| BookOrderLine {
                                 item: l.line.item.clone(),
                                 product: l.line.product_id.map(ProductId::value),
-                                ordered: l.line.ordered.get(),
+                                ordered: l.line.ordered,
                                 received: l.received,
                                 closed: l.cancelled,
                                 rate: l.line.rate,
@@ -90,7 +90,7 @@ impl PurchaseBook {
                                     .enumerate()
                                     .map(|(index, r)| BookOrderReceipt {
                                         date: r.date,
-                                        quantity: r.quantity.get(),
+                                        quantity: r.quantity,
                                         rate: r.rate,
                                         inventory: l.receipt_inventory(index).map(|inventory| {
                                             match inventory {
@@ -192,7 +192,9 @@ impl PurchaseBook {
                                                         pack_size,
                                                     } => Ok(ReceiptInventory::Applied(
                                                         ProductId::new(product),
-                                                        positive(pack_size)?,
+                                                        NonZeroU32::new(pack_size).ok_or(
+                                                            ConfirmationError::InvalidDraft,
+                                                        )?,
                                                     )),
                                                 })
                                                 .transpose()

@@ -53,7 +53,7 @@ fn standalone_gst_numbering_counts_cancelled_gst_bills_only_and_allows_overrides
             blank.quantity,
             blank.packet_qty
         ),
-        ("", "", GstUnit::Case, 1, 1)
+        ("", "", GstUnit::Case, 1.into(), 1)
     );
 
     save(&mut fixture, &bill(1, 7));
@@ -299,13 +299,13 @@ fn standalone_gst_product_reference_leaves_stock_and_lots_unchanged() {
         GstBillLineInput {
             item: "Stocked Cola",
             product: Some(product),
-            quantity: 5,
+            quantity: 5.into(),
             ..COLA
         },
         // `pid` is filled from the product name when the line has none.
         GstBillLineInput {
             item: "Stocked Cola",
-            quantity: 2,
+            quantity: 2.into(),
             ..COLA
         },
     ];

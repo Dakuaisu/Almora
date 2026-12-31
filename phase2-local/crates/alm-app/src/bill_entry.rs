@@ -1,7 +1,7 @@
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroUsize;
 
 use alm_core::confirmation::is_walk_in;
-use alm_core::{DraftId, ProductId, ProvisionalDraft};
+use alm_core::{DraftId, ProductId, ProvisionalDraft, Quantity};
 
 use crate::{Trial, refusal, text, views};
 use payment::BillPayment;
@@ -145,7 +145,7 @@ impl Line {
 
     /// The picked product and its quantity, 1 when none is typed (L4000); a row without an item
     /// is refused in the HTML's words.
-    pub(crate) fn picked(&self) -> Result<(ProductId, NonZeroU32), String> {
+    pub(crate) fn picked(&self) -> Result<(ProductId, Quantity), String> {
         let product = self
             .product
             .trim()
@@ -153,7 +153,7 @@ impl Line {
             .map(ProductId::new)
             .map_err(|_| crate::refusals::NO_ITEM.to_owned())?;
         let quantity = match self.quantity.trim() {
-            "" => NonZeroU32::MIN,
+            "" => Quantity::ONE,
             text => quantity(text).map_err(|message| self.wrong_quantity(&message))?,
         };
         Ok((product, quantity))
@@ -245,49 +245,53 @@ impl Trial {
         } else {
             None
         };
-        self.edit_bill(|draft| {
-            let current = *draft.lines().get(number.get() - 1).ok_or("Unknown line.")?;
-            let unit = match terms.unit.as_deref().map(str::trim) {
-                None => current.unit(),
-                Some("Packet") => alm_core::SaleUnit::Case,
-                Some("Piece") => alm_core::SaleUnit::Piece,
-                Some(_) => {
-                    return Err(crate::field_error(
-                        &format!("bill-unit-{number}"),
-                        "Choose Packet or Piece.",
-                    ));
-                }
-            };
-            let rate = if changed.is_empty() {
-                if unit != current.unit() {
-                    // A changed unit starts at that unit's default rate.
-                    None
-                } else {
-                    match typed {
-                        // Set: a rate that differs from what the row showed was typed.
-                        Some(Some(rate)) if Some(rate) != shown || current.rate().is_some() => {
-                            Some(rate)
-                        }
-                        Some(None) => None,
-                        _ => current.rate(),
-                    }
-                }
-            } else if rate_pos.is_some_and(|r| unit_pos.is_none_or(|u| r > u)) {
-                // Typed in the rate box after any unit change: as typed, even if it equals the
-                // default; a cleared box goes back to the default.
-                typed.unwrap_or_else(|| current.rate())
-            } else if unit_pos.is_some() || unit != current.unit() {
-                // HTML L3700-3708: a unit edit resets to that unit's normal rate, also when it
-                // ends where it began.
+        if self.revoked {
+            return Err(crate::trial::REVOKED.into());
+        }
+        let (draft, _) = self.current.as_ref().ok_or("No draft is open.")?;
+        let current = *draft.lines().get(number.get() - 1).ok_or("Unknown line.")?;
+        let unit = match terms.unit.as_deref().map(str::trim) {
+            None => current.unit(),
+            Some("Packet") => alm_core::SaleUnit::Case,
+            Some("Piece") => alm_core::SaleUnit::Piece,
+            Some(_) => {
+                return Err(crate::field_error(
+                    &format!("bill-unit-{number}"),
+                    "Choose Packet or Piece.",
+                ));
+            }
+        };
+        let rate = if changed.is_empty() {
+            if unit != current.unit() {
+                // A changed unit starts at that unit's default rate.
                 None
             } else {
-                current.rate()
-            };
-            let line = alm_core::DraftLine::new(current.product_id(), qty)
-                .with_unit(unit)
-                .with_rate(rate);
-            Ok(draft.replace_line(number, line) != Some(line))
-        })
+                match typed {
+                    // Set: a rate that differs from what the row showed was typed.
+                    Some(Some(rate)) if Some(rate) != shown || current.rate().is_some() => {
+                        Some(rate)
+                    }
+                    Some(None) => None,
+                    _ => current.rate(),
+                }
+            }
+        } else if rate_pos.is_some_and(|r| unit_pos.is_none_or(|u| r > u)) {
+            // Typed in the rate box after any unit change: as typed, even if it equals the
+            // default; a cleared box goes back to the default.
+            typed.unwrap_or_else(|| current.rate())
+        } else if unit_pos.is_some() || unit != current.unit() {
+            // HTML L3700-3708: a unit edit resets to that unit's normal rate, also when it
+            // ends where it began.
+            None
+        } else {
+            current.rate()
+        };
+        let line = alm_core::DraftLine::new(current.product_id(), qty)
+            .with_unit(unit)
+            .with_rate(rate);
+        self.check_line(line)
+            .map_err(|words| crate::field_error(&format!("bill-qty-{number}"), &words))?;
+        self.edit_bill(|draft| Ok(draft.replace_line(number, line) != Some(line)))
     }
 
     pub(super) fn render_bill(&mut self) -> Result<String, String> {
@@ -585,7 +589,7 @@ impl Trial {
                     let catalog = self.manager_catalog();
                     self.directory
                         .new_bill_pricing(self.drafting(), catalog, &draft)
-                        .map_err(|error| crate::refusals::pricing(&error))?;
+                        .map_err(|error| crate::refusals::pricing(self.drafting(), &error))?;
                 }
                 let kept = payment.kept(draft.customer())?;
                 self.drafts.save_bill(&draft, kept).map_err(text)?;
@@ -608,8 +612,9 @@ impl Trial {
     pub(crate) fn bill_add(
         &mut self,
         product: ProductId,
-        quantity: NonZeroU32,
+        quantity: impl Into<Quantity>,
     ) -> Result<(), String> {
+        let quantity = quantity.into();
         let line = match self.manager_catalog() {
             Some(catalog) => {
                 alm_core::confirmation::owner_billing::BillingDirectory::select_catalog_line(
@@ -713,10 +718,34 @@ impl Trial {
     }
 }
 
-pub(super) fn quantity(raw: &str) -> Result<NonZeroU32, String> {
-    raw.trim()
-        .parse()
-        .map_err(|_| "Quantity must be a positive whole number.".to_owned())
+/// A typed quantity (DEC-044): above zero, with up to three decimals.
+pub(crate) fn quantity(raw: &str) -> Result<Quantity, String> {
+    Quantity::parse_positive(raw).map_err(|_| crate::refusals::BAD_QUANTITY.to_owned())
+}
+
+impl Trial {
+    /// The words of a quantity that would split a piece (DEC-044), as the authority refuses it.
+    /// A device without the shop's packs leaves the check to the authority.
+    pub(crate) fn quantity_refusal(
+        &self,
+        checked: Result<(), alm_core::confirmation::ConfirmationError>,
+    ) -> Result<(), String> {
+        match checked
+            .err()
+            .and_then(|error| self.drafting().quantity_refusal(error))
+        {
+            Some(words) => Err(words),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn check_line(&self, line: alm_core::DraftLine) -> Result<(), String> {
+        self.quantity_refusal(self.drafting().check_pieces(
+            line.product_id(),
+            line.quantity(),
+            line.unit(),
+        ))
+    }
 }
 
 #[cfg(test)]

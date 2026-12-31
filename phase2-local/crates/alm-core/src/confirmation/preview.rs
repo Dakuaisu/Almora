@@ -1,8 +1,6 @@
-use std::num::NonZeroU32;
-
 use super::{ConfirmationError, ConfirmationFixture, DraftId, Money, ProposedPayment, Role};
-use crate::bill_math::{checked_line_amount, round_balance};
-use crate::{BillDate, DraftCustomer, ProductId};
+use crate::bill_math::round_balance;
+use crate::{BillDate, DraftCustomer, ProductId, Quantity};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BalanceMode {
@@ -14,7 +12,7 @@ pub enum BalanceMode {
 pub struct PreviewLine {
     /// `ProductId::new(0)` on a crate line.
     pub product: ProductId,
-    pub quantity: NonZeroU32,
+    pub quantity: Quantity,
     pub price: Money,
     pub amount: Money,
     /// The HTML's own label for a line that is not a product: `Crate: <name>`.
@@ -36,7 +34,7 @@ pub struct BillPreview {
     pub date: BillDate,
     pub customer: String,
     pub lines: Vec<PreviewLine>,
-    pub items_quantity: u32,
+    pub items_quantity: Quantity,
     pub items_total: Money,
     pub loading: Money,
     pub total: Money,
@@ -119,8 +117,7 @@ impl ConfirmationFixture {
             .enumerate()
             .map(|(index, line)| {
                 let (quantity, price) = review.line_values(index)?;
-                let amount =
-                    checked_line_amount(price, quantity).ok_or(ConfirmationError::Overflow)?;
+                let amount = quantity.amount(price).ok_or(ConfirmationError::Overflow)?;
                 Ok(PreviewLine {
                     product: line.product_id(),
                     quantity: line.quantity(),
@@ -135,17 +132,20 @@ impl ConfirmationFixture {
             })
             .collect::<Result<Vec<_>, ConfirmationError>>()?;
         // `totQty`: every line's quantity, each crate line counting its crates.
-        let mut items_quantity = review
-            .draft
-            .lines()
-            .iter()
-            .try_fold(0_u32, |sum, line| sum.checked_add(line.quantity().get()))
-            .ok_or(ConfirmationError::Overflow)?;
+        let items_quantity = Quantity::sum(
+            (review.draft.lines().iter().map(|line| line.quantity())).chain(
+                review
+                    .draft
+                    .crate_rows()
+                    .iter()
+                    .map(crate::CrateRow::quantity),
+            ),
+        )
+        .ok_or(ConfirmationError::Overflow)?;
         let mut lines = lines;
         for (index, row) in review.draft.crate_rows().iter().enumerate() {
             let price = review.crate_rate(index)?;
-            let amount = checked_line_amount(price, row.quantity().get())
-                .ok_or(ConfirmationError::Overflow)?;
+            let amount = (row.quantity().amount(price)).ok_or(ConfirmationError::Overflow)?;
             lines.push(PreviewLine {
                 product: ProductId::new(0),
                 quantity: row.quantity(),
@@ -154,9 +154,6 @@ impl ConfirmationFixture {
                 label: Some(format!("Crate: {}", row.name().unwrap_or_default())),
                 piece: false,
             });
-            items_quantity = items_quantity
-                .checked_add(row.quantity().get())
-                .ok_or(ConfirmationError::Overflow)?;
         }
         let (previous, previous_date) = if let Some(customer_id) = customer_id {
             self.preview_balance(

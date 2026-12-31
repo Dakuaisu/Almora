@@ -1,5 +1,3 @@
-use std::num::NonZeroU32;
-
 use crate::confirmation::{
     ConfirmationFixture, OpeningBalance, PurchaseDraft, PurchaseLine, PurchaseOrderId,
     PurchaseOrderSelection, PurchaseOrderStatus, PurchaseProduct, PurchaseSupplier, ReceiveLine,
@@ -65,9 +63,14 @@ fn read_stage(
         .into();
     assert_eq!(ledgers, [("due-a", 50), ("due-b", 151), ("under-half", 49)]);
     let expected = match label {
-        "pending" => (5, PurchaseOrderStatus::Pending, 0, 3),
-        "partial" => (6, PurchaseOrderStatus::PartiallyReceived, 1, 2),
-        "completed" => (8, PurchaseOrderStatus::Completed, 3, 0),
+        "pending" => (5, PurchaseOrderStatus::Pending, 0.into(), 3.into()),
+        "partial" => (
+            6,
+            PurchaseOrderStatus::PartiallyReceived,
+            1.into(),
+            2.into(),
+        ),
+        "completed" => (8, PurchaseOrderStatus::Completed, 3.into(), 0.into()),
         _ => panic!("unexpected replay stage"),
     };
     assert_eq!(
@@ -123,7 +126,7 @@ fn attention_purchasing_replay() {
                 items: vec![PurchaseLine {
                     item: "Synthetic item".into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(3).unwrap(),
+                    ordered: 3.into(),
                     rate: RATE,
                 }],
             },
@@ -145,7 +148,7 @@ fn attention_purchasing_replay() {
                 date: Some(day()),
                 today: day(),
                 lines: &[ReceiveLine {
-                    quantity,
+                    quantity: quantity.into(),
                     rate: RATE
                 }]
             }),

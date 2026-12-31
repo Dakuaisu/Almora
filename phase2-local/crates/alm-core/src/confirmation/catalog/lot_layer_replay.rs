@@ -39,7 +39,7 @@ fn purchase_fixture(opening: u32, ordered: NonZeroU32) -> (ConfirmationFixture, 
                 items: vec![PurchaseLine {
                     item: "Synthetic Orange Soda".into(),
                     product_id: Some(PRODUCT),
-                    ordered,
+                    ordered: ordered.into(),
                     rate: Money::from_minor_units(79),
                 }],
             },
@@ -60,7 +60,7 @@ fn receive(
             date: Some(date(day)),
             today: date(20),
             lines: &[ReceiveLine {
-                quantity,
+                quantity: quantity.into(),
                 rate: Money::from_minor_units(rate)
             }],
         }),

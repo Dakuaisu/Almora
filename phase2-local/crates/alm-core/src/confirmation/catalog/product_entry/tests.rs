@@ -142,7 +142,7 @@ fn rows(fixture: &ConfirmationFixture) -> Vec<String> {
         .iter()
         .map(|row| {
             let note = row.note.as_deref().unwrap_or("-");
-            format!("{} {} {note}", row.item, row.cases.get())
+            format!("{} {} {note}", row.item, row.cases)
         })
         .collect()
 }

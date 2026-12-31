@@ -21,7 +21,10 @@ pub(super) fn source(fixture: &ConfirmationFixture) -> String {
         (preview.invoice, preview.date, preview.cancelled),
         (1, feb(21), true)
     );
-    assert_eq!((preview.items_quantity, preview.loading), (3, money(0)));
+    assert_eq!(
+        (preview.items_quantity, preview.loading),
+        (3.into(), money(0))
+    );
     assert_eq!(
         (preview.total, preview.paid, preview.balance),
         (money(41_000), money(10_000), money(-5_000))
@@ -70,8 +73,8 @@ pub(super) fn document(store: &Store) -> String {
             .iter()
             .map(|line| (line.label.as_ref(), line.quantity, line.price, line.amount))
             .eq([
-                (ITEM_A, 2, money(17_700), money(35_400)),
-                (ITEM_B, 1, money(5_600), money(5_600)),
+                (ITEM_A, 2.into(), money(17_700), money(35_400)),
+                (ITEM_B, 1.into(), money(5_600), money(5_600)),
             ])
     );
     layout::render_document(&bill)

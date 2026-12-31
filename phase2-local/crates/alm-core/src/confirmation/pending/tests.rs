@@ -34,6 +34,23 @@ fn fractional_checkout_snapshot_uses_new_version_and_round_trips() {
 }
 
 #[test]
+fn a_part_packet_keeps_its_text_in_a_snapshot() {
+    let plain = "2|43|2|3|125,100|0,,|1,0.5;2,2.25";
+    let review = decode(plain).unwrap();
+    assert_eq!(review.draft.lines()[1].quantity().thousandths(), 2_250);
+    assert_eq!(encode(&review), plain);
+    let base = hex("3|43|2|3|125|2,61,62|1,0.5|100");
+    let snapshot = format!("11|{base}|13|1,24,17,150");
+    let review = decode(&snapshot).unwrap();
+    assert_eq!(review.amounts().unwrap().exact_packets.denominator(), 2);
+    assert_eq!(encode(&review), snapshot);
+    assert!(decode(&snapshot.replacen("11|", "4|", 1)).is_err());
+    for bad in ["1,0", "1,0.50", "1,.5", "1,-1", "1,0.0001"] {
+        assert!(decode(&format!("2|43|2|3|125|0,,|{bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn snapshot_round_trips_customer_variants_and_ordered_lines() {
     for customer in [
         DraftCustomer::Unassigned,

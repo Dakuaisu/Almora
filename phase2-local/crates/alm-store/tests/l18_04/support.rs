@@ -63,7 +63,7 @@ pub fn fixture() -> (ConfirmationFixture, GstBillInvoice) {
         .unwrap();
     let lines = [GstBillLineInput {
         item: "Item",
-        quantity: 1,
+        quantity: 1.into(),
         inclusive_rate: Money::from_minor_units(100),
         gst_basis_points: 0,
         ..GstBillLineInput::BLANK

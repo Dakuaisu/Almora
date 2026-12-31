@@ -15,7 +15,7 @@ mod tests;
 
 use std::{fmt, num::NonZeroU32};
 
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role, SaleUnit};
 
 use super::{ConfirmationError, ConfirmationFixture};
 
@@ -64,7 +64,12 @@ pub struct PurchaseSupplier {
 pub struct PurchaseLine {
     pub item: String,
     pub product_id: Option<ProductId>,
-    pub ordered: NonZeroU32,
+    /// Cases, above zero: whole pieces of a product on file, else as typed (DEC-044).
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(deserialize_with = "crate::quantity::positive")
+    )]
+    pub ordered: Quantity,
     pub rate: Money,
 }
 
@@ -95,8 +100,8 @@ pub struct SavedPurchaseSupplier {
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct SavedPurchaseLine {
     pub line: PurchaseLine,
-    pub received: u32,
-    cancelled: u32,
+    pub received: Quantity,
+    cancelled: Quantity,
     receipts: Vec<PurchaseReceipt>,
     #[cfg_attr(feature = "demo-fixture", serde(default))]
     receipt_inventory: Vec<Option<ReceiptInventory>>,
@@ -121,12 +126,14 @@ impl SavedPurchaseLine {
         self.receipt_inventory.get(index).copied().flatten()
     }
 
-    pub const fn remaining(&self) -> u32 {
+    /// What is still to come: nothing when more than the order has come.
+    pub fn remaining(&self) -> Quantity {
         self.line
             .ordered
-            .get()
-            .saturating_sub(self.received)
-            .saturating_sub(self.cancelled)
+            .checked_sub(self.received)
+            .and_then(|rest| rest.checked_sub(self.cancelled))
+            .and_then(Quantity::positive)
+            .unwrap_or_default()
     }
 }
 
@@ -134,7 +141,11 @@ impl SavedPurchaseLine {
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
 pub struct PurchaseReceipt {
     pub date: BillDate,
-    pub quantity: NonZeroU32,
+    #[cfg_attr(
+        feature = "demo-fixture",
+        serde(deserialize_with = "crate::quantity::positive")
+    )]
+    pub quantity: Quantity,
     pub rate: Money,
 }
 
@@ -187,9 +198,11 @@ pub enum PurchaseError {
     MissingDate,
     InvalidReceipt,
     ReceiptOverflow,
-    /// A typed number of cases that is not a whole number.
+    /// A typed number of cases that is no quantity.
     InvalidQuantity,
     InvalidRate,
+    /// DEC-044: cases of a product that do not come to whole pieces.
+    Quantity(ConfirmationError),
 }
 
 impl fmt::Display for PurchaseError {
@@ -209,8 +222,11 @@ impl fmt::Display for PurchaseError {
             Self::MissingDate => "Pick the order date",
             Self::InvalidReceipt => "Invalid receipt",
             Self::ReceiptOverflow => "Receipt amount or quantity overflow",
-            Self::InvalidQuantity => "Quantity must be a whole number.",
+            Self::InvalidQuantity => "Quantity must be a number with up to three decimals.",
             Self::InvalidRate => "Enter the rate in rupees (0 or more).",
+            Self::Quantity(_) => {
+                "A quantity here would split a piece: enter one that comes to whole pieces."
+            }
         })
     }
 }
@@ -227,6 +243,14 @@ pub(super) struct PurchaseBook {
     costs: Vec<receiving::PurchaseCost>,
     quotes: supplier_prices::ProductQuotes,
     price_suppliers: Vec<PurchaseSupplierId>,
+}
+
+/// A PO form as it is saved.
+struct OrderTerms {
+    supplier: String,
+    date: BillDate,
+    note: String,
+    items: Vec<SavedPurchaseLine>,
 }
 
 const fn owner(role: Role) -> Result<(), PurchaseError> {
@@ -282,7 +306,9 @@ impl ConfirmationFixture {
         draft: &PurchaseDraft,
     ) -> Result<PurchaseOrderId, PurchaseError> {
         owner(role)?;
-        self.purchases.save(draft)
+        let terms = self.purchases.order_terms(draft)?;
+        self.check_ordered(&terms)?;
+        Ok(self.purchases.save(terms))
     }
 
     /// E3: saves the PO form over a Pending order (supplier, date, note and lines), refusing as a
@@ -299,7 +325,33 @@ impl ConfirmationFixture {
         draft: &PurchaseDraft,
     ) -> Result<(), PurchaseError> {
         owner(role)?;
-        self.purchases.edit(id, edits, draft)
+        let terms = self.purchases.order_terms(draft)?;
+        self.check_ordered(&terms)?;
+        self.purchases.edit(id, edits, terms)
+    }
+
+    fn check_ordered(&self, terms: &OrderTerms) -> Result<(), PurchaseError> {
+        terms.items.iter().try_for_each(|saved| {
+            let line = &saved.line;
+            line.ordered
+                .positive()
+                .ok_or(PurchaseError::InvalidQuantity)?;
+            line.product_id
+                .map_or(Ok(()), |id| self.check_cases(id, line.ordered))
+        })
+    }
+
+    /// Refuses cases of a product that do not come to whole pieces at its pack now (DEC-044). An
+    /// item the shop does not have has no pack: its cases are kept as typed.
+    ///
+    /// # Errors
+    /// [`PurchaseError::Quantity`], whose words are [`Self::quantity_refusal`]'s.
+    pub fn check_cases(&self, product: ProductId, cases: Quantity) -> Result<(), PurchaseError> {
+        if self.catalog.stock(product).is_none() {
+            return Ok(());
+        }
+        self.check_pieces(product, cases, SaleUnit::Case)
+            .map_err(PurchaseError::Quantity)
     }
 
     pub fn purchase_suppliers(
@@ -368,55 +420,50 @@ impl PurchaseBook {
             .filter(|line| !line.receipts().is_empty())
     }
 
-    fn save(&mut self, draft: &PurchaseDraft) -> Result<PurchaseOrderId, PurchaseError> {
-        let (name, date, items) = self.order_terms(draft)?;
-        let supplier_id = self.supplier_id_or_insert(&name);
+    fn save(&mut self, terms: OrderTerms) -> PurchaseOrderId {
+        let supplier_id = self.supplier_id_or_insert(&terms.supplier);
         let id = PurchaseOrderId(self.orders.len());
         let order = PurchaseOrder {
             id,
             supplier_id,
-            supplier_name: name,
-            date,
-            note: draft.note.clone(),
-            items,
+            supplier_name: terms.supplier,
+            date: terms.date,
+            note: terms.note,
+            items: terms.items,
             cancelled: false,
             edits: 0,
             deleted: false,
         };
 
         self.orders.push(order);
-        Ok(id)
+        id
     }
 
     fn edit(
         &mut self,
         id: PurchaseOrderId,
         edits: u64,
-        draft: &PurchaseDraft,
+        terms: OrderTerms,
     ) -> Result<(), PurchaseError> {
-        let (name, date, items) = self.order_terms(draft)?;
         let order = (self.orders.get(id.0))
             .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         if !order.status().can_edit() || order.edits != edits {
             return Err(PurchaseError::StaleOrder);
         }
-        let supplier_id = self.supplier_id_or_insert(&name);
+        let supplier_id = self.supplier_id_or_insert(&terms.supplier);
         let order = &mut self.orders[id.0];
         order.supplier_id = supplier_id;
-        order.supplier_name = name;
-        order.date = date;
-        order.note.clone_from(&draft.note);
-        order.items = items;
+        order.supplier_name = terms.supplier;
+        order.date = terms.date;
+        order.note = terms.note;
+        order.items = terms.items;
         order.changed();
         Ok(())
     }
 
-    /// The supplier, date and lines a PO form saves, refused in `poForm`'s order (L6521).
-    fn order_terms(
-        &self,
-        draft: &PurchaseDraft,
-    ) -> Result<(String, BillDate, Vec<SavedPurchaseLine>), PurchaseError> {
+    /// What a PO form saves, refused in `poForm`'s order (L6521).
+    fn order_terms(&self, draft: &PurchaseDraft) -> Result<OrderTerms, PurchaseError> {
         let name = draft
             .supplier
             .as_ref()
@@ -444,13 +491,18 @@ impl PurchaseBook {
                 }
                 SavedPurchaseLine {
                     line,
-                    received: 0,
-                    cancelled: 0,
+                    received: Quantity::ZERO,
+                    cancelled: Quantity::ZERO,
                     receipts: Vec::new(),
                     receipt_inventory: Vec::new(),
                 }
             })
             .collect();
-        Ok((name.to_owned(), date, items))
+        Ok(OrderTerms {
+            supplier: name.to_owned(),
+            date,
+            note: draft.note.clone(),
+            items,
+        })
     }
 }

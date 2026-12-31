@@ -6,7 +6,7 @@
 //! stays in the core. Never sent to a Manager.
 use crate::confirmation::manual_cashbook::CashBookAmounts;
 use crate::confirmation::{GstBill, StockCountMovement};
-use crate::{BillDate, Money};
+use crate::{BillDate, Money, Quantity};
 
 mod json;
 pub use json::{BookFormatError, from_json, manager_json, reason_code, reason_from_code, to_json};
@@ -116,7 +116,7 @@ pub enum BookPayment {
 pub struct BookSaleLine {
     pub product: u64,
     /// In the line's unit: pieces for a Piece line.
-    pub quantity: u32,
+    pub quantity: Quantity,
     /// Sold by Piece (DEC-039); books from before hold Packet lines only.
     pub piece: bool,
 }
@@ -150,8 +150,8 @@ pub struct BookShort {
 /// A crate row: `(product, quantity, piece)` per component and the template's name and rate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BookCrateRow {
-    pub quantity: u32,
-    pub components: Vec<(u64, u32, bool)>,
+    pub quantity: Quantity,
+    pub components: Vec<(u64, Quantity, bool)>,
     pub price: Option<(String, Money)>,
 }
 
@@ -237,7 +237,7 @@ pub struct BookCustomer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BookOrderReceipt {
     pub date: BillDate,
-    pub quantity: u32,
+    pub quantity: Quantity,
     pub rate: Money,
     pub inventory: Option<BookReceiptInventory>,
 }
@@ -252,9 +252,9 @@ pub enum BookReceiptInventory {
 pub struct BookOrderLine {
     pub item: String,
     pub product: Option<u64>,
-    pub ordered: u32,
-    pub received: u32,
-    pub closed: u32,
+    pub ordered: Quantity,
+    pub received: Quantity,
+    pub closed: Quantity,
     pub rate: Money,
     pub receipts: Vec<BookOrderReceipt>,
 }
@@ -305,7 +305,7 @@ pub struct BookCrate {
     pub name: String,
     pub price: Money,
     /// `(product, quantity, piece)`.
-    pub components: Vec<(u64, u32, bool)>,
+    pub components: Vec<(u64, Quantity, bool)>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -319,7 +319,7 @@ pub struct BookCrates {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BookGodownRow {
     pub item: String,
-    pub cases: u32,
+    pub cases: Quantity,
     pub note: Option<String>,
 }
 

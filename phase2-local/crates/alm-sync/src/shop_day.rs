@@ -81,7 +81,7 @@ pub fn opening() -> Result<Opening, String> {
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(3).ok_or("opening purchase quantity")?,
+                    ordered: 3.into(),
                     rate: Money::from_minor_units(800),
                 }],
             },

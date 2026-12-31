@@ -106,7 +106,7 @@ fn l06_01_emits_exact_posted_invoice_in_both_jurisdictions_without_private_costs
                 .map(|l| (
                     l.product,
                     l.name.as_str(),
-                    l.quantity.get(),
+                    l.quantity.whole().unwrap(),
                     l.inclusive_rate.minor_units()
                 ))
                 .collect::<Vec<_>>(),

@@ -1,10 +1,11 @@
 //! The legacy import mapping (`MAPPING_VERSION`): each migrated legacy record becomes one
 //! authority record of a kind, keyed by its legacy ID, with amounts in paise and quantities
-//! whole. A record that cannot be mapped (no or duplicate legacy ID, tombstoned in the same
-//! file, an amount below a paisa, a fractional quantity) is quarantined with its reason, never
-//! dropped or merged. [`apply`] is the authority's rule: same file again changes nothing; a
-//! legacy record already imported with the same body maps to its authority record; with another
-//! body, or with a reference that resolves to no imported record, it is quarantined.
+//! exact: a part one of packets, cases or crates as the text `"0.5"`. A record that cannot be
+//! mapped (no or duplicate legacy ID, tombstoned in the same file, an amount below a paisa, a
+//! quantity that splits a piece) is quarantined with its reason, never dropped or merged.
+//! [`apply`] is the authority's rule: same file again changes nothing; a legacy record already
+//! imported with the same body maps to its authority record; with another body, or with a
+//! reference that resolves to no imported record, it is quarantined.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -12,8 +13,11 @@ use serde_json::{Map, Value, json};
 
 use super::LegacyBackup;
 use super::js::{num, string, truthy};
+use super::parts::{Packs, part};
 
-pub const MAPPING_VERSION: &str = "legacy-map-2";
+pub const MAPPING_VERSION: &str = "legacy-map-3";
+/// Sets every part quantity aside; an earlier app still sends it.
+pub(super) const WHOLE_MAPPING: &str = "legacy-map-2";
 pub(super) const EARLIER_MAPPING: &str = "legacy-map-1";
 
 #[derive(Clone, Copy)]
@@ -23,6 +27,8 @@ pub(super) enum F {
     Money,
     OptMoney,
     Qty,
+    /// Packets, cases or crates: may be a part quantity.
+    Part,
     OptQty,
     Int,
     Bool,
@@ -33,7 +39,7 @@ const COMPONENT: &[(&str, F)] = &[
     ("item", F::Text),
     ("pid", F::OptText),
     ("unit", F::Text),
-    ("qty", F::Qty),
+    ("qty", F::Part),
 ];
 const SALE_LINE: &[(&str, F)] = &[
     ("item", F::Text),
@@ -47,18 +53,18 @@ const SALE_LINE: &[(&str, F)] = &[
     ("packetQty", F::Qty),
     ("mrp", F::Money),
     ("rate", F::Money),
-    ("qty", F::Qty),
+    ("qty", F::Part),
     ("amount", F::Money),
     ("costAtSale", F::OptMoney),
 ];
-const RECEIPT: &[(&str, F)] = &[("date", F::Text), ("qty", F::Qty), ("rate", F::Money)];
+const RECEIPT: &[(&str, F)] = &[("date", F::Text), ("qty", F::Part), ("rate", F::Money)];
 const PO_LINE: &[(&str, F)] = &[
     ("item", F::Text),
     ("pid", F::OptText),
     ("rate", F::Money),
-    ("ordered", F::Qty),
-    ("received", F::Qty),
-    ("cancelled", F::Qty),
+    ("ordered", F::Part),
+    ("received", F::Part),
+    ("cancelled", F::Part),
     ("receipts", F::List(RECEIPT)),
 ];
 const GST_LINE: &[(&str, F)] = &[
@@ -66,7 +72,7 @@ const GST_LINE: &[(&str, F)] = &[
     ("pid", F::OptText),
     ("hsn", F::Text),
     ("unit", F::Text),
-    ("qty", F::Qty),
+    ("qty", F::Part),
     ("rate", F::Money),
     ("gst", F::Money),
     ("packetQty", F::Qty),
@@ -235,7 +241,7 @@ pub(super) const KINDS: &[(&str, &str, Fields)] = &[
     (
         "godown",
         "godown",
-        &[("item", F::Text), ("qty", F::Qty), ("note", F::Text)],
+        &[("item", F::Text), ("qty", F::Part), ("note", F::Text)],
     ),
     (
         "log",
@@ -264,7 +270,22 @@ fn whole(x: f64) -> bool {
     x.is_finite() && x.fract() == 0.0 && x.abs() < 9.0e15
 }
 
-pub(super) fn encode(record: &Value, fields: &[(&str, F)], issues: &mut Vec<String>) -> Value {
+/// `packs` judges and takes the part quantities; without it every one is set aside.
+pub(super) fn encode_record(
+    kind: &str,
+    record: &Value,
+    fields: Fields,
+    packs: Option<&Packs>,
+    issues: &mut Vec<String>,
+) -> Value {
+    let body = encode(record, fields, packs.is_some(), issues);
+    if let Some(packs) = packs {
+        issues.extend(packs.splits(kind, &body));
+    }
+    body
+}
+
+fn encode(record: &Value, fields: Fields, parts: bool, issues: &mut Vec<String>) -> Value {
     let mut out = Map::new();
     for &(name, f) in fields {
         let raw = record.get(name).filter(|v| !v.is_null());
@@ -281,14 +302,24 @@ pub(super) fn encode(record: &Value, fields: &[(&str, F)], issues: &mut Vec<Stri
                     json!(x.round() as i64)
                 }
             },
-            F::Qty | F::OptQty => match (f, raw) {
+            F::Qty | F::Part | F::OptQty => match (f, raw) {
                 (F::OptQty, None) => Value::Null,
                 _ => {
                     let x = raw.map_or(0.0, num);
-                    if !whole(x) {
-                        issues.push(format!("{name} {x} is not a whole quantity"));
+                    let parts = parts && matches!(f, F::Part);
+                    if let Some(part) = part(x).filter(|_| parts) {
+                        part.to_json()
+                    } else {
+                        if !whole(x) {
+                            let wanted = if parts {
+                                "a quantity with up to three decimals"
+                            } else {
+                                "a whole quantity"
+                            };
+                            issues.push(format!("{name} {x} is not {wanted}"));
+                        }
+                        json!(x.round() as i64)
                     }
-                    json!(x.round() as i64)
                 }
             },
             F::Int => json!(raw.map_or(0.0, num).round() as i64),
@@ -298,7 +329,7 @@ pub(super) fn encode(record: &Value, fields: &[(&str, F)], issues: &mut Vec<Stri
                     .into_iter()
                     .flatten()
                     .filter(|v| v.is_object())
-                    .map(|v| encode(v, sub, issues))
+                    .map(|v| encode(v, sub, parts, issues))
                     .collect(),
             ),
         };
@@ -437,9 +468,15 @@ pub fn check_source(plan: &ImportPlan) -> Result<(), SourceError> {
     Ok(())
 }
 
+/// Whether the authority still takes a new plan of this mapping: the app before this one sends
+/// `legacy-map-2` (DEC-045).
+pub fn is_accepted(version: &str) -> bool {
+    matches!(version, MAPPING_VERSION | WHOLE_MAPPING)
+}
+
 /// Whether an incoming plan exactly matches an allowed mapping of its raw bytes.
 pub fn is_canonical(plan: &ImportPlan) -> bool {
-    matches!(plan.version.as_str(), MAPPING_VERSION | EARLIER_MAPPING)
+    (is_accepted(&plan.version) || plan.version == EARLIER_MAPPING)
         && plan_file_version(plan.source.as_bytes(), &plan.version)
             .is_ok_and(|(_, canonical)| canonical == *plan)
 }
@@ -460,13 +497,13 @@ pub(super) fn plan_file_version(
     let text = std::str::from_utf8(bytes).map_err(|_| super::LegacyError::NotJson)?;
     let raw: Value = serde_json::from_str(text).map_err(|_| super::LegacyError::NotJson)?;
     let locate = Locator::new(&raw);
-    let (backup, positions) = if version == MAPPING_VERSION {
-        migrated_positions(&raw, bytes)?
-    } else {
+    let (backup, positions) = if version == EARLIER_MAPPING {
         (LegacyBackup::parse_for_import(bytes)?, BTreeMap::new())
+    } else {
+        migrated_positions(&raw, bytes)?
     };
     let mut plan = map_plan(&backup, version, |kind, collection, id, index| {
-        if version != MAPPING_VERSION || matches!(collection, "meta" | "stock") {
+        if version == EARLIER_MAPPING || matches!(collection, "meta" | "stock") {
             locate.find(kind, id)
         } else {
             positions
@@ -642,6 +679,7 @@ fn map_plan(
             )
         })
         .collect();
+    let packs = (version == MAPPING_VERSION).then(|| Packs::of_file(backup.collection("products")));
     for &(kind, collection, fields) in KINDS {
         let rows: Vec<(String, Value)> = match collection {
             "meta" => vec![("meta".into(), Value::Object(backup.meta().clone()))],
@@ -700,8 +738,8 @@ fn map_plan(
                 continue;
             }
             let mut issues = Vec::new();
-            let mut body = encode(&record, fields, &mut issues);
-            if version == MAPPING_VERSION
+            let mut body = encode_record(kind, &record, fields, packs.as_ref(), &mut issues);
+            if version != EARLIER_MAPPING
                 && collection == "products"
                 && let Some(quotes) = record.get("supplierPrices")
             {

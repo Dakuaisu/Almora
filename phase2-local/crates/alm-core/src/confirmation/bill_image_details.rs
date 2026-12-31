@@ -168,7 +168,7 @@ impl super::ConfirmationFixture {
                 .iter()
                 .map(|c| {
                     let item = (
-                        c.quantity.get(),
+                        c.quantity,
                         c.unit == crate::SaleUnit::Piece,
                         self.posted_line_label(id, component)
                             .and_then(|label| label.mrp),
@@ -207,7 +207,7 @@ impl super::ConfirmationFixture {
             let contents = super::bill_image::crate_contents(row.components().iter().map(|c| {
                 let name = self.frozen_item_name(id, component_index);
                 component_index += 1;
-                (name, c.quantity.get(), c.unit == crate::SaleUnit::Piece)
+                (name, c.quantity, c.unit == crate::SaleUnit::Piece)
             }));
             if let Some(line) = details.lines.get_mut(ordinary + index) {
                 line.contents = contents;

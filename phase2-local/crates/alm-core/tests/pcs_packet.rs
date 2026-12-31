@@ -67,7 +67,7 @@ fn receive(shop: &mut ConfirmationFixture, id: ProductId, packets: u32) {
                 items: vec![PurchaseLine {
                     item: "Synthetic Six Pack".into(),
                     product_id: Some(id),
-                    ordered: NonZeroU32::new(packets).unwrap(),
+                    ordered: packets.into(),
                     rate: money(3_000),
                 }],
             },
@@ -79,7 +79,7 @@ fn receive(shop: &mut ConfirmationFixture, id: ProductId, packets: u32) {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: packets,
+            quantity: packets.into(),
             rate: money(3_000),
         }],
     })

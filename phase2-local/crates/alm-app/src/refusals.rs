@@ -2,8 +2,12 @@
 //! otherwise; never a Rust type name or debug output. The refusal is read from its debug text
 //! (the innermost known variant wins), so every core, sync and store error maps here.
 
+use alm_core::confirmation::{ConfirmationError, ConfirmationFixture, PurchaseError};
+
 /// The HTML's toast for a bill or form row without an item or quantity (`saveBill`).
 pub(crate) const NO_ITEM: &str = "Add at least one item with quantity";
+/// A typed quantity that is no number above zero, or has a fourth decimal (DEC-044).
+pub(crate) const BAD_QUANTITY: &str = "Quantity must be above zero, with up to three decimals.";
 /// The HTML's toasts for a bill without a customer or a date (`saveBill`).
 pub(crate) const NO_CUSTOMER: &str = "Choose a customer (or 'Local - Neighbor')";
 pub(crate) const NO_BILL_DATE: &str = "Pick the bill date";
@@ -37,6 +41,10 @@ fn wording(token: &str) -> Option<&'static str> {
         "PackChangeWithStock" => alm_core::confirmation::PACKET_QUANTITY_WITH_STOCK,
         "InvalidMrp" => alm_core::confirmation::MRP_INVALID,
         "PieceRateRequired" => alm_core::confirmation::PIECE_RATE_REQUIRED,
+        "SplitsPiece" => {
+            "A quantity here would split a piece: enter one that comes to whole pieces."
+        }
+        "PartPiece" => "Pieces must be a whole number.",
         "InvalidCases" | "QuantityOutOfRange" => "Enter quantity (cases)",
         "InvalidReceipt" => RECEIVE,
         "InvalidAmount" | "Invalid" | "InvalidPrice" => ENTER_AMOUNT,
@@ -108,22 +116,37 @@ const RECEIVE: &str = "Enter at least one quantity to receive";
 
 /// New Bill's pricing refusal; a crate amount refused means pieces that don't make packets.
 pub(crate) fn pricing(
+    shop: &ConfirmationFixture,
     error: &alm_core::confirmation::owner_billing::NewBillPricingError,
 ) -> String {
-    use alm_core::confirmation::ConfirmationError;
     use alm_core::confirmation::owner_billing::NewBillPricingError;
     match error {
-        NewBillPricingError::Crates(ConfirmationError::InvalidAmount) => PIECES.to_owned(),
+        NewBillPricingError::Crates(error) => crate_pricing(shop, error),
         other => user_message(&format!("{other:?}")),
     }
 }
 
 /// A crate row's pricing refusal (the crate post on New Bill).
-pub(crate) fn crate_pricing(error: &alm_core::confirmation::ConfirmationError) -> String {
+pub(crate) fn crate_pricing(shop: &ConfirmationFixture, error: &ConfirmationError) -> String {
     match error {
-        alm_core::confirmation::ConfirmationError::InvalidAmount => PIECES.to_owned(),
-        other => user_message(&format!("{other:?}")),
+        ConfirmationError::InvalidAmount => PIECES.to_owned(),
+        other => bill(shop, *other),
     }
+}
+
+/// A bill's refusal; one for a quantity that splits a piece names its product (DEC-044).
+pub(crate) fn bill(shop: &ConfirmationFixture, error: ConfirmationError) -> String {
+    shop.quantity_refusal(error)
+        .unwrap_or_else(|| user_message(&format!("{error:?}")))
+}
+
+/// A purchase order's refusal in its own words, as [`bill`] for a quantity that splits a piece.
+pub(crate) fn purchase(shop: &ConfirmationFixture, error: PurchaseError) -> String {
+    let split = match error {
+        PurchaseError::Quantity(error) => shop.quantity_refusal(error),
+        _ => None,
+    };
+    split.unwrap_or_else(|| error.to_string())
 }
 
 /// SQL and REST refusals carry the authority's reason text (`invalid_terms: whole packs`).
@@ -171,15 +194,18 @@ fn reason(text: &str) -> Option<&'static str> {
     })
 }
 
-/// The HTML's sentences for one customer (Delete's balance, L7273-7276; a second customer of the
-/// name, L7297): as written, whatever the name begins with, and before any rule on "customer".
-fn customer_sentence(text: &str) -> Option<String> {
+/// The sentences that name a customer (Delete's balance, L7273-7276; a second customer of the
+/// name, L7297) or a product (DEC-044): as written, whatever the name holds, and before any rule
+/// on a word such as "customer" or "date".
+fn named_sentence(text: &str) -> Option<String> {
     let rest = text
         .split_once("invalid_terms: ")
         .map_or(text, |(_, rest)| rest)
         .trim();
     (rest.ends_with("— settle it first (Receive Payment or a bill), then delete")
-        || rest.ends_with("already exists — add a surname or area to tell them apart"))
+        || rest.ends_with("already exists — add a surname or area to tell them apart")
+        || rest.ends_with("would split a piece. Enter one that comes to whole pieces.")
+        || (rest.starts_with("Pieces of ") && rest.ends_with(" must be a whole number.")))
     .then(|| rest.to_owned())
 }
 
@@ -210,7 +236,7 @@ pub(crate) fn user_message(debug: &str) -> String {
                 let text = quoted.take().unwrap_or_default();
                 // An authority code with its bare token ("ALM05 invalid_terms") is no words.
                 let code = text.starts_with("ALM") && text.split_whitespace().count() == 2;
-                if let Some(sentence) = customer_sentence(&text) {
+                if let Some(sentence) = named_sentence(&text) {
                     found = Some(sentence);
                 } else if let Some(message) = wording(&text).or_else(|| reason(&text)) {
                     found = Some(message.to_owned());

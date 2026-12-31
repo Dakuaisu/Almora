@@ -4,9 +4,7 @@ use std::num::NonZeroU32;
 use super::{
     ConfirmationError, ConfirmationFixture, DraftId, Money, ProposedPayment, Review, Role, payment,
 };
-use crate::ProductId;
-
-use crate::SaleUnit;
+use crate::{ProductId, Quantity, SaleUnit};
 
 mod crate_checkout;
 mod packet_ratio;
@@ -60,7 +58,7 @@ impl Review {
     pub fn amounts(&self) -> Result<CheckoutAmounts, ConfirmationError> {
         let (mut packets, mut subtotal) = self.crate_totals()?;
         for (index, line) in self.draft.lines().iter().enumerate() {
-            let (divisor, price) = match &self.checkout {
+            let (pieces_of, price) = match &self.checkout {
                 Some(terms) => match terms
                     .lines
                     .get(index)
@@ -69,16 +67,16 @@ impl Review {
                     LineTerms {
                         unit: SaleUnit::Piece,
                         product,
-                    } => (product.pack.get(), product.piece_price),
+                    } => (Some(product.pack), product.piece_price),
                     LineTerms {
                         unit: SaleUnit::Case,
                         product,
-                    } => (1, product.case_price),
+                    } => (None, product.case_price),
                 },
                 None => (
                     match line.unit() {
-                        SaleUnit::Case => 1,
-                        SaleUnit::Piece => self.line_pack(index)?.get(),
+                        SaleUnit::Case => None,
+                        SaleUnit::Piece => Some(self.line_pack(index)?),
                     },
                     *self
                         .prices
@@ -86,17 +84,11 @@ impl Review {
                         .ok_or(ConfirmationError::InvalidDraft)?,
                 ),
             };
-            packets = packets.add(PacketRatio::new(
-                u128::from(line.quantity().get()),
-                u128::from(divisor),
-            ))?;
-            subtotal = subtotal
-                .checked_add(
-                    price
-                        .minor_units()
-                        .checked_mul(i64::from(line.quantity().get()))
-                        .ok_or(ConfirmationError::Overflow)?,
-                )
+            packets = packets.add(PacketRatio::of(Quantity::ONE, line.quantity(), pieces_of)?)?;
+            subtotal = line
+                .quantity()
+                .amount(price)
+                .and_then(|amount| subtotal.checked_add(amount.minor_units()))
                 .ok_or(ConfirmationError::Overflow)?;
         }
         self.calculate_amounts(packets, subtotal)
@@ -147,13 +139,13 @@ impl Review {
         price.ok_or(ConfirmationError::InvalidDraft)
     }
 
-    pub(super) fn line_values(&self, index: usize) -> Result<(u32, Money), ConfirmationError> {
+    pub(super) fn line_values(&self, index: usize) -> Result<(Quantity, Money), ConfirmationError> {
         let line = self
             .draft
             .lines()
             .get(index)
             .ok_or(ConfirmationError::InvalidDraft)?;
-        let qty = line.quantity().get();
+        let qty = line.quantity();
         match &self.checkout {
             None => Ok((
                 qty,
@@ -171,10 +163,12 @@ impl Review {
                     SaleUnit::Case => Ok((qty, terms.product.case_price)),
                     SaleUnit::Piece => {
                         let pack = terms.product.pack.get();
-                        if !qty.is_multiple_of(pack) {
-                            return Err(ConfirmationError::InvalidAmount);
-                        }
-                        Ok((qty / pack, terms.product.piece_price))
+                        let packets = qty
+                            .whole()
+                            .filter(|pieces| pieces.is_multiple_of(pack))
+                            .ok_or(ConfirmationError::InvalidAmount)?
+                            / pack;
+                        Ok((packets.into(), terms.product.piece_price))
                     }
                 }
             }

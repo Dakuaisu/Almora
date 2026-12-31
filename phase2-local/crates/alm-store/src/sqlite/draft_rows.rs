@@ -1,10 +1,8 @@
-use std::num::NonZeroU32;
-
 use rusqlite::Row;
 
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, ProductId, ProvisionalDraft,
-    decode_crate_row,
+    Quantity, decode_crate_row,
 };
 
 use super::{integer, text};
@@ -23,7 +21,7 @@ pub(super) struct DraftRow {
     metadata: Metadata,
     position: Option<i64>,
     product: Option<String>,
-    quantity: Option<i64>,
+    quantity: Option<String>,
 }
 
 impl DraftRow {
@@ -38,7 +36,7 @@ impl DraftRow {
             },
             position: integer(row, 5)?,
             product: text(row, 6)?,
-            quantity: integer(row, 7)?,
+            quantity: text(row, 7)?,
         })
     }
 }
@@ -78,9 +76,10 @@ pub(super) fn decode(
             return Err(InvalidOutput);
         }
         let product = product.parse().map_err(|_| InvalidOutput)?;
-        let quantity = u32::try_from(quantity)
+        let quantity = quantity
+            .parse::<Quantity>()
             .ok()
-            .and_then(NonZeroU32::new)
+            .and_then(Quantity::positive)
             .ok_or(InvalidOutput)?;
         lines.push(DraftLine::new(ProductId::new(product), quantity));
     }

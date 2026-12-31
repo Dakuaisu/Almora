@@ -24,7 +24,11 @@ impl ConfirmationFixture {
             .filter(|order| !order.deleted)
             .ok_or(PurchaseError::OrderNotFound)?;
         for line in &mut order.items {
-            line.cancelled = line.cancelled.saturating_add(line.remaining());
+            // Together at most what was ordered, so it always fits.
+            line.cancelled = line
+                .cancelled
+                .checked_add(line.remaining())
+                .ok_or(PurchaseError::ReceiptOverflow)?;
         }
         order.changed();
         Ok(())

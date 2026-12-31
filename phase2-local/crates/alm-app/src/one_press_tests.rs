@@ -90,7 +90,7 @@ fn crated(root: &Root, owner: bool) -> Mutex<Trial> {
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial.set_owner(owner).unwrap();

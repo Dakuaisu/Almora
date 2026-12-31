@@ -103,7 +103,7 @@ impl ConfirmationFixture {
         if !draft
             .lines
             .iter()
-            .any(|line| !line.item.is_empty() && line.quantity != 0)
+            .any(|line| !line.item.is_empty() && !line.quantity.is_zero())
         {
             return Err(GstBillError::MissingItems);
         }

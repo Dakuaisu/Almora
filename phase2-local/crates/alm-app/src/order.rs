@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use crate::ipc::State;
-use alm_core::ProductId;
+use alm_core::confirmation::cases_from_text;
+use alm_core::{ProductId, Quantity};
 
 use crate::{AppState, Trial, ipc::IpcId, refusal, with};
 
@@ -17,17 +18,20 @@ fn product(text: &str) -> Result<ProductId, String> {
         .map_err(|_| "Unknown product.".into())
 }
 
-fn quantity(text: &str) -> Result<Option<i64>, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    text.parse()
-        .map(Some)
-        .map_err(|_| "Quantity must be a whole number.".into())
-}
-
 impl Trial {
+    /// Cases of `product` as typed, refused when they would split a piece (DEC-044); `None` when
+    /// blank.
+    fn order_cases(&self, product: ProductId, text: &str) -> Result<Option<Quantity>, String> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        let cases = cases_from_text(text)
+            .and_then(|cases| self.posted.check_cases(product, cases).map(|()| cases));
+        cases
+            .map(Some)
+            .map_err(|error| crate::refusals::purchase(&self.posted, error))
+    }
+
     fn planner(
         &mut self,
     ) -> Result<&mut alm_core::confirmation::order_planner::OrderPlanner, String> {
@@ -51,7 +55,8 @@ impl Trial {
             return self.order_add_all(group);
         }
         let id = product(add)?;
-        let qty = quantity(self.order.typed.get(&id.value()).map_or("", String::as_str))?;
+        let typed = self.order.typed.get(&id.value());
+        let qty = self.order_cases(id, typed.map_or("", String::as_str))?;
         if !self.planner()?.add_item(id, qty) {
             return Err("Item is already in the cart.".into());
         }
@@ -77,6 +82,15 @@ impl Trial {
             ("add".to_owned(), line.product.clone()),
             (format!("qty_{}", line.product), line.qty.clone()),
         ]))
+    }
+
+    /// A cart line's Set: blank is 0.
+    pub(crate) fn order_set(&mut self, line: &Line) -> Result<(), String> {
+        self.require_owner()?;
+        let id = product(&line.product)?;
+        let cases = self.order_cases(id, &line.qty)?.unwrap_or_default();
+        self.planner()?.set_quantity(id, cases);
+        Ok(())
     }
 
     /// "📋 Copy Plan": the cart, or what is low while it is empty (`copyOrderPlan`, L10821).
@@ -119,11 +133,7 @@ pub fn order_add(
 
 #[tauri::command(async)]
 pub fn order_qty(state: State<'_, AppState>, terms: Line) -> Result<String, String> {
-    with(&state, "order", |trial| {
-        let (id, qty) = (product(&terms.product)?, quantity(&terms.qty)?.unwrap_or(0));
-        trial.planner()?.set_quantity(id, qty);
-        Ok(())
-    })
+    with(&state, "order", |trial| trial.order_set(&terms))
 }
 
 #[tauri::command(async)]
@@ -234,7 +244,8 @@ impl Trial {
                 rows.into_iter()
                     .map(|(row, _)| {
                         let typed = self.order.typed.get(&row.product.value());
-                        Ok((row.product, quantity(typed.map_or("", String::as_str))?))
+                        let typed = typed.map_or("", String::as_str);
+                        Ok((row.product, self.order_cases(row.product, typed)?))
                     })
                     .collect::<Result<_, String>>()
             })

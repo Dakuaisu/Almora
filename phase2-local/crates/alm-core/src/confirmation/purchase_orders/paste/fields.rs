@@ -1,7 +1,6 @@
 use std::borrow::Cow;
-use std::num::NonZeroU32;
 
-use crate::{BillDate, Money};
+use crate::{BillDate, Money, Quantity};
 
 pub(super) fn date(text: &str) -> Option<BillDate> {
     text.parse().ok().or_else(|| {
@@ -59,15 +58,19 @@ pub(super) fn cells(row: &str) -> Vec<&str> {
     cells
 }
 
-/// A whole number of cases above 0 as the sheet shows it ("1,200", "10.00").
-pub(super) fn cases(text: &str) -> Option<NonZeroU32> {
-    let hundredths = money(text).ok()??.minor_units();
-    if hundredths % 100 != 0 {
-        return None;
+/// The digits of a cell without the sheet's "₹", commas and spaces (`num`, L6424).
+fn unformatted(text: &str) -> Cow<'_, str> {
+    let formatting = |ch: char| matches!(ch, '₹' | ',') || ch.is_whitespace();
+    if text.contains(formatting) {
+        Cow::Owned(text.replace(formatting, ""))
+    } else {
+        Cow::Borrowed(text)
     }
-    u32::try_from(hundredths / 100)
-        .ok()
-        .and_then(NonZeroU32::new)
+}
+
+/// Cases above 0 as the sheet shows them ("1,200", "10.00", "2.5").
+pub(super) fn cases(text: &str) -> Option<Quantity> {
+    Quantity::parse_positive(&unformatted(text)).ok()
 }
 
 #[derive(Debug)]
@@ -77,12 +80,7 @@ pub(super) fn money(text: &str) -> Result<Option<Money>, InvalidMoney> {
     if text.is_empty() {
         return Ok(None);
     }
-    let formatting = |ch: char| matches!(ch, '₹' | ',') || ch.is_whitespace();
-    let text = if text.contains(formatting) {
-        Cow::Owned(text.replace(formatting, ""))
-    } else {
-        Cow::Borrowed(text)
-    };
+    let text = unformatted(text);
     let (sign, digits) = text
         .strip_prefix('-')
         .map_or((1, text.as_ref()), |rest| (-1, rest));

@@ -1,5 +1,3 @@
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::{
     ConfirmationFixture, PurchaseDraft, PurchaseError, PurchaseLine, PurchasePasteWarnings,
     PurchaseProduct, PurchaseSupplier,
@@ -57,7 +55,7 @@ fn starting_draft() -> PurchaseDraft {
         items: vec![PurchaseLine {
             item: "Prior item".into(),
             product_id: Some(GOLD),
-            ordered: NonZeroU32::new(4).unwrap(),
+            ordered: 4.into(),
             rate: Money::from_minor_units(999),
         }],
     }
@@ -78,13 +76,13 @@ fn assert_parse_then_save(text: &str) {
             PurchaseLine {
                 item: "Fixture Lime Green".into(),
                 product_id: Some(GREEN),
-                ordered: NonZeroU32::new(2).unwrap(),
+                ordered: 2.into(),
                 rate: Money::from_minor_units(123_456),
             },
             PurchaseLine {
                 item: "Fixture Lime".into(),
                 product_id: None,
-                ordered: NonZeroU32::MIN,
+                ordered: 1.into(),
                 rate: Money::from_minor_units(50_501),
             },
         ],
@@ -291,6 +289,7 @@ fn l07_04_a_paste_reads_as_the_sheet_shows_it() {
         "01-Mar-24  M/s Penta Ent.  Lime\u{a0}Green  1,200  10.50  12,600\n",
         "02-Mar-24  M/s Penta Ent.  Fixture Lime Gold  10.00  20  200\n",
         "02-Mar-24  M/s Penta Ent.  Fixture Lime Gold  2.5  20  50\n",
+        "02-Mar-24  M/s Penta Ent.  Fixture Lime Gold  2.5005  20  50\n",
     );
     let warnings = fixture
         .parse_purchase_paste(OWNER, &mut draft, text)
@@ -304,12 +303,19 @@ fn l07_04_a_paste_reads_as_the_sheet_shows_it() {
         "the supplier on file, not a deleted one"
     );
     let lines: Vec<_> = (draft.items.iter())
-        .map(|line| (line.product_id, line.ordered.get(), line.rate.minor_units()))
+        .map(|line| {
+            let ordered = line.ordered.to_string();
+            (line.product_id, ordered, line.rate.minor_units())
+        })
         .collect();
     assert_eq!(
         lines,
-        [(Some(GREEN), 1_200, 1_050), (Some(GOLD), 10, 2_000)]
+        [
+            (Some(GREEN), "1200".into(), 1_050),
+            (Some(GOLD), "10".into(), 2_000),
+            (Some(GOLD), "2.5".into(), 2_000)
+        ]
     );
     assert!(warnings.unmatched.is_empty() && warnings.total_mismatches.is_empty());
-    assert_eq!(warnings.skipped_rows, 1, "a part case is no line");
+    assert_eq!(warnings.skipped_rows, 1, "four decimals are no quantity");
 }

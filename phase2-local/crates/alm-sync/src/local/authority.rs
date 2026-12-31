@@ -89,7 +89,7 @@ impl SalesAuthority for LocalAuthority {
         let known = self.requests.contains_key(request.as_str());
         if !known
             && let Intent::ImportLegacy(plan) = intent
-            && (plan.version != alm_core::legacy::import::MAPPING_VERSION
+            && (!alm_core::legacy::import::is_accepted(&plan.version)
                 || !alm_core::legacy::import::is_canonical(plan))
         {
             return Err(AuthorityError::Rejected(

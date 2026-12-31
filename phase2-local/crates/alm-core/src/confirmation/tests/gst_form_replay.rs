@@ -57,7 +57,7 @@ fn recognized(value: &str) -> Option<(&'static str, &'static str)> {
 fn invoice_draft<'a>(gstin: Option<&'a str>) -> GstBillDraft<'a> {
     const LINES: &[GstBillLineInput<'static>] = &[GstBillLineInput {
         item: "Replay item",
-        quantity: 1,
+        quantity: crate::Quantity::ONE,
         inclusive_rate: Money::from_minor_units(10_000),
         gst_basis_points: 0,
         ..GstBillLineInput::BLANK

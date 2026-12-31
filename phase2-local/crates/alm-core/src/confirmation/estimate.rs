@@ -140,7 +140,7 @@ pub(super) fn estimate_document<'a>(
         .zip(display.lines)
         .map(|(line, label)| EstimateRow {
             label: std::borrow::Cow::Borrowed(label.label),
-            quantity: line.quantity.get(),
+            quantity: line.quantity,
             price: line.price,
             amount: line.amount,
             piece: line.piece,

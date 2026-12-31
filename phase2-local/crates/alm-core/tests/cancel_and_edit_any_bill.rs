@@ -178,7 +178,7 @@ fn with_six(shop: &mut ConfirmationFixture) {
                 items: vec![PurchaseLine {
                     item: "Synthetic Six Pack".into(),
                     product_id: Some(SIX),
-                    ordered: n(5),
+                    ordered: 5.into(),
                     rate: rs(3_000),
                 }],
             },
@@ -190,7 +190,7 @@ fn with_six(shop: &mut ConfirmationFixture) {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: 5,
+            quantity: 5.into(),
             rate: rs(3_000),
         }],
     })

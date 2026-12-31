@@ -24,7 +24,10 @@ fn l13_02_plan_uses_existing_default_for_registered_purchase_products() {
         panic!("expected only the product under the existing default")
     };
     assert_eq!((row.product, row.reorder_level), (RATED, 5));
-    assert_eq!((row.suggested_quantity, row.unit_rate), (11, money(700)));
+    assert_eq!(
+        (row.suggested_quantity, row.unit_rate),
+        (11.into(), money(700))
+    );
 }
 
 #[test]
@@ -50,7 +53,7 @@ fn l13_02_close_leaves_cart_and_orders_unchanged() {
 fn l13_02_save_keeps_a_positive_cart_line_deleted_from_the_draft() {
     let (mut fixture, _) = fixture(0);
     let mut plan = fixture.open_order_planner(OWNER).unwrap();
-    assert!(plan.add_item(RATED, Some(0)));
+    assert!(plan.add_item(RATED, Some(0.into())));
     assert!(plan.add_item(SECOND, None));
     let mut draft = plan.checkout(OWNER, date()).unwrap();
     draft.items.retain(|line| line.item == LIME);
@@ -64,7 +67,10 @@ fn l13_02_save_keeps_a_positive_cart_line_deleted_from_the_draft() {
     let [retained] = plan.cart() else {
         panic!("expected the unsaved cart line")
     };
-    assert_eq!((retained.item.as_str(), retained.quantity), (SODA, 11));
+    assert_eq!(
+        (retained.item.as_str(), retained.quantity),
+        (SODA, 11.into())
+    );
 }
 
 #[test]
@@ -76,7 +82,7 @@ fn l13_02_b_only_quote_is_not_an_a_fallback_or_repriced_on_save() {
     println!("B-only plan row: {row:?}");
     assert_eq!(row.best_supplier, supplier(b, B));
     assert_eq!(row.unit_rate, money(975));
-    assert!(plan.add_item(SECOND, Some(4)));
+    assert!(plan.add_item(SECOND, Some(4.into())));
     assert_cart(
         &plan,
         &[(SECOND, SODA, 4, 975, 3_900, supplier(b, B))],
@@ -152,7 +158,7 @@ fn l13_02_mixed_positive_suppliers_leave_both_lines_and_require_supplier_on_save
 fn l13_02_zero_line_blocks_inference_until_removed_and_survives_unsaved_paths() {
     let (mut fixture, [a, b]) = fixture(975);
     let mut plan = filled(&fixture);
-    assert!(plan.set_quantity(SECOND, 0));
+    assert!(plan.set_quantity(SECOND, 0.into()));
     assert!(!plan.add_item(SECOND, None));
     let snapshot = plan.clone();
     assert_cart(
@@ -182,6 +188,6 @@ fn l13_02_zero_line_blocks_inference_until_removed_and_survives_unsaved_paths() 
     assert_cart(&plan, &[(SECOND, SODA, 0, 975, 0, supplier(b, B))], 0);
     let empty = Err(OrderPlannerError::EmptyCart);
     assert_eq!(plan.checkout(OWNER, date()), empty);
-    assert!(plan.set_quantity(SECOND, -1));
+    assert!(plan.set_quantity(SECOND, Quantity::from_thousandths(-1_000)));
     assert_eq!(plan.checkout(OWNER, date()), empty);
 }

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::gst_standalone_totals::totals;
 use super::{ConfirmationFixture, GstJurisdiction};
 use crate::synthetic_read_model::{date, money};
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 pub use form::{GstBillFields, GstBillListRow, GstLineFields, gst_percent_text, parse_gst_percent};
 pub use print::{GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstInvoiceParty};
@@ -42,7 +42,9 @@ pub struct GstBillLineInput<'a> {
     pub product: Option<ProductId>,
     pub hsn: &'a str,
     pub unit: GstUnit,
-    pub quantity: u32,
+    /// Cases with up to three decimals (DEC-044), or whole pieces. An invoice moves no stock, so
+    /// a case may come to part of a piece here, as in the HTML.
+    pub quantity: Quantity,
     pub inclusive_rate: Money,
     pub gst_basis_points: u32,
     /// Pieces per case; 0 is saved as 1.
@@ -56,7 +58,7 @@ impl GstBillLineInput<'static> {
         product: None,
         hsn: "",
         unit: GstUnit::Case,
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(0),
         gst_basis_points: 0,
         packet_qty: 1,
@@ -132,7 +134,8 @@ pub struct GstBillLine {
     pub product: Option<ProductId>,
     pub hsn: String,
     pub unit: GstUnit,
-    pub quantity: NonZeroU32,
+    /// Above zero, as entered.
+    pub quantity: Quantity,
     #[serde(with = "money")]
     pub inclusive_rate: Money,
     pub gst_basis_points: u32,
@@ -251,6 +254,8 @@ pub enum GstBillError {
     InvalidGstin,
     InvalidEway,
     InvalidAmount,
+    /// Pieces are whole.
+    PartPiece,
     UnsupportedRounding,
     Overflow,
     NotFound,
@@ -269,6 +274,7 @@ impl GstBillError {
             Self::MissingDate => Some("Pick the invoice date"),
             Self::InvalidGstin => Some("GSTIN must be exactly 15 characters"),
             Self::InvalidEway => Some("E-Way Bill number must be 12 digits"),
+            Self::PartPiece => Some("A quantity of pieces must be a whole number"),
             Self::AccessDenied
             | Self::InvalidAmount
             | Self::UnsupportedRounding
@@ -288,13 +294,22 @@ fn owner(role: Role) -> Result<(), GstBillError> {
     }
 }
 
-fn amount(rate: Money, quantity: u32) -> Result<i64, GstBillError> {
-    let rate = rate.minor_units();
-    if rate < 0 {
+/// The line's amount to the paisa, halves up.
+fn amount(rate: Money, quantity: Quantity) -> Result<i64, GstBillError> {
+    if rate.minor_units() < 0 {
         return Err(GstBillError::InvalidAmount);
     }
-    rate.checked_mul(i64::from(quantity))
+    quantity
+        .amount(rate)
+        .map(Money::minor_units)
         .ok_or(GstBillError::Overflow)
+}
+
+fn check_unit(unit: GstUnit, quantity: Quantity) -> Result<(), GstBillError> {
+    if unit == GstUnit::Piece && quantity.whole().is_none() {
+        return Err(GstBillError::PartPiece);
+    }
+    Ok(())
 }
 
 fn validate_references(gstin: Option<&str>, eway_number: Option<&str>) -> Result<(), GstBillError> {

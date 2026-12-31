@@ -44,7 +44,7 @@ fn purchase(fixture: &mut ConfirmationFixture) {
                 items: vec![PurchaseLine {
                     item: ITEM.into(),
                     product_id: Some(PRODUCT),
-                    ordered: qty(20),
+                    ordered: 20.into(),
                     rate: BUY,
                 }],
             },
@@ -58,7 +58,7 @@ fn purchase(fixture: &mut ConfirmationFixture) {
                 date: Some(date(day)),
                 today: date(25),
                 lines: &[ReceiveLine {
-                    quantity,
+                    quantity: quantity.into(),
                     rate: BUY,
                 }],
             }),
@@ -145,10 +145,7 @@ fn l12_02_projects_dated_rows_from_seed_not_current_stock_or_location_counts() {
         fixture.open_physical_count(OWNER, PRODUCT).unwrap().fridge,
         13
     );
-    assert_eq!(
-        fixture.open_manual_godown(OWNER).unwrap()[0].cases.get(),
-        31
-    );
+    assert_eq!(fixture.open_manual_godown(OWNER).unwrap()[0].cases, 31);
 
     for (
         day,

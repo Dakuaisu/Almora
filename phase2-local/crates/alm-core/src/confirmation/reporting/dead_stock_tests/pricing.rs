@@ -67,7 +67,7 @@ fn goods_receipt_changes_catalog_buy_but_report_is_not_fifo_value() {
                 items: vec![PurchaseLine {
                     item: "Synthetic item".into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(1).unwrap(),
+                    ordered: 1.into(),
                     rate: money(1100),
                 }],
             },
@@ -80,7 +80,7 @@ fn goods_receipt_changes_catalog_buy_but_report_is_not_fifo_value() {
             date: Some(date(3)),
             today: date(3),
             lines: &[ReceiveLine {
-                quantity: 1,
+                quantity: 1.into(),
                 rate: money(1235)
             }],
         }),

@@ -64,7 +64,7 @@ fn local_commands_do_not_pull_and_saved_actions_pull_once() {
             id: None,
             name: "Party Pack".into(),
             price: Money::from_minor_units(25_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     let crate_id = trial.bill_crates()[0].0;

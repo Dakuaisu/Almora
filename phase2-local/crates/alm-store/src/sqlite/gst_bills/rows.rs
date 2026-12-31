@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use rusqlite::Row;
 
 use alm_core::confirmation::{GstBill, GstBillId, GstBillLine, GstUnit};
-use alm_core::{BillDate, Money, ProductId};
+use alm_core::{BillDate, Money, ProductId, Quantity};
 
 use crate::DraftStorageError;
 
@@ -79,8 +79,11 @@ pub(super) fn read_bill(row: &Row<'_>) -> Result<GstBill, DraftStorageError> {
 }
 
 pub(super) fn read_line(row: &Row<'_>) -> Result<(u64, i64, GstBillLine), DraftStorageError> {
-    let nonzero =
-        |index| NonZeroU32::new(small(row, index)?).ok_or(DraftStorageError::InvalidOutput);
+    let quantity = required(row, 6)?
+        .parse()
+        .ok()
+        .and_then(Quantity::positive)
+        .ok_or(DraftStorageError::InvalidOutput)?;
     let product = text(row, 3)?
         .map(|id| id.parse().map(ProductId::new))
         .transpose()
@@ -98,10 +101,10 @@ pub(super) fn read_line(row: &Row<'_>) -> Result<(u64, i64, GstBillLine), DraftS
             product,
             hsn: required(row, 4)?,
             unit,
-            quantity: nonzero(6)?,
+            quantity,
             inclusive_rate: money_at(row, 7)?,
             gst_basis_points: small(row, 8)?,
-            packet_qty: nonzero(9)?,
+            packet_qty: NonZeroU32::new(small(row, 9)?).ok_or(DraftStorageError::InvalidOutput)?,
             amount: money_at(row, 10)?,
         },
     ))

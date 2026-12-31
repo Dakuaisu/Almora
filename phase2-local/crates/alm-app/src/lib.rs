@@ -70,6 +70,8 @@ mod order;
 #[cfg(test)]
 mod order_groups_tests;
 mod outputs;
+#[cfg(test)]
+mod part_quantity_tests;
 mod po_form;
 #[cfg(test)]
 mod po_form_tests;

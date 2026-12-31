@@ -144,7 +144,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
     let amounts = view
         .fixture
         .bill_edit_amounts(view.role, copy.id, &shown)
-        .map_err(|error| crate::refusals::user_message(&format!("{error:?}")));
+        .map_err(|error| crate::refusals::bill(view.fixture, error));
     html += r#"<div class="card" id="edit-items"><div class="sectit" style="margin:0">Items</div><div class="bill-items" style="margin-top:12px"><div class="bill-line bill-labels"><div>Item</div><div class="num">MRP</div><div class="num">Pcs/Pkt</div><div>Unit</div><div class="num">Rate ₹</div><div class="num">Qty</div><div class="num">Amount</div><div></div></div>"#;
     for (index, edited) in copy.edit.lines.iter().enumerate() {
         let line = edited.line;
@@ -169,7 +169,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
         };
         let _ = write!(
             html,
-            r#"<div class="bill-line"><b>{}</b><input class="inp num" value="{}" readonly tabindex="-1" aria-label="MRP for item {n}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="edit-unit-{index}" name="unit_{index}" aria-label="Unit for item {n}" style="padding:9px 4px">{}{}</select><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for item {n}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Quantity for item {n}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove:{index}" aria-label="Remove item {n}" formnovalidate>×</button></span></div>"#,
+            r#"<div class="bill-line"><b>{}</b><input class="inp num" value="{}" readonly tabindex="-1" aria-label="MRP for item {n}" style="color:var(--mut2)"><span class="num muted" style="font-size:12px">{}</span><select class="inp" id="edit-unit-{index}" name="unit_{index}" aria-label="Unit for item {n}" style="padding:9px 4px">{}{}</select><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for item {n}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="decimal" value="{}" aria-label="Quantity for item {n}" placeholder="{}" required data-select{focus}><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove:{index}" aria-label="Remove item {n}" formnovalidate>×</button></span></div>"#,
             esc(&view.name(product, edited.keep)),
             view.mrp(product, edited.keep)
                 .map_or_else(String::new, crate::gst_print::fmt_rupees),
@@ -192,7 +192,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
             .map_or_else(|| "—".to_owned(), |a| format!("<b>₹{}</b>", inr(*a)));
         let _ = write!(
             html,
-            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="submit" name="intent" value="edit_crate:{row}" style="display:block;font-size:11px;text-align:left" aria-label="Edit crate {}" formnovalidate>{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="numeric" value="{}" aria-label="Crates of {}" required data-select><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
+            r#"<div class="bill-line" style="background:var(--bg2);border-radius:9px;padding:6px 4px"><div style="padding-left:6px"><b>📦 {}</b><button class="list-link muted" type="submit" name="intent" value="edit_crate:{row}" style="display:block;font-size:11px;text-align:left" aria-label="Edit crate {}" formnovalidate>{} · ✎ edit</button></div><span></span><span class="num muted">—</span><span class="muted">Crate</span><input class="inp num" id="edit-rate-{index}" name="rate_{index}" inputmode="decimal" value="{}" aria-label="Rate for crate {}" data-select><input class="inp num" id="edit-qty-{index}" name="qty_{index}" inputmode="decimal" value="{}" aria-label="Crates of {}" required data-select><span class="num">{amount}</span><span class="row" style="gap:4px"><button class="x" type="submit" name="intent" value="remove_crate:{row}" aria-label="Remove crate {}" formnovalidate>×</button></span></div>"#,
             esc(name),
             esc(name),
             esc(&view.fixture.crate_row_contents(&edited.row)),
@@ -208,7 +208,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
     }
     let _ = write!(
         html,
-        r#"<div class="bill-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-item-list" id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off" data-keep><input type="hidden" name="add_product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity" data-keep><span class="num muted">—</span><span></span></div>"#,
+        r#"<div class="bill-line"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="edit-item-list" id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off" data-keep><input type="hidden" name="add_product" value="">{}</div><span class="num muted">—</span><span class="num muted">—</span><span class="muted">Packet</span><span class="num muted">—</span><input class="inp num" id="edit-add-qty" name="add_qty" inputmode="decimal" value="1" aria-label="New item quantity" data-keep><span class="num muted">—</span><span></span></div>"#,
         search_popup("edit-item-list", "Item")
     );
     // The same form as New Bill (`buildBillForm`): a crate built here, as there.
@@ -220,7 +220,7 @@ fn items_and_totals(view: &SaleEditView<'_>) -> String {
         }
         let _ = write!(
             html,
-            r#"<div class="bill-line"><select class="inp" id="edit-add-crate" name="add_crate" aria-label="Crate template" data-keep><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="edit-add-crates" name="add_crates" inputmode="numeric" value="1" aria-label="Crates" data-keep><span class="num muted">—</span><button class="btn sm" type="submit" name="intent" value="crate" formnovalidate>📦 Add Crate</button></div>"#
+            r#"<div class="bill-line"><select class="inp" id="edit-add-crate" name="add_crate" aria-label="Crate template" data-keep><option value="">📦 Choose a crate…</option>{options}</select><span></span><span class="num muted">—</span><span class="muted">Crate</span><span class="num muted">—</span><input class="inp num" id="edit-add-crates" name="add_crates" inputmode="decimal" value="1" aria-label="Crates" data-keep><span class="num muted">—</span><button class="btn sm" type="submit" name="intent" value="crate" formnovalidate>📦 Add Crate</button></div>"#
         );
     }
     html += "</div></div>";

@@ -299,7 +299,7 @@ fn edit_bill_changes_lines_customer_date_mode_and_paid_of_a_posted_bill() {
             r#"name="customer" value="batch1-customer""#,
             r#"name="date" value="2025-04-30""#,
             r#"<option value="Cash" selected>Cash</option>"#,
-            r#"name="qty_0" inputmode="numeric" value="2" aria-label="Quantity for item 1""#,
+            r#"name="qty_0" inputmode="decimal" value="2" aria-label="Quantity for item 1""#,
             r#"name="rate_0" inputmode="decimal" value="120.50""#,
             r#"name="paid" inputmode="decimal" value="50.00""#,
             r#"data-set="paid=241.00">Paid Full</button>"#,
@@ -336,9 +336,9 @@ fn edit_bill_changes_lines_customer_date_mode_and_paid_of_a_posted_bill() {
     has_all(
         &dialog(&mut trial).unwrap(),
         &[
-            r#"name="qty_0" inputmode="numeric" value="3""#,
+            r#"name="qty_0" inputmode="decimal" value="3""#,
             r#"name="rate_1" inputmode="decimal" value="62.50""#,
-            r#"name="qty_1" inputmode="numeric" value="2""#,
+            r#"name="qty_1" inputmode="decimal" value="2""#,
         ],
     );
     trial
@@ -449,7 +449,7 @@ fn a_save_from_an_older_copy_is_refused_and_a_cancel_closes_the_open_edit() {
     trial.sale_edit_open(id).unwrap();
     let form = dialog(&mut trial).unwrap();
     assert!(
-        form.contains(r#"name="qty_0" inputmode="numeric" value="3""#),
+        form.contains(r#"name="qty_0" inputmode="decimal" value="3""#),
         "{form}"
     );
     trial.sale_edit_save(save("5", "118.00")).unwrap();
@@ -503,7 +503,7 @@ fn closing_a_changed_dialog_by_esc_or_the_backdrop_asks_first() {
         &redrawn,
         &[
             r#" data-guard="sale_edit" data-dirty>"#,
-            r#"name="qty_0" inputmode="numeric" value="5""#,
+            r#"name="qty_0" inputmode="decimal" value="5""#,
         ],
     );
     trial.sale_edit_close();
@@ -868,7 +868,7 @@ fn a_bill_note_is_posted_with_the_bill_and_kept_changed_or_cleared_by_edit_bill(
             id: None,
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial.set_owner(false).unwrap();
@@ -950,12 +950,12 @@ fn edit_bill_refuses_bad_qty_and_rate_live_and_on_every_button_except_close_and_
     // Also check data-focus on the newly added line (one draw only), data-keep, data-select, data-drop.
     let form = dialog(&mut trial).unwrap();
     assert!(
-        form.contains(r#"id="edit-qty-1" name="qty_1" inputmode="numeric" value="1" aria-label="Quantity for item 2" placeholder="crates" required data-select data-focus>"#),
+        form.contains(r#"id="edit-qty-1" name="qty_1" inputmode="decimal" value="1" aria-label="Quantity for item 2" placeholder="crates" required data-select data-focus>"#),
         "{form}"
     );
     assert!(form.contains(r#"id="edit-rate-0" name="rate_0" inputmode="decimal" value="120.50" aria-label="Rate for item 1" data-select>"#));
     assert!(form.contains(r#"id="edit-item-q" name="add_q" data-search="sale_edit_item_search" placeholder="Type item…" aria-label="Add an item" autocomplete="off" data-keep>"#));
-    assert!(form.contains(r#"id="edit-add-qty" name="add_qty" inputmode="numeric" value="1" aria-label="New item quantity" data-keep>"#));
+    assert!(form.contains(r#"id="edit-add-qty" name="add_qty" inputmode="decimal" value="1" aria-label="New item quantity" data-keep>"#));
     assert!(form.contains(r#"data-drop data-action="sale_edit_close">Cancel</button>"#));
     assert!(form.contains(r#"aria-label="Close" data-action="sale_edit_close" data-drop"#));
     assert!(
@@ -966,12 +966,15 @@ fn edit_bill_refuses_bad_qty_and_rate_live_and_on_every_button_except_close_and_
     let before = trial.bill_edit.clone();
     // Live typing refuses bad qty and bad rate, naming the exact wrong box without mutating the copy.
     for (bad, field) in [
-        (vec![("qty_0", "2.5"), ("_changed", "qty_0")], "edit-qty-0"),
+        (
+            vec![("qty_0", "2.5005"), ("_changed", "qty_0")],
+            "edit-qty-0",
+        ),
         (vec![("qty_0", "0"), ("_changed", "qty_0")], "edit-qty-0"),
         (vec![("qty_0", ""), ("_changed", "qty_0")], "edit-qty-0"),
         (
             vec![
-                ("qty_0", "2.5"),
+                ("qty_0", "2.5005"),
                 ("note", "back gate"),
                 ("_changed", "qty_0 note"),
             ],
@@ -993,25 +996,35 @@ fn edit_bill_refuses_bad_qty_and_rate_live_and_on_every_button_except_close_and_
         );
         assert_eq!(trial.bill_edit, before, "{bad:?}");
     }
+    // A quantity that splits a piece names the item in the same box.
+    let split = alm_core::confirmation::splits_piece("Synthetic Lime", NonZeroU32::MIN);
+    assert_eq!(
+        trial
+            .sale_edit_live(&map(&[("qty_0", "2.5"), ("_changed", "qty_0")]))
+            .unwrap_err(),
+        crate::field_error("edit-qty-0", &split)
+    );
+    assert_eq!(trial.bill_edit, before);
     // Every button except closing and removing that very line is refused while qty_0 is bad, naming edit-qty-0.
     for intent in ["save", "add", "crate", "build_crate", "pick", "remove:1"] {
-        let err = trial
-            .sale_edit_save(map(&[
-                ("id", &bill),
-                ("intent", intent),
-                ("qty_0", "2.5"),
-                ("note", "back gate"),
-                ("qty_1", "1"),
-                ("add_product", "2"),
-                ("add_qty", "1"),
-                ("_changed", "qty_0 note"),
-            ]))
-            .unwrap_err();
-        assert_eq!(
-            err,
-            crate::field_error("edit-qty-0", crate::sale_edit::BAD_LINE),
-            "{intent}"
-        );
+        for (bad, words) in [
+            ("2.5005", crate::sale_edit::BAD_LINE),
+            ("2.5", split.as_str()),
+        ] {
+            let err = trial
+                .sale_edit_save(map(&[
+                    ("id", &bill),
+                    ("intent", intent),
+                    ("qty_0", bad),
+                    ("note", "back gate"),
+                    ("qty_1", "1"),
+                    ("add_product", "2"),
+                    ("add_qty", "1"),
+                    ("_changed", "qty_0 note"),
+                ]))
+                .unwrap_err();
+            assert_eq!(err, crate::field_error("edit-qty-0", words), "{intent}");
+        }
     }
     assert!(form.contains(r#" data-guard="sale_edit" data-dirty>"#));
     // Removing line 0 itself succeeds even while line 0's quantity is bad.
@@ -1067,8 +1080,8 @@ fn edit_bill_changed_list_handles_unit_and_rate_order_and_ignores_unnamed_rates(
         .unwrap();
     let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
     assert_eq!(
-        (edited.line.quantity().get(), edited.price),
-        (5, Money::from_minor_units(6_600))
+        (edited.line.quantity(), edited.price),
+        (5.into(), Money::from_minor_units(6_600))
     );
 
     // Qty alone ignores a stale rate_0.
@@ -1081,8 +1094,8 @@ fn edit_bill_changed_list_handles_unit_and_rate_order_and_ignores_unnamed_rates(
         .unwrap();
     let edited = trial.bill_edit.as_ref().unwrap().edit.lines[0];
     assert_eq!(
-        (edited.line.quantity().get(), edited.price),
-        (4, Money::from_minor_units(6_600))
+        (edited.line.quantity(), edited.price),
+        (4.into(), Money::from_minor_units(6_600))
     );
 
     // Unit changed to Piece then rate 55 keeps Piece and 55 (as a new line, keep: None).

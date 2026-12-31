@@ -1,11 +1,11 @@
 use super::*;
-use crate::DraftCustomerId;
+use crate::{DraftCustomerId, Quantity};
 
 const TARGET: GstBillId = GstBillId(31);
 const CONTROL: GstBillId = GstBillId(32);
 const LINE: [GstBillLineInput<'static>; 1] = [GstBillLineInput {
     item: "Synthetic Ordinary Goods",
-    quantity: 2,
+    quantity: Quantity::from_thousandths(2_000),
     inclusive_rate: Money::from_minor_units(11_800),
     gst_basis_points: 1_800,
     ..GstBillLineInput::BLANK

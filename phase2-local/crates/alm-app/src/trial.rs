@@ -6,7 +6,7 @@ use alm_core::confirmation::demo_fixture;
 use alm_core::confirmation::manual_cashbook::ManualCashBookDraft;
 use alm_core::confirmation::owner_billing::{BillingDirectory, OwnerPosting};
 use alm_core::confirmation::{GstBillDraft, GstBillId, GstBillLineInput, GstUnit};
-use alm_core::{BillDate, DraftId, LocalSales, Money, ProvisionalDraft, Role};
+use alm_core::{BillDate, DraftId, LocalSales, Money, ProvisionalDraft, Quantity, Role};
 use alm_store::{GstBillDatabase, ManagerDraftStore, Outbox, ProjectionStore, SqliteSales};
 use alm_sync::{LocalAuthority, SaleIntent};
 
@@ -32,7 +32,7 @@ const GST_LINES: [GstBillLineInput<'static>; 2] = [
     GstBillLineInput {
         item: "Synthetic Cola 600 ml",
         hsn: "22029090",
-        quantity: 2,
+        quantity: Quantity::from_thousandths(2_000),
         inclusive_rate: Money::from_minor_units(14_000),
         gst_basis_points: 4_000,
         packet_qty: 24,
@@ -41,7 +41,7 @@ const GST_LINES: [GstBillLineInput<'static>; 2] = [
     GstBillLineInput {
         item: "Synthetic Water 1 L",
         unit: GstUnit::Piece,
-        quantity: 1,
+        quantity: Quantity::ONE,
         inclusive_rate: Money::from_minor_units(10_500),
         gst_basis_points: 500,
         ..GstBillLineInput::BLANK

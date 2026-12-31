@@ -275,7 +275,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
             po.lines[0].received,
             po.lines[0].remaining
         ),
-        ("PartiallyReceived", 7, 3)
+        ("PartiallyReceived", 7.into(), 3.into())
     );
 
     // A crate sale, a stock count and a GST bill.
@@ -369,7 +369,7 @@ fn two_devices_through_rest_see_the_same_posted_rows() {
             .iter()
             .map(|r| (r.quantity, r.rate.minor_units()))
             .collect::<Vec<_>>(),
-        [(4, 6_900), (3, 7_150)]
+        [(4.into(), 6_900), (3.into(), 7_150)]
     );
 
     // The authority recorded each action with this device.
@@ -1037,7 +1037,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
             id: None,
             name: "Smoke Crate".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false)],
+            components: vec![(1, 2.into(), false)],
         }))
         .unwrap();
     trial
@@ -1048,7 +1048,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
             lines: vec![alm_sync::PurchaseLineTerms {
                 item: "Synthetic Soda".into(),
                 product: Some(2),
-                ordered: 10,
+                ordered: 10.into(),
                 rate: Money::from_minor_units(3_610),
             }],
         }))
@@ -1193,7 +1193,7 @@ fn a_signed_in_manager_works_the_shop_through_rest_without_costs() {
         trial
             .send(&Intent::ClosePurchaseOrder {
                 po: u64::try_from(po).unwrap(),
-                remaining: vec![6],
+                remaining: vec![6.into()],
             })
             .is_err()
     );
@@ -1836,7 +1836,7 @@ fn bills_beyond_the_stock_post_through_rest() {
             id: None,
             name: "Soda Pair".into(),
             price: Money::from_minor_units(12_000),
-            components: vec![(2, 2, false)],
+            components: vec![(2, 2.into(), false)],
         }))
         .unwrap();
 
@@ -1998,7 +1998,7 @@ fn suppliers_are_added_renamed_and_deleted_through_rest() {
                 lines: vec![alm_sync::PurchaseLineTerms {
                     product: None,
                     item: "REST item".into(),
-                    ordered: 1,
+                    ordered: 1.into(),
                     rate: Money::from_minor_units(100),
                 }],
             },
@@ -2291,7 +2291,7 @@ fn a_purchase_order_is_deleted_through_rest() {
                     lines: vec![alm_sync::PurchaseLineTerms {
                         item: "Synthetic Soda".into(),
                         product: Some(2),
-                        ordered: 10,
+                        ordered: 10.into(),
                         rate: Money::from_minor_units(3_600),
                     }],
                 },

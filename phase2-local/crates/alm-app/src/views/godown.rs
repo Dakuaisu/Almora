@@ -9,7 +9,7 @@ use alm_core::permissions::{Capability, allows};
 use super::denied;
 use super::widgets::{confirm_dialog, field_values, live_search, search_popup};
 use crate::godown::Row;
-use crate::gst_print::{esc, indian_digits};
+use crate::gst_print::esc;
 
 /// What stays between two presses: the text above the list, and the row a ✕ asks about.
 #[derive(Default)]
@@ -37,7 +37,7 @@ pub fn godown_screen(
         " data-busy"
     };
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Add / update item</div><div class="help" style="margin-bottom:10px">Manual list — just so you always know what's lying in the godown. It is NOT connected to billing stock; update it whenever goods move in or out.</div><form id="godown-form" data-action="godown_save" data-payload="terms"{busy} style="display:grid;grid-template-columns:2fr .8fr 1.4fr auto;gap:8px;align-items:end"><div class="autobox"><label>Item <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="godown-item-list" name="item" data-search="godown_item_search" autocomplete="off" placeholder="Item…" value="{}" required></label>{}</div><div><label>Qty (cases) <input class="inp num" name="cases" placeholder="cases" inputmode="numeric" value="{}" required></label></div><div><label>Note <input class="inp" name="note" placeholder="note (optional, e.g. back rack)" value="{}"></label></div><button class="btn primary" data-once type="submit">＋ Save</button></form></div>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">Add / update item</div><div class="help" style="margin-bottom:10px">Manual list — just so you always know what's lying in the godown. It is NOT connected to billing stock; update it whenever goods move in or out.</div><form id="godown-form" data-action="godown_save" data-payload="terms"{busy} style="display:grid;grid-template-columns:2fr .8fr 1.4fr auto;gap:8px;align-items:end"><div class="autobox"><label>Item <input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="godown-item-list" name="item" data-search="godown_item_search" autocomplete="off" placeholder="Item…" value="{}" required></label>{}</div><div><label>Qty (cases) <input class="inp num" name="cases" placeholder="cases" inputmode="decimal" value="{}" required></label></div><div><label>Note <input class="inp" name="note" placeholder="note (optional, e.g. back rack)" value="{}"></label></div><button class="btn primary" data-once type="submit">＋ Save</button></form></div>"#,
         esc(item),
         search_popup("godown-item-list", "Item"),
         esc(cases),
@@ -75,7 +75,7 @@ pub fn godown_list(
     let mut html = format!(
         r#"<div class="card" id="godown-list"><div class="row" style="justify-content:space-between"><div class="sectit" style="margin:0">In the godown</div><span class="muted">{} items · {} cases</span></div><div class="tbl-wrap" data-list="{}"><table><thead><tr><th>Item</th><th class="num">Qty (cases)</th><th>Note</th><th class="num">Actions</th></tr></thead><tbody>"#,
         list.rows.len(),
-        indian_digits(list.total_cases),
+        list.total_cases.grouped(),
         esc(query)
     );
     if list.rows.is_empty() {
@@ -86,7 +86,7 @@ pub fn godown_list(
             html,
             r#"<tr><td><b>{}</b></td><td class="num" style="font-weight:800">{}</td><td class="muted">{}</td><td class="num">{}</td></tr>"#,
             esc(&row.item),
-            indian_digits(u64::from(row.cases.get())),
+            row.cases.grouped(),
             esc(row.note.as_deref().unwrap_or("")),
             actions(row, role)
         );
@@ -97,7 +97,7 @@ pub fn godown_list(
 /// ✎ puts the row in the form above to be saved again; ✕, the Owner's alone, asks and removes it.
 fn actions(row: &ManualGodownRow, role: Role) -> String {
     let item = esc(&row.item);
-    let cases = row.cases.get().to_string();
+    let cases = row.cases.to_string();
     let mut html = format!(
         r#"<button class="btn sm" type="button" form="godown-form" data-set="{}" data-enter="cases" title="Edit" aria-label="Edit {item}">✎</button>"#,
         esc(&field_values(&[

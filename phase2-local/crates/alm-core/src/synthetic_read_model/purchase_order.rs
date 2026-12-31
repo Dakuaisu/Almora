@@ -3,7 +3,6 @@ mod capture;
 pub(crate) mod money;
 
 use std::collections::HashSet;
-use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +13,7 @@ use crate::confirmation::purchase_orders::output::{
 use crate::confirmation::{
     PopupDocument, PurchaseBusiness, PurchaseOrderStatus, PurchaseOrderView, PurchaseProgressLine,
 };
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 pub use capture::PurchaseCapture;
 
@@ -75,7 +74,8 @@ impl From<ArchivedPurchaseStatus> for PurchaseOrderStatus {
 pub struct ArchivedPurchaseReceipt {
     #[serde(with = "date")]
     pub date: BillDate,
-    pub quantity: NonZeroU32,
+    #[serde(deserialize_with = "crate::quantity::positive")]
+    pub quantity: Quantity,
     #[serde(with = "money")]
     pub rate: Money,
 }
@@ -85,12 +85,13 @@ pub struct ArchivedPurchaseReceipt {
 pub struct ArchivedPurchaseLine {
     pub item: String,
     pub product_id: Option<ProductId>,
-    pub ordered: NonZeroU32,
+    #[serde(deserialize_with = "crate::quantity::positive")]
+    pub ordered: Quantity,
     #[serde(with = "money")]
     pub rate: Money,
-    pub received: u32,
-    pub cancelled: u32,
-    pub remaining: u32,
+    pub received: Quantity,
+    pub cancelled: Quantity,
+    pub remaining: Quantity,
     pub receipts: Vec<ArchivedPurchaseReceipt>,
     pub internal: PurchaseDisplay,
     pub supplier: PurchaseDisplay,
@@ -116,23 +117,20 @@ pub fn validate_orders(orders: Option<&[ArchivedPurchaseOrder]>) -> Result<(), E
             return Err(Error::InvalidArchive);
         }
         for line in &order.lines {
-            let received = line.receipts.iter().try_fold(0_u32, |sum, receipt| {
-                sum.checked_add(receipt.quantity.get())
-            });
+            let received = Quantity::sum(line.receipts.iter().map(|receipt| receipt.quantity));
             let remaining = line
                 .ordered
-                .get()
                 .checked_sub(line.received)
                 .and_then(|n| n.checked_sub(line.cancelled));
             if received != Some(line.received) || remaining != Some(line.remaining) {
                 return Err(Error::InvalidArchive);
             }
         }
-        let all_complete = order.lines.iter().all(|line| line.remaining == 0);
+        let all_complete = order.lines.iter().all(|line| line.remaining.is_zero());
         let progressed = order
             .lines
             .iter()
-            .any(|line| line.received > 0 || line.cancelled > 0);
+            .any(|line| !line.received.is_zero() || !line.cancelled.is_zero());
         let valid_status = match order.status {
             ArchivedPurchaseStatus::Pending => !all_complete && !progressed,
             ArchivedPurchaseStatus::PartiallyReceived => !all_complete && progressed,
@@ -182,7 +180,7 @@ impl ReadModel {
                         item: line.item.clone(),
                         pack: line.internal.pack.clone(),
                         mrp: line.internal.mrp,
-                        ordered: line.ordered.get(),
+                        ordered: line.ordered,
                         received: line.received,
                         cancelled: line.cancelled,
                         remaining: line.remaining,

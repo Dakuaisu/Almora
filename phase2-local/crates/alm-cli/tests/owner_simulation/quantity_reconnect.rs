@@ -69,7 +69,7 @@ fn persisted_quantity_edit_invalidates_retained_owner_review_on_reconnect() {
     let mut edited = old;
     assert_eq!(
         edited.replace_line_quantity(NonZeroUsize::MIN, qty(4)),
-        Some(qty(3))
+        Some(qty(3).into())
     );
     open().save_draft(edited.clone()).unwrap();
     let reopened = open()

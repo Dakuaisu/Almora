@@ -3,7 +3,7 @@ use super::output::PurchaseOrderStatus;
 use super::{
     ConfirmationFixture, PurchaseError, PurchaseOrderId, PurchaseOrderSelection, ReceiveLine,
 };
-use crate::{BillDate, Money, Role};
+use crate::{BillDate, Money, Quantity, Role};
 
 impl PurchaseOrderId {
     /// Fixture-local position, for carrying a selection across IPC.
@@ -27,10 +27,10 @@ pub struct PurchaseOrderRow {
     pub supplier: String,
     pub date: BillDate,
     pub status: PurchaseOrderStatus,
-    pub ordered: u64,
-    pub received: u64,
-    pub remaining: u64,
-    /// Ordered quantity times line rate, summed (the PO value).
+    pub ordered: Quantity,
+    pub received: Quantity,
+    pub remaining: Quantity,
+    /// Ordered quantity times line rate, to the paisa on the line, summed (the PO value).
     pub value: Money,
 }
 
@@ -63,23 +63,28 @@ impl ConfirmationFixture {
                 supplier: order.supplier_name.clone(),
                 date: order.date,
                 status,
-                ordered: 0,
-                received: 0,
-                remaining: 0,
+                ordered: Quantity::ZERO,
+                received: Quantity::ZERO,
+                remaining: Quantity::ZERO,
                 value: Money::from_minor_units(0),
             };
             let mut value = 0_i64;
             for line in &order.items {
-                row.ordered += u64::from(line.line.ordered.get());
-                row.received += u64::from(line.received);
-                row.remaining += u64::from(line.remaining());
+                for (total, quantity) in [
+                    (&mut row.ordered, line.line.ordered),
+                    (&mut row.received, line.received),
+                    (&mut row.remaining, line.remaining()),
+                ] {
+                    *total = total
+                        .checked_add(quantity)
+                        .ok_or(PurchaseError::ReceiptOverflow)?;
+                }
                 if role == Role::Owner {
                     value = line
                         .line
-                        .rate
-                        .minor_units()
-                        .checked_mul(i64::from(line.line.ordered.get()))
-                        .and_then(|amount| value.checked_add(amount))
+                        .ordered
+                        .amount(line.line.rate)
+                        .and_then(|amount| value.checked_add(amount.minor_units()))
                         .ok_or(PurchaseError::ReceiptOverflow)?;
                 }
             }
@@ -102,15 +107,11 @@ impl ConfirmationFixture {
 }
 
 /// A typed number of cases, on an order or a receipt: blank is none, as `+value || 0`.
-pub fn cases_from_text(text: &str) -> Result<u32, PurchaseError> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(0);
+pub fn cases_from_text(text: &str) -> Result<Quantity, PurchaseError> {
+    if text.trim().is_empty() {
+        return Ok(Quantity::ZERO);
     }
-    if !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(PurchaseError::InvalidQuantity);
-    }
-    text.parse().map_err(|_| PurchaseError::InvalidQuantity)
+    Quantity::parse(text).map_err(|_| PurchaseError::InvalidQuantity)
 }
 
 /// A typed rate; blank is 0 (DEC-042).
@@ -134,8 +135,6 @@ impl ReceiveLine {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
-
     use crate::confirmation::demo_fixture::{fixture, seed_purchasing};
     use crate::confirmation::{
         PurchaseDraft, PurchaseError, PurchaseLine, PurchaseOrderStatus, PurchaseSupplier,
@@ -158,7 +157,7 @@ mod tests {
             items: vec![PurchaseLine {
                 item: "Synthetic Soda".into(),
                 product_id: Some(ProductId::new(2)),
-                ordered: NonZeroU32::new(10).unwrap(),
+                ordered: 10.into(),
                 rate: Money::from_minor_units(3_600),
             }],
         };
@@ -167,11 +166,11 @@ mod tests {
         assert_eq!(
             ReceiveLine::from_text("", " "),
             Ok(ReceiveLine {
-                quantity: 0,
+                quantity: 0.into(),
                 rate: Money::from_minor_units(0)
             })
         );
-        for part in ["x", "2.5", "-3", "1,200", "4294967296"] {
+        for part in ["x", "2.5005", "-3", "1,200", "4294967296"] {
             assert_eq!(
                 ReceiveLine::from_text(part, ""),
                 Err(PurchaseError::InvalidQuantity)
@@ -201,14 +200,20 @@ mod tests {
                 po.received,
                 po.remaining
             ),
-            ("PO-001", PurchaseOrderStatus::PartiallyReceived, 10, 4, 6)
+            (
+                "PO-001",
+                PurchaseOrderStatus::PartiallyReceived,
+                10.into(),
+                4.into(),
+                6.into()
+            )
         );
         assert_eq!((po.value.minor_units(), list.open), (36_000, 1));
         fixture.close_remaining(Role::Owner, id, true).unwrap();
         let list = fixture.purchase_order_list(Role::Owner).unwrap();
         assert_eq!(
             (list.rows[0].status, list.rows[0].remaining, list.open),
-            (PurchaseOrderStatus::Completed, 0, 0)
+            (PurchaseOrderStatus::Completed, 0.into(), 0)
         );
         assert_eq!(fixture.product_stock(ProductId::new(2)), Some(44));
         // DEC-034: a Manager lists the orders it receives against.

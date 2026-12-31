@@ -120,7 +120,7 @@ pub fn order_screen(
         for line in cart {
             let _ = write!(
                 html,
-                r#"<tr><td><b>{}</b></td><td class="num"><form data-action="order_qty" data-payload="terms" class="row" style="justify-content:flex-end"><input type="hidden" name="product" value="{}"><input class="inp num" name="qty" inputmode="numeric" aria-label="Cart quantity {}" value="{}" style="width:80px"><button class="btn sm" type="submit">Set</button></form></td><td class="num">{}</td><td>{}</td><td><button class="x" data-action="order_remove" data-id="{}" aria-label="Remove {}">×</button></td></tr>"#,
+                r#"<tr><td><b>{}</b></td><td class="num"><form data-action="order_qty" data-payload="terms" class="row" style="justify-content:flex-end"><input type="hidden" name="product" value="{}"><input class="inp num" name="qty" inputmode="decimal" aria-label="Cart quantity {}" value="{}" style="width:80px"><button class="btn sm" type="submit">Set</button></form></td><td class="num">{}</td><td>{}</td><td><button class="x" data-action="order_remove" data-id="{}" aria-label="Remove {}">×</button></td></tr>"#,
                 esc(&line.item),
                 line.product,
                 esc(&line.item),
@@ -193,7 +193,7 @@ pub fn order_groups_html(
                 r#"<span class="tag ok">in cart</span>"#.to_owned()
             } else {
                 format!(
-                    r#"<span class="row" style="justify-content:flex-end;flex-wrap:nowrap"><input id="order-qty-{0}" class="inp num" name="qty_{0}" placeholder="{1}" value="{2}" inputmode="numeric" aria-label="Order quantity {3}" style="width:80px" data-select><button class="btn sm" type="submit" name="add" value="{0}" title="Add to cart" aria-label="Add {3} to cart">➕</button></span>"#,
+                    r#"<span class="row" style="justify-content:flex-end;flex-wrap:nowrap"><input id="order-qty-{0}" class="inp num" name="qty_{0}" placeholder="{1}" value="{2}" inputmode="decimal" aria-label="Order quantity {3}" style="width:80px" data-select><button class="btn sm" type="submit" name="add" value="{0}" title="Add to cart" aria-label="Add {3} to cart">➕</button></span>"#,
                     row.product,
                     row.suggested_quantity,
                     esc(state

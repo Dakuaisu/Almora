@@ -14,6 +14,7 @@ pub mod permissions;
 pub mod preferences;
 pub mod projection;
 pub mod provisional_preview;
+mod quantity;
 pub mod receive_payment;
 pub mod synthetic_read_model;
 
@@ -28,6 +29,7 @@ pub use drafts::{
     ProductId, ProvisionalDraft, SaleUnit,
 };
 pub use name_order::compare_names;
+pub use quantity::{InvalidQuantity, Quantity};
 
 /// Amount in minor currency units; a profit may be negative.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

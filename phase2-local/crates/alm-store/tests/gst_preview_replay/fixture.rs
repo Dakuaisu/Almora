@@ -9,7 +9,7 @@ pub fn reopened(count: usize) -> GstBillInvoice {
         .iter()
         .map(|name| GstBillLineInput {
             item: name,
-            quantity: 1,
+            quantity: 1.into(),
             inclusive_rate: Money::from_minor_units(11_800),
             gst_basis_points: 1_800,
             ..GstBillLineInput::BLANK

@@ -213,16 +213,16 @@ fn rows_sort_by_packets_and_add_all_takes_the_typed_quantities() {
         cart.sort_unstable();
         cart
     };
-    assert_eq!(cart(&trial), [(1, 7), (six.value(), 3)]);
+    assert_eq!(cart(&trial), [(1, 7.into()), (six.value(), 3.into())]);
     let html = trial.render("order").unwrap();
     assert!(
-        html.contains(r#"name="qty_2" placeholder="1" value="4" inputmode="numeric""#),
+        html.contains(r#"name="qty_2" placeholder="1" value="4" inputmode="decimal""#),
         "{html}"
     );
     trial
         .order_add(&terms(&[("add", "2"), ("qty_2", "4")]))
         .unwrap();
-    assert!(cart(&trial).contains(&(2, 4)));
+    assert!(cart(&trial).contains(&(2, 4.into())));
     // 0 or blank is the suggestion.
     let suggested = planner
         .rows(false)
@@ -380,7 +380,7 @@ fn a_typed_quantity_survives_the_list_drawn_again() {
     let html = trial.render("order").unwrap();
     assert!(html.contains(shown));
     assert!(
-        html.contains(r#"id="order-qty-1" class="inp num" name="qty_1" placeholder="1" value="7" inputmode="numeric" aria-label="Order quantity Synthetic Lime" style="width:80px" data-select>"#),
+        html.contains(r#"id="order-qty-1" class="inp num" name="qty_1" placeholder="1" value="7" inputmode="decimal" aria-label="Order quantity Synthetic Lime" style="width:80px" data-select>"#),
         "{html}"
     );
 }

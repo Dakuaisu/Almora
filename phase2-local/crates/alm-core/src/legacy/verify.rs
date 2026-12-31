@@ -5,7 +5,7 @@
 use std::fmt;
 
 use super::import::{
-    EARLIER_MAPPING, EntryStatus, ImportManifest, LegacyImports, MAPPING_VERSION, PlannedRecord,
+    EARLIER_MAPPING, EntryStatus, ImportManifest, LegacyImports, PlannedRecord, is_accepted,
     plan_file_version,
 };
 
@@ -53,7 +53,7 @@ pub fn verify(source: &[u8], manifest: &ImportManifest, imports: &LegacyImports)
             manifest.digest
         ))];
     }
-    if !matches!(manifest.version.as_str(), EARLIER_MAPPING | MAPPING_VERSION) {
+    if !is_accepted(&manifest.version) && manifest.version != EARLIER_MAPPING {
         return vec![file(format!("unsupported mapping {}", manifest.version))];
     }
     let plan = match plan_file_version(source, &manifest.version) {

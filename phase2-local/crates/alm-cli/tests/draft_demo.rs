@@ -223,7 +223,7 @@ fn saved_provisional_draft_reopens_in_a_fresh_cli_process() {
         &DraftCustomer::Typed("Synthetic Customer".into())
     );
     assert_eq!(saved.lines()[0].product_id(), ProductId::new(1));
-    assert_eq!(saved.lines()[0].quantity().get(), 3);
+    assert_eq!(saved.lines()[0].quantity(), 3);
 }
 
 #[test]

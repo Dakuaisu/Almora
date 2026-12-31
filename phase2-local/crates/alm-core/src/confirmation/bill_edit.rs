@@ -8,9 +8,9 @@ use std::num::NonZeroU32;
 use super::catalog::EditedDemand;
 use super::{
     CheckoutTerms, ConfirmationError, ConfirmationFixture, DraftId, Money, PacketRatio,
-    PaymentMode, PostedLineItem, ProposedPayment, Receipt, Review, Role,
+    PaymentMode, PieceDemand, PostedLineItem, ProposedPayment, Receipt, Review, Role,
 };
-use crate::{BillDate, CrateRow, DraftCustomer, DraftLine, ProvisionalDraft};
+use crate::{BillDate, CrateRow, DraftCustomer, DraftLine, ProvisionalDraft, Quantity};
 
 /// An ordinary line of the edited bill. `keep` names the posted line it continues (its frozen
 /// cost, pack and Pack Size, Unit and MRP stay); its product and unit must be the posted ones.
@@ -58,12 +58,8 @@ pub struct BillEditAmounts {
 
 type EditedReview = (Review, Vec<Option<usize>>, Vec<NonZeroU32>);
 
-fn amount(price: Money, quantity: NonZeroU32) -> Result<Money, ConfirmationError> {
-    price
-        .minor_units()
-        .checked_mul(i64::from(quantity.get()))
-        .map(Money::from_minor_units)
-        .ok_or(ConfirmationError::Overflow)
+fn amount(price: Money, quantity: Quantity) -> Result<Money, ConfirmationError> {
+    quantity.amount(price).ok_or(ConfirmationError::Overflow)
 }
 
 impl ConfirmationFixture {
@@ -140,6 +136,66 @@ impl ConfirmationFixture {
             loading: amounts.loading,
             total: amounts.total,
         })
+    }
+
+    /// The first row of `edit` (its lines, then its crate rows) whose quantity would split a
+    /// piece (DEC-044), with the refusal; a kept row is judged at the pack it was sold in.
+    ///
+    /// # Errors
+    /// As [`Self::current_sale`]; an edit naming an unknown posted row or product.
+    pub fn bill_edit_split(
+        &self,
+        role: Role,
+        id: DraftId,
+        edit: &BillEdit,
+    ) -> Result<Option<(usize, ConfirmationError)>, ConfirmationError> {
+        let (original, _) = self.current_sale(role, id)?;
+        let split = |demand: Result<PieceDemand, ConfirmationError>| {
+            demand.err().filter(|error| {
+                matches!(
+                    error,
+                    ConfirmationError::SplitsPiece { .. } | ConfirmationError::PartPiece(_)
+                )
+            })
+        };
+        for (index, edited) in edit.lines.iter().enumerate() {
+            let line = edited.line;
+            let pack = match edited.keep {
+                Some(old) => self.kept_pack(id, original, old, line, false)?,
+                None => self.component_pack(line.product_id(), line.unit())?,
+            };
+            let demand = PieceDemand::new(line.product_id(), line.quantity(), line.unit(), pack);
+            if let Some(error) = split(demand) {
+                return Ok(Some((index, error)));
+            }
+        }
+        for (index, edited) in edit.crates.iter().enumerate() {
+            let start = edited.keep.map(|old| {
+                let before = original.draft.crate_rows().iter().take(old);
+                original.draft.lines().len()
+                    + before.map(|row| row.components().len()).sum::<usize>()
+            });
+            for (offset, component) in edited.row.components().iter().enumerate() {
+                let product = component.product;
+                let pack = match start {
+                    Some(start) => {
+                        self.kept_crate_pack(id, original, start + offset, product, false)?
+                    }
+                    None => self.component_pack(product, component.unit)?,
+                };
+                let demand = PieceDemand::in_crates(
+                    product,
+                    edited.row.quantity(),
+                    component.quantity,
+                    component.unit,
+                    pack,
+                );
+                if let Some(error) = split(demand) {
+                    return Ok(Some((edit.lines.len() + index, error)));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Saves `edit` over posted bill `id` (`saveBill` on an edited bill). Stock and lots follow
@@ -289,7 +345,7 @@ impl ConfirmationFixture {
 
     /// The edited bill's review and, per piece demand (ordinary lines, then each crate row's
     /// components), the posted demand it keeps and its pack. With `authority`, a kept line's pack
-    /// must come from its lots.
+    /// must come from its lots. Refuses a quantity that would split a piece (DEC-044).
     fn edited_review(
         &self,
         id: DraftId,
@@ -448,7 +504,7 @@ impl ConfirmationFixture {
             lines: Vec::new(),
             loading_rate: edit.loading_rate,
         });
-        let demand_packs = packs.iter().chain(&crate_packs).copied().collect();
+        let demand_packs: Vec<_> = packs.iter().chain(&crate_packs).copied().collect();
         let review = Review {
             draft,
             draft_revision: original.draft_revision,
@@ -460,6 +516,7 @@ impl ConfirmationFixture {
             crate_packs: (!edit.crates.is_empty()).then_some(sold_crate_packs),
             line_packs,
         };
+        review.piece_demands_with_packs(&demand_packs)?;
         Ok((review, keeps, demand_packs))
     }
 

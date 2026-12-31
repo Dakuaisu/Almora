@@ -8,7 +8,7 @@ use super::{
     ProjectedStock, ProjectedSupplier, ProjectionSnapshot,
 };
 use crate::confirmation::manual_cashbook::CashBookAmounts;
-use crate::{BillDate, Money, Role};
+use crate::{BillDate, Money, Quantity, Role};
 
 mod encode;
 mod owner;
@@ -43,6 +43,10 @@ fn money(value: &Value) -> Money {
 
 fn small(value: &Value) -> Result<u32, BookFormatError> {
     u32::try_from(number(value)).map_err(|_| BookFormatError)
+}
+
+fn quantity(value: &Value) -> Result<Quantity, BookFormatError> {
+    Quantity::from_json(value).ok_or(BookFormatError)
 }
 
 /// A stock figure, which may be below zero (DEC-041); as lenient as [`number`] otherwise.
@@ -247,7 +251,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, BookForm
         .map(|r| {
             Ok(ProjectedGodownRow {
                 item: text(&r["item"]),
-                cases: small(&r["cases"])?,
+                cases: quantity(&r["cases"])?,
                 note: text(&r["note"]),
             })
         })

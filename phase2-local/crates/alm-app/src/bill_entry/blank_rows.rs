@@ -1,6 +1,8 @@
 //! New Bill's blank item rows (ALM_Business_Manager.html L3553-3592, L3602-3609, L3644-3648): a
 //! fresh bill has one, "＋ Add Item" adds one, a picked item or a crate takes the place of one.
 //! They are no part of the draft, so a saved bill has none.
+use alm_core::{ProductId, Quantity};
+
 use super::{Line, quantity};
 use crate::ipc::IpcId;
 use crate::ipc::State;
@@ -126,9 +128,17 @@ impl Trial {
         Ok(())
     }
 
+    /// The picked item and a quantity of it that comes to whole pieces.
+    fn whole_pick(&self, line: &Line) -> Result<(ProductId, Quantity), String> {
+        let (product, quantity) = line.picked()?;
+        self.check_line(alm_core::DraftLine::new(product, quantity))
+            .map_err(|words| line.wrong_quantity(&words))?;
+        Ok((product, quantity))
+    }
+
     /// The picked item becomes a line of the bill in the row's place (`fillItem`).
     pub(crate) fn bill_row_pick(&mut self, line: &Line) -> Result<(), String> {
-        let (product, quantity) = line.picked()?;
+        let (product, quantity) = self.whole_pick(line)?;
         self.bill_add(product, quantity)?;
         if let Some(number) = line.number() {
             self.bill_rows.remove(number);
@@ -159,6 +169,9 @@ impl Trial {
         self.bill_rows.keep(line)?;
         if !line.quantity.trim().is_empty() {
             quantity(&line.quantity).map_err(|message| line.wrong_quantity(&message))?;
+            if !line.product.trim().is_empty() {
+                self.whole_pick(line)?;
+            }
         }
         let saved = self.current.as_ref().is_some_and(|(_, saved)| *saved);
         Ok(views::bill_status(saved).to_owned())

@@ -1,22 +1,22 @@
 //! Invoice fragments: line rows, HSN summary rows, the meta grid, header and tax rows.
-use alm_core::Money;
 use alm_core::confirmation::{
     GstBillInvoice, GstCustomerContact, GstHsnSummary, GstInvoiceLine, GstUnit,
 };
+use alm_core::{Money, Quantity};
 
-use super::format::{esc, fmt_n, half_percent, inr, percent};
+use super::format::{esc, half_percent, inr, percent};
 use super::{B, EDGE, Seller, TC};
 
 pub(super) fn row(index: usize, name: &str, line: &GstInvoiceLine) -> String {
     let (qcell, per) = match (line.unit, line.pieces) {
         (GstUnit::Piece, _) | (GstUnit::Case, None) => {
-            (format!("{} PCS", fmt_n(line.quantity.into())), "PCS")
+            (format!("{} PCS", line.quantity.grouped()), "PCS")
         }
         (GstUnit::Case, Some(pieces)) => (
             format!(
                 "{} CASE <span style=\"font-size:9px;color:#666\">({} PCS)</span>",
-                fmt_n(line.quantity.into()),
-                fmt_n(pieces)
+                line.quantity.grouped(),
+                pieces.grouped()
             ),
             "CASE",
         ),
@@ -144,7 +144,7 @@ pub(super) fn header(
     )
 }
 
-pub(super) fn tax_rows(invoice: &GstBillInvoice, interstate: bool) -> String {
+pub(super) fn tax_rows(invoice: &GstBillInvoice, quantity: Quantity, interstate: bool) -> String {
     let totals = invoice.totals;
     let tax = |label: &str, money: Money| {
         format!(
@@ -171,7 +171,7 @@ pub(super) fn tax_rows(invoice: &GstBillInvoice, interstate: bool) -> String {
     };
     format!(
         "{rows}\n       {round_off}\n       <tr style=\"font-weight:800;background:#eef1f6\"><td style=\"padding:6px 7px;text-align:right;{EDGE}\" colspan=\"3\">Grand Total</td><td style=\"padding:6px 7px;text-align:right;{EDGE}\">{} CASE</td><td style=\"{EDGE}\" colspan=\"3\"></td><td style=\"padding:6px 7px;text-align:right;font-size:12px;{EDGE}\">&#8377; {}</td></tr>",
-        fmt_n(invoice.total_quantity()),
+        quantity.grouped(),
         inr(totals.total)
     )
 }

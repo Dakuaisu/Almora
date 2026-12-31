@@ -4,7 +4,6 @@ use crate::Role;
 use crate::confirmation::{
     PurchaseError, PurchaseOrderSelection, PurchaseOrderStatus, PurchaseReceipt, ReceiveResult,
 };
-use std::num::NonZeroU32;
 
 #[test]
 fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects() {
@@ -39,7 +38,7 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
 
     // E3: closing the rest is a change, so it raises the order's edits count.
     let mut expected = received.clone();
-    expected.purchases.orders[0].items[0].cancelled = 3;
+    expected.purchases.orders[0].items[0].cancelled = 3.into();
     expected.purchases.orders[0].changed();
     assert_eq!(fixture.close_remaining(OWNER, id, true), Ok(()));
     assert_eq!(fixture, expected);
@@ -61,7 +60,7 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
             view.lines[0].cancelled,
             view.lines[0].remaining
         ),
-        (5, 2, 3, 0)
+        (5.into(), 2.into(), 3.into(), 0.into())
     );
     assert_eq!(view.status, PurchaseOrderStatus::Completed);
     assert_eq!(fixture.product_stock(PRODUCT), Some(12));
@@ -69,7 +68,7 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
         fixture.purchase_orders(OWNER).unwrap()[0].items[0].receipts(),
         &[PurchaseReceipt {
             date: date(20),
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             rate: money(1300),
         }]
     );
@@ -83,9 +82,10 @@ fn l08_close_remaining_requires_owner_confirmation_and_preserves_receipt_effects
     );
     assert_eq!(
         fixture.purchase_movements(OWNER, id).unwrap(),
-        vec![(date(20), 2)]
+        vec![(date(20), 2.into())]
     );
-    assert_eq!(fixture.purchase_received_on(OWNER, id, date(20)), Ok(2));
+    let received = fixture.purchase_received_on(OWNER, id, date(20));
+    assert_eq!(received, Ok(2.into()));
 
     // Nothing is left to close; the command still counts as a change to the order (E3), as SQL's
     // close bumps the order's revision.

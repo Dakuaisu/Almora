@@ -11,7 +11,7 @@ use super::SqliteDraftStore;
 mod rows;
 mod schema;
 use rows::{decimal, read_bill, read_line, unit_text};
-use schema::GST_TABLES;
+use schema::gst_tables;
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -40,7 +40,7 @@ impl GstBillDatabase {
 
     fn with_tables(mut store: SqliteDraftStore) -> Result<Self, DraftStorageError> {
         let tx = store.begin()?;
-        tx.execute_batch(GST_TABLES)?;
+        gst_tables(&tx)?;
         let version: i64 = tx.query_row(
             "SELECT max(version) FROM standalone_gst_schema",
             [],
@@ -166,7 +166,7 @@ impl GstBillStore for GstBillDatabase {
                     line.product.map(|product| product.value().to_string()),
                     line.hsn,
                     unit_text(line.unit),
-                    line.quantity.get(),
+                    line.quantity.to_string(),
                     line.inclusive_rate.minor_units(),
                     line.gst_basis_points,
                     line.packet_qty.get(),

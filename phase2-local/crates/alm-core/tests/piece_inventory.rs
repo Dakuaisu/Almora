@@ -360,7 +360,7 @@ fn stock_workbook_round_trips_receipts_dispatch_and_half_a_packet() {
                 items: vec![PurchaseLine {
                     item: entry.item,
                     product_id: Some(product),
-                    ordered: NonZeroU32::MIN,
+                    ordered: 1.into(),
                     rate: cost,
                 }],
             },
@@ -372,7 +372,7 @@ fn stock_workbook_round_trips_receipts_dispatch_and_half_a_packet() {
         date: None,
         today: day,
         lines: &[ReceiveLine {
-            quantity: 1,
+            quantity: 1.into(),
             rate: cost,
         }],
     })

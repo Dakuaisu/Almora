@@ -97,7 +97,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             lines: vec![PurchaseLineTerms {
                 item: "Soda, 1:2".into(),
                 product: None,
-                ordered: 10,
+                ordered: 10.into(),
                 rate: Money::from_minor_units(3_600),
             }],
         }),
@@ -112,7 +112,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
                 lines: vec![PurchaseLineTerms {
                     item: "Soda".into(),
                     product: Some(2),
-                    ordered: 6,
+                    ordered: 6.into(),
                     rate: Money::from_minor_units(0),
                 }],
             },
@@ -121,8 +121,8 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             po: 0,
             date: Some(day),
             today: day,
-            lines: vec![(4, Money::from_minor_units(2_950))],
-            remaining: vec![10],
+            lines: vec![(4.into(), Money::from_minor_units(2_950))],
+            remaining: vec![10.into()],
         },
         Intent::ClosePurchaseOrder {
             po: 0,
@@ -132,7 +132,7 @@ fn canonical_text_round_trips_and_rejects_other_text() {
             id: Some(1),
             name: "Party".into(),
             price: Money::from_minor_units(40_000),
-            components: vec![(1, 2, false), (2, 1, true)],
+            components: vec![(1, 2.into(), false), (2, 1.into(), true)],
         }),
         Intent::SaveOpening {
             customer: "batch1-market".into(),
@@ -924,7 +924,7 @@ fn a_purchase_order_edit_names_its_order_and_count_and_a_save_is_written_as_befo
         lines: vec![PurchaseLineTerms {
             item: "Synthetic Soda".into(),
             product: Some(2),
-            ordered: 6,
+            ordered: 6.into(),
             rate: Money::from_minor_units(3_600),
         }],
     };
@@ -958,4 +958,114 @@ fn a_purchase_order_edit_names_its_order_and_count_and_a_save_is_written_as_befo
         .unwrap()
         .retain(|key, _| key != "po" && key != "edits");
     assert_eq!(sent, saved);
+}
+
+/// A part of a packet or a crate is written as entered, and sent as text: a whole quantity stays
+/// the number it always was.
+#[test]
+fn part_quantities_round_trip_and_are_sent_exactly() {
+    let half = "0.5";
+    for (text, pointers) in [
+        (
+            "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines=1x0.5@12050,2x2.25@5900,1x3@1250:pc crates=0.5,31000,076105109101;1,2,1",
+            vec![
+                ("/lines/0/quantity", serde_json::json!(half)),
+                ("/lines/1/quantity", serde_json::json!("2.25")),
+                ("/lines/2/quantity", serde_json::json!(3)),
+                ("/crates/0/quantity", serde_json::json!(half)),
+                ("/crates/0/components/0/quantity", serde_json::json!(2)),
+            ],
+        ),
+        (
+            "editbill draft=7 rev=3 customer=s:c:C billdate=2025-05-02 paid=0 lines=1x0.125@11800 keep=1 crates=1.5,31000,076105109101;1,0.5,1 ckeep=0",
+            vec![
+                ("/lines/0/quantity", serde_json::json!("0.125")),
+                ("/crates/0/quantity", serde_json::json!("1.5")),
+                ("/crates/0/components/0/quantity", serde_json::json!(half)),
+            ],
+        ),
+        (
+            "cratesale draft=3 template=1 qty=0.5 customer=c name=C date=2025-04-30 paid=20000 rate=31000 items=1:2:case",
+            vec![("/quantity", serde_json::json!(half))],
+        ),
+        (
+            "po supplier=Depot supplierid=1 date=2025-04-30 note= lines=Soda:2:6.5:3600",
+            vec![("/lines/0/ordered", serde_json::json!("6.5"))],
+        ),
+        (
+            "receive po=2 date=2025-04-30 today=2025-04-30 lines=0.5:2950,1:0 remaining=6.5,1",
+            vec![
+                ("/lines/0/quantity", serde_json::json!(half)),
+                ("/lines/1/quantity", serde_json::json!(1)),
+                ("/remaining", serde_json::json!(["6.5", 1])),
+            ],
+        ),
+        (
+            "receivegoods po=2 date=2025-04-30 today=2025-04-30 lines=0.5 remaining=6.5",
+            vec![
+                ("/remaining", serde_json::json!(["6.5"])),
+                ("/lines/0/quantity", serde_json::json!(half)),
+            ],
+        ),
+        (
+            "poclose po=2 remaining=0.5",
+            vec![("/remaining", serde_json::json!([half]))],
+        ),
+        (
+            "godown item=Soda cases=0.5 note=",
+            vec![("/cases", serde_json::json!(half))],
+        ),
+    ] {
+        let intent = Intent::parse(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(intent.canonical(), text);
+        let (_, terms) = crate::wire::command(&intent);
+        for (pointer, sent) in pointers {
+            assert_eq!(terms.pointer(pointer), Some(&sent), "{pointer}: {terms}");
+        }
+    }
+    let sale = "sale draft=7 customer=s:c:C billdate=2025-04-30 date=2025-04-30 paid=0 lines=";
+    for bad in [
+        "1x0.50@100",
+        "1x.5@100",
+        "1x0.0005@100",
+        "1x-1@100",
+        "1x0@100",
+    ] {
+        assert_eq!(Intent::parse(&format!("{sale}{bad}")), None, "{bad}");
+    }
+    // An edit queued by the version before this one has whole quantities only.
+    assert_eq!(Intent::parse("edit draft=7 lines=0.5@11800"), None);
+}
+
+#[test]
+fn requests_written_before_part_quantities_replay_byte_for_byte() {
+    for (older, pointer) in [
+        (
+            "cratesale draft=3 template=1 qty=2 customer=c name=C date=2025-04-30 paid=20000 rate=31000 items=1:2:case",
+            "/quantity",
+        ),
+        (
+            "po supplier=Depot supplierid=1 date=2025-04-30 note= lines=Soda:2:2:3600",
+            "/lines/0/ordered",
+        ),
+        (
+            "receive po=2 date=2025-04-30 today=2025-04-30 lines=2:2950 remaining=6",
+            "/lines/0/quantity",
+        ),
+        (
+            "receivegoods po=2 date=2025-04-30 today=2025-04-30 lines=2 remaining=6",
+            "/lines/0/quantity",
+        ),
+        ("poclose po=2 remaining=2", "/remaining/0"),
+    ] {
+        let intent = Intent::parse(older).unwrap_or_else(|| panic!("{older}"));
+        assert_eq!(intent.canonical(), older);
+        let (_, terms) = crate::wire::command(&intent);
+        assert_eq!(terms.pointer(pointer), Some(&serde_json::json!(2)));
+    }
+    // The Godown list's cases were always sent as text.
+    let older = "godown item=Soda cases=2 note=";
+    let intent = Intent::parse(older).unwrap();
+    assert_eq!(intent.canonical(), older);
+    assert_eq!(crate::wire::command(&intent).1["cases"], "2");
 }

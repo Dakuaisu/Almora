@@ -33,13 +33,13 @@ pub(super) fn register(fixture: &ConfirmationFixture) -> [RegisterRow; 3] {
             .flat_map(|order| &order.items)
             .filter(|line| line.line.product_id == Some(PRODUCT))
             .flat_map(|line| line.receipts())
-            .map(|receipt| (receipt.date, i64::from(receipt.quantity.get())));
+            .map(|receipt| (receipt.date, i64::from(receipt.quantity.whole().unwrap())));
         let dispatches = sale
             .draft
             .lines()
             .iter()
             .filter(|line| line.product_id() == PRODUCT)
-            .map(|line| (sale_day, i64::from(line.quantity().get())));
+            .map(|line| (sale_day, i64::from(line.quantity().whole().unwrap())));
         let adjustments = count.movements.iter().map(|row| (row.date, row.delta));
         let (prior_receipts, received) = split_at(date, receipts);
         let (prior_dispatches, dispatched) = split_at(date, dispatches);

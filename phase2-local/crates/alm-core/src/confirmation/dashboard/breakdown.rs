@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 
 use super::{DashboardError, DashboardPeriod, DashboardWindow, windows};
 use crate::confirmation::{ConfirmationError, ConfirmationFixture, SalesPeriod, SalesProfit};
-use crate::{BillDate, DraftId, Money, Role};
+use crate::{BillDate, DraftId, Money, Quantity, Role};
 
 /// One item of the Profit Breakdown, or one crate.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -13,7 +13,7 @@ pub struct ProfitRow {
     pub name: String,
     pub is_crate: bool,
     /// Units as billed (`li.qty`), packets and pieces alike.
-    pub quantity: u64,
+    pub quantity: Quantity,
     pub revenue: Money,
     pub cost: Money,
     pub profit: Money,
@@ -37,22 +37,20 @@ fn plus(a: Money, b: Money) -> Result<Money, ConfirmationError> {
 impl ProfitRow {
     fn line(
         (name, is_crate): (String, bool),
-        quantity: u32,
+        quantity: Quantity,
         rate: Money,
         cost: i64,
     ) -> Result<Self, ConfirmationError> {
-        let revenue = rate
-            .minor_units()
-            .checked_mul(i64::from(quantity))
-            .ok_or(ConfirmationError::Overflow)?;
+        let revenue = quantity.amount(rate).ok_or(ConfirmationError::Overflow)?;
         let profit = revenue
+            .minor_units()
             .checked_sub(cost)
             .ok_or(ConfirmationError::Overflow)?;
         Ok(Self {
             name,
             is_crate,
-            quantity: u64::from(quantity),
-            revenue: Money::from_minor_units(revenue),
+            quantity,
+            revenue,
             cost: Money::from_minor_units(cost),
             profit: Money::from_minor_units(profit),
         })
@@ -175,7 +173,7 @@ impl ConfirmationFixture {
                 .unwrap_or_default();
             out.push(ProfitRow::line(
                 (name, false),
-                line.quantity().get(),
+                line.quantity(),
                 review.line_price(index)?,
                 *cost,
             )?);
@@ -190,7 +188,7 @@ impl ConfirmationFixture {
             let name = row.name().filter(|name| !name.is_empty());
             out.push(ProfitRow::line(
                 (name.unwrap_or("Crate").to_owned(), true),
-                row.quantity().get(),
+                row.quantity(),
                 review.crate_rate(index)?,
                 cost,
             )?);

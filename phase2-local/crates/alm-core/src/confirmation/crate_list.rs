@@ -1,8 +1,6 @@
 //! Crates screen (legacy VIEWS.crates): saved templates with contents text and today's value.
-use std::num::NonZeroU32;
-
 use super::{ConfirmationFixture, CrateTemplate, CrateTemplateError, CrateTemplateId};
-use crate::{CrateComponent, Money, ProductId, Role, SaleUnit};
+use crate::{CrateComponent, Money, ProductId, Quantity, Role, SaleUnit};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CrateListRow {
@@ -14,16 +12,14 @@ pub struct CrateListRow {
     pub value: Result<Money, CrateTemplateError>,
 }
 
-/// One typed component row: a positive whole quantity and `Piece` or (otherwise) `Case`.
+/// One typed component row: a quantity above zero, a part one too, and `Piece` or (otherwise)
+/// `Case`. Whether it comes to whole pieces is [`ConfirmationFixture::check_crate_pieces`]'s.
 pub fn crate_component_from_text(
     product: ProductId,
     quantity: &str,
     unit: &str,
 ) -> Result<CrateComponent, CrateTemplateError> {
-    let quantity: NonZeroU32 = quantity
-        .trim()
-        .parse()
-        .map_err(|_| CrateTemplateError::Empty)?;
+    let quantity = Quantity::parse_positive(quantity).map_err(|_| CrateTemplateError::Empty)?;
     let unit = if unit == "Piece" {
         SaleUnit::Piece
     } else {

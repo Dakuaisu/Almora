@@ -1,12 +1,5 @@
 use crate::Money;
 
-pub(crate) fn checked_line_amount(unit_price: Money, quantity: u32) -> Option<Money> {
-    unit_price
-        .minor_units()
-        .checked_mul(i64::from(quantity))
-        .map(Money::from_minor_units)
-}
-
 pub(crate) fn round_balance(paise: i64) -> Option<i64> {
     Money::from_minor_units(paise)
         .rounded_rupees()

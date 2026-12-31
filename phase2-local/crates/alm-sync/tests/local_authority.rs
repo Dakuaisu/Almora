@@ -961,7 +961,7 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
             lines: vec![alm_sync::PurchaseLineTerms {
                 item: "Synthetic Six Pack".into(),
                 product: Some(3),
-                ordered: 5,
+                ordered: 5.into(),
                 rate: Money::from_minor_units(3_000),
             }],
         }),
@@ -972,12 +972,12 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
         po,
         date: Some(day()),
         today: day(),
-        lines: vec![(5, Money::from_minor_units(3_000))],
-        remaining: vec![5],
+        lines: vec![(5.into(), Money::from_minor_units(3_000))],
+        remaining: vec![5.into()],
     };
     assert_eq!(submit(&mut a, &receive), Ok(Outcome::Done));
     assert_eq!(six(&a), (30, 6, Some(6)));
-    let loose = [(3, 4, true)];
+    let loose = [(3, 4.into(), true)];
     let Ok(Outcome::Created(template)) = submit(
         &mut a,
         &Intent::SaveCrate(alm_sync::CrateTerms {
@@ -994,7 +994,7 @@ fn pcs_per_packet_saved_through_the_authority_counts_pieces_and_guards_changes()
         &Intent::SellCrate(alm_sync::CrateSale {
             draft: DraftId::new(41),
             template,
-            quantity: 1,
+            quantity: 1.into(),
             customer: ("batch1-customer".into(), "Synthetic Customer".into()),
             date: day(),
             paid: Money::from_minor_units(0),

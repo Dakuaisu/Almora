@@ -394,7 +394,7 @@ fn crate_and_mixed_bills_carry_their_mode() {
         &CrateSaleTerms {
             draft: DraftId::new(1),
             template,
-            quantity: NonZeroU32::MIN,
+            quantity: NonZeroU32::MIN.into(),
             customer: &customer,
             date: day(),
             paid: rs(25_000),

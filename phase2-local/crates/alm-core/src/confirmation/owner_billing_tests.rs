@@ -102,7 +102,7 @@ fn refused_crate_sales_leave_the_registered_review_usable() {
     let terms = |count: u32, paid: i64| CrateSaleTerms {
         draft: id,
         template,
-        quantity: NonZeroU32::new(count).unwrap(),
+        quantity: count.into(),
         customer: &customer,
         date,
         paid: Money::from_minor_units(paid),

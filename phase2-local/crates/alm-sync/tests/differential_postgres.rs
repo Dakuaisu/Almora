@@ -1146,8 +1146,8 @@ fn partial_po() {
             po,
             date: None,
             today: differential::script::day("2025-03-02"),
-            lines: vec![(1, alm_core::Money::from_minor_units(0)); 2],
-            remaining: vec![12, 9],
+            lines: vec![(1.into(), alm_core::Money::from_minor_units(0)); 2],
+            remaining: vec![12.into(), 9.into()],
         },
     );
     let core = p.core();
@@ -1364,14 +1364,14 @@ fn legacy_import_original_backups() {
             .unwrap()
             .clone();
         pay_4["amount"] = serde_json::json!(10.01);
-        let corrected = map_corrected("payment", &pay_4).unwrap();
+        let corrected = map_corrected("payment", &pay_4, &book).unwrap();
         let b_7 = raw["sales"]
             .as_array()
             .unwrap()
             .iter()
             .find(|r| r["id"] == "b_7")
             .unwrap();
-        let sale = map_corrected("sale", b_7).unwrap();
+        let sale = map_corrected("sale", b_7, &book).unwrap();
         assert!(
             p.owner(
                 "resolve no reason",
@@ -1671,8 +1671,8 @@ fn manager_posts_edits_and_cancels() {
         po,
         date: Some(alm_core::BillDate::new(2025, 5, 1).unwrap()),
         today: alm_core::BillDate::new(2025, 5, 1).unwrap(),
-        lines: vec![quantity],
-        remaining: vec![remaining],
+        lines: vec![quantity.into()],
+        remaining: vec![remaining.into()],
     };
     manager(&mut p, "receive quantities", &receive_goods(4, 10));
     manager(&mut p, "receive stale", &receive_goods(1, 10));
@@ -1683,8 +1683,8 @@ fn manager_posts_edits_and_cancels() {
             po,
             date: None,
             today: alm_core::BillDate::new(2025, 5, 1).unwrap(),
-            lines: vec![(1, alm_core::Money::from_minor_units(1))],
-            remaining: vec![6],
+            lines: vec![(1.into(), alm_core::Money::from_minor_units(1))],
+            remaining: vec![6.into()],
         },
     );
     manager(
@@ -1692,7 +1692,7 @@ fn manager_posts_edits_and_cancels() {
         "close refused",
         &Intent::ClosePurchaseOrder {
             po,
-            remaining: vec![6],
+            remaining: vec![6.into()],
         },
     );
     let core = p.core();
@@ -2661,7 +2661,7 @@ fn selling_more_than_stock() {
         po,
         date: Some(day("2025-07-04")),
         today: day("2025-07-04"),
-        lines: vec![2],
+        lines: vec![2.into()],
         remaining: remaining(&core, po),
     };
     assert!(
@@ -2745,6 +2745,301 @@ fn selling_more_than_stock() {
         p.owner(
             "Pcs/Packet at zero",
             &product_pack(SIX, false, item, 6_000, 12)
+        )
+        .is_some()
+    );
+    p.finish();
+}
+
+/// DEC-044: part packets ordered, received by a Manager and the Owner, and sold over two lots;
+/// half a crate with a product in it twice; saved crates in parts; then edits, cancels and
+/// restores of those bills. What splits a piece is refused at every door.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn part_quantities() {
+    use alm_core::confirmation::{BillEdit, EditedCrate, EditedLine};
+    use alm_core::{DraftId, DraftLine, ProductId, Quantity};
+    use differential::script::{
+        components_of, day, part_purchase, part_receive, part_sale, remaining, rs,
+    };
+    const BOX: u64 = 9;
+    const FIVE: u64 = 10;
+    let Some(mut p) = Pair::new("part_quantities") else {
+        return;
+    };
+    let q = |text: &str| Quantity::parse(text).unwrap();
+    let id = DraftId::new;
+    let pieces = |p: &Pair| {
+        let book = p.core().owner.unwrap().book;
+        [BOX, FIVE].map(|id| {
+            let row = book.products.iter().find(|x| x.id == id).unwrap();
+            row.piece_qty
+        })
+    };
+    let (boxed, five) = ("Synthetic Box", "Synthetic Five");
+    p.owner("a pack of 24", &product_pack(BOX, true, boxed, 10_001, 24));
+    p.owner("a pack of 5", &product_pack(FIVE, true, five, 5_500, 5));
+    let order = |box_cases: &str, five_cases: &str| {
+        part_purchase(
+            "Synthetic Wholesale",
+            "2025-07-01",
+            &[
+                (boxed, Some(BOX), q(box_cases), 4_801),
+                (five, Some(FIVE), q(five_cases), 2_500),
+                ("Synthetic Unlisted", None, q("0.333"), 101),
+            ],
+        )
+    };
+    let refused = p.owner("an order that splits a piece", &order("2.5", "0.5"));
+    assert!(refused.is_none());
+    let po = created(p.owner("po", &order("2.5", "1.2")));
+    let core = p.core();
+    let goods = |cases: [&str; 3]| Intent::ReceiveGoods {
+        po,
+        date: Some(day("2025-07-02")),
+        today: day("2025-07-02"),
+        lines: cases.map(q).to_vec(),
+        remaining: remaining(&core, po),
+    };
+    let split = goods(["0.25", "0.5", "0"]);
+    assert!(
+        p.run(Role::Manager, "a receipt that splits a piece", &split)
+            .is_none()
+    );
+    let first = goods(["0.25", "0.4", "0.111"]);
+    assert!(p.run(Role::Manager, "a Manager receives", &first).is_some());
+    let core = p.core();
+    let receive_rest = |lines: [(&str, i64); 3]| {
+        let lines = lines.map(|(cases, rate)| (q(cases), rate));
+        part_receive(&core, po, Some("2025-07-03"), "2025-07-03", &lines)
+    };
+    let split = receive_rest([("0.01", 0), ("0", 0), ("0", 0)]);
+    assert!(p.owner("another", &split).is_none());
+    let rest = receive_rest([("2", 7_200), ("0.6", 2_601), ("9.5", 101)]);
+    assert!(p.owner("the Owner receives", &rest).is_some());
+    assert_eq!(pieces(&p), [54, 5]);
+
+    let core = p.core();
+    let bill = |draft: u64| Bill {
+        draft,
+        to: For::Customer(CUSTOMER),
+        lines: &[],
+        date: "2025-07-04",
+        paid: 0,
+        loading: 149,
+    };
+    let half = part_sale(&core, &bill(1), &[(BOX, q("0.5")), (FIVE, q("0.2"))], &[]);
+    assert!(
+        p.run(Role::Manager, "half a packet over two lots", &half)
+            .is_some()
+    );
+    assert_eq!(pieces(&p), [42, 4]);
+    let split = part_sale(&core, &bill(2), &[(BOX, q("0.5")), (FIVE, q("0.5"))], &[]);
+    assert!(p.owner("a sale that splits a piece", &split).is_none());
+    let contents = [
+        (BOX, q("1"), false),
+        (FIVE, q("2"), false),
+        (BOX, q("0.5"), false),
+        (BOX, q("6"), true),
+    ];
+    let crates = |crates: &str| {
+        let row = (Some("Synthetic Party"), 20_101, q(crates), &contents[..]);
+        part_sale(&core, &bill(2), &[], &[row])
+    };
+    assert!(
+        p.owner("a crate that splits a piece", &crates("0.25"))
+            .is_none()
+    );
+    assert!(
+        p.run(
+            Role::Manager,
+            "half a crate with a repeated product",
+            &crates("0.5")
+        )
+        .is_some()
+    );
+    assert_eq!(pieces(&p), [21, -1]);
+    let mixed = (Some("Synthetic Party"), 20_101, q("1.5"), &contents[..]);
+    let mixed = part_sale(&core, &bill(3), &[(BOX, q("0.125"))], &[mixed]);
+    assert!(p.owner("beyond the stock", &mixed).is_some());
+    assert_eq!(pieces(&p), [-45, -16]);
+
+    let saved = |cases: &str| {
+        Intent::SaveCrate(alm_sync::CrateTerms {
+            id: None,
+            name: "Synthetic Half".into(),
+            price: rs(12_001),
+            components: vec![(BOX, q(cases), false), (BOX, q("6"), true)],
+        })
+    };
+    assert!(
+        p.owner("a saved crate that splits", &saved("0.01"))
+            .is_none()
+    );
+    let template = created(p.owner("a saved crate", &saved("0.5")));
+    let sell = |draft: u64, crates: &str| {
+        Intent::SellCrate(alm_sync::CrateSale {
+            draft: id(draft),
+            template,
+            quantity: q(crates),
+            customer: (CUSTOMER.0.into(), CUSTOMER.1.into()),
+            date: day("2025-07-04"),
+            paid: rs(100),
+            rate: rs(12_001),
+            components: vec![(BOX, q("0.5"), false), (BOX, q("6"), true)],
+            mode: alm_core::confirmation::PaymentMode::Online,
+            note: String::new(),
+        })
+    };
+    assert!(p.owner("a quarter of it", &sell(4, "0.25")).is_none());
+    assert!(
+        p.run(Role::Manager, "half of it", &sell(4, "0.5"))
+            .is_some()
+    );
+    assert_eq!(pieces(&p), [-54, -16]);
+
+    // Every line and crate row kept, the first line and the first row in other quantities.
+    let edit = |p: &Pair, draft: u64, line: Option<&str>, crates: Option<&str>| {
+        let shop = p.local.fixture();
+        let (review, receipt) = shop.current_sale(Role::Owner, id(draft)).unwrap();
+        let posted = review.draft();
+        let mut lines: Vec<EditedLine> = (posted.lines().iter().zip(review.unit_prices()))
+            .enumerate()
+            .map(|(index, (line, price))| EditedLine {
+                keep: Some(index),
+                line: *line,
+                price: *price,
+            })
+            .collect();
+        if let Some(cases) = line {
+            let product = lines[0].line.product_id();
+            lines[0].line = DraftLine::new(product, q(cases));
+        }
+        let mut rows: Vec<EditedCrate> = (posted.crate_rows().iter().enumerate())
+            .map(|(index, row)| EditedCrate {
+                keep: Some(index),
+                row: row.clone(),
+            })
+            .collect();
+        if let Some(count) = crates {
+            rows[0].row = rows[0].row.with_quantity(q(count));
+        }
+        Intent::EditBill {
+            draft: id(draft),
+            edit: Box::new(BillEdit {
+                revision: shop.sale_revision(Role::Owner, id(draft)).unwrap(),
+                customer: posted.customer().clone(),
+                date: posted.bill_date().unwrap(),
+                mode: review.mode(),
+                paid: receipt.received.unwrap(),
+                loading_rate: review.loading_rate(),
+                lines,
+                crates: rows,
+                note: None,
+            }),
+        }
+    };
+    let split = edit(&p, 1, Some("0.01"), None);
+    assert!(p.owner("an edit that splits a piece", &split).is_none());
+    let split = edit(&p, 2, None, Some("0.25"));
+    assert!(p.owner("a crate edit that splits", &split).is_none());
+    let up = edit(&p, 1, Some("0.75"), None);
+    assert!(p.run(Role::Manager, "edit a part line", &up).is_some());
+    assert_eq!(pieces(&p), [-60, -16]);
+    let down = edit(&p, 3, Some("0.25"), Some("0.5"));
+    assert!(p.owner("edit a mixed bill", &down).is_some());
+    assert_eq!(pieces(&p), [-21, -6]);
+    let row = (Some("Synthetic Party"), 20_101, q("0.5"), &contents[..]);
+    let Intent::EditBill {
+        draft,
+        edit: mut other,
+    } = edit(&p, 2, None, None)
+    else {
+        unreachable!("an edit")
+    };
+    other.lines = vec![EditedLine {
+        keep: None,
+        line: DraftLine::new(ProductId::new(FIVE), q("1.4")),
+        price: rs(5_500),
+    }];
+    other.crates = vec![EditedCrate {
+        keep: None,
+        row: alm_core::CrateRow::new(row.2, components_of(&row.3[..1]))
+            .with_price("Synthetic Party".into(), rs(row.1)),
+    }];
+    let other = Intent::EditBill { draft, edit: other };
+    assert!(p.owner("other contents", &other).is_some());
+
+    let cancel = |draft: u64| Intent::CancelSale {
+        draft: id(draft),
+        reason: None,
+    };
+    let restore = |draft: u64| Intent::RestoreSale { draft: id(draft) };
+    let before = pieces(&p);
+    for draft in [1, 2, 3, 4] {
+        assert!(p.run(Role::Manager, "cancel", &cancel(draft)).is_some());
+    }
+    assert_eq!(pieces(&p), [54, 5]);
+    for draft in [2, 1, 4, 3] {
+        assert!(p.owner("restore", &restore(draft)).is_some());
+    }
+    assert_eq!(pieces(&p), before);
+    // A request queued by a version with whole quantities only.
+    let older = Intent::EditSale {
+        draft: id(1),
+        lines: vec![(1, 10_001), (2, 5_500)],
+    };
+    assert!(p.owner("an older version's line edit", &older).is_some());
+
+    let core = p.core();
+    let next = |cases: &str| {
+        part_purchase(
+            "Synthetic Wholesale",
+            "2025-07-05",
+            &[(boxed, Some(BOX), q(cases), 4_800)],
+        )
+    };
+    let later = created(p.owner("a second po", &next("1.5")));
+    let Intent::SavePurchaseOrder(terms) = next("3.125") else {
+        unreachable!("an order")
+    };
+    let edited = Intent::EditPurchaseOrder {
+        po: later,
+        edits: 0,
+        terms,
+    };
+    assert!(p.owner("edit it", &edited).is_some());
+    let core_after = p.core();
+    let cover = part_receive(
+        &core_after,
+        later,
+        Some("2025-07-05"),
+        "2025-07-05",
+        &[(q("2.125"), 4_800)],
+    );
+    assert!(p.owner("it covers what is short", &cover).is_some());
+    let close = Intent::ClosePurchaseOrder {
+        po: later,
+        remaining: vec![q("1")],
+    };
+    assert!(p.owner("close the rest", &close).is_some());
+    p.owner("count", &count(&core, LIME, 3, None, "2025-07-05"));
+    let godown = |cases: &str| Intent::SaveGodown {
+        item: boxed.into(),
+        cases: cases.into(),
+        note: String::new(),
+    };
+    assert!(p.owner("godown", &godown("2.25")).is_some());
+    assert!(p.owner("godown", &godown("2.2505")).is_none());
+    let edits = {
+        let book = p.core().owner.unwrap().book;
+        let order = book.purchasing.orders.iter().find(|o| o.id == po);
+        order.unwrap().edits
+    };
+    assert!(
+        p.owner(
+            "delete the first order",
+            &Intent::DeletePurchaseOrder { po, edits }
         )
         .is_some()
     );

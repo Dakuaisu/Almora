@@ -3,14 +3,14 @@
 //! `view_purchase_order`; receive rows from `open_purchase_receive_form`.
 use std::fmt::Write as _;
 
-use alm_core::Role;
 use alm_core::confirmation::{
     ConfirmationFixture, PurchaseError, PurchaseOrderId, PurchaseOrderRow, PurchaseOrderStatus,
     PurchaseProductDisplay,
 };
+use alm_core::{Quantity, Role};
 
 use super::{confirm_dialog, denied, guarded_modal, kpi, modal};
-use crate::gst_print::{esc, fmt_rupees, indian_digits};
+use crate::gst_print::{esc, fmt_rupees};
 use crate::purchases::Receiving;
 
 /// The dialog open over Purchases, if any.
@@ -82,8 +82,8 @@ pub fn purchases_screen(
     }
     html += r#"<div class="tbl-wrap" style="max-height:62vh"><table><thead><tr><th>Date</th><th>PO No</th><th>Supplier</th><th>Status</th><th class="num">Recv / Ordered</th><th class="num">Actions</th></tr></thead><tbody>"#;
     for row in &list.rows {
-        let left = if row.remaining > 0 {
-            format!(" · {} left", indian_digits(row.remaining))
+        let left = if row.remaining > Quantity::ZERO {
+            format!(" · {} left", row.remaining.grouped())
         } else {
             String::new()
         };
@@ -94,8 +94,8 @@ pub fn purchases_screen(
             esc(&row.number),
             esc(&row.supplier),
             badge(row.status),
-            indian_digits(row.received),
-            indian_digits(row.ordered),
+            row.received.grouped(),
+            row.ordered.grouped(),
             actions(row, owner),
         );
     }
@@ -139,9 +139,18 @@ fn actions(row: &PurchaseOrderRow, owner: bool) -> String {
     html
 }
 
+/// Cases still to come are shown in red.
+fn outstanding(remaining: Quantity) -> &'static str {
+    if remaining > Quantity::ZERO {
+        " neg"
+    } else {
+        ""
+    }
+}
+
 fn delete_question(row: &PurchaseOrderRow) -> String {
-    let message = if row.received > 0 {
-        let cases = indian_digits(row.received);
+    let message = if row.received > Quantity::ZERO {
+        let cases = row.received.grouped();
         format!(
             "⚠ {cases} case(s) were received on this PO. Deleting it removes those receipts from the records, so stock goes back DOWN by {cases} case(s) — as if the goods were never received. Only delete a PO that was entered by mistake."
         )
@@ -184,7 +193,7 @@ fn order_view(
             line.ordered,
             line.received,
             line.cancelled,
-            if line.remaining > 0 { " neg" } else { "" },
+            outstanding(line.remaining),
             line.remaining,
         );
     }
@@ -263,10 +272,10 @@ fn receive_goods(
         };
         let _ = write!(
             html,
-            r#"<div style="{grid};margin-bottom:6px"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<input class="inp num" name="qty_{i}" inputmode="numeric" aria-label="Receive now, {item}" value="{}"{done}></div>"#,
+            r#"<div style="{grid};margin-bottom:6px"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<input class="inp num" name="qty_{i}" inputmode="decimal" aria-label="Receive now, {item}" value="{}"{done}></div>"#,
             line.ordered,
             line.received,
-            if line.remaining > 0 { " neg" } else { "" },
+            outstanding(line.remaining),
             line.remaining,
             esc(quantity),
         );

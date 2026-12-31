@@ -28,7 +28,7 @@ pub(super) fn receive_dated_stock(fixture: &mut ConfirmationFixture) {
             .map(|(product, name, ordered, rate)| PurchaseLine {
                 item: name.into(),
                 product_id: Some(product),
-                ordered: qty(ordered),
+                ordered: qty(ordered).into(),
                 rate: money(rate),
             })
             .into(),
@@ -54,7 +54,7 @@ pub(super) fn receive_dated_stock(fixture: &mut ConfirmationFixture) {
     ];
     for (day, inputs, status) in reverse_date_receipts {
         let lines = inputs.map(|(quantity, rate)| ReceiveLine {
-            quantity,
+            quantity: alm_core::Quantity::from(quantity),
             rate: money(rate),
         });
         let request = ReceiveRequest {
@@ -101,7 +101,7 @@ pub(super) fn receive_dated_stock(fixture: &mut ConfirmationFixture) {
 fn receipt(day: u8, count: u32, rate: i64) -> PurchaseReceipt {
     PurchaseReceipt {
         date: feb(day),
-        quantity: qty(count),
+        quantity: qty(count).into(),
         rate: money(rate),
     }
 }

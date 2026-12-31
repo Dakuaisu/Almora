@@ -87,7 +87,7 @@ fn order(trial: &mut Trial) {
                 items: vec![PurchaseLine {
                     item: "Synthetic Soda".into(),
                     product_id: Some(ProductId::new(2)),
-                    ordered: NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: Money::from_minor_units(3_000),
                 }],
             },

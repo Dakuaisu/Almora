@@ -92,7 +92,7 @@ pub fn document(store: &Store, path: &Path) -> GstInvoice {
             .map(|line| (
                 line.product,
                 line.name.as_str(),
-                line.quantity.get(),
+                line.quantity.whole().unwrap(),
                 line.hsn.as_str(),
                 line.rate,
                 line.cess,
@@ -139,7 +139,7 @@ pub fn json(doc: &GstInvoice) -> Vec<u8> {
         "tax_minor": doc.tax.minor_units(), "cgst_minor": doc.cgst.minor_units(),
         "sgst_minor": doc.sgst.minor_units(), "igst_minor": doc.igst.minor_units(),
         "lines": doc.lines.iter().map(|l| json!({"product": l.product, "name": l.name,
-            "quantity": l.quantity.get(), "hsn": l.hsn, "rate": l.rate, "cess": l.cess,
+            "quantity": l.quantity, "hsn": l.hsn, "rate": l.rate, "cess": l.cess,
             "inclusive_rate_minor": l.inclusive_rate.minor_units(), "taxable_rate_minor": l.taxable_rate.minor_units(),
             "inclusive_minor": l.inclusive.minor_units(), "taxable_minor": l.taxable.minor_units()})).collect::<Vec<_>>(),
         "groups": doc.groups.iter().map(|g| json!({"hsn":g.hsn,"rate":g.combined_rate,

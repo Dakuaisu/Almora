@@ -1,6 +1,23 @@
 //! The standalone GST tables, created only when the GST store is opened, so draft-only files
 //! keep their schema.
-pub(super) const GST_TABLES: &str = "
+use rusqlite::Transaction;
+
+use super::super::schema::with_part_quantities;
+
+pub(super) fn gst_tables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    with_part_quantities(
+        tx,
+        GST_TABLES,
+        &[(
+            "standalone_gst_bill_lines",
+            "quantity TEXT",
+            "bill_id, position, item, product_id, hsn, unit, quantity, inclusive_rate,
+             gst_basis_points, packet_qty, amount",
+        )],
+    )
+}
+
+const GST_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS standalone_gst_schema (
     version INTEGER PRIMARY KEY NOT NULL
 ) STRICT;
@@ -38,7 +55,9 @@ CREATE TABLE IF NOT EXISTS standalone_gst_bill_lines (
     product_id TEXT CHECK (product_id IS NULL OR product_id NOT GLOB '*[^0-9]*'),
     hsn TEXT NOT NULL,
     unit TEXT NOT NULL CHECK (unit IN ('Case', 'Piece')),
-    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 4294967295),
+    quantity TEXT NOT NULL CHECK (
+        length(quantity) BETWEEN 1 AND 20 AND quantity NOT GLOB '*[^0-9.-]*'
+    ),
     inclusive_rate INTEGER NOT NULL,
     gst_basis_points INTEGER NOT NULL CHECK (gst_basis_points BETWEEN 0 AND 4294967295),
     packet_qty INTEGER NOT NULL CHECK (packet_qty BETWEEN 1 AND 4294967295),

@@ -6,7 +6,7 @@ use super::{
     GstBill, GstBillDraft, GstBillError, GstBillId, GstBillLineInput, GstBillNumber, GstUnit, owner,
 };
 use crate::confirmation::ConfirmationFixture;
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 /// One row of the GST Sales list (`VIEWS.gstsales`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -314,16 +314,23 @@ impl ConfirmationFixture {
         } else {
             parse_gst_percent(&line.gst)?
         };
+        let unit = if line.unit == "Piece" {
+            GstUnit::Piece
+        } else {
+            GstUnit::Case
+        };
+        let quantity = if line.quantity.trim().is_empty() {
+            Quantity::ZERO
+        } else {
+            Quantity::parse(&line.quantity).map_err(|_| GstBillError::InvalidAmount)?
+        };
+        super::check_unit(unit, quantity)?;
         Ok(GstBillLineInput {
             item: line.item.trim(),
             product: line.product,
             hsn: line.hsn.trim(),
-            unit: if line.unit == "Piece" {
-                GstUnit::Piece
-            } else {
-                GstUnit::Case
-            },
-            quantity: whole(&line.quantity, 0)?,
+            unit,
+            quantity,
             inclusive_rate,
             gst_basis_points,
             packet_qty: whole(&line.packet_qty, 1)?,

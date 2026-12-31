@@ -29,7 +29,7 @@ impl ConfirmationFixture {
             .iter()
             .filter(|order| !order.deleted())
             .flat_map(|order| &order.items)
-            .any(|line| line.line.product_id == Some(id) && line.remaining() > 0);
+            .any(|line| line.line.product_id == Some(id) && !line.remaining().is_zero());
         let in_crate = self.crate_templates.saved_templates().any(|(_, template)| {
             template
                 .components

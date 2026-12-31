@@ -141,7 +141,7 @@ fn l08_01_pid_two_receives_with_unique_or_same_name_purchase_metadata() {
         let ordered_line = PurchaseLine {
             item: second_purchase_name.into(),
             product_id: Some(B),
-            ordered: TWO,
+            ordered: TWO.into(),
             rate: money(200),
         };
         let id = fixture
@@ -186,7 +186,7 @@ fn l08_01_pid_two_receives_with_unique_or_same_name_purchase_metadata() {
                 entry.receive_now,
                 entry.rate
             ),
-            (second_purchase_name, 2, 2, money(200))
+            (second_purchase_name, 2.into(), 2.into(), money(200))
         );
         let request = ReceiveRequest {
             role: OWNER,
@@ -194,7 +194,7 @@ fn l08_01_pid_two_receives_with_unique_or_same_name_purchase_metadata() {
             date: Some(feb(12)),
             today: form.received_on,
             lines: &[ReceiveLine {
-                quantity: 2,
+                quantity: 2.into(),
                 rate: money(300),
             }],
         };
@@ -241,18 +241,18 @@ fn l08_01_pid_two_receives_with_unique_or_same_name_purchase_metadata() {
             saved.receipts(),
             [PurchaseReceipt {
                 date: feb(12),
-                quantity: TWO,
+                quantity: TWO.into(),
                 rate: money(300)
             }]
         );
         assert_eq!(
             fixture.purchase_movements(OWNER, id).unwrap(),
-            [(feb(12), 2)]
+            [(feb(12), 2.into())]
         );
         let view = fixture.view_purchase_order(selection, &[]).unwrap();
         assert_eq!(
             (view.number.as_str(), view.status, view.lines[0].remaining),
-            ("PO-001", PurchaseOrderStatus::Completed, 0)
+            ("PO-001", PurchaseOrderStatus::Completed, 0.into())
         );
         println!(
             "L08-01 {scenario}: catalog names={A_NAME:?}/{B_NAME:?}, registered names={A_NAME:?}/{second_purchase_name:?}; PID 1/2 (catalog name, stock, [avg, buy, margin, sell, quote] minor) before={before:?}; after={after:?}; {} {:?}, PID 2 nested receipts={:?}",

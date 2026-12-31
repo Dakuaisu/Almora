@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 
 use crate::confirmation::purchase_orders::ReceiptInventory;
 use crate::confirmation::{ConfirmationError, ConfirmationFixture, PacketRatio};
-use crate::{ProductId, Role, SaleUnit};
+use crate::{ProductId, Quantity, Role, SaleUnit};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StockCounts {
@@ -65,7 +65,7 @@ impl ConfirmationFixture {
                     None => line.line.product_id,
                 };
                 if let Some(product) = product {
-                    let packets = PacketRatio::new(u128::from(receipt.quantity.get()), 1);
+                    let packets = PacketRatio::of(Quantity::ONE, receipt.quantity, None)?;
                     add(product, packets, false)?;
                 }
             }
@@ -86,19 +86,19 @@ impl ConfirmationFixture {
                 let unit = terms.map_or_else(|| line.unit(), |t| t.unit);
                 add(
                     line.product_id(),
-                    packets(line.quantity().get(), unit, pack)?,
+                    packets(Quantity::ONE, line.quantity(), unit, pack)?,
                     true,
                 )?;
             }
             let mut packs = review.crate_packs.iter().flatten().copied();
             for row in review.draft.crate_rows() {
                 for component in row.components() {
-                    let quantity = component
-                        .quantity
-                        .get()
-                        .checked_mul(row.quantity().get())
-                        .ok_or(ConfirmationError::Overflow)?;
-                    let packets = packets(quantity, component.unit, packs.next())?;
+                    let packets = packets(
+                        row.quantity(),
+                        component.quantity,
+                        component.unit,
+                        packs.next(),
+                    )?;
                     add(component.product, packets, true)?;
                 }
             }
@@ -109,15 +109,14 @@ impl ConfirmationFixture {
 
 /// `linePackets` (L1040): a packet's quantity, or pieces over the pack they were sold with.
 fn packets(
-    quantity: u32,
+    crates: Quantity,
+    each: Quantity,
     unit: SaleUnit,
     pack: Option<NonZeroU32>,
 ) -> Result<PacketRatio, ConfirmationError> {
-    Ok(match unit {
-        SaleUnit::Case => PacketRatio::new(u128::from(quantity), 1),
-        SaleUnit::Piece => PacketRatio::from_pieces(
-            u64::from(quantity),
-            pack.ok_or(ConfirmationError::InvalidDraft)?,
-        ),
-    })
+    let pieces_of = match unit {
+        SaleUnit::Case => None,
+        SaleUnit::Piece => Some(pack.ok_or(ConfirmationError::InvalidDraft)?),
+    };
+    PacketRatio::of(crates, each, pieces_of)
 }

@@ -12,14 +12,14 @@ const ID: GstBillId = GstBillId(1);
 const NUMBER: GstBillNumber = GstBillNumber(700);
 const COLA: GstBillLineInput<'static> = GstBillLineInput {
     item: "Cola",
-    quantity: 2,
+    quantity: crate::Quantity::from_thousandths(2_000),
     inclusive_rate: Money::from_minor_units(14_000),
     gst_basis_points: 4_000,
     ..GstBillLineInput::BLANK
 };
 const WATER: GstBillLineInput<'static> = GstBillLineInput {
     item: "Water",
-    quantity: 1,
+    quantity: crate::Quantity::ONE,
     inclusive_rate: Money::from_minor_units(10_500),
     gst_basis_points: 500,
     ..GstBillLineInput::BLANK
@@ -94,14 +94,14 @@ fn standalone_gst_saved_edited_and_cancelled_without_ordinary_effects() {
     assert_eq!(
         (
             saved.record.lines[0].item.as_str(),
-            saved.record.lines[0].quantity.get()
+            saved.record.lines[0].quantity
         ),
-        ("Cola", 2)
+        ("Cola", 2.into())
     );
 
     let edited_lines = [
         GstBillLineInput {
-            quantity: 3,
+            quantity: 3.into(),
             ..COLA
         },
         WATER,
@@ -128,7 +128,7 @@ fn standalone_gst_saved_edited_and_cancelled_without_ordinary_effects() {
         (ID, NUMBER, false)
     );
     assert_eq!(amounts(edited.totals), [40_000, 0, 0, 12_500, 52_500]);
-    assert_eq!(edited.record.lines[0].quantity.get(), 3);
+    assert_eq!(edited.record.lines[0].quantity, 3);
     assert_eq!(edited.record.lines[1], emitted[0].record.lines[1]);
 
     fixture.cancel_gst_bill(Role::Owner, ID).unwrap();
@@ -163,7 +163,7 @@ fn standalone_gst_invalid_save_warns_without_writing_or_emitting() {
     let no_item_or_qty = [
         GstBillLineInput { item: "", ..COLA },
         GstBillLineInput {
-            quantity: 0,
+            quantity: 0.into(),
             ..WATER
         },
     ];

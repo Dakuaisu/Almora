@@ -105,10 +105,10 @@ fn order_bought(order: &PurchaseOrder) -> Result<i64, PurchaseError> {
             } else {
                 line.line.rate
             };
-            total = rate
-                .minor_units()
-                .checked_mul(i64::from(receipt.quantity.get()))
-                .and_then(|value| total.checked_add(value))
+            total = receipt
+                .quantity
+                .amount(rate)
+                .and_then(|value| total.checked_add(value.minor_units()))
                 .ok_or(PurchaseError::ReceiptOverflow)?;
         }
     }
@@ -117,8 +117,6 @@ fn order_bought(order: &PurchaseOrder) -> Result<i64, PurchaseError> {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
-
     use super::parse_quote;
     use crate::confirmation::demo_fixture::{fixture, seed_purchasing};
     use crate::confirmation::{
@@ -143,7 +141,7 @@ mod tests {
             items: vec![PurchaseLine {
                 item: "Synthetic Lime".into(),
                 product_id: Some(ProductId::new(1)),
-                ordered: NonZeroU32::new(10).unwrap(),
+                ordered: 10.into(),
                 rate: Money::from_minor_units(6_000),
             }],
         };
@@ -156,7 +154,7 @@ mod tests {
                     date: Some(day),
                     today: day,
                     lines: &[ReceiveLine {
-                        quantity,
+                        quantity: quantity.into(),
                         rate: Money::from_minor_units(rate),
                     }],
                 })
@@ -191,7 +189,7 @@ mod tests {
                 items: vec![PurchaseLine {
                     item: "Synthetic Lime".into(),
                     product_id: Some(ProductId::new(1)),
-                    ordered: NonZeroU32::new(10).unwrap(),
+                    ordered: 10.into(),
                     rate: Money::from_minor_units(6_000),
                 }],
             };
@@ -204,7 +202,7 @@ mod tests {
                         date: Some(day),
                         today: day,
                         lines: &[ReceiveLine {
-                            quantity,
+                            quantity: quantity.into(),
                             rate: Money::from_minor_units(6_000),
                         }],
                     })

@@ -2,8 +2,6 @@
 //! `editProduct` L7657-7684, L7805-7814), the receipt average they feed (`applyReceiptCost`
 //! L1004-1021) and the opening FIFO layer (`lotsFor` L1225-1238), through the Owner book.
 #![cfg(feature = "demo-fixture")]
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::demo_fixture::{fixture, seed_purchasing};
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
 use alm_core::confirmation::{
@@ -44,7 +42,7 @@ fn receive(shop: &mut ConfirmationFixture, packets: u32, rate: i64) {
                 items: vec![PurchaseLine {
                     item: "Synthetic Lime".into(),
                     product_id: Some(LIME),
-                    ordered: NonZeroU32::new(packets).unwrap(),
+                    ordered: packets.into(),
                     rate: rs(rate),
                 }],
             },
@@ -56,7 +54,7 @@ fn receive(shop: &mut ConfirmationFixture, packets: u32, rate: i64) {
         date: Some(day()),
         today: day(),
         lines: &[ReceiveLine {
-            quantity: packets,
+            quantity: packets.into(),
             rate: rs(rate),
         }],
     })

@@ -188,9 +188,7 @@ pub fn invoice_html(
         html,
         r#"</tbody><tfoot><tr style="background:#eef2fb;color:#000;font-weight:800"><td colspan="{}" style="padding:8px;text-align:right">Items Total</td><td class="num" style="padding:8px">{}</td><td class="num" style="padding:8px">{}</td></tr></tfoot></table>"#,
         if simple { 5 } else { 6 },
-        fmt_n(Money::from_minor_units(
-            i64::from(bill.items_quantity) * 100
-        )),
+        bill.items_quantity.grouped(),
         rupees(bill.items_total)
     );
 
@@ -300,27 +298,27 @@ mod tests {
             lines: vec![
                 EstimateRow {
                     label: Cow::Borrowed("Synthetic Lime"),
-                    quantity: 2,
+                    quantity: 2.into(),
                     price: rs(12_050),
                     amount: rs(24_100),
                     piece: false,
                 },
                 EstimateRow {
                     label: Cow::Borrowed("Synthetic Soda"),
-                    quantity: 1_200,
+                    quantity: 1_200.into(),
                     price: rs(600),
                     amount: rs(720_000),
                     piece: true,
                 },
                 EstimateRow {
                     label: Cow::Borrowed("Crate: Party"),
-                    quantity: 1,
+                    quantity: 1.into(),
                     price: rs(40_000),
                     amount: rs(40_000),
                     piece: false,
                 },
             ],
-            items_quantity: 1_203,
+            items_quantity: 1_203.into(),
             items_total: rs(784_100),
             loading: rs(1_050),
             total: rs(785_150),

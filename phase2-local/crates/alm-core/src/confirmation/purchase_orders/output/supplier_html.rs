@@ -1,10 +1,9 @@
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 use crate::confirmation::estimate::{display_date, escape_text};
-use crate::confirmation::image_handoff::{format_amount, group_indian_digits};
+use crate::confirmation::image_handoff::format_amount;
 use crate::confirmation::{PopupDocument, PrintIntent};
-use crate::{BillDate, Money};
+use crate::{BillDate, Money, Quantity};
 
 use super::PurchaseBusiness;
 
@@ -21,7 +20,15 @@ pub(crate) struct SupplierRow<'a> {
     pub(crate) item: &'a str,
     pub(crate) pack: Option<String>,
     pub(crate) mrp: Option<Money>,
-    pub(crate) ordered: NonZeroU32,
+    pub(crate) ordered: Quantity,
+}
+
+impl SupplierDocument<'_> {
+    /// The cases on every line together, as they are printed.
+    pub(super) fn total_cases(&self) -> String {
+        let thousandths = self.rows.iter().map(|row| row.ordered.thousandths()).sum();
+        Quantity::from_thousandths(thousandths).grouped()
+    }
 }
 
 pub(in crate::confirmation::purchase_orders) fn purchase_order_number(number: u64) -> String {
@@ -44,7 +51,6 @@ pub(crate) fn render_supplier_print(document: &SupplierDocument<'_>) -> PopupDoc
 pub(super) fn order_html(document: &SupplierDocument<'_>) -> String {
     let business = document.business;
     let mut rows = String::new();
-    let mut total = 0;
     for (index, line) in document.rows.iter().enumerate() {
         let item = escape_text(line.item);
         let pack = line.pack.as_deref().map_or_else(|| "—".into(), escape_text);
@@ -52,12 +58,10 @@ pub(super) fn order_html(document: &SupplierDocument<'_>) -> String {
             || "—".into(),
             |amount| format!("₹{}", format_amount(amount)),
         );
-        let ordered = u64::from(line.ordered.get());
-        total += ordered;
         rows.push_str(&format!(
             r#"<tr><td class="c">{}</td><td>{item}</td><td class="r">{pack}</td><td class="r">{mrp}</td><td class="r"><b>{}</b></td></tr>"#,
             index + 1,
-            group_indian_digits(ordered),
+            line.ordered.grouped(),
         ));
     }
     let name = escape_text(business.name);
@@ -81,7 +85,7 @@ pub(super) fn order_html(document: &SupplierDocument<'_>) -> String {
     let supplier = escape_text(document.supplier_name);
     let number = purchase_order_number(document.number);
     let date = display_date(document.date);
-    let total = group_indian_digits(total);
+    let total = document.total_cases();
     let note = if document.note.is_empty() {
         String::new()
     } else {

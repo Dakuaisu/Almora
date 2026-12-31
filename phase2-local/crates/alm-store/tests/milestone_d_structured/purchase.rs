@@ -80,7 +80,7 @@ pub(super) fn document(store: &Store, path: &Path, artifact: &str) -> PopupDocum
     };
     let receipt = |day, quantity, rate| ArchivedPurchaseReceipt {
         date: feb(day),
-        quantity: qty(quantity),
+        quantity: qty(quantity).into(),
         rate: money(rate),
     };
     assert_eq!((a.product_id, a.rate), (Some(A), money(110)));
@@ -112,19 +112,19 @@ pub(super) fn document(store: &Store, path: &Path, artifact: &str) -> PopupDocum
                     item: ITEM_A.into(),
                     pack: Some("11 jars".into()),
                     mrp: Some(money(7_175)),
-                    ordered: 12,
-                    received: 8,
-                    cancelled: 0,
-                    remaining: 4,
+                    ordered: 12.into(),
+                    received: 8.into(),
+                    cancelled: 0.into(),
+                    remaining: 4.into(),
                 },
                 PurchaseProgressLine {
                     item: ITEM_B.into(),
                     pack: Some("6 cans".into()),
                     mrp: Some(money(8_950)),
-                    ordered: 9,
-                    received: 5,
-                    cancelled: 0,
-                    remaining: 4,
+                    ordered: 9.into(),
+                    received: 5.into(),
+                    cancelled: 0.into(),
+                    remaining: 4.into(),
                 },
             ],
         }

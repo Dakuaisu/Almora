@@ -271,7 +271,7 @@ fn a_purchase_order_goes_to_its_supplier_as_a_picture_or_the_html_text() {
                 lines: vec![PurchaseLineTerms {
                     product: Some(2),
                     item: "Synthetic Soda".into(),
-                    ordered: 1_200,
+                    ordered: 1_200.into(),
                     rate: Money::from_minor_units(3_600),
                 }],
             }))

@@ -20,7 +20,7 @@ fn resolved_lines_produce_exact_groups_in_order() {
         GstResolvedLine {
             product: ProductId::new(1),
             name: "Synthetic A",
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             hsn: "22029920",
             rate: 1_800,
             cess: 0,
@@ -30,7 +30,7 @@ fn resolved_lines_produce_exact_groups_in_order() {
         GstResolvedLine {
             product: ProductId::new(2),
             name: "Synthetic B",
-            quantity: NonZeroU32::new(1).unwrap(),
+            quantity: 1.into(),
             hsn: "21069099",
             rate: 1_200,
             cess: 0,

@@ -111,8 +111,7 @@ pub use image_handoff::{
     InvoiceImageAttempts, ShareRejected, TextHandoffIntent,
 };
 pub use manual_godown::{
-    GODOWN_ROW_GONE, GodownCases, ManualGodownError, ManualGodownInput, ManualGodownList,
-    ManualGodownRow,
+    GODOWN_ROW_GONE, ManualGodownError, ManualGodownInput, ManualGodownList, ManualGodownRow,
 };
 pub use payment::{
     DraftPayment, PaymentMode, ProposedPayment, WALK_IN, WALK_IN_CASH_OR_ONLINE,
@@ -120,7 +119,7 @@ pub use payment::{
     new_balance,
 };
 pub use pending::PendingError;
-pub use piece_demand::PieceDemand;
+pub use piece_demand::{PieceDemand, part_piece, splits_piece};
 use preview::PreviewPayment;
 pub use preview::{BalanceMode, BillPreview, PreviewLine, PreviousBalance};
 use purchase_orders::PurchaseBook;
@@ -181,6 +180,13 @@ pub enum ConfirmationError {
     Overflow,
     /// DEC-039: a Piece line at its default rate whose product has no MRP (or a zero one).
     PieceRateRequired,
+    /// DEC-044: a part quantity that would split a piece of `product`, `pack` to a packet.
+    SplitsPiece {
+        product: ProductId,
+        pack: NonZeroU32,
+    },
+    /// DEC-044: a part of a piece.
+    PartPiece(ProductId),
 }
 
 /// What a Piece line without a typed rate and without an MRP is refused with.
@@ -471,6 +477,7 @@ impl ConfirmationFixture {
         } else {
             self.catalog.prices(draft)?
         };
+        self.check_line_pieces(draft)?;
         if draft.crate_rows().is_empty() {
             return Ok((prices, None));
         }

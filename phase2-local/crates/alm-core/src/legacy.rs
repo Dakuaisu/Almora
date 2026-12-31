@@ -11,6 +11,7 @@ mod digest;
 pub mod import;
 mod js;
 mod migrate;
+mod parts;
 mod reconcile;
 mod records;
 pub mod resolve;

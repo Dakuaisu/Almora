@@ -7,7 +7,7 @@ use super::{
     BookReceiptInventory, BookSale, BookSaleLine, BookSettings, BookShort, BookSupplier, OwnerBook,
 };
 use crate::confirmation::{GstBill, LotSource, PaymentMode, StockCountMovement, StockCountReason};
-use crate::{BillDate, Money};
+use crate::{BillDate, Money, Quantity};
 use serde_json::{Value, json};
 
 /// Malformed book rows.
@@ -55,6 +55,10 @@ fn money(value: &Value) -> Money {
 
 fn small(value: &Value) -> R<u32> {
     u32::try_from(number(value)).map_err(|_| BookFormatError)
+}
+
+fn quantity(value: &Value) -> R<Quantity> {
+    Quantity::from_json(value).ok_or(BookFormatError)
 }
 
 fn signed(value: &Value) -> i64 {
@@ -378,9 +382,9 @@ fn encode_sale(s: &BookSale) -> Value {
 
 fn decode_crate_row(c: &Value) -> R<BookCrateRow> {
     Ok(BookCrateRow {
-        quantity: small(&c["quantity"])?,
+        quantity: quantity(&c["quantity"])?,
         components: rows(&c["components"], |x| {
-            Ok((number(&x[0]), small(&x[1])?, flag(&x[2])))
+            Ok((number(&x[0]), quantity(&x[1])?, flag(&x[2])))
         })?,
         price: match (c["name"].as_str(), opt_money(&c["rate"])) {
             (Some(name), Some(rate)) => Some((name.to_owned(), rate)),
@@ -416,7 +420,7 @@ fn decode_sale(r: &Value) -> R<BookSale> {
         lines: rows(&r["lines"], |l| {
             Ok(BookSaleLine {
                 product: number(&l[0]),
-                quantity: small(&l[1])?,
+                quantity: quantity(&l[1])?,
                 piece: flag(&l[2]),
             })
         })?,
@@ -584,14 +588,14 @@ fn decode_purchasing(p: &Value) -> R<BookPurchasing> {
                     Ok(BookOrderLine {
                         item: text(&l["item"]),
                         product: l["product"].as_u64(),
-                        ordered: small(&l["ordered"])?,
-                        received: small(&l["received"])?,
-                        closed: small(&l["closed"])?,
+                        ordered: quantity(&l["ordered"])?,
+                        received: quantity(&l["received"])?,
+                        closed: quantity(&l["closed"])?,
                         rate: money(&l["rate"]),
                         receipts: rows(&l["receipts"], |r| {
                             Ok(BookOrderReceipt {
                                 date: date(&r[0])?,
-                                quantity: small(&r[1])?,
+                                quantity: quantity(&r[1])?,
                                 rate: money(&r[2]),
                                 inventory: if r[3].is_null() {
                                     None
@@ -778,7 +782,7 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
                     name: text(&t["name"]),
                     price: money(&t["price"]),
                     components: rows(&t["components"], |r| {
-                        Ok((number(&r[0]), small(&r[1])?, flag(&r[2])))
+                        Ok((number(&r[0]), quantity(&r[1])?, flag(&r[2])))
                     })?,
                 })
             })?,
@@ -787,7 +791,7 @@ pub fn from_json(b: &Value) -> R<OwnerBook> {
         godown: rows(&b["godown"], |g| {
             Ok(BookGodownRow {
                 item: text(&g["item"]),
-                cases: small(&g["cases"])?,
+                cases: quantity(&g["cases"])?,
                 note: opt_text(&g["note"]),
             })
         })?,

@@ -3,7 +3,6 @@ use super::super::{
     ReceiveLine, ReceiveRequest, ReceiveResult,
 };
 use super::*;
-use std::num::NonZeroU32;
 
 fn money(amount: i64) -> Money {
     Money::from_minor_units(amount)
@@ -61,7 +60,7 @@ fn l09_05_rename_preserves_partial_receipt_and_target_quotes() {
                 items: vec![PurchaseLine {
                     item: "Synthetic item".into(),
                     product_id: Some(product),
-                    ordered: NonZeroU32::new(4).unwrap(),
+                    ordered: 4.into(),
                     rate: Money::from_minor_units(100),
                 }],
             },
@@ -74,7 +73,7 @@ fn l09_05_rename_preserves_partial_receipt_and_target_quotes() {
             date: Some(receipt_date),
             today: receipt_date,
             lines: &[ReceiveLine {
-                quantity: 2,
+                quantity: 2.into(),
                 rate: Money::from_minor_units(120)
             }],
         }),
@@ -179,14 +178,14 @@ fn l09_05_rename_preserves_partial_receipt_and_target_quotes() {
     assert_eq!(renamed.supplier_id, supplier);
     assert_eq!(renamed.supplier_name, "New");
     assert_eq!(renamed.date, order_date);
-    assert_eq!(renamed.items[0].line.ordered.get(), 4);
+    assert_eq!(renamed.items[0].line.ordered, 4);
     assert_eq!(renamed.items[0].received, 2);
     assert_eq!(renamed.items[0].remaining(), 2);
     assert_eq!(
         renamed.items[0].receipts(),
         &[PurchaseReceipt {
             date: receipt_date,
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             rate: Money::from_minor_units(120),
         }]
     );
@@ -203,7 +202,7 @@ fn l09_05_rename_preserves_partial_receipt_and_target_quotes() {
         .open_purchase_receive_form(Role::Owner, order, receipt_date)
         .unwrap();
     assert_eq!((form.id, form.supplier_name.as_str()), (order, "New"));
-    assert_eq!(form.rows[0].ordered.get(), 4);
+    assert_eq!(form.rows[0].ordered, 4);
     assert_eq!(form.rows[0].received, 2);
     assert_eq!(form.rows[0].remaining, 2);
     let lots = fixture.open_stock_lots(Role::Owner, product).unwrap();

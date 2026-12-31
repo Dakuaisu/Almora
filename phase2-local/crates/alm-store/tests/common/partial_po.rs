@@ -74,9 +74,9 @@ fn partial_purchase_order_setup_stops_before_closing_remaining() {
     assert_eq!(
         view.lines
             .iter()
-            .map(|line| (line.ordered, line.received, line.cancelled, line.remaining))
+            .map(|line| [line.ordered, line.received, line.cancelled, line.remaining])
             .collect::<Vec<_>>(),
-        [(12, 8, 0, 4), (9, 5, 0, 4)]
+        [[12, 8, 0, 4], [9, 5, 0, 4]]
     );
     assert_eq!(
         setup.fixture.purchase_orders(OWNER).unwrap()[0].note,

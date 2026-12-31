@@ -33,7 +33,7 @@ fn fixture() -> (ConfirmationFixture, PurchaseOrderId) {
                 items: vec![PurchaseLine {
                     item: "Synthetic".into(),
                     product_id: Some(PRODUCT),
-                    ordered: NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: money(1000),
                 }],
             },
@@ -55,7 +55,7 @@ fn receive(
         date: day.map(date),
         today: date(25),
         lines: &[ReceiveLine {
-            quantity: qty,
+            quantity: qty.into(),
             rate: money(rate),
         }],
     })
@@ -79,17 +79,17 @@ fn l08_partial_receipts_preserve_submission_order_and_sort_fifo() {
         first_line.receipts(),
         &[PurchaseReceipt {
             date: date(20),
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             rate: money(1300)
         }]
     );
     assert_eq!(f.catalog.receipt_lots(PRODUCT), vec![(date(20), 2, 1300)]);
     assert_eq!(
         f.purchase_movements(OWNER, id).unwrap(),
-        vec![(date(20), 2)]
+        vec![(date(20), 2.into())]
     );
-    assert_eq!(f.purchase_received_on(OWNER, id, date(20)), Ok(2));
-    assert_eq!(f.purchase_received_on(OWNER, id, date(10)), Ok(0));
+    assert_eq!(f.purchase_received_on(OWNER, id, date(20)), Ok(2.into()));
+    assert_eq!(f.purchase_received_on(OWNER, id, date(10)), Ok(0.into()));
     let first = f
         .view_purchase_order(
             super::super::PurchaseOrderSelection {
@@ -121,12 +121,12 @@ fn l08_partial_receipts_preserve_submission_order_and_sort_fifo() {
         &[
             PurchaseReceipt {
                 date: date(20),
-                quantity: NonZeroU32::new(2).unwrap(),
+                quantity: 2.into(),
                 rate: money(1300)
             },
             PurchaseReceipt {
                 date: date(10),
-                quantity: NonZeroU32::new(3).unwrap(),
+                quantity: 3.into(),
                 rate: money(900)
             },
         ]
@@ -137,10 +137,10 @@ fn l08_partial_receipts_preserve_submission_order_and_sort_fifo() {
     );
     assert_eq!(
         f.purchase_movements(OWNER, id).unwrap(),
-        vec![(date(20), 2), (date(10), 3)]
+        vec![(date(20), 2.into()), (date(10), 3.into())]
     );
-    assert_eq!(f.purchase_received_on(OWNER, id, date(20)), Ok(2));
-    assert_eq!(f.purchase_received_on(OWNER, id, date(10)), Ok(3));
+    assert_eq!(f.purchase_received_on(OWNER, id, date(20)), Ok(2.into()));
+    assert_eq!(f.purchase_received_on(OWNER, id, date(10)), Ok(3.into()));
     let view = f
         .view_purchase_order(
             super::super::PurchaseOrderSelection {
@@ -174,7 +174,7 @@ fn l08_controls_are_independent_after_first_receipt() {
     let line = &cap.purchase_orders(OWNER).unwrap()[0].items[0];
     assert_eq!(line.received, 5);
     assert_eq!(line.receipts()[1].date, date(10));
-    assert_eq!(line.receipts()[1].quantity.get(), 3);
+    assert_eq!(line.receipts()[1].quantity, 3);
 
     let mut blank_date = base.clone();
     receive(&mut blank_date, id, None, 1, 900).unwrap();
@@ -204,7 +204,7 @@ fn l08_controls_are_independent_after_first_receipt() {
         date: None,
         today: date(25),
         lines: &[ReceiveLine {
-            quantity: 3,
+            quantity: 3.into(),
             rate: money(900),
         }],
     };
@@ -233,7 +233,7 @@ fn l08_unmatched_receipt_logs_without_inventory_effects() {
                 items: vec![PurchaseLine {
                     item: "Unknown".into(),
                     product_id: None,
-                    ordered: NonZeroU32::new(5).unwrap(),
+                    ordered: 5.into(),
                     rate: money(500),
                 }],
             },
@@ -247,6 +247,6 @@ fn l08_unmatched_receipt_logs_without_inventory_effects() {
     assert_eq!(f.purchase_orders(OWNER).unwrap()[1].items[0].received, 2);
     assert_eq!(
         f.purchase_movements(OWNER, id).unwrap(),
-        vec![(date(10), 2)]
+        vec![(date(10), 2.into())]
     );
 }

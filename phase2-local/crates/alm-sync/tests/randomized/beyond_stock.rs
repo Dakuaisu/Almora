@@ -919,7 +919,10 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                 if quantities == [0, 0] {
                     quantities[0] = 1;
                 }
-                let remaining = vec![model.items[&LIME].left, model.items[&SODA].left];
+                let remaining = vec![
+                    model.items[&LIME].left.into(),
+                    model.items[&SODA].left.into(),
+                ];
                 let prices = [
                     6_300 + 100 * i64::try_from(rng.below(5)).unwrap(),
                     2_900 + 100 * i64::try_from(rng.below(5)).unwrap(),
@@ -932,7 +935,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         lines: quantities
                             .iter()
                             .zip(prices)
-                            .map(|(&q, rate)| (q, Money::from_minor_units(rate)))
+                            .map(|(&q, rate)| (q.into(), Money::from_minor_units(rate)))
                             .collect(),
                         remaining,
                     }
@@ -941,7 +944,7 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                         po,
                         date: Some(date),
                         today: date,
-                        lines: quantities.to_vec(),
+                        lines: quantities.map(Into::into).to_vec(),
                         remaining,
                     }
                 };
@@ -978,9 +981,9 @@ fn run_seed(seed: u64, with_sql: bool) -> Counts {
                     date: Some(date),
                     today: date,
                     lines: (quantities.into_iter().zip(rates))
-                        .map(|(q, rate)| (q, Money::from_minor_units(rate)))
+                        .map(|(q, rate)| (q.into(), Money::from_minor_units(rate)))
                         .collect(),
-                    remaining: quantities.to_vec(),
+                    remaining: quantities.map(Into::into).to_vec(),
                 };
                 accept(&mut run, role, "a small order's receipt", &receipt);
                 let lots = [(LIME, 0), (SODA, 1)].map(|(product, i)| {

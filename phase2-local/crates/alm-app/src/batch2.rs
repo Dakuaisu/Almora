@@ -180,7 +180,7 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
         .remove(0);
     assert_eq!(
         (open.status, open.received, open.remaining),
-        (PurchaseOrderStatus::PartiallyReceived, 11, 5)
+        (PurchaseOrderStatus::PartiallyReceived, 11.into(), 5.into())
     );
     trial.authority.close_remaining(OWNER, id, true).unwrap();
     let closed = trial
@@ -196,7 +196,12 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
             closed.received,
             closed.remaining
         ),
-        (PurchaseOrderStatus::Completed, 16, 11, 0)
+        (
+            PurchaseOrderStatus::Completed,
+            16.into(),
+            11.into(),
+            0.into()
+        )
     );
     assert_eq!(
         lots(&trial, LIME),

@@ -72,7 +72,7 @@ impl SqliteDraftStore {
             conn: connect(path)?,
         };
         let tx = store.begin()?;
-        tx.execute_batch(schema::DRAFT_TABLES)?;
+        schema::draft_tables(&tx)?;
         tx.execute_batch(schema::LOADING_TABLE)?;
         tx.execute_batch(schema::LINE_TERMS_TABLE)?;
         tx.execute_batch(schema::NOTE_TABLE)?;
@@ -202,7 +202,7 @@ impl SqliteDraftStore {
                     &id,
                     position,
                     line.product_id().value().to_string(),
-                    line.quantity().get(),
+                    line.quantity().to_string(),
                 ))?;
                 if line.has_terms() {
                     terms.execute((

@@ -36,11 +36,6 @@ pub fn fmt_rupees(money: Money) -> String {
     }
 }
 
-/// `fmtN` for whole numbers.
-pub(super) fn fmt_n(value: u64) -> String {
-    indian_digits(value)
-}
-
 /// A rate in basis points as the HTML prints a JS number: `20`, `2.5`, `9`.
 pub(super) fn percent(basis_points: u32) -> String {
     let text = format!("{}.{:02}", basis_points / 100, basis_points % 100);

@@ -279,7 +279,7 @@ pub struct Line {
     pub kind: LineKind,
     pub rate_minor: i64,
     /// In the line's unit: pieces for a Piece line.
-    pub quantity: u32,
+    pub quantity: crate::Quantity,
     pub amount_minor: i64,
     /// Sold by Piece (DEC-039); absent (by the packet) in older archives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -299,13 +299,19 @@ pub enum LineKind {
 #[serde(deny_unknown_fields)]
 pub struct Component {
     pub item: String,
-    pub quantity: u32,
+    pub quantity: crate::Quantity,
     /// Sold by the piece (`unit === "Piece"`); absent (by the case) in older archives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub piece: bool,
 }
 
 impl Line {
+    /// Whether the amount is the rate for the quantity, as a bill rounds it.
+    fn amount_agrees(&self) -> bool {
+        let rate = crate::Money::from_minor_units(self.rate_minor);
+        self.quantity.amount(rate) == Some(crate::Money::from_minor_units(self.amount_minor))
+    }
+
     fn display_item(&self) -> String {
         match self.kind {
             LineKind::Item => self.item.clone(),

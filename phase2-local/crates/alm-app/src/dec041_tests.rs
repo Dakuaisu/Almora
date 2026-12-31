@@ -74,7 +74,7 @@ fn every_way_of_billing_posts_beyond_the_stock_for_the_owner_and_a_manager() {
             id: None,
             name: "Soda Pair".into(),
             price: Money::from_minor_units(12_000),
-            components: vec![(SODA, 2, false)],
+            components: vec![(SODA, 2.into(), false)],
         }))
         .unwrap();
 

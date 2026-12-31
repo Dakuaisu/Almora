@@ -58,7 +58,7 @@ pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
         }
         let _ = write!(
             html,
-            r#"</select><input id="crate-build-qty-{i}" class="inp num" name="qty_{i}" inputmode="numeric" value="{}" aria-label="Quantity for crate item {n}"><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove crate item {n}" formnovalidate>×</button></div>"#,
+            r#"</select><input id="crate-build-qty-{i}" class="inp num" name="qty_{i}" inputmode="decimal" value="{}" aria-label="Quantity for crate item {n}"><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove crate item {n}" formnovalidate>×</button></div>"#,
             esc(&row.qty),
             n = i + 1
         );

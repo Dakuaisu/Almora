@@ -109,8 +109,8 @@ fn main() {
             po,
             date: Some(day()),
             today: day(),
-            lines: vec![3],
-            remaining: vec![3],
+            lines: vec![3.into()],
+            remaining: vec![3.into()],
         },
     );
     let received = snapshot(&a, "after receiving");
@@ -245,7 +245,7 @@ fn main() {
         product: Some(PRODUCT),
         hsn: "",
         unit: GstUnit::Case,
-        quantity: 2,
+        quantity: 2.into(),
         inclusive_rate: money(11800),
         gst_basis_points: 1800,
         packet_qty: 2,

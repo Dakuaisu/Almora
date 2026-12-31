@@ -1,11 +1,9 @@
 //! Intent builders for the scripted scenarios.
-use std::num::NonZeroU32;
-
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::projection::ProjectionSnapshot;
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProductId,
-    ProvisionalDraft,
+    ProvisionalDraft, Quantity,
 };
 use alm_sync::{
     CrateTerms, Intent, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms, SaleIntent,
@@ -42,13 +40,18 @@ pub struct Bill<'a> {
 
 /// A reviewed sale priced at the core's current sell rates.
 pub fn sale(core: &ProjectionSnapshot, bill: &Bill<'_>) -> Intent {
-    let lines = bill
-        .lines
-        .iter()
-        .map(|(p, q)| DraftLine::new(ProductId::new(*p), NonZeroU32::new(*q).unwrap()))
-        .collect();
-    let prices = bill
-        .lines
+    let lines: Vec<_> = bill.lines.iter().map(|(p, q)| (*p, (*q).into())).collect();
+    part_sale(core, bill, &lines, &[])
+}
+
+/// `lines` and `crates` on `bill` in place of its own lines, in part quantities (DEC-044).
+pub fn part_sale(
+    core: &ProjectionSnapshot,
+    bill: &Bill<'_>,
+    lines: &[(u64, Quantity)],
+    crates: &[PartCrate<'_>],
+) -> Intent {
+    let prices = lines
         .iter()
         .map(|(p, _)| core.products.iter().find(|x| x.id == *p).unwrap().sell)
         .collect();
@@ -60,11 +63,23 @@ pub fn sale(core: &ProjectionSnapshot, bill: &Bill<'_>) -> Intent {
         For::Typed(name) => DraftCustomer::Typed(name.into()),
         For::Walkin => DraftCustomer::Unassigned,
     };
+    let lines = lines
+        .iter()
+        .map(|(p, q)| DraftLine::new(ProductId::new(*p), *q))
+        .collect();
+    let mut draft = ProvisionalDraft::new(DraftId::new(bill.draft), lines)
+        .with_customer(customer)
+        .with_bill_date(Some(day(bill.date)))
+        .with_loading_rate(rs(bill.loading));
+    for (name, rate, quantity, components) in crates {
+        let row = alm_core::CrateRow::new(*quantity, components_of(components));
+        draft.add_crate_row(match name {
+            Some(name) => row.with_price((*name).into(), rs(*rate)),
+            None => row,
+        });
+    }
     Intent::PostSale(SaleIntent {
-        draft: ProvisionalDraft::new(DraftId::new(bill.draft), lines)
-            .with_customer(customer)
-            .with_bill_date(Some(day(bill.date)))
-            .with_loading_rate(rs(bill.loading)),
+        draft,
         date: day(bill.date),
         paid: rs(bill.paid),
         prices,
@@ -110,35 +125,42 @@ pub fn on_device(intent: Intent, origin: &str) -> Intent {
 /// unpriced.
 pub type CrateLine<'a> = (Option<&'a str>, i64, u32, &'a [(u64, u32, bool)]);
 
+/// `(product, quantity, piece)`, as the terms carry a crate's component.
+pub type Component = (u64, Quantity, bool);
+
+/// A [`CrateLine`] in part quantities.
+pub type PartCrate<'a> = (Option<&'a str>, i64, Quantity, &'a [Component]);
+
 /// [`sale`] with crate rows beside its lines (the HTML's New Bill mixing `crateRow`s).
 pub fn mixed_sale(core: &ProjectionSnapshot, bill: &Bill<'_>, crates: &[CrateLine<'_>]) -> Intent {
-    let Intent::PostSale(mut sale) = sale(core, bill) else {
-        unreachable!("a sale")
-    };
-    for (name, rate, quantity, components) in crates {
-        let row = alm_core::CrateRow::new(
-            NonZeroU32::new(*quantity).unwrap(),
-            components
-                .iter()
-                .map(|(p, q, piece)| {
-                    alm_core::CrateComponent::new(
-                        ProductId::new(*p),
-                        NonZeroU32::new(*q).unwrap(),
-                        if *piece {
-                            alm_core::SaleUnit::Piece
-                        } else {
-                            alm_core::SaleUnit::Case
-                        },
-                    )
-                })
-                .collect(),
-        );
-        sale.draft.add_crate_row(match name {
-            Some(name) => row.with_price((*name).into(), rs(*rate)),
-            None => row,
-        });
-    }
-    Intent::PostSale(sale)
+    let lines: Vec<_> = bill.lines.iter().map(|(p, q)| (*p, (*q).into())).collect();
+    let components: Vec<_> = crates.iter().map(|row| counted(row.3)).collect();
+    let rows: Vec<PartCrate<'_>> = crates
+        .iter()
+        .zip(&components)
+        .map(|((name, rate, quantity, _), components)| {
+            (*name, *rate, (*quantity).into(), components.as_slice())
+        })
+        .collect();
+    part_sale(core, bill, &lines, &rows)
+}
+
+/// A crate row's components for a draft.
+pub fn components_of(components: &[Component]) -> Vec<alm_core::CrateComponent> {
+    components
+        .iter()
+        .map(|(product, quantity, piece)| {
+            alm_core::CrateComponent::new(
+                ProductId::new(*product),
+                *quantity,
+                if *piece {
+                    alm_core::SaleUnit::Piece
+                } else {
+                    alm_core::SaleUnit::Case
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn receipt(customer: &str, date: &str, paise: i64, online: bool) -> Intent {
@@ -201,6 +223,18 @@ pub fn product_pack(id: u64, new: bool, item: &str, sell: i64, pack: u32) -> Int
 
 /// `(item, product, ordered, rate)` lines.
 pub fn purchase(supplier: &str, date: &str, lines: &[(&str, Option<u64>, u32, i64)]) -> Intent {
+    let lines: Vec<_> = (lines.iter())
+        .map(|(item, product, ordered, rate)| (*item, *product, (*ordered).into(), *rate))
+        .collect();
+    part_purchase(supplier, date, &lines)
+}
+
+/// [`purchase`] in part quantities.
+pub fn part_purchase(
+    supplier: &str,
+    date: &str,
+    lines: &[(&str, Option<u64>, Quantity, i64)],
+) -> Intent {
     Intent::SavePurchaseOrder(PurchaseOrderTerms {
         supplier: Some((None, supplier.into())),
         date: Some(day(date)),
@@ -218,7 +252,7 @@ pub fn purchase(supplier: &str, date: &str, lines: &[(&str, Option<u64>, u32, i6
 }
 
 /// The PO's remaining quantities as the core shows them.
-pub fn remaining(core: &ProjectionSnapshot, po: u64) -> Vec<u32> {
+pub fn remaining(core: &ProjectionSnapshot, po: u64) -> Vec<Quantity> {
     core.owner
         .as_ref()
         .unwrap()
@@ -235,6 +269,18 @@ pub fn receive(
     date: Option<&str>,
     today: &str,
     lines: &[(u32, i64)],
+) -> Intent {
+    let lines: Vec<_> = lines.iter().map(|(q, r)| ((*q).into(), *r)).collect();
+    part_receive(core, po, date, today, &lines)
+}
+
+/// [`receive`] in part quantities.
+pub fn part_receive(
+    core: &ProjectionSnapshot,
+    po: u64,
+    date: Option<&str>,
+    today: &str,
+    lines: &[(Quantity, i64)],
 ) -> Intent {
     Intent::ReceivePurchaseOrder {
         po,
@@ -255,8 +301,16 @@ pub fn crate_terms(
         id,
         name: name.into(),
         price: rs(price),
-        components: components.to_vec(),
+        components: counted(components),
     })
+}
+
+/// Components as the terms carry them.
+fn counted(components: &[(u64, u32, bool)]) -> Vec<Component> {
+    components
+        .iter()
+        .map(|(product, quantity, piece)| (*product, (*quantity).into(), *piece))
+        .collect()
 }
 
 /// `crates` of template `template` (with its rate and components as reviewed) for `to`.
@@ -272,12 +326,12 @@ pub fn crate_sale(
     Intent::SellCrate(alm_sync::CrateSale {
         draft: alm_core::DraftId::new(draft),
         template,
-        quantity: crates,
+        quantity: crates.into(),
         customer: (to.0.into(), to.1.into()),
         date: "2025-02-07".parse().unwrap(),
         paid: rs(paid),
         rate: rs(rate),
-        components: components.to_vec(),
+        components: counted(components),
         mode: alm_core::confirmation::PaymentMode::Cash,
         note: String::new(),
     })

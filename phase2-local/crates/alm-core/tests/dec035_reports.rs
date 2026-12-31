@@ -84,7 +84,7 @@ fn received_and_counted() -> ConfirmationFixture {
                 items: vec![PurchaseLine {
                     item: "Synthetic item".into(),
                     product_id: Some(ProductId::new(99)),
-                    ordered: NonZeroU32::new(2).unwrap(),
+                    ordered: 2.into(),
                     rate: Money::from_minor_units(600),
                 }],
             },
@@ -97,7 +97,7 @@ fn received_and_counted() -> ConfirmationFixture {
             date: Some(day(5, 1)),
             today: day(5, 1),
             lines: &[ReceiveLine {
-                quantity: 2,
+                quantity: 2.into(),
                 rate: Money::from_minor_units(600),
             }],
         })

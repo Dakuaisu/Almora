@@ -54,7 +54,10 @@ fn l08_04_receiving_two_disables_edit_and_rejects_an_open_note_without_mutation(
             id: selection.id,
             date: Some(date),
             today: BillDate::new(2025, 1, 13).unwrap(),
-            lines: &[ReceiveLine { quantity: 2, rate }],
+            lines: &[ReceiveLine {
+                quantity: 2.into(),
+                rate
+            }],
         }),
         Ok(ReceiveResult::Received)
     );
@@ -79,7 +82,7 @@ fn l08_04_receiving_two_disables_edit_and_rejects_an_open_note_without_mutation(
         order.items[0].receipts(),
         &[PurchaseReceipt {
             date,
-            quantity: NonZeroU32::new(2).unwrap(),
+            quantity: 2.into(),
             rate
         }]
     );
@@ -90,7 +93,7 @@ fn l08_04_receiving_two_disables_edit_and_rejects_an_open_note_without_mutation(
     );
     assert_eq!(
         fixture.purchase_movements(OWNER, selection.id),
-        Ok(vec![(date, 2)])
+        Ok(vec![(date, 2.into())])
     );
     assert_eq!(fixture, after_receiving);
 }

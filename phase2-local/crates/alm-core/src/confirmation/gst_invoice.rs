@@ -2,8 +2,7 @@
 use super::gst_defaults::defaults;
 use super::{BalanceMode, ConfirmationError, ConfirmationFixture, DraftId, Money, Role};
 use crate::bill_math::ExactGstError;
-use crate::{BillDate, ProductId};
-use std::num::NonZeroU32;
+use crate::{BillDate, ProductId, Quantity};
 
 #[path = "gst_invoice_calculation.rs"]
 mod calculation;
@@ -51,7 +50,7 @@ pub enum GstError {
 pub struct GstLine {
     pub product: ProductId,
     pub name: String,
-    pub quantity: NonZeroU32,
+    pub quantity: Quantity,
     pub hsn: String,
     pub rate: u32,
     pub cess: u32,

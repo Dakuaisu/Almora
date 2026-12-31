@@ -96,7 +96,7 @@ pub(super) fn exercise(fixture: &ConfirmationFixture, dir: &Path) {
         .zip([(LABELS[0], 2, 17_700, 35_400), (LABELS[1], 1, 5_600, 5_600)])
     {
         assert_eq!(line.product, label.product);
-        assert_eq!(line.quantity.get(), quantity);
+        assert_eq!(line.quantity.whole(), Some(quantity));
         assert_eq!(line.price, Money::from_minor_units(price));
         assert_eq!(line.amount, Money::from_minor_units(amount));
     }

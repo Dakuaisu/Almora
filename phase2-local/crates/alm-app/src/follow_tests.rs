@@ -154,7 +154,6 @@ impl Shop {
                     } else {
                         SaleUnit::Case
                     };
-                    let quantity = NonZeroU32::new(quantity).unwrap();
                     CrateComponent::new(ProductId::new(product), quantity, unit)
                 })
                 .collect();
@@ -229,7 +228,7 @@ impl Shop {
         let line = PurchaseLineTerms {
             item: product.item.clone(),
             product: Some(product.id),
-            ordered: some(self.below(9)).get(),
+            ordered: some(self.below(9)).into(),
             rate: rs(3_000),
         };
         Some(PurchaseOrderTerms {
@@ -258,7 +257,7 @@ impl Shop {
             id,
             name: format!("Synthetic Crate {}", self.number()),
             price: rs(25_000),
-            components: vec![(product, 2, false)],
+            components: vec![(product, 2.into(), false)],
         }))
     }
 
@@ -291,7 +290,9 @@ impl Shop {
                 Intent::EditSale {
                     draft: bill.draft,
                     lines: (bill.lines.iter().zip(&bill.prices))
-                        .map(|(line, price)| (line.quantity + 1, price.minor_units()))
+                        .map(|(line, price)| {
+                            (line.quantity.whole().unwrap() + 1, price.minor_units())
+                        })
                         .collect(),
                 }
             }
@@ -388,7 +389,7 @@ impl Shop {
             }
             "receive order" | "close order" => {
                 let open: Vec<_> = (owner.purchase_orders.iter())
-                    .filter(|order| order.lines.iter().any(|line| line.remaining > 0))
+                    .filter(|order| order.lines.iter().any(|line| line.remaining != 0))
                     .collect();
                 let order = self.pick(&open)?;
                 let remaining = order.lines.iter().map(|line| line.remaining).collect();
@@ -403,7 +404,7 @@ impl Shop {
                         date: Some(day()),
                         today: day(),
                         lines: (order.lines.iter())
-                            .map(|line| (line.remaining.min(1), line.rate))
+                            .map(|line| (line.remaining.min(1.into()), line.rate))
                             .collect(),
                         remaining,
                     }

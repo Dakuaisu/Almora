@@ -212,7 +212,11 @@ impl Trial {
             "exclude" => (Decision::KeepExcluded, None),
             "import" => (
                 Decision::ImportCorrected,
-                Some(map_corrected_text(&quarantined.kind, &terms.record)?),
+                Some(map_corrected_text(
+                    &quarantined.kind,
+                    &terms.record,
+                    &self.held_owner_book()?.legacy,
+                )?),
             ),
             _ => return Err("Choose a decision.".into()),
         };

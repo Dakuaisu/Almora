@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
-use crate::{CrateComponent, CrateRow, Money, ProductId, ProvisionalDraft, Role, SaleUnit};
+use crate::{
+    CrateComponent, CrateRow, Money, ProductId, ProvisionalDraft, Quantity, Role, SaleUnit,
+};
 
-use super::{ConfirmationError, ConfirmationFixture};
+use super::{ConfirmationError, ConfirmationFixture, PieceDemand};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "demo-fixture", derive(serde::Serialize, serde::Deserialize))]
@@ -24,6 +25,8 @@ pub enum CrateTemplateError {
     Empty,
     InvalidPrice,
     Overflow,
+    /// DEC-044: a component that does not come to whole pieces.
+    Quantity(ConfirmationError),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -120,9 +123,10 @@ impl ConfirmationFixture {
                         .unwrap_or(Money::from_minor_units(0)),
                     SaleUnit::Case => sell,
                 };
-                rate.minor_units()
-                    .checked_mul(i64::from(component.quantity.get()))
-                    .and_then(|amount| sum.checked_add(amount))
+                component
+                    .quantity
+                    .amount(rate)
+                    .and_then(|amount| sum.checked_add(amount.minor_units()))
                     .ok_or(CrateTemplateError::Overflow)
             })
             .map(Money::from_minor_units)
@@ -135,6 +139,7 @@ impl ConfirmationFixture {
     ) -> Result<CrateTemplateId, CrateTemplateError> {
         gate(role, crate::permissions::Capability::SaveCrate)?;
         let template = template.checked()?;
+        self.check_crate_pieces(&template.components)?;
         let next = self
             .crate_templates
             .last_id
@@ -165,13 +170,39 @@ impl ConfirmationFixture {
         template: CrateTemplate,
     ) -> Result<(), CrateTemplateError> {
         gate(role, crate::permissions::Capability::SaveCrate)?;
-        let saved = self
-            .crate_templates
-            .saved
-            .get_mut(&id)
-            .ok_or(CrateTemplateError::NotFound)?;
-        *saved = template.checked()?;
+        if !self.crate_templates.saved.contains_key(&id) {
+            return Err(CrateTemplateError::NotFound);
+        }
+        let template = template.checked()?;
+        self.check_crate_pieces(&template.components)?;
+        self.crate_templates.saved.insert(id, template);
         Ok(())
+    }
+
+    /// Each component of one crate must come to whole pieces (DEC-044).
+    ///
+    /// # Errors
+    /// [`CrateTemplateError::Quantity`] for the first one that does not.
+    pub fn check_crate_pieces(
+        &self,
+        components: &[CrateComponent],
+    ) -> Result<(), CrateTemplateError> {
+        components
+            .iter()
+            .try_for_each(|c| self.check_pieces(c.product, c.quantity, c.unit))
+            .map_err(CrateTemplateError::Quantity)
+    }
+
+    /// A bill's crate row must come to whole pieces for every product in it (DEC-044), at the
+    /// packs of now.
+    ///
+    /// # Errors
+    /// The first refusal, whose words are [`Self::quantity_refusal`]'s; an unknown product.
+    pub fn check_crate_row(&self, row: &CrateRow) -> Result<(), ConfirmationError> {
+        row.components().iter().try_for_each(|c| {
+            let pack = self.component_pack(c.product, c.unit)?;
+            PieceDemand::in_crates(c.product, row.quantity(), c.quantity, c.unit, pack).map(|_| ())
+        })
     }
 
     pub fn delete_crate_template(
@@ -193,7 +224,7 @@ impl ConfirmationFixture {
         &self,
         role: Role,
         id: CrateTemplateId,
-        quantity: NonZeroU32,
+        quantity: impl Into<Quantity>,
         draft: &mut ProvisionalDraft,
     ) -> Result<(), CrateTemplateError> {
         let template = self.crate_template(role, id)?;
@@ -219,13 +250,7 @@ impl CrateTemplateBook {
                     components: t
                         .components
                         .iter()
-                        .map(|c| {
-                            (
-                                c.product.value(),
-                                c.quantity.get(),
-                                c.unit == SaleUnit::Piece,
-                            )
-                        })
+                        .map(|c| (c.product.value(), c.quantity, c.unit == SaleUnit::Piece))
                         .collect(),
                 })
                 .collect(),
@@ -244,7 +269,7 @@ impl CrateTemplateBook {
                 .map(|&(product, quantity, piece)| {
                     Ok(CrateComponent::new(
                         ProductId::new(product),
-                        NonZeroU32::new(quantity).ok_or(ConfirmationError::InvalidDraft)?,
+                        quantity.positive().ok_or(ConfirmationError::InvalidDraft)?,
                         if piece {
                             SaleUnit::Piece
                         } else {

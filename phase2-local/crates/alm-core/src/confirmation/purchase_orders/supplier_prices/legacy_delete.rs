@@ -6,7 +6,6 @@ use super::super::{
     PurchaseProduct, PurchaseReceipt, PurchaseSupplier, ReceiveLine, ReceiveRequest, ReceiveResult,
 };
 use super::*;
-use std::num::NonZeroU32;
 
 const OWNER: Role = Role::Owner;
 const PRODUCT: ProductId = ProductId::new(1);
@@ -128,7 +127,7 @@ fn seeded_directory() -> (DisposableDirectory, PurchaseOrderId, PurchaseSupplier
                     items: vec![PurchaseLine {
                         item: ITEM.into(),
                         product_id: Some(PRODUCT),
-                        ordered: NonZeroU32::new(QUANTITY).unwrap(),
+                        ordered: QUANTITY.into(),
                         rate: OPENING_BUY,
                     }],
                 },
@@ -144,7 +143,7 @@ fn seeded_directory() -> (DisposableDirectory, PurchaseOrderId, PurchaseSupplier
             date: Some(jan(3)),
             today: jan(31),
             lines: &[ReceiveLine {
-                quantity: QUANTITY,
+                quantity: QUANTITY.into(),
                 rate: RECEIPT_RATE
             }],
         }),
@@ -287,7 +286,7 @@ fn l09_03_supplier_delete_owner_removes_only_contact_and_reopens_its_quote() {
     assert_eq!(order.status(), PurchaseOrderStatus::Completed);
     let receipt = PurchaseReceipt {
         date: jan(3),
-        quantity: NonZeroU32::new(QUANTITY).unwrap(),
+        quantity: QUANTITY.into(),
         rate: RECEIPT_RATE,
     };
     assert_eq!(order.items[0].receipts(), &[receipt]);

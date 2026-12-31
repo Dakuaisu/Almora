@@ -2,9 +2,7 @@ mod copy;
 
 pub use copy::{CopyPlanFeedback, CopyPlanRejected};
 
-use std::num::NonZeroU32;
-
-use crate::{BillDate, Money, ProductId, Role};
+use crate::{BillDate, Money, ProductId, Quantity, Role};
 
 use super::{
     ConfirmationFixture, PurchaseDraft, PurchaseError, PurchaseLine, PurchaseOrderId,
@@ -27,7 +25,7 @@ pub struct OrderPlanRow {
     pub on_hand: i64,
     pub stock: crate::confirmation::StockQuantity,
     pub reorder_level: u32,
-    pub suggested_quantity: i64,
+    pub suggested_quantity: Quantity,
     pub unit_rate: Money,
     pub best_supplier: Option<PurchaseSupplier>,
 }
@@ -36,7 +34,7 @@ pub struct OrderPlanRow {
 pub struct OrderCartLine {
     pub product: ProductId,
     pub item: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub unit_rate: Money,
     pub best_supplier: Option<PurchaseSupplier>,
 }
@@ -72,7 +70,7 @@ impl OrderPlanner {
     }
 
     /// Captures the displayed rate and supplier. Blank or zero before Add uses the suggestion.
-    pub fn add_item(&mut self, product: ProductId, quantity: Option<i64>) -> bool {
+    pub fn add_item(&mut self, product: ProductId, quantity: Option<Quantity>) -> bool {
         let Some(row) = self.rows.iter().find(|row| row.product == product) else {
             return false;
         };
@@ -83,7 +81,7 @@ impl OrderPlanner {
             product,
             item: row.item.clone(),
             quantity: quantity
-                .filter(|&qty| qty != 0)
+                .filter(|qty| !qty.is_zero())
                 .unwrap_or(row.suggested_quantity),
             unit_rate: row.unit_rate,
             best_supplier: row.best_supplier.clone(),
@@ -95,7 +93,7 @@ impl OrderPlanner {
     pub fn add_all(
         &mut self,
         role: Role,
-        members: &[(ProductId, Option<i64>)],
+        members: &[(ProductId, Option<Quantity>)],
     ) -> Result<(), OrderPlannerError> {
         owner(role).map_err(|_| OrderPlannerError::AccessDenied)?;
         for &(product, quantity) in members {
@@ -105,7 +103,7 @@ impl OrderPlanner {
     }
 
     /// Editing a cart line to zero keeps it in the cart, including its best supplier.
-    pub fn set_quantity(&mut self, product: ProductId, quantity: i64) -> bool {
+    pub fn set_quantity(&mut self, product: ProductId, quantity: Quantity) -> bool {
         let Some(line) = self.cart.iter_mut().find(|line| line.product == product) else {
             return false;
         };
@@ -128,7 +126,7 @@ impl OrderPlanner {
         self.cart
             .iter()
             .try_fold(0_i64, |total, line| {
-                total.checked_add(line.unit_rate.minor_units().checked_mul(line.quantity)?)
+                total.checked_add(line.quantity.amount(line.unit_rate)?.minor_units())
             })
             .map(Money::from_minor_units)
             .ok_or(OrderPlannerError::AmountOverflow)
@@ -140,18 +138,18 @@ impl OrderPlanner {
         let items = self
             .cart
             .iter()
-            .filter(|line| line.quantity > 0)
+            .filter(|line| line.quantity > Quantity::ZERO)
             .map(|line| {
                 if !self.rows.iter().any(|row| row.product == line.product) {
                     return Err(OrderPlannerError::ProductNotFound);
                 }
-                let ordered = u32::try_from(line.quantity)
-                    .and_then(NonZeroU32::try_from)
-                    .map_err(|_| OrderPlannerError::QuantityOutOfRange)?;
+                if line.quantity > Quantity::from(u32::MAX) {
+                    return Err(OrderPlannerError::QuantityOutOfRange);
+                }
                 Ok(PurchaseLine {
                     item: line.item.clone(),
                     product_id: Some(line.product),
-                    ordered,
+                    ordered: line.quantity,
                     rate: line.unit_rate,
                 })
             })
@@ -186,13 +184,14 @@ impl ConfirmationFixture {
             .filter_map(|(product, on_hand, reorder_level)| {
                 let (item, buy_rate) = self.supplier_price_product(product)?;
                 let quote = self.purchases.reorder_quote(product, &columns);
+                let suggested = (i64::from(reorder_level) * 3 - on_hand).max(1);
                 Some(OrderPlanRow {
                     product,
                     item: item.to_owned(),
                     on_hand,
                     stock: self.product_stock_quantity(role, product)?,
                     reorder_level,
-                    suggested_quantity: (i64::from(reorder_level) * 3 - on_hand).max(1),
+                    suggested_quantity: Quantity::from_thousandths(suggested.saturating_mul(1_000)),
                     unit_rate: quote.map_or(buy_rate, |(_, rate)| rate),
                     best_supplier: quote.map(|(name, _)| PurchaseSupplier {
                         name: name.to_owned(),

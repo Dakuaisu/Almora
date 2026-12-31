@@ -69,11 +69,11 @@ fn fixture() -> ConfirmationFixture {
     fixture
 }
 
-fn expected_line(product: ProductId, item: &str, quantity: i64, rate: i64) -> OrderCartLine {
+fn expected_line(product: ProductId, item: &str, quantity: u32, rate: i64) -> OrderCartLine {
     OrderCartLine {
         product,
         item: item.into(),
-        quantity,
+        quantity: quantity.into(),
         unit_rate: money(rate),
         best_supplier: None,
     }
@@ -85,15 +85,15 @@ fn l13_02_group_add_all_preserves_existing_and_adds_supplied_visible_members_in_
     let fixture = fixture();
     let mut plan: OrderPlanner = fixture.open_order_planner(OWNER).unwrap();
     let rows_before: Vec<_> = plan.rows(false).cloned().collect();
-    assert!(plan.add_item(PRE_ADDED, Some(17)));
+    assert!(plan.add_item(PRE_ADDED, Some(17.into())));
     let existing = plan.cart()[0].clone();
     let group = [
-        (PRE_ADDED, Some(99)),
-        (MISSING, Some(8)),
+        (PRE_ADDED, Some(99.into())),
+        (MISSING, Some(8.into())),
         (GROUP_FIRST, None),
-        (GROUP_VISIBLE_ABOVE_THRESHOLD, Some(9)),
-        (GROUP_LAST, Some(6)),
-        (GROUP_FIRST, Some(12)),
+        (GROUP_VISIBLE_ABOVE_THRESHOLD, Some(9.into())),
+        (GROUP_LAST, Some(6.into())),
+        (GROUP_FIRST, Some(12.into())),
     ];
 
     // When the group action receives its visible members in display order.
@@ -145,7 +145,7 @@ fn l13_02_manager_cannot_add_all_or_change_fixture() {
     // Given a fixture with a quote and a visible group row.
     let fixture = fixture();
     let mut plan: OrderPlanner = fixture.open_order_planner(OWNER).unwrap();
-    assert!(plan.add_item(PRE_ADDED, Some(17)));
+    assert!(plan.add_item(PRE_ADDED, Some(17.into())));
     let plan_before = plan.clone();
     let rows_before: Vec<_> = plan.rows(false).cloned().collect();
     let stock_before = [PRE_ADDED, GROUP_VISIBLE_ABOVE_THRESHOLD, HIDDEN]
@@ -163,7 +163,7 @@ fn l13_02_manager_cannot_add_all_or_change_fixture() {
     let result = plan.add_all(
         MANAGER,
         &[
-            (GROUP_VISIBLE_ABOVE_THRESHOLD, Some(13)),
+            (GROUP_VISIBLE_ABOVE_THRESHOLD, Some(13.into())),
             (GROUP_LAST, None),
         ],
     );

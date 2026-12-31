@@ -1,4 +1,5 @@
 use super::ConfirmationError;
+use crate::Quantity;
 use std::num::NonZeroU32;
 
 /// Exact non-negative packet count, reduced to lowest terms.
@@ -50,6 +51,23 @@ impl PacketRatio {
             .checked_mul(left)
             .ok_or(ConfirmationError::Overflow)?;
         Ok(Self::new(numerator, denominator))
+    }
+
+    /// `linePackets`: the packets in `crates` (one for an ordinary line) times `each`, which
+    /// counts packets, or pieces of `pack`.
+    pub(in crate::confirmation) fn of(
+        crates: Quantity,
+        each: Quantity,
+        pieces_of: Option<NonZeroU32>,
+    ) -> Result<Self, ConfirmationError> {
+        let scale = |quantity: Quantity| {
+            u128::try_from(quantity.thousandths()).map_err(|_| ConfirmationError::InvalidAmount)
+        };
+        let one = u128::from(Quantity::ONE.thousandths().unsigned_abs());
+        Ok(Self::new(
+            scale(crates)? * scale(each)?,
+            one * one * u128::from(pieces_of.map_or(1, NonZeroU32::get)),
+        ))
     }
 
     pub(in crate::confirmation) fn new(numerator: u128, denominator: u128) -> Self {
@@ -139,13 +157,29 @@ const fn gcd(mut a: u128, mut b: u128) -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::PacketRatio;
+    use super::{NonZeroU32, PacketRatio, Quantity};
 
     #[test]
     fn sums_fractions_before_rounding_loading() {
         let total = PacketRatio::new(1, 3).add(PacketRatio::new(1, 6)).unwrap();
         assert_eq!((total.numerator(), total.denominator()), (1, 2));
         assert_eq!(total.charge(149).unwrap(), 75);
+    }
+
+    #[test]
+    fn a_part_packet_and_a_part_crate_are_exact_packets() {
+        let q = |text| Quantity::parse(text).unwrap();
+        let half = PacketRatio::of(Quantity::ONE, q("0.5"), None).unwrap();
+        assert_eq!((half.numerator(), half.denominator()), (1, 2));
+        assert_eq!(half.charge(149).unwrap(), 75);
+        let crates = PacketRatio::of(q("0.5"), q("2.25"), None).unwrap();
+        assert_eq!((crates.numerator(), crates.denominator()), (9, 8));
+        let pieces = PacketRatio::of(q("0.5"), q("6"), NonZeroU32::new(24)).unwrap();
+        assert_eq!((pieces.numerator(), pieces.denominator()), (1, 8));
+        assert_eq!(
+            PacketRatio::of(q("7"), q("3"), None).unwrap(),
+            PacketRatio::new(21, 1)
+        );
     }
 
     #[test]

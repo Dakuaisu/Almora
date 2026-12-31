@@ -114,7 +114,8 @@ pub fn invoice_html(
     };
     let head = header(invoice, seller, contact);
     let below = below_table(invoice, seller, interstate)?;
-    let tax = tax_rows(invoice, interstate);
+    let quantity = invoice.total_quantity().map_err(crate::refusal)?;
+    let tax = tax_rows(invoice, quantity, interstate);
     let count = pages.len();
     let col_head = format!(
         "<thead><tr style=\"background:#eef1f6\">\n       <th style=\"{TH}\">Sl<br>No.</th><th style=\"{TH};text-align:left\">Description of Goods</th><th style=\"{TH}\">HSN/SAC</th><th style=\"{TH}\">Quantity</th><th style=\"{TH}\">Selling Price<br><span style=\"font-size:8px;font-weight:400\">(Incl. of GST)</span></th><th style=\"{TH}\">Taxable<br>Rate</th><th style=\"{TH}\">per</th><th style=\"{TH}\">Taxable<br>Amount</th>\n     </tr></thead>"

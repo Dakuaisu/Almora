@@ -15,7 +15,7 @@ fn e3_the_form_saves_over_a_pending_order_opened_at_its_count() {
         id: None,
         name: "Synthetic Edit Wholesale".into(),
     });
-    form.items[0].ordered = NonZeroU32::new(6).unwrap();
+    form.items[0].ordered = 6.into();
     form.items.push(PurchaseLine {
         item: " ".into(),
         ..form.items[0].clone()
@@ -27,10 +27,10 @@ fn e3_the_form_saves_over_a_pending_order_opened_at_its_count() {
             order.supplier_name.as_str(),
             order.note.as_str(),
             order.items.len(),
-            order.items[0].line.ordered.get(),
+            order.items[0].line.ordered,
             order.edits()
         ),
-        ("Synthetic Edit Wholesale", "edited", 1, 6, 1)
+        ("Synthetic Edit Wholesale", "edited", 1, 6.into(), 1)
     );
 
     let before = fixture.clone();
@@ -55,7 +55,7 @@ fn e3_the_form_saves_over_a_pending_order_opened_at_its_count() {
         date: Some(day),
         today: day,
         lines: &[ReceiveLine {
-            quantity: 2,
+            quantity: 2.into(),
             rate: Money::from_minor_units(0),
         }],
     };

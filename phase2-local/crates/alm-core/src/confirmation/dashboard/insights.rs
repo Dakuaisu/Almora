@@ -360,12 +360,13 @@ impl ConfirmationFixture {
                 let quantity =
                     PacketRatio::new(u128::from(demand.pieces()), u128::from(demand.pack().get()));
                 let amount = if let Some(line) = review.draft.lines().get(index) {
-                    review
+                    let price = review
                         .line_price(index)
-                        .map_err(|_| DashboardError::UnsupportedRecord)?
-                        .minor_units()
-                        .checked_mul(i64::from(line.quantity().get()))
+                        .map_err(|_| DashboardError::UnsupportedRecord)?;
+                    line.quantity()
+                        .amount(price)
                         .ok_or(DashboardError::Overflow)?
+                        .minor_units()
                 } else {
                     0
                 };

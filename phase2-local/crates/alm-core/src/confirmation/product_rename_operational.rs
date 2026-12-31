@@ -67,7 +67,7 @@ fn posted_fixture() -> (ConfirmationFixture, Review, Receipt) {
                 items: vec![PurchaseLine {
                     item: OLD.into(),
                     product_id: Some(PRODUCT),
-                    ordered: qty(5),
+                    ordered: 5.into(),
                     rate: Money::from_minor_units(275),
                 }],
             },
@@ -80,7 +80,7 @@ fn posted_fixture() -> (ConfirmationFixture, Review, Receipt) {
             date: Some(date(2)),
             today: date(3),
             lines: &[ReceiveLine {
-                quantity: 4,
+                quantity: 4.into(),
                 rate: BUY,
             }],
         }),
@@ -159,7 +159,7 @@ fn owner_rename_changes_exact_lookup_but_preserves_sale_purchase_and_lots() {
         po_line.receipts(),
         [PurchaseReceipt {
             date: date(2),
-            quantity: qty(4),
+            quantity: 4.into(),
             rate: BUY,
         }]
     );

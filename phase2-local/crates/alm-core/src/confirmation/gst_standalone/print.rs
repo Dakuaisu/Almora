@@ -1,18 +1,18 @@
 //! Data `gstInvoiceHTML` prints for a saved standalone GST bill; markup stays with the caller.
 use super::{GstBillError, GstBillInvoice, GstUnit};
-use crate::Money;
 use crate::confirmation::GstJurisdiction;
 use crate::confirmation::estimate::display_date;
 use crate::confirmation::gst_standalone_totals::hsn_summary;
+use crate::{Money, Quantity};
 
 /// One invoice row: `qcell`, `taxRate`, the `per` column and the taxable amount.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GstInvoiceLine {
     pub hsn: String,
     pub unit: GstUnit,
-    pub quantity: u32,
-    /// `qty * packetQty` for cases; `None` for pieces, which print only `N PCS`.
-    pub pieces: Option<u64>,
+    pub quantity: Quantity,
+    /// `qty * packetQty` for cases, exact; `None` for pieces, which print only `N PCS`.
+    pub pieces: Option<Quantity>,
     pub inclusive_rate: Money,
     pub taxable_rate: Money,
     pub taxable_amount: Money,
@@ -97,12 +97,12 @@ impl GstBillInvoice {
     }
 
     /// `totQty`: the Grand Total quantity, summed over every line regardless of unit.
-    pub fn total_quantity(&self) -> u64 {
-        self.record
-            .lines
-            .iter()
-            .map(|line| u64::from(line.quantity.get()))
-            .sum()
+    ///
+    /// # Errors
+    /// Fails when the sum is out of range.
+    pub fn total_quantity(&self) -> Result<Quantity, GstBillError> {
+        Quantity::sum(self.record.lines.iter().map(|line| line.quantity))
+            .ok_or(GstBillError::Overflow)
     }
 
     pub fn lines(&self) -> Result<Vec<GstInvoiceLine>, GstBillError> {
@@ -111,16 +111,18 @@ impl GstBillInvoice {
             .iter()
             .enumerate()
             .map(|(index, line)| {
-                let quantity = line.quantity.get();
                 Ok(GstInvoiceLine {
                     hsn: self.hsn_of(index),
                     unit: line.unit,
-                    quantity,
+                    quantity: line.quantity,
                     pieces: match line.unit {
                         GstUnit::Piece => None,
-                        GstUnit::Case => {
-                            Some(u64::from(quantity) * u64::from(line.packet_qty.get()))
-                        }
+                        GstUnit::Case => Some(
+                            (line.quantity.thousandths())
+                                .checked_mul(i64::from(line.packet_qty.get()))
+                                .map(Quantity::from_thousandths)
+                                .ok_or(GstBillError::Overflow)?,
+                        ),
                     },
                     inclusive_rate: line.inclusive_rate,
                     taxable_rate: line.taxable_rate()?,
