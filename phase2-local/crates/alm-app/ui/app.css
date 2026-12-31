@@ -5,6 +5,7 @@
   padding-bottom: env(safe-area-inset-bottom);
   padding-left: env(safe-area-inset-left);
 }
+.brand-sub { color: var(--mut2); font-weight: 400; }
 /* Toasts must not cover clicks on buttons underneath (e.g. Save). */
 #toasts { pointer-events: none; }
 
@@ -31,6 +32,20 @@
   #top-actions { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
 }
 .tbl-wrap { max-width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; }
+#view td.num, #modalmount td.num, #view td:has(> .btn), #modalmount td:has(> .btn) { white-space: nowrap; }
+#view td.num:has(> .btn) .btn + .btn, #modalmount td.num:has(> .btn) .btn + .btn { margin-left: 3px; }
+.split.split-even { grid-template-columns: 1fr 1fr; }
+@media (max-width: 1100px) { .split, .split.split-even { grid-template-columns: 1fr; } }
+.rbill .rnm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi .sub { line-height: 1.35; }
+.overlay { padding: 28px 20px; }
+#modalmount { width: 100%; min-width: 0; max-width: 100%; display: flex; justify-content: center; }
+.modal { min-width: 0; max-width: min(560px, 100%); }
+.modal.lg { max-width: min(920px, 100%); }
+.modal .body { min-width: 0; max-height: calc(100vh - 130px); }
+.modal .f2, .modal .f3 { margin-bottom: 12px; }
+.modal .field:last-of-type { margin-bottom: 12px; }
+.seg { max-width: 100%; flex-wrap: wrap; }
 #view table:not(.tbl-wrap table), #modalmount table:not(.tbl-wrap table) {
   display: block;
   max-width: 100%;
@@ -130,11 +145,15 @@ button.list-link { border: 0; padding: 0; background: none; font: inherit; font-
 }
 
 @media (max-width: 760px) {
-  #app { flex-direction: column; }
-  #app #side { display: flex; width: 100%; }
+  #app { flex-direction: column; width: 100%; overflow-x: hidden; }
+  #app #side { display: flex; width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
   #side .brand, #side .sidefoot, #nav .navsec { display: none; }
-  #nav { display: flex; overflow-x: auto; flex: none; }
-  #nav button.navitem { width: auto; }
+  #nav { display: flex; overflow-x: auto; flex: 1 1 0; min-width: 0; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  #nav button.navitem { width: auto; flex-shrink: 0; }
+  #top { flex-wrap: wrap; padding: 8px 12px; gap: 6px 10px; }
+  #top-actions { max-width: 100%; }
+  .overlay { padding: 12px 8px; }
+  .modal .body { max-height: calc(100vh - 96px); }
   .f3.edit-head { grid-template-columns: 1fr; }
 }
 

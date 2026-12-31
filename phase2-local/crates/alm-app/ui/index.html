@@ -6,17 +6,15 @@
 <title>ALM Business Manager</title>
 <link rel="stylesheet" href="alm.css">
 <link rel="stylesheet" href="app.css">
-<!-- A page with #printable prints as the HTML's print windows do, without the app's styles: the
-     estimate's (L4442), the GST invoice's and purchase order's (L4832), the rate list's (L11535). -->
-<style id="paper" media="not all">@page{margin:0}body{margin:0;padding:10mm}#side,#top,#overlay,#toasts,#view>:not(#printable){display:none}.invoice .num{text-align:center}.invoice table{border-collapse:collapse}</style>
-<style id="paper-plain" media="not all">body{margin:0}#side,#top,#overlay,#toasts,#view>:not(#printable){display:none}</style>
+<!-- Print rules are created by glue.js so index.html carries no inline <style> (Tauri v2 adds a
+     CSP nonce for inline <style> tags, which disables 'unsafe-inline' for all view styles). -->
 </head>
 <body>
 <!-- Shell markup from ALM_Business_Manager.html L329-352; screens come from Rust commands. -->
 <div id="app">
   <aside id="side">
     <div class="brand">
-      <span class="logo">A</span><h1>ALM <span style="color:var(--mut2);font-weight:400">Manager</span></h1>
+      <span class="logo">A</span><h1>ALM <span class="brand-sub">Manager</span></h1>
       <small id="bizline"></small>
     </div>
     <nav id="nav"></nav>

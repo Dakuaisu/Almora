@@ -69,7 +69,14 @@ pub fn tabs_titled(
         "dashboard" => ("Dashboard", ""),
         "reports" => ("Reports", "Business performance"),
         "settings" => ("Settings", "Business profile · Backup"),
-        "reorder" => ("Reorder Planner", "Items running low + cheapest supplier"),
+        "reorder" => (
+            "Reorder Planner",
+            if role == alm_core::Role::Owner {
+                "Items running low + cheapest supplier"
+            } else {
+                "Items running low"
+            },
+        ),
         "stock" => ("Stock", "Live inventory (billing stock)"),
         "products" => ("Products", "Price list, margins & supplier comparison"),
         "suppliers" => ("Suppliers", "Where you buy stock from"),
@@ -152,16 +159,16 @@ pub fn tabs_titled(
             r#"<button type="button" class="btn primary" data-action="po_new" data-from="{from}">＋ New Purchase Order</button>"#
         )
     };
-    if active == "gstsales" {
+    if active == "gstsales" && owner {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="gst_new">＋ New GST Invoice</button></template>"#;
     }
-    if active == "expenses" {
+    if active == "expenses" && owner {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="cash_new">＋ Add Day Entry</button></template>"#;
     }
     if active == "customers" {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="receipt_open" data-from="customers">💵 Receive Payment</button><button type="button" class="btn primary" data-action="customer_edit" data-id="new">＋ Add Customer</button></template>"#;
     }
-    if active == "dashboard" {
+    if active == "dashboard" && owner {
         let _ = write!(
             html,
             r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="bill_new" data-from="dashboard"><span class="bi">{}</span>New Bill</button><button type="button" class="btn" data-action="receipt_open" data-from="dashboard"><span class="bi">{}</span>Receive Payment</button></template>"#,
@@ -183,16 +190,16 @@ pub fn tabs_titled(
             }
         );
     }
-    if active == "suppliers" {
+    if active == "suppliers" && owner {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="compare_open" data-id="" data-from="suppliers">⚖️ Compare Prices</button><button type="button" class="btn primary" data-action="supplier_edit" data-id="new">＋ Add Supplier</button></template>"#;
     }
     if active == "crates" {
         html += r#"<template id="screen-actions"><button type="button" class="btn primary" data-action="crate_new">＋ New Crate</button></template>"#;
     }
-    if active == "products" {
+    if active == "products" && owner {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="compare_open" data-id="" data-from="products">⚖️ Compare Suppliers</button><button type="button" class="btn primary" data-action="product_new">＋ Add Product</button></template>"#;
     }
-    if active == "reports" {
+    if active == "reports" && owner {
         html += r#"<template id="screen-actions"><button type="button" class="btn" data-action="share_file" data-command="export_file" data-q="csv" data-saved="Sales CSV downloaded ✓">⬇ Sales CSV</button></template>"#;
     }
     if active == "order" && owner {

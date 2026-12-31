@@ -370,6 +370,21 @@ function refocus(box) {
 // screen only, paper gets the window's own rules, and the document has the page's print title
 // (the dialog names the PDF after it) until the next page is drawn.
 const appTitle = document.title;
+const PAPER_CSS = {
+  paper: "@page{margin:0}body{margin:0;padding:10mm}#side,#top,#overlay,#toasts,#view>:not(#printable){display:none}.invoice .num{text-align:center}.invoice table{border-collapse:collapse}",
+  "paper-plain": "body{margin:0}#side,#top,#overlay,#toasts,#view>:not(#printable){display:none}",
+};
+function paperSheet(id) {
+  const existing = document.getElementById(id);
+  if (existing) return existing;
+  if (!document.head?.append) return null;
+  const sheet = document.createElement("style");
+  sheet.id = id;
+  sheet.media = "not all";
+  sheet.textContent = PAPER_CSS[id];
+  document.head.append(sheet);
+  return sheet;
+}
 function paper() {
   const printable = view.querySelector("#printable");
   for (const link of document.querySelectorAll?.('link[rel="stylesheet"]') ?? []) {
@@ -377,7 +392,7 @@ function paper() {
   }
   const plain = printable?.dataset?.paper === "plain";
   for (const [id, on] of [["paper", printable && !plain], ["paper-plain", printable && plain]]) {
-    const sheet = document.getElementById(id);
+    const sheet = paperSheet(id);
     if (sheet) sheet.media = on ? "print" : "not all";
   }
   document.title = view.querySelector('[data-action="print"][data-title]')?.dataset.title || appTitle;
