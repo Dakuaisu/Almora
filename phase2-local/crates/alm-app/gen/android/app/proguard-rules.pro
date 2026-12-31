@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The page calls these by name (PlatformBridge), which the shrinker cannot see.
+-keepclassmembers class in.alm.trial.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

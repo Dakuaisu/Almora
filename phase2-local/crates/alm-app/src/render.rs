@@ -40,6 +40,22 @@ impl Trial {
 
     pub(crate) fn draw(&mut self, tab: &str) -> Result<String, String> {
         let tab = if tab == "draft" { "bill" } else { tab };
+        if let Some(installing) = self.installing_page() {
+            let account = self
+                .session
+                .as_ref()
+                .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
+            return Ok(installing
+                + &views::session_header(
+                    (!self.signed_out()).then_some((account, self.role())),
+                    self.simulated(),
+                    self.sync.status,
+                    self.utc_offset_minutes,
+                    false,
+                )
+                + &self.theme_template());
+        }
+        let waiting = self.updates.ready().map(|version| version.to_string());
         if let (true, Some(config)) = (self.signed_out(), self.rest_config.as_ref()) {
             self.sync.drawn_locked = false;
             self.warns = false;
@@ -71,6 +87,7 @@ impl Trial {
                     subtitle: String::new(),
                     actions: Some(""),
                 }),
+                waiting.as_deref(),
             ) + &views::session_header(
                 Some((account, self.role())),
                 self.simulated(),
@@ -298,6 +315,7 @@ impl Trial {
                     String::new()
                 };
                 let folder = self.folder_view();
+                let update = self.update_view();
                 views::settings_screen(&views::SettingsView {
                     role,
                     folder: folder.as_ref(),
@@ -307,6 +325,7 @@ impl Trial {
                         .prefs
                         .present_money(Money::from_minor_units(0))
                         .is_none(),
+                    update: &update,
                     profile: profile.as_ref(),
                     backup: &backup,
                     activity: &activity,
@@ -496,6 +515,12 @@ impl Trial {
         if let Ok(day) = self.today() {
             self.drawn_today = Some(day);
         }
+        if self.message.is_empty()
+            && let Some((news, warns)) = self.updates.take_news()
+        {
+            self.message = news;
+            self.warns = warns;
+        }
         let said = views::toast(
             &std::mem::take(&mut self.message),
             std::mem::take(&mut self.warns),
@@ -506,7 +531,7 @@ impl Trial {
             .map_or(self.account.as_str(), alm_sync::GoTrueSession::email);
         Ok(format!(
             r#"{}{}{}{}{body}"#,
-            views::tabs_titled(tab, self.role(), header.as_ref()),
+            views::tabs_titled(tab, self.role(), header.as_ref(), waiting.as_deref()),
             views::session_header(
                 Some((account, self.role())),
                 self.simulated(),

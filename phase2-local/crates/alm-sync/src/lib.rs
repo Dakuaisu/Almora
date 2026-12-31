@@ -38,7 +38,10 @@ pub fn stock_count_code(reason: StockCountReason) -> &'static str {
 pub fn stock_count_reason(code: &str) -> Option<StockCountReason> {
     alm_core::projection::book::reason_from_code(code)
 }
-pub use auth::{AuthError, GoTrueSession, RefreshCall, Refreshed, token_claims, token_role};
+pub use auth::{
+    AuthError, GoTrueSession, RefreshCall, Refreshed, base64url_decode, token_claims, token_role,
+};
+pub use http::{Fetch, FetchError};
 #[cfg(feature = "local-authority")]
 pub use local::{LegacyStore, LocalAuthority, LocalAuthorityError};
 pub use rest::RestAuthority;

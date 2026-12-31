@@ -34,6 +34,7 @@ mod sales;
 mod settings;
 mod stock;
 mod suppliers;
+mod updates;
 mod widgets;
 
 pub use backup::{RestoredSummary, backup_section};
@@ -84,6 +85,7 @@ pub use sales::{Filter, SalesFilter, sales_list, sales_screen_with_inventory};
 pub use settings::{FolderView, ProfileForm, SettingsView, settings_screen};
 pub use stock::{StockState, stock_list, stock_screen};
 pub use suppliers::{SuppliersState, suppliers_screen};
+pub use updates::{UpdateOffer, UpdateState, UpdateView, installing_screen};
 pub use widgets::{
     CODE_INPUT, DIGITS_CODE_INPUT, EMAIL_INPUT, PASSWORD_INPUT, SearchOption, URL_INPUT,
     confirm_dialog, denied, empty_row, guarded_modal, kpi, modal, money_r, notice, search_options,

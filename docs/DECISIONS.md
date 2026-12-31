@@ -444,7 +444,7 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 
 ## DEC-045 The app updates itself
 - Decided by: owner (2026-12-31: "when i add changes to github the app on the device would update itself"; the same day "yes" to releases only and to GitHub for the tablet). The lines marked "default" were added by the reviewer and are open to the owner's change.
-- Status: OWNER DECISION, not built yet. Needed in the first version installed in the shop, because a version without it cannot update itself.
+- Status: OWNER DECISION. Built ([result](RESULTS.md#the-app-updates-itself-2026-12-31)); no release has been made yet. Needed in the first version installed in the shop, because a version without it cannot update itself.
 
 - **Source:** new versions come from this repository's GitHub releases.
 - **Releases only:** a device takes a published release, not every push. A release is published after its checks pass, and after the server has the migrations it needs.

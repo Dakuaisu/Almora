@@ -5593,3 +5593,13 @@ Closes [OPEN-020](OPEN.md#open-020-the-shops-details-are-saved-on-each-device). 
 - **Time:** with 10,000 bills a backup takes about 3.5 s (debug build), and the page waits at most 6 ms for it.
 - **Limits:** changes made just before the app is closed are written when it is next opened. The folder of the old app is refused: choose another.
 - **Not tried:** Windows, and the native folder dialog.
+
+## The app updates itself (2026-12-31)
+
+[DEC-045](DECISIONS.md#dec-045-the-app-updates-itself). The app asks this repository's newest release when it opens and once a day, downloads a higher version in the background, and installs it when it is next opened or on "Update now" in Settings. Unsaved work, a request without its answer, a backup being written, and a print or share in the last two minutes hold it back.
+
+- **Trust:** a file is taken only with the shop's signature over the whole file, its name and its version. The private keys are on the owner's Mac, not in the repository.
+- **Releases:** `.github/workflows/release.yml`, started by hand on `main` with a version. It refuses a commit whose checks did not pass, builds and signs for Windows, macOS (Apple silicon) and Android, and makes a draft that a person publishes. It has never run: its secrets are not set.
+- **Gates:** format and clippy clean; 1,640 Rust tests passed, 0 failed, 237 ignored; 118 page tests; 26 Chrome tests. A local server gave no update, an older and a newer one, a wrong signature, a cut download and no answer.
+- **Not tried:** any real update, on any device.
+- **Limits:** a computer needs a connection at the moment of the install; Android does not open the app again by itself; an older version refuses files that a newer one has opened.

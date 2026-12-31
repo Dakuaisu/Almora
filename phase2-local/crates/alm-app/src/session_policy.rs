@@ -17,7 +17,8 @@ pub(crate) enum Access {
 
 pub(crate) fn classify(command: &str) -> Option<Access> {
     let capability = match command {
-        "start" | "screen" | "rest_login" | "rest_logout" => {
+        // A version that waits when the app opens is installed before anyone signs in.
+        "start" | "screen" | "rest_login" | "rest_logout" | "update_open" | "update_done" => {
             return Some(Access::Public);
         }
         // The "Unsaved bill" question is asked on the locked page too, before a sign-out; a bill it
@@ -50,7 +51,8 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         | "bill_new"
         | "bill_new_continue" => C::NewBill,
         "pay_live" => C::PostSale,
-        "settings_theme" | "settings_balance" | "settings_privacy" => C::DeviceAppearance,
+        "settings_theme" | "settings_balance" | "settings_privacy" | "update_check"
+        | "update_now" => C::DeviceAppearance,
         "settings_rest" | "settings_rest_off" => C::AuthorityConnection,
         "outbox_check" | "outbox_retry" => C::RequestStatus,
         "sale_prepare" | "sale_confirm" => C::OwnerReview,

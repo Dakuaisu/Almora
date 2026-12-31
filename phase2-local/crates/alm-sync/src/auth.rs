@@ -397,7 +397,8 @@ pub fn token_claims(jwt: &str) -> Option<Value> {
     serde_json::from_slice(&base64url_decode(payload)?).ok()
 }
 
-fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+/// The bytes of base64 text, in the alphabet of URLs or the ordinary one.
+pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
     let mut bits = 0_u32;
     let mut count = 0;
     let mut out = Vec::with_capacity(text.len() * 3 / 4);

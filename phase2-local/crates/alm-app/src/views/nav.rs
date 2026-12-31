@@ -51,10 +51,16 @@ pub struct Header {
 }
 
 pub fn tabs(active: &str, role: alm_core::Role) -> String {
-    tabs_titled(active, role, None)
+    tabs_titled(active, role, None, None)
 }
 
-pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) -> String {
+/// As [`tabs`], with the screen's own `header`, and a line about the `waiting` version of the app.
+pub fn tabs_titled(
+    active: &str,
+    role: alm_core::Role,
+    header: Option<&Header>,
+    waiting: Option<&str>,
+) -> String {
     let (title, subtitle) = match active {
         // `setHead` names the shop and the day here, and the period on the Dashboard.
         "counter" => ("Counter", ""),
@@ -119,6 +125,9 @@ pub fn tabs_titled(active: &str, role: alm_core::Role, header: Option<&Header>) 
                 icons::nav(tab)
             );
         }
+    }
+    if let Some(version) = waiting {
+        html += &super::updates::update_line(version);
     }
     // Alt+N starts a fresh bill from any screen (L11646-11650).
     let _ = write!(

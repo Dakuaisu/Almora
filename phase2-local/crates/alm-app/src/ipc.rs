@@ -38,6 +38,15 @@ impl State<'_, crate::AppState> {
         }
     }
 
+    /// The state for the look for new versions, which reads nothing of the shop and goes on while
+    /// nobody is signed in.
+    pub(crate) const fn for_updates(inner: &crate::AppState) -> State<'_, crate::AppState> {
+        State {
+            inner,
+            access: crate::session_policy::Access::Public,
+        }
+    }
+
     pub(crate) fn relock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
         let trial = match self.inner.lock() {
             Ok(trial) => trial,

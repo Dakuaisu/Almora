@@ -154,6 +154,10 @@ class PlatformBridge(private val activity: MainActivity, private val webView: We
     }
   }
 
+  /** Installs the new version of the app that Rust checked; `window.almInstalled` says why not. */
+  @JavascriptInterface
+  fun install(ask: Boolean) = UpdateInstaller(activity, webView).start(ask)
+
   /** Opens a WhatsApp link (wa.me only) in WhatsApp or the browser. */
   @JavascriptInterface
   fun openUrl(url: String) {

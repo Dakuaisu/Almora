@@ -95,6 +95,23 @@ impl Trial {
         Ok(())
     }
 
+    /// The open form has figures or notes that no saved day holds.
+    pub(crate) fn cash_unsaved(&self) -> bool {
+        let Some((draft, editing)) = &self.cash_form else {
+            return false;
+        };
+        let book = self.posted.cashbook();
+        let saved = editing.and_then(|id| book.find(self.role(), id).ok());
+        let (was, notes) = saved.map_or_else(
+            || {
+                let blank = ManualCashBookDraft::new(draft.date, CashBookAmounts::ZERO);
+                (blank, Default::default())
+            },
+            |row| (row.draft(), book.notes(row.id)),
+        );
+        *draft != was || self.cash_notes != notes
+    }
+
     pub(crate) fn cash_entry(&mut self, entry: Entry) -> Result<(), String> {
         let role = self.require(alm_core::permissions::Capability::CashBook)?;
         if entry.intent == "delete" {

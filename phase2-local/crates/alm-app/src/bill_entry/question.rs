@@ -30,7 +30,7 @@ pub(crate) struct BillQuestion {
 impl Trial {
     /// The open bill has work no saved draft holds; what is typed in a row with no item picked
     /// counts too.
-    fn bill_unsaved(&self) -> bool {
+    pub(crate) fn bill_unsaved(&self) -> bool {
         self.current
             .as_ref()
             .is_some_and(|(_, saved)| !*saved && self.bill_has_work() || self.bill_rows.typed())

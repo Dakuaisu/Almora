@@ -16,7 +16,8 @@ dev-shop-day = []
 
 [dev-dependencies]
 alm-core = { workspace = true, features = ["demo-fixture", "test-support"] }
-serde_json = { workspace = true }
+# Signs the tests' updates with a key made for each run.
+ring = "=0.17.14"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
@@ -27,10 +28,13 @@ alm-core = { workspace = true, features = ["demo-fixture"] }
 alm-store = { workspace = true }
 alm-sync = { workspace = true, features = ["local-authority"] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 tiny-skia = { workspace = true }
 tauri = { version = "=2.12.7", features = [] }
+minisign-verify = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 
 # The platform credential store for the refresh token: Keychain and Credential Manager only.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 keyring = { workspace = true }
+tauri-plugin-updater = { workspace = true }

@@ -41,6 +41,13 @@ pub(crate) struct FolderBackup {
     writing: Arc<Mutex<()>>,
 }
 
+impl FolderBackup {
+    /// Held while a backup is made and written: an update waits for it.
+    pub(crate) fn writing(&self) -> Arc<Mutex<()>> {
+        self.writing.clone()
+    }
+}
+
 struct Kept {
     account: String,
     record: Record,

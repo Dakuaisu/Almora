@@ -130,6 +130,7 @@ mod sync_tests;
 #[cfg(test)]
 mod total_invariant_tests;
 mod trial;
+mod updates;
 mod views;
 #[cfg(test)]
 mod walk_in_tests;
@@ -289,6 +290,16 @@ pub fn run() {
             }
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
+            let version = &app.package_info().version;
+            let version = updates::Version::new(version.major, version.minor, version.patch);
+            // Until the version before has closed, its files are not opened.
+            let claim = match updates::claim(&root, version, std::time::Duration::from_secs(10)) {
+                Ok(claim) => claim,
+                Err(why) => {
+                    updates::refuse_to_open(app.handle(), &why);
+                    return Ok(());
+                }
+            };
             let mut trial = Trial::open(&root, None).inspect_err(|error| {
                 eprintln!("ALM setup failed at {}: {error}", root.display());
             })?;
@@ -308,8 +319,26 @@ pub fn run() {
             // Open any saved session metadata from disk on the first `start`, never blocking setup
             // or contacting the network.
             trial.sync.open_saved_pending = true;
+            trial.updates = updates::Updates::open(
+                &root,
+                app.config().plugins.0.get("updater"),
+                version,
+                claim.updated,
+                trial.now_ms(),
+            );
+            // Without its settings the plugin would stop the app from opening.
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if trial.updates.on()
+                && let Err(error) =
+                    (app.handle()).plugin(tauri_plugin_updater::Builder::new().build())
+            {
+                eprintln!("ALM update: {error}");
+                trial.updates = updates::Updates::off(version);
+            }
+            app.manage(claim);
             app.manage(Mutex::new(trial));
             folder_backup::start(app.handle())?;
+            updates::start(app.handle())?;
             Ok(())
         })
         .invoke_handler({
@@ -393,6 +422,10 @@ pub fn run() {
                 folder_backup::commands::folder_choose,
                 folder_backup::commands::folder_save,
                 folder_backup::commands::folder_stop,
+                updates::commands::update_check,
+                updates::commands::update_now,
+                updates::commands::update_open,
+                updates::commands::update_done,
                 receipts::receipt_save,
                 receipts::receipt_open,
                 receipts::receipt_close,

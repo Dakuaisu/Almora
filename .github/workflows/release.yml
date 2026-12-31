@@ -1,0 +1,318 @@
+# A new version of the app for the shop's devices, run by hand on main with the version's number.
+# It makes a DRAFT release: the devices take it (releases/latest/download/latest.json) once a
+# person publishes it, after the server has the migrations it needs. The version is set in one
+# place, release.json, which the Tauri CLI merges over tauri.conf.json for all three builds;
+# Android's versionCode follows from it. The builds see no secret; each secret is given only to
+# the one step that signs with it.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The new version, as 1.2.3: higher than every release before it"
+        required: true
+        type: string
+      notes:
+        description: "What is new, in plain words: the app shows this (\\n begins a new line)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  allowed:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Only main is released
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::A release is made from main, not from $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: The checks of this commit passed
+        run: |
+          for checks in alm-app-builds.yml alm-app-windows.yml server-checks.yml; do
+            newest=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$checks" \
+              --commit "$GITHUB_SHA" --limit 50 --json status,conclusion,createdAt \
+              --jq 'sort_by(.createdAt) | last | "\(.status) \(.conclusion)"')
+            if [ "$newest" != "completed success" ]; then
+              echo "::error::$checks has not passed on $GITHUB_SHA ($newest). Run it on main by hand, wait until it passes, and start the release again."
+              exit 1
+            fi
+          done
+      - name: The version is higher, and the build has the public key
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/tags"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' >> "$RUNNER_TEMP/tags"
+          python3 - "$RUNNER_TEMP/tags" <<'EOF'
+          import json, os, re, sys
+
+          def number(text):
+              match = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", text, re.ASCII)
+              return match and tuple(map(int, match.groups()))
+
+          version = number(os.environ["VERSION"])
+          # Android's versionCode has three digits for the minor and three for the patch.
+          if not version or version[0] > 2000 or max(version[1:]) > 999:
+              sys.exit("::error::The version must be three numbers, as 1.2.3.")
+          conf = json.load(open("phase2-local/crates/alm-app/tauri.conf.json", encoding="utf-8"))
+          if not conf["plugins"]["updater"]["pubkey"]:
+              sys.exit("::error::tauri.conf.json has no public key: such a build could never update itself.")
+          before = [number(line.strip().removeprefix("v")) for line in open(sys.argv[1], encoding="utf-8")]
+          newest = max([number(conf["version"]), *filter(None, before)])
+          if version <= newest:
+              sys.exit("::error::The version must be higher than %d.%d.%d." % newest)
+          EOF
+
+  windows:
+    needs: allowed
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: phase2-local
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set 1.98.0
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version 2.12.6 --locked
+      - name: Build the installer
+        working-directory: phase2-local/crates/alm-app
+        run: |
+          $config = Join-Path $env:RUNNER_TEMP 'release.json'
+          @{ version = $env:VERSION } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM $config
+          cargo tauri build --bundles nsis --config $config -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $made = @(Get-ChildItem ../../target/release/bundle/nsis/*.exe)
+          if ($made.Count -ne 1) { throw "expected one installer, found $($made.Count)" }
+          $built = $made[0].VersionInfo.ProductVersion.Trim()
+          if ($built -ne $env:VERSION) { throw "the installer says version $built" }
+          New-Item -ItemType Directory ../../out | Out-Null
+          Copy-Item $made[0].FullName "../../out/almora-$env:VERSION-windows-x86_64.exe"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows
+          path: phase2-local/out/*
+          if-no-files-found: error
+
+  macos:
+    needs: allowed
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: phase2-local
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0
+        run: rustup toolchain install 1.98.0 --profile minimal && rustup override set 1.98.0
+      - name: Fetch crates
+        run: cargo fetch --locked
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version 2.12.6 --locked
+      - name: Build the app
+        working-directory: phase2-local/crates/alm-app
+        run: |
+          printf '{"version":"%s"}' "$VERSION" > "$RUNNER_TEMP/release.json"
+          cargo tauri build --bundles app --config "$RUNNER_TEMP/release.json" -- --locked --offline
+      - name: Pack the app as the updater unpacks it
+        run: |
+          test "$(uname -m)" = arm64
+          cd target/release/bundle/macos
+          codesign --verify --deep --strict --verbose=2 "ALM Trial.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "ALM Trial.app/Contents/Info.plist")" = "$VERSION"
+          mkdir "$GITHUB_WORKSPACE/phase2-local/out"
+          # Without this tar adds files of macOS's own, which break the app's seal.
+          COPYFILE_DISABLE=1 tar -czf "$GITHUB_WORKSPACE/phase2-local/out/almora-$VERSION-darwin-aarch64.app.tar.gz" "ALM Trial.app"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos
+          path: phase2-local/out/*
+          if-no-files-found: error
+
+  android:
+    needs: allowed
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phase2-local
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Rust 1.98.0 and JDK 17
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target aarch64-linux-android
+          rustup override set 1.98.0
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          "$sdkmanager" "ndk;28.2.13676358" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
+      - name: Fetch crates
+        run: cargo fetch --locked
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version 2.12.6 --locked
+      - name: Build the APK, not signed yet
+        working-directory: phase2-local/crates/alm-app
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          printf '{"version":"%s"}' "$VERSION" > "$RUNNER_TEMP/release.json"
+          cargo tauri android build --apk --target aarch64 --config "$RUNNER_TEMP/release.json" -- --locked --offline
+          mkdir ../../out
+          mv gen/android/app/build/outputs/apk/universal/release/*.apk ../../out/unsigned.apk
+      - name: Verify packaged Android backup and sharing policy
+        run: python3 scripts/android_policy.py out/unsigned.apk
+      - name: The APK's numbers are this version's
+        run: |
+          IFS=. read -r major minor patch <<< "$VERSION"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging out/unsigned.apk > "$RUNNER_TEMP/badging"
+          grep -q "^package: name='in.alm.trial' versionCode='$((major * 1000000 + minor * 1000 + patch))' versionName='$VERSION'" "$RUNNER_TEMP/badging"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-android
+          path: phase2-local/out/*
+          if-no-files-found: error
+
+  sign:
+    needs: [windows, macos, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: The three builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir built \
+            --name release-windows --name release-macos --name release-android
+          mkdir release
+          find built -type f ! -name unsigned.apk -exec mv {} release/ \;
+      - name: Signing tools
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal && rustup default 1.98.0
+          cargo install tauri-cli --version 2.12.6 --locked
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          "$sdkmanager" "build-tools;36.0.0" >/dev/null
+      - name: Sign the APK with the app's Android key
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=$(find built -name unsigned.apk)
+          "$tools/zipalign" -f -P 16 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --v4-signing-enabled false \
+            --out "release/almora-$VERSION-android-aarch64.apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "release/almora-$VERSION-android-aarch64.apk"
+          chmod 644 release/*.apk
+      - name: Sign each file with the update key
+        # A signature also names its file, and the app checks that name: sign no file before it has
+        # its last one.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for file in release/almora-*; do
+            cargo tauri signer sign --app-version "$VERSION" "$file" > /dev/null
+          done
+      - name: Check the signatures as a device does, and write latest.json
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          python3 - <<'EOF'
+          import base64, datetime, json, os, pathlib, subprocess
+
+          version, repository = os.environ["VERSION"], os.environ["GITHUB_REPOSITORY"]
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          conf = json.load(open("phase2-local/crates/alm-app/tauri.conf.json", encoding="utf-8"))
+          key = temp / "update.pub"
+          key.write_bytes(base64.b64decode(conf["plugins"]["updater"]["pubkey"], validate=True))
+          files = {
+              "windows-x86_64": "exe",
+              "darwin-aarch64": "app.tar.gz",
+              "android-aarch64": "apk",
+          }
+          platforms = {}
+          for target, kind in files.items():
+              name = f"almora-{version}-{target}.{kind}"
+              signature = pathlib.Path("release", name + ".sig").read_text().strip()
+              plain = temp / "signature"
+              plain.write_bytes(base64.b64decode(signature, validate=True))
+              said = subprocess.run(
+                  ["minisign", "-V", "-p", key, "-x", plain, "-m", f"release/{name}"],
+                  check=True, capture_output=True, text=True).stdout
+              assert f"file:{name}" in said, f"the signature of {name} names another file"
+              platforms[target] = {
+                  "url": f"https://github.com/{repository}/releases/download/v{version}/{name}",
+                  "signature": signature,
+              }
+          latest = {
+              "version": version,
+              "notes": os.environ["NOTES"].replace("\\n", "\n"),
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+          pathlib.Path("release/latest.json").write_text(json.dumps(latest, indent=2), encoding="utf-8")
+          pathlib.Path("release/notes.txt").write_text(latest["notes"], encoding="utf-8")
+          EOF
+          rm release/*.sig
+          ls -l release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-signed
+          path: release/*
+          if-no-files-found: error
+
+  draft:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: The draft, for a person to publish
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir release --name release-signed
+          drafts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "v$VERSION" <<< "$drafts"; then
+            echo "::error::There is a release or a draft of version $VERSION already."
+            exit 1
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Version $VERSION" --notes-file release/notes.txt \
+            release/almora-* release/latest.json

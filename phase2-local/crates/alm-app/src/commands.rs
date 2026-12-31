@@ -45,9 +45,11 @@ pub fn sync_pull(
                 let trial = state.relock()?;
                 reply.subtitle = (!trial.offline_locked()).then(|| trial.bill_subtitle());
             }
+            let mut trial = state.relock()?;
             if reply.toast.is_none() {
-                reply.toast = state.relock()?.folder_news();
+                reply.toast = trial.folder_news();
             }
+            reply.changed |= trial.updates.take_changed();
             Ok(reply)
         }
         Err(error) => {
@@ -252,6 +254,7 @@ pub fn start(
         } else if trial.refresh().is_err() {
             trial.mark_sync_problem();
         }
+        trial.update_at_opening();
         Ok(())
     })
 }
@@ -276,7 +279,9 @@ pub fn review_role(state: State<'_, AppState>, owner: bool) -> Result<String, St
 /// Opens the platform print dialog for the current page; its print CSS keeps only the invoice.
 #[tauri::command(async)]
 pub fn print_page(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
-    drop(state.lock()?);
+    let trial = state.lock()?;
+    trial.updates.handed_out(trial.now_ms());
+    drop(trial);
     #[cfg(desktop)]
     return window.print().map_err(crate::text);
     #[cfg(mobile)]

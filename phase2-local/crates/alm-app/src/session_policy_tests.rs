@@ -87,7 +87,18 @@ fn public_recovery_commands_are_explicitly_limited() {
         .map(|name| name.rsplit("::").next().unwrap())
         .filter(|name| classify(name) == Some(Access::Public))
         .collect();
-    assert_eq!(public, ["start", "screen", "rest_login", "rest_logout"]);
+    // An update begins, and ends, on a page that comes before a sign-in; neither draws the shop.
+    assert_eq!(
+        public,
+        [
+            "start",
+            "screen",
+            "rest_login",
+            "rest_logout",
+            "update_open",
+            "update_done"
+        ]
+    );
 }
 
 #[test]
@@ -105,6 +116,7 @@ fn every_registered_command_uses_the_guarded_state() {
         include_str!("settings.rs"),
         include_str!("backup.rs"),
         include_str!("folder_backup/commands.rs"),
+        include_str!("updates/commands.rs"),
         include_str!("receipts.rs"),
         include_str!("customers.rs"),
         include_str!("cashbook.rs"),

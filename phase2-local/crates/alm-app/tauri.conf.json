@@ -35,5 +35,16 @@
     "macOS": {
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA2NDU1NUFCMTBDNTQ5OUEKUldTYVNjVVFxMVZGQnJGN0Z1eTBtWGlnSWFqQlJpcmdJVE9NSzd5THBaYllkSmJrZkRMaVUxWEIK",
+      "endpoints": [
+        "https://github.com/Dakuaisu/Almora/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

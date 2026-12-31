@@ -18,6 +18,7 @@ fn allowed(trial: &Trial) -> Result<(), String> {
 pub(super) fn file(trial: &Trial, name: &str) -> Result<ShareFile, String> {
     allowed(trial)?;
     let bytes = std::fs::read(trial.listed_backup(name)?).map_err(crate::text)?;
+    trial.updates.handed_out(trial.now_ms());
     Ok(ShareFile {
         name: name.to_owned(),
         mime: "application/json",

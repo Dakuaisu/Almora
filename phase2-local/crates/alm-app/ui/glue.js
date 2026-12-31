@@ -3,7 +3,8 @@
 // Rust renders: <template id="screen-modal"> (data-dismiss), <template id="screen-toast"> (what
 // the last action did; data-kind), data-live forms (data-flush,
 // data-leave), data-search inputs, data-copy, data-set buttons (data-enter), data-upper and data-select boxes, data-focus,
-// data-keep, data-drop, data-once, data-list and data-leaving.
+// data-keep, data-drop, data-once, data-list, data-typed and data-leaving, and
+// <template id="screen-next"> (what the page does by itself once it shows).
 const invoke = window.__TAURI__.core.invoke;
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -154,6 +155,9 @@ function dirtyField(el) {
   return el.value !== el.defaultValue;
 }
 
+// Something is typed on the page that no form has sent.
+const typedHere = () => [...(view.querySelectorAll?.("input, textarea, select") ?? [])].some(dirtyField);
+
 // Never draw over work in progress (HTML L9616-9620): open dialog, focused box, typing waiting,
 // IME composition, open suggestion list, un-flushed edited control, open <details>, printable
 // view, or markup Rust marks data-busy.
@@ -168,10 +172,7 @@ function busy() {
   if (view.querySelector("[data-busy]")) return true;
   if (view.querySelector("#printable")) return true;
   if (view.querySelector("details[open]")) return true;
-  for (const el of view.querySelectorAll?.("input, textarea, select") ?? []) {
-    if (dirtyField(el)) return true;
-  }
-  return false;
+  return typedHere();
 }
 
 function stopSync() {
@@ -331,6 +332,8 @@ async function show(pending, asked = typing, source, options = {}) {
     for (const row of view.querySelectorAll?.("[data-leaving]") ?? []) {
       if (![...unsent.keys()].some((id) => row.contains(document.getElementById(id)))) row.remove();
     }
+    const next = view.querySelector("#screen-next");
+    if (next?.dataset?.action) act(next);
     return true;
   } catch (error) {
     const { id, text } = refusalOf(error);
@@ -449,6 +452,23 @@ async function copy(command, copied) {
   }
 }
 
+// A new version of the app takes the place of this one, and ends the page. It goes outside inTurn,
+// so the button to go on without it still answers. What comes back is the page to show since
+// nothing was installed, or nothing; on Android first "INSTALL\t...", for the bridge to give the
+// file Rust checked to the system's installer, whose answer comes to almInstalled.
+async function install(command, args) {
+  let out;
+  try {
+    out = await invoke(command, args);
+  } catch (error) {
+    return note(String(error), true);
+  }
+  if (!out) return;
+  if (out.startsWith("INSTALL\t")) return window.AlmAndroid.install(out.endsWith("\task"));
+  if ((await show(Promise.resolve(out))) && syncCmd) syncNow();
+}
+window.almInstalled = (answer) => install("update_done", { q: answer });
+
 // Opens a wa.me link Rust built and checked. On Windows a link too long to open whole comes
 // back from Rust as its chat and message: the message is copied before the chat opens, since a
 // browser taking the focus makes the clipboard refuse the write.
@@ -499,6 +519,7 @@ async function perform(element, submitter) {
     if (syncCmd) syncNow(true);
     return;
   }
+  if (action === "install") return install(data.command, data.q === undefined ? {} : { q: data.q });
   if (action === "print") {
     // A button that names the page to print (data-tab) shows it first and prints it at once, as
     // the HTML's print window does; what Rust refuses to draw is not printed.
@@ -606,6 +627,7 @@ async function perform(element, submitter) {
   if (data.period) args.period = data.period;
   if (data.q !== undefined) args.q = data.q;
   if (data.from) args.from = data.from;
+  if (data.typed !== undefined) args.typed = typedHere();
   return run(action, args, element, submitter);
 }
 

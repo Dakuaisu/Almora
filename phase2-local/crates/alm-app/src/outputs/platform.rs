@@ -28,11 +28,12 @@ pub struct ShareFile {
     pub text: Option<String>,
 }
 
-pub(super) fn handoff(
+pub(crate) fn handoff(
     trial: &Trial,
     file: ShareFile,
     web_share: Option<bool>,
 ) -> Result<ShareOutput, String> {
+    trial.updates.handed_out(trial.now_ms());
     if web_share.unwrap_or(false) && trial.rehearsal.is_none() {
         return Ok(ShareOutput::File(file));
     }

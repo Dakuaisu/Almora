@@ -82,6 +82,8 @@ pub(crate) struct Trial {
     pub(crate) device_file_reading: std::sync::Arc<Mutex<()>>,
     /// This account's backup folder.
     pub(crate) folder: crate::folder_backup::FolderBackup,
+    /// This app's own version, and the newer one that waits.
+    pub(crate) updates: crate::updates::Updates,
     /// The screens' view of the stored projection.
     pub(crate) posted: crate::device::Posted,
     /// The sale as reviewed by `sale_prepare`, sent on confirm.
@@ -300,6 +302,7 @@ impl Trial {
             projection,
             device_file_reading: Default::default(),
             folder: Default::default(),
+            updates: Default::default(),
             posted: crate::device::Posted::empty()?,
             reviewed: None,
             current: None,

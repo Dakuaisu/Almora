@@ -27,6 +27,8 @@ pub struct SettingsView<'a> {
     pub theme: Theme,
     pub balance: BalanceMode,
     pub privacy: bool,
+    /// This app's own version, for both roles.
+    pub update: &'a super::UpdateView,
     /// The Owner's form.
     pub profile: Option<&'a ProfileForm>,
     /// The Owner's backup folder, on a computer.
@@ -165,6 +167,7 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
             ]
         )
     );
+    html += &super::updates::update_card(view.update);
     let Some(form) = view.profile else {
         return html;
     };
