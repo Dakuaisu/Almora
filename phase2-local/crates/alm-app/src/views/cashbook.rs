@@ -91,7 +91,7 @@ pub fn cashbook_screen(view: &CashBookView<'_>) -> Result<String, ManualCashBook
     if let Some(entry) = view.entry {
         html += &entry_form(view, entry)?;
     }
-    html += r#"<div class="tbl-wrap" style="max-height:56vh"><table><thead><tr><th>Date</th><th class="num">Cash</th><th class="num">Paytm</th><th class="num">PhonePe</th><th class="num">Debt</th><th>Goods Purchase</th><th>Misc Expense</th><th class="num">Salary</th><th class="num">Actions</th></tr></thead><tbody>"#;
+    html += r#"<div class="tbl-wrap tbl-dates" style="max-height:56vh"><table><thead><tr><th>Date</th><th class="num">Cash</th><th class="num">Paytm</th><th class="num">PhonePe</th><th class="num">Debt</th><th>Goods Purchase</th><th>Misc Expense</th><th class="num">Salary</th><th class="num">Actions</th></tr></thead><tbody>"#;
     let rows = view.book.rows(view.role)?;
     if rows.is_empty() {
         html += r#"<tr><td colspan="9"><div class="empty">📒<br>No entries yet</div></td></tr>"#;
@@ -210,7 +210,7 @@ fn entry_form(
         esc(&view.notes.misc),
         field("Amount ₹", "misc", a.misc),
     );
-    html += r#"<div class="row" style="margin-top:10px">"#;
+    html += r#"<div class="row" style="margin-top:12px;justify-content:flex-end">"#;
     if view.editing.is_some() {
         html += r#"<button class="btn danger" style="margin-right:auto" type="submit" name="intent" value="delete" formnovalidate>Delete</button>"#;
     }
@@ -233,7 +233,7 @@ pub fn cash_system_card(
     entry: &ManualCashBookDraft,
 ) -> Result<String, ManualCashBookError> {
     let mut html = String::from(
-        r#"<div class="card" id="cash-system" style="padding:10px 12px;margin-bottom:12px;background:var(--accent-weak);border-color:#c5d6fb">"#,
+        r#"<div class="card" id="cash-system" style="padding:10px 12px;margin-bottom:12px;background:var(--accent-weak);border-color:var(--line-hi)">"#,
     );
     if let Some(shown) = entry.date.map(alm_core::BillDate::display) {
         let check = entry.compare(fixture, role)?;

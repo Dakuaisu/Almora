@@ -32,6 +32,17 @@
   #top-actions { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
 }
 .tbl-wrap { max-width: 100%; min-width: 0; -webkit-overflow-scrolling: touch; }
+.tbl-dates td:first-child { white-space: nowrap; }
+.tag.po-pending { background: var(--warn-bg); color: var(--warn); font-size: 10.5px; }
+.tag.po-partial { background: var(--accent-weak); color: var(--brand2); font-size: 10.5px; }
+.tag.po-completed { background: var(--good-bg); color: var(--good); font-size: 10.5px; }
+.tag.po-cancelled { background: var(--bad-bg); color: var(--bad); font-size: 10.5px; }
+.tag.gst-cancelled { margin-left: 6px; font-size: 10.5px; }
+.po-form-grid { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.1fr) 48px; gap: 7px; align-items: center; margin-bottom: 6px; }
+.po-form-head { margin-top: 6px; margin-bottom: 0; font-size: 11px; color: var(--mut2); font-weight: 700; text-transform: uppercase; padding-bottom: 5px; }
+.po-recv-grid { display: grid; grid-template-columns: minmax(0, 2fr) .6fr .6fr .8fr minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; margin-bottom: 6px; }
+.po-recv-grid.mgr { grid-template-columns: minmax(0, 2fr) .6fr .6fr .8fr minmax(0, 1fr); }
+.po-recv-head { font-size: 11px; color: var(--mut2); font-weight: 700; text-transform: uppercase; padding-bottom: 6px; }
 #view td.num, #modalmount td.num, #view td:has(> .btn), #modalmount td:has(> .btn) { white-space: nowrap; }
 #view td.num:has(> .btn) .btn + .btn, #modalmount td.num:has(> .btn) .btn + .btn { margin-left: 3px; }
 .split.split-even { grid-template-columns: 1fr 1fr; }
@@ -180,6 +191,38 @@ form[data-action="sales_filter"] label { display: inline-flex; align-items: cent
   .bill-line > :last-child { grid-area: 1 / 3 / auto / 4; justify-self: end; }
   .bill-line .inp { min-width: 0; }
   #app .bill-line input:not([type="hidden"]), #app .bill-line select { min-width: 0; }
+  .gst-line.bill-labels { display: none; }
+  .gst-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--line2);
+    border-radius: var(--radius-sm);
+    background: var(--bg2);
+  }
+  .gst-line > :first-child { grid-area: 1 / 1 / auto / 3; min-width: 0; }
+  .gst-line > :last-child { grid-area: 1 / 3 / auto / 4; justify-self: end; }
+  #app .gst-line input:not([type="hidden"]), #app .gst-line select { min-width: 0; }
+  .po-form-head, .po-recv-head { display: none; }
+  .po-form-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 48px;
+    padding: 8px;
+    border: 1px solid var(--line2);
+    border-radius: var(--radius-sm);
+    background: var(--bg2);
+  }
+  .po-form-grid > :first-child { grid-area: 1 / 1 / auto / 3; min-width: 0; }
+  .po-form-grid > :last-child { grid-area: 1 / 3 / auto / 4; justify-self: end; }
+  .po-recv-grid, .po-recv-grid.mgr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    padding: 8px;
+    border: 1px solid var(--line2);
+    border-radius: var(--radius-sm);
+    background: var(--bg2);
+  }
+  .po-recv-grid > :first-child, .po-recv-grid.mgr > :first-child { grid-column: 1 / -1; min-width: 0; }
+  .po-recv-grid > input { grid-column: span 1; min-width: 0; }
+  #app .po-form-grid input:not([type="hidden"]), #app .po-recv-grid input:not([type="hidden"]) { min-width: 0; }
 }
 
 /* The saved bill on screen: the HTML's tables in the light palette whatever the theme (the bill

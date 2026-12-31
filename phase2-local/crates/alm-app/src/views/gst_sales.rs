@@ -55,13 +55,13 @@ pub fn gst_sales_screen(
             html + r#"<div class="card" style="text-align:center;color:var(--mut2);padding:42px">No GST invoices yet — click ＋ New GST Invoice to create one.</div></div>"#
         );
     }
-    html += r#"<div class="tbl-wrap" style="max-height:64vh"><table><thead><tr><th>Date</th><th>GST Invoice No</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th><th>Actions</th></tr></thead><tbody>"#;
+    html += r#"<div class="tbl-wrap tbl-dates" style="max-height:64vh"><table><thead><tr><th>Date</th><th>GST Invoice No</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th><th>Actions</th></tr></thead><tbody>"#;
     for row in rows {
         let id = row.id.0;
         let (style, tag, edit) = if row.cancelled {
             (
                 "opacity:.5",
-                r#"<span class="tag" style="background:#fde8e8;color:#b91c1c;margin-left:6px;font-size:10px">CANCELLED</span>"#,
+                r#"<span class="tag out gst-cancelled">CANCELLED</span>"#,
                 String::new(),
             )
         } else {

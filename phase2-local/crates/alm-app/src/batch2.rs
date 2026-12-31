@@ -329,7 +329,7 @@ fn quote_plan_po_partial_receipts_crate_dispatch_and_count_reconcile() {
     assert!(godown.contains("1 items · 9 cases"));
     let purchases = trial.render("purchases").unwrap();
     assert!(
-        purchases.contains(r#"font-size:10px">Completed</span></td><td class="num">11 / 16</td>"#)
+        purchases.contains(r#"po-completed">Completed</span></td><td class="num">11 / 16</td>"#)
     );
 
     crate::device::assert_book_view(&mut trial);

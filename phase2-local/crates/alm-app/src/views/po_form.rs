@@ -6,10 +6,6 @@ use crate::po_form::{Pasted, PoForm};
 
 use super::widgets::search_popup;
 
-/// The Item, Buy Rate, Order (cases) and × columns; × is as wide as a touch target.
-const GRID: &str =
-    "display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr) minmax(0,1.1fr) 48px;gap:7px";
-
 pub fn po_form(form: &PoForm) -> String {
     let (title, number) = match form.order.and_then(|(id, _)| id.number()) {
         Some(number) => (
@@ -40,14 +36,14 @@ pub fn po_form(form: &PoForm) -> String {
     }
     let _ = write!(
         html,
-        r#"<div style="{GRID};margin-top:6px;font-size:11px;color:var(--mut2);font-weight:700;text-transform:uppercase;padding-bottom:5px"><div>Item</div><div class="num">Buy Rate</div><div class="num">Order (cases)</div><div></div></div>"#
+        r#"<div class="po-form-grid po-form-head"><div>Item</div><div class="num">Buy Rate</div><div class="num">Order (cases)</div><div></div></div>"#
     );
     for (i, row) in form.rows.iter().enumerate() {
         let (n, list) = (i + 1, format!("po-item-list-{i}"));
         let product = row.product.map_or_else(String::new, |id| id.to_string());
         let _ = write!(
             html,
-            r#"<div style="{GRID};margin-bottom:6px;align-items:center"><div class="autobox"><input id="po-item-{i}" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}" name="item_{i}" data-search="po_item_search" placeholder="Item…" autocomplete="off" aria-label="Item {n}" value="{}"><input type="hidden" name="product_{i}" value="{product}">{}</div><input id="po-rate-{i}" class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Buy Rate, item {n}" value="{}"><input id="po-ordered-{i}" class="inp num" name="ordered_{i}" inputmode="decimal" placeholder="cases" aria-label="Order (cases), item {n}" value="{}"><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove item {n}">×</button></div>"#,
+            r#"<div class="po-form-grid"><div class="autobox"><input id="po-item-{i}" class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}" name="item_{i}" data-search="po_item_search" placeholder="Item…" autocomplete="off" aria-label="Item {n}" value="{}"><input type="hidden" name="product_{i}" value="{product}">{}</div><input id="po-rate-{i}" class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Buy Rate, item {n}" value="{}"><input id="po-ordered-{i}" class="inp num" name="ordered_{i}" inputmode="decimal" placeholder="cases" aria-label="Order (cases), item {n}" value="{}"><button class="x" type="submit" name="intent" value="remove:{i}" aria-label="Remove item {n}">×</button></div>"#,
             esc(&row.item),
             search_popup(&list, &format!("Item {n}")),
             esc(&row.rate),

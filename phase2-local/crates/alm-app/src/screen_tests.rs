@@ -578,7 +578,7 @@ fn gst_sales_list_form_cancel_delete_persist_and_deny_the_manager() {
     trial.gst_cancel_bill(GstBillId(2)).unwrap();
     let list = trial.render("gstsales").unwrap();
     assert!(list.contains(
-        r#"<tr style="opacity:.5"><td>30-Apr-2025</td><td><b>ALM/25-26/2</b><span class="tag""#
+        r#"<tr style="opacity:.5"><td>30-Apr-2025</td><td><b>ALM/25-26/2</b><span class="tag out gst-cancelled">CANCELLED</span>"#
     ));
     assert_eq!(
         trial.authority.next_gst_bill_number(Role::Owner).unwrap(),
@@ -916,7 +916,7 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
         .unwrap();
     let html = trial.render("purchases").unwrap();
     // E4: the HTML's badge and "left", and no Value column.
-    assert!(html.contains(r#"<td><b>PO-001</b></td><td>Synthetic Depot</td><td><span class="tag" style="background:#fef3c7;color:#92400e;font-size:10px">Pending</span></td><td class="num">0 / 10 · 10 left</td><td class="num"><button class="btn sm" data-action="po_view" data-id="0">View</button> <button class="btn sm primary" data-action="po_receive" data-id="0">Receive</button> <button class="btn sm" data-action="po_edit" data-id="0">Edit</button> <button class="btn sm danger" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button></td>"#), "{html}");
+    assert!(html.contains(r#"<td><b>PO-001</b></td><td>Synthetic Depot</td><td><span class="tag po-pending">Pending</span></td><td class="num">0 / 10 · 10 left</td><td class="num"><button class="btn sm" data-action="po_view" data-id="0">View</button> <button class="btn sm primary" data-action="po_receive" data-id="0">Receive</button> <button class="btn sm" data-action="po_edit" data-id="0">Edit</button> <button class="btn sm danger" data-action="po_delete_open" data-id="0" aria-label="Delete PO-001">✕</button></td>"#), "{html}");
     let receive = |date: &str, qty: &str, rate: &str| -> HashMap<String, String> {
         [
             ("po", "0"),
@@ -956,7 +956,12 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
         [(40, Some(3_800)), (3, Some(3_600)), (4, Some(3_750))]
     );
     let html = trial.render("purchases").unwrap();
-    assert!(html.contains(r#"background:#dbeafe;color:#1e40af;font-size:10px">Partially Received</span></td><td class="num">7 / 10 · 3 left</td>"#), "{html}");
+    assert!(
+        html.contains(
+            r#"po-partial">Partially Received</span></td><td class="num">7 / 10 · 3 left</td>"#
+        ),
+        "{html}"
+    );
     assert!(!html.contains("po_edit"), "only a Pending order is edited");
     // Close Remaining asks from inside Receive Goods; Cancel brings the dialog back as typed.
     let mut typed = receive("2025-05-04", "2", "38");
@@ -983,7 +988,10 @@ fn purchases_receive_dated_partials_close_remaining_and_deny_the_manager() {
     trial.po_close().unwrap();
     assert_eq!(trial.message, "Remaining closed — PO completed");
     let html = trial.render("purchases").unwrap();
-    assert!(html.contains(r#"background:#dcfce7;color:#166534;font-size:10px">Completed</span></td><td class="num">7 / 10</td>"#), "{html}");
+    assert!(
+        html.contains(r#"po-completed">Completed</span></td><td class="num">7 / 10</td>"#),
+        "{html}"
+    );
     assert_eq!(trial.authority.product_stock(ProductId::new(2)), Some(47));
     // DEC-034: a Manager lists the orders without values, printing or closing, and receives
     // quantities only; a completed order takes nothing more.

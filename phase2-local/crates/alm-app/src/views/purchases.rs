@@ -32,16 +32,16 @@ const fn status_name(status: PurchaseOrderStatus) -> &'static str {
     }
 }
 
-/// `poBadge` (L6285).
+/// `poBadge` (L6285), using theme tokens so dark mode stays readable.
 fn badge(status: PurchaseOrderStatus) -> String {
-    let colours = match status {
-        PurchaseOrderStatus::Pending => "background:#fef3c7;color:#92400e",
-        PurchaseOrderStatus::PartiallyReceived => "background:#dbeafe;color:#1e40af",
-        PurchaseOrderStatus::Completed => "background:#dcfce7;color:#166534",
-        PurchaseOrderStatus::Cancelled => "background:#fde8e8;color:#b91c1c",
+    let class = match status {
+        PurchaseOrderStatus::Pending => "po-pending",
+        PurchaseOrderStatus::PartiallyReceived => "po-partial",
+        PurchaseOrderStatus::Completed => "po-completed",
+        PurchaseOrderStatus::Cancelled => "po-cancelled",
     };
     format!(
-        r#"<span class="tag" style="{colours};font-size:10px">{}</span>"#,
+        r#"<span class="tag {class}">{}</span>"#,
         status_name(status)
     )
 }
@@ -80,7 +80,7 @@ pub fn purchases_screen(
         );
         return Ok(html);
     }
-    html += r#"<div class="tbl-wrap" style="max-height:62vh"><table><thead><tr><th>Date</th><th>PO No</th><th>Supplier</th><th>Status</th><th class="num">Recv / Ordered</th><th class="num">Actions</th></tr></thead><tbody>"#;
+    html += r#"<div class="tbl-wrap tbl-dates" style="max-height:62vh"><table><thead><tr><th>Date</th><th>PO No</th><th>Supplier</th><th>Status</th><th class="num">Recv / Ordered</th><th class="num">Actions</th></tr></thead><tbody>"#;
     for row in &list.rows {
         let left = if row.remaining > Quantity::ZERO {
             format!(" · {} left", row.remaining.grouped())
@@ -239,21 +239,16 @@ fn receive_goods(
     // DEC-034: a Manager receives quantities only, at the order's own rates.
     let (grid, rate_head, rate_help, fifo) = if owner {
         (
-            "display:grid;grid-template-columns:minmax(0,2fr) .6fr .6fr .8fr minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center",
+            "po-recv-grid",
             r#"<div class="num">Rate ₹</div>"#,
             " Check the <b>Rate ₹</b> column if the delivered price changed: it is saved back to the PO line, to the product's last buy price, and as this supplier's price in the comparison list.",
             " — keeps FIFO order right",
         )
     } else {
-        (
-            "display:grid;grid-template-columns:minmax(0,2fr) .6fr .6fr .8fr minmax(0,1fr);gap:8px;align-items:center",
-            "",
-            "",
-            "",
-        )
+        ("po-recv-grid mgr", "", "", "")
     };
     let mut html = format!(
-        r#"<form data-action="po_receive_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="po" value="{}"><div class="help" style="margin-bottom:8px">Enter <b>cases received now</b> per item — stock increases by that amount.{rate_help} Leave 0 for items that didn't arrive. {} · <b>{}</b></div><div class="row" style="margin-bottom:8px"><label for="po-received-on" style="margin:0">Received on</label><input id="po-received-on" class="inp" type="date" name="date" value="{}" style="width:150px"><span class="help" style="margin:0">(backdate if the truck came earlier{fifo})</span></div><div style="{grid};font-size:11px;color:var(--mut2);font-weight:700;text-transform:uppercase;padding-bottom:6px"><div>Item</div><div class="num">Ord</div><div class="num">Recvd</div><div class="num">Remaining</div>{rate_head}<div class="num">Receive now</div></div>"#,
+        r#"<form data-action="po_receive_save" data-payload="terms"><button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button><input type="hidden" name="po" value="{}"><div class="help" style="margin-bottom:8px">Enter <b>cases received now</b> per item — stock increases by that amount.{rate_help} Leave 0 for items that didn't arrive. {} · <b>{}</b></div><div class="row" style="margin-bottom:8px"><label for="po-received-on" style="margin:0">Received on</label><input id="po-received-on" class="inp" type="date" name="date" value="{}" style="width:150px"><span class="help" style="margin:0">(backdate if the truck came earlier{fifo})</span></div><div class="{grid} po-recv-head"><div>Item</div><div class="num">Ord</div><div class="num">Recvd</div><div class="num">Remaining</div>{rate_head}<div class="num">Receive now</div></div>"#,
         open.id.index(),
         esc(&row.number),
         esc(&row.supplier),
@@ -272,7 +267,7 @@ fn receive_goods(
         };
         let _ = write!(
             html,
-            r#"<div style="{grid};margin-bottom:6px"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<input class="inp num" name="qty_{i}" inputmode="decimal" aria-label="Receive now, {item}" value="{}"{done}></div>"#,
+            r#"<div class="{grid}"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<input class="inp num" name="qty_{i}" inputmode="decimal" aria-label="Receive now, {item}" value="{}"{done}></div>"#,
             line.ordered,
             line.received,
             outstanding(line.remaining),
