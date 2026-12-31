@@ -8,12 +8,13 @@ use std::num::NonZeroU32;
 use alm_core::confirmation::demo_fixture::{directory, fixture, seed_purchasing};
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
 use alm_core::permissions::{self, Capability};
+use alm_core::synthetic_read_model::BusinessProfile;
 use alm_core::{
     BillDate, DraftCustomer, DraftId, DraftLine, Money, ProductId, ProvisionalDraft, Role,
 };
 use alm_sync::{
     AuthorityError, CrateSale, CrateTerms, Intent, LocalAuthority, ProductTerms, PurchaseLineTerms,
-    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority,
+    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority, ShopDetailsTerms,
 };
 
 const CLOCK_MS: u64 = 1_700_000_000_000;
@@ -245,6 +246,7 @@ fn every_intent() -> Vec<Intent> {
         Intent::DeleteCrate { id: 0 },
         Intent::SetReorderDefault { level: 4 },
         Intent::SetLoadingDefault { rate: money(150) },
+        Intent::SaveShopDetails(ShopDetailsTerms::new(&BusinessProfile::default(), 5)),
         Intent::RecordRestore,
         Intent::ImportLegacy(Box::new(plan)),
         Intent::ResolveLegacyQuarantine(Box::new(decision)),

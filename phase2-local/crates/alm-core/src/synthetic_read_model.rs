@@ -72,6 +72,9 @@ pub enum ProfileError {
     LoadingCharge,
 }
 
+/// The highest reorder level the authority can hold for a product.
+pub const MAX_REORDER_DEFAULT: u32 = i32::MAX.unsigned_abs();
+
 /// Settings "Default Reorder Level": blank means 5, otherwise a whole number of packets
 /// (`String(ro.value).trim() === "" ? 5 : Math.max(0, +ro.value || 0)`).
 pub fn parse_reorder_default(text: &str) -> Option<u32> {
@@ -83,14 +86,16 @@ pub fn parse_reorder_default(text: &str) -> Option<u32> {
         .all(|b| b.is_ascii_digit())
         .then(|| text.parse().ok())
         .flatten()
+        .filter(|level| *level <= MAX_REORDER_DEFAULT)
 }
 
-/// Which settings stay on this device and which travel with the shop archive.
+/// Which settings stay on this device and which are the shop's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SettingScope {
     /// `alm_core::preferences` keys (theme, privacy, balance display): never in the archive.
     DeviceLocal,
-    /// Business profile and default reorder level: saved in the archive, backed up and restored.
+    /// The Business Profile form, with the loading charge and the default reorder level: kept by
+    /// the authority for every device, backed up and restored.
     Shared,
 }
 
@@ -346,6 +351,8 @@ mod settings_tests {
         assert_eq!(parse_reorder_default("12"), Some(12));
         assert_eq!(parse_reorder_default("-1"), None);
         assert_eq!(parse_reorder_default("1.5"), None);
+        assert_eq!(parse_reorder_default("2147483647"), Some(2_147_483_647));
+        assert_eq!(parse_reorder_default("2147483648"), None);
         assert_eq!(BusinessProfile::default().shows(), (true, false));
         let set = BusinessProfile {
             show_fssai: Some(false),

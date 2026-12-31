@@ -7,7 +7,9 @@ use alm_core::confirmation::{
     CrateTemplateId, GstBillDraft, GstBillId, GstBillLineInput, GstBillNumber, GstUnit,
     PurchaseBusiness,
 };
-use alm_core::synthetic_read_model::{ArchivedPurchaseOrder, PurchaseCapture, ReadModel};
+use alm_core::synthetic_read_model::{
+    ArchivedPurchaseOrder, BusinessProfile, PurchaseCapture, ReadModel,
+};
 use alm_core::{
     BillDate, DraftCustomer, DraftCustomerId, DraftId, DraftLine, Money, ProvisionalDraft, Role,
 };
@@ -637,7 +639,13 @@ fn check_supplier_and_archive(
         .map_err(|e| format!("archive records: {e:?}"))?;
     let model = ReadModel::create(OWNER, records.clone(), |_| Ok(())).map_err(describe)?;
     let bytes = model
-        .backup_with(OWNER, records, None, Some(vec![capture]))
+        .backup_with(
+            OWNER,
+            BusinessProfile::default(),
+            records,
+            None,
+            Some(vec![capture]),
+        )
         .map_err(describe)?;
     let file = dir.join("owner-archive.json");
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;

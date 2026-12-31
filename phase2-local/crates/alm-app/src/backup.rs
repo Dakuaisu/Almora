@@ -94,7 +94,13 @@ impl Trial {
         let ledger = self.posted.gst_bill_ledger(role).map_err(refusal)?;
         let bytes = self
             .shop
-            .backup_with(role, records, Some(ledger), Some(self.archived_orders()?))
+            .backup_with(
+                role,
+                self.shop_profile()?,
+                records,
+                Some(ledger),
+                Some(self.archived_orders()?),
+            )
             .map_err(refusal)?;
         let dir = self.backup_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -134,8 +140,9 @@ impl Trial {
             .apply_restored_settings(role, &store)
             .map_err(refusal)?;
         let level = self.shop.records(role).map_err(refusal)?.reorder_default;
+        let profile = (self.shop.business_profile(role)).map_err(refusal)?.clone();
         let partial = "The backup was restored on this device, but there was no connection to finish updating the server. Press again when it is back.";
-        if let Err(error) = self.send_reorder_default(level) {
+        if let Err(error) = self.restore_shop_details(&profile, level) {
             if error == crate::device::NOT_SENT_MSG {
                 return Err(partial.into());
             }

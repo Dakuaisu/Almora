@@ -8,6 +8,7 @@ mod text;
 
 use alm_core::confirmation::PaymentMode;
 use alm_core::confirmation::manual_cashbook::CashBookAmounts;
+use alm_core::synthetic_read_model::BusinessProfile;
 use alm_core::{BillDate, DraftId, Money, ProvisionalDraft, Quantity};
 
 /// A reviewed sale: the saved draft, the confirmed date and payment, and the unit price of
@@ -140,6 +141,8 @@ pub enum Intent {
     SetLoadingDefault {
         rate: Money,
     },
+    /// The Settings Business Profile form, whole, or the profile of a restored backup.
+    SaveShopDetails(ShopDetailsTerms),
     /// The device restored a backup file: the authority logs the HTML's `restore` entry.
     RecordRestore,
     /// Imports a legacy backup file as the core mapped it (`legacy::import::plan`): the
@@ -234,6 +237,7 @@ impl Intent {
             Self::DeleteCrate { .. } => C::DeleteCrate,
             Self::SetReorderDefault { .. } => C::SetReorderDefault,
             Self::SetLoadingDefault { .. } => C::SetLoadingDefault,
+            Self::SaveShopDetails(_) => C::SaveShopDetails,
             Self::RecordRestore => C::RecordRestore,
             Self::ImportLegacy(_) => C::ImportLegacy,
             Self::ResolveLegacyQuarantine(_) => C::ResolveLegacyQuarantine,
@@ -302,6 +306,63 @@ pub struct CrateTerms {
     pub price: Money,
     /// `(product, quantity, piece)`.
     pub components: Vec<(u64, Quantity, bool)>,
+}
+
+/// The shop's details as saved: every field of the form, and the version they were made from,
+/// which must still be the authority's.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShopDetailsTerms {
+    pub version: u64,
+    pub name: String,
+    pub tagline: String,
+    /// The proprietor's name; printed nowhere, so never sent to a Manager.
+    pub owner: String,
+    pub mobile: String,
+    pub address: String,
+    pub gstin: String,
+    pub fssai: String,
+    pub show_fssai: bool,
+    pub show_gstin: bool,
+    pub loading: Money,
+    pub reorder: u32,
+}
+
+impl ShopDetailsTerms {
+    /// `profile`, made from the version it names, with the default reorder level.
+    pub fn new(profile: &BusinessProfile, reorder: u32) -> Self {
+        let (show_fssai, show_gstin) = profile.shows();
+        Self {
+            version: profile.version,
+            name: profile.name.clone(),
+            tagline: profile.tagline.clone(),
+            owner: profile.owner.clone(),
+            mobile: profile.mobile.clone(),
+            address: profile.address.clone(),
+            gstin: profile.gstin.clone(),
+            fssai: profile.fssai.clone(),
+            show_fssai,
+            show_gstin,
+            loading: profile.loading_charge(),
+            reorder,
+        }
+    }
+
+    pub(crate) fn profile(&self) -> BusinessProfile {
+        BusinessProfile {
+            name: self.name.clone(),
+            tagline: self.tagline.clone(),
+            owner: self.owner.clone(),
+            mobile: self.mobile.clone(),
+            address: self.address.clone(),
+            loading_charge_minor: self.loading.minor_units(),
+            fssai: self.fssai.clone(),
+            gstin: self.gstin.clone(),
+            show_fssai: Some(self.show_fssai),
+            show_gstin: Some(self.show_gstin),
+            version: self.version,
+            ..BusinessProfile::default()
+        }
+    }
 }
 
 /// A crate sale: `quantity` crates of saved template `template` for a directory customer, with

@@ -1,9 +1,10 @@
-//! Crates, openings, godown rows, stock counts and standalone GST bills.
+//! Crates, the shop's settings, openings, godown rows, stock counts and standalone GST bills.
 use alm_core::confirmation::{
     ConfirmationFixture, CrateTemplate, CrateTemplateError, GODOWN_ROW_GONE, GstBillId,
     ManualGodownError, ManualGodownInput, OpeningBalance, PhysicalCountError, PhysicalCountInput,
     StockCountReason,
 };
+use alm_core::projection::ShopDetailsError;
 use alm_core::{CrateComponent, DraftCustomerId, ProductId, SaleUnit};
 
 use super::{ROLE, State, bill, gst_error, rejected, said};
@@ -65,12 +66,31 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
                 .fixture
                 .set_bill_loading(ROLE, *rate)
                 .map_err(rejected)?;
+            state.shop.advance();
             Ok(Outcome::Done)
         }
         Intent::SetReorderDefault { level } => {
             state
                 .fixture
                 .save_product_reorder_default(ROLE, *level)
+                .map_err(rejected)?;
+            state.shop.advance();
+            Ok(Outcome::Done)
+        }
+        Intent::SaveShopDetails(terms) => {
+            state.shop = state
+                .shop
+                .save(terms.profile(), terms.reorder)
+                .map_err(|error| match error {
+                    ShopDetailsError::Outdated => AuthorityError::StaleReview,
+                    other => rejected(other),
+                })?;
+            let fixture = &mut state.fixture;
+            fixture
+                .set_bill_loading(ROLE, terms.loading)
+                .map_err(rejected)?;
+            fixture
+                .save_product_reorder_default(ROLE, terms.reorder)
                 .map_err(rejected)?;
             Ok(Outcome::Done)
         }

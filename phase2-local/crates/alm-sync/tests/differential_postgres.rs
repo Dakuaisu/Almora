@@ -3381,6 +3381,96 @@ fn product_rename_and_unnamed_crates() {
     p.finish();
 }
 
+/// The shop's details: saved by the Owner from the version held, in one press with the loading
+/// charge and the reorder level; refused on an outdated version, whichever command moved it, and
+/// on figures no shop has; trimmed where the form trims; each device follows in both formats.
+#[test]
+#[ignore = "requires local ALM_PG_URL"]
+fn shop_details() {
+    use alm_core::Money;
+    use alm_sync::ShopDetailsTerms;
+    let Some(mut p) = Pair::new("shop_details") else {
+        return;
+    };
+    let form = |version: u64| ShopDetailsTerms {
+        version,
+        name: " Synthetic \"Drinks\" & Co ".into(),
+        tagline: "ठंडा — chilled".into(),
+        owner: "Synthetic Proprietor".into(),
+        mobile: "90000 00002".into(),
+        address: "Shop 7,\nSynthetic Chowk\\Lane".into(),
+        gstin: "\u{a0}\u{2003}09ZZZZZ9999Z1Z9 \t\n".into(),
+        fssai: "\u{3000}12345 678901234\u{85}".into(),
+        show_fssai: false,
+        show_gstin: true,
+        loading: Money::from_minor_units(150),
+        reorder: 12,
+    };
+    let save = Intent::SaveShopDetails;
+    p.run(Role::Manager, "a Manager", &save(form(0)));
+    p.owner("a version not held", &save(form(1)));
+    p.owner(
+        "a charge below zero",
+        &save(ShopDetailsTerms {
+            loading: Money::from_minor_units(-1),
+            ..form(0)
+        }),
+    );
+    p.owner(
+        "a level no product can have",
+        &save(ShopDetailsTerms {
+            reorder: 2_147_483_648,
+            ..form(0)
+        }),
+    );
+    p.owner("saved", &save(form(0)));
+    let held = p.core().shop.unwrap();
+    assert!(held.saved);
+    assert_eq!(held.profile.gstin, "09ZZZZZ9999Z1Z9");
+    assert_eq!(held.profile.fssai, "12345 678901234");
+    p.owner("from the same form again", &save(form(0)));
+    p.owner(
+        "the loading charge alone",
+        &Intent::SetLoadingDefault {
+            rate: Money::from_minor_units(200),
+        },
+    );
+    p.owner("from a form opened before it", &save(form(1)));
+    p.owner(
+        "the reorder level alone",
+        &Intent::SetReorderDefault { level: 7 },
+    );
+    p.owner("from a form opened before that", &save(form(2)));
+    p.owner(
+        "every field blank",
+        &save(ShopDetailsTerms {
+            version: 3,
+            name: String::new(),
+            tagline: String::new(),
+            owner: String::new(),
+            mobile: String::new(),
+            address: String::new(),
+            gstin: "  ".into(),
+            fssai: String::new(),
+            show_fssai: true,
+            show_gstin: false,
+            loading: Money::from_minor_units(0),
+            reorder: 0,
+        }),
+    );
+    p.owner(
+        "the highest figures",
+        &save(ShopDetailsTerms {
+            loading: Money::from_minor_units(i64::MAX),
+            reorder: 2_147_483_647,
+            ..form(4)
+        }),
+    );
+    let log = p.core().owner.unwrap().book.activity;
+    assert_eq!(log.len(), 3, "the three saves alone: {log:?}");
+    p.finish();
+}
+
 /// The Godown list's ✕ (`removeRec("godown", …)`): a row goes by its name in any letters, once;
 /// a Manager removes none; the name saved again is a new row; a renamed product's row goes under
 /// the new name alone.

@@ -62,6 +62,8 @@ pub enum Capability {
     DeleteCrate,
     SetReorderDefault,
     SetLoadingDefault,
+    /// The whole Business Profile form; the two above save one field of it each.
+    SaveShopDetails,
     RecordRestore,
     ImportLegacy,
     ResolveLegacyQuarantine,
@@ -208,6 +210,7 @@ pub const MATRIX: &[Row] = &[
         Limit::None,
         &["set_loading_default"],
     ),
+    row(C::SaveShopDetails, O, Limit::None, &["save_shop_details"]),
     row(C::RecordRestore, O, Limit::None, &["record_restore"]),
     row(C::ImportLegacy, O, Limit::None, &["import_legacy"]),
     row(

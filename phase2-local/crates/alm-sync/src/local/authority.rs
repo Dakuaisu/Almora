@@ -211,6 +211,9 @@ impl SalesAuthority for LocalAuthority {
                 owner.book.activity = self.state.activity[start..].to_vec();
                 owner.book.legacy.clone_from(&self.state.legacy);
             }
+            let mut shop = self.state.shop.clone();
+            shop.profile.loading_charge_minor = self.state.fixture.bill_loading().minor_units();
+            snapshot.shop = Some(shop.for_role(role));
             Some(snapshot)
         };
         // The same per-screen rows `pull_projection` sends, read back through the one decoder

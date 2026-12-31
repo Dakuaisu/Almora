@@ -259,6 +259,13 @@ pub fn command(intent: &Intent) -> (&'static str, Value) {
             "set_loading_default",
             json!({"rate_minor": rate.minor_units()}),
         ),
+        Intent::SaveShopDetails(d) => (
+            "save_shop_details",
+            json!({"version": d.version, "name": d.name, "tagline": d.tagline, "owner": d.owner,
+                "mobile": d.mobile, "address": d.address, "gstin": d.gstin, "fssai": d.fssai,
+                "show_fssai": d.show_fssai, "show_gstin": d.show_gstin,
+                "loading_minor": d.loading.minor_units(), "reorder_level": d.reorder}),
+        ),
         Intent::RecordRestore => ("record_restore", json!({})),
         Intent::ImportLegacy(plan) => (
             "import_legacy",

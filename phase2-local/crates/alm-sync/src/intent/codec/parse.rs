@@ -3,6 +3,7 @@ use alm_core::{BillDate, Money, Quantity};
 
 use super::super::{
     CrateSale, CrateTerms, Intent, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms,
+    ShopDetailsTerms,
 };
 use super::{NONE, unescape};
 
@@ -27,6 +28,14 @@ impl<'a> Fields<'a> {
 
     fn date(&self, key: &str) -> Option<BillDate> {
         self.num(key)
+    }
+
+    fn flag(&self, key: &str) -> Option<bool> {
+        match self.get(key)? {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        }
     }
 
     /// `Some(None)` for `~`.
@@ -99,11 +108,7 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
     Some(match kind {
         "product" => Intent::SaveProduct(ProductTerms {
             id: f.num("id")?,
-            new: match f.get("new")? {
-                "1" => true,
-                "0" => false,
-                _ => return None,
-            },
+            new: f.flag("new")?,
             item: f.text("item")?,
             brand: f.text("brand")?,
             buy: f.money("buy")?,
@@ -235,6 +240,20 @@ pub(in crate::intent) fn parse(kind: &str, fields: Vec<(&str, &str)>) -> Option<
         "loadingdefault" => Intent::SetLoadingDefault {
             rate: f.money("rate")?,
         },
+        "shopdetails" => Intent::SaveShopDetails(ShopDetailsTerms {
+            version: f.num("version")?,
+            name: f.text("name")?,
+            tagline: f.text("tagline")?,
+            owner: f.text("owner")?,
+            mobile: f.text("mobile")?,
+            address: f.text("address")?,
+            gstin: f.text("gstin")?,
+            fssai: f.text("fssai")?,
+            show_fssai: f.flag("showfssai")?,
+            show_gstin: f.flag("showgstin")?,
+            loading: f.money("loading")?,
+            reorder: f.num("reorder")?,
+        }),
         "restorelog" => Intent::RecordRestore,
         "legacyimport" => Intent::ImportLegacy(Box::new(
             alm_core::legacy::import::ImportPlan::from_json(&f.text("plan")?)?,

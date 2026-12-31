@@ -68,19 +68,17 @@ fn outputs_survive_backup_drop_and_fresh_restore_byte_for_byte() {
 
     // A shared setting (in the archive) and device-local preferences (not in the archive).
     trial
-        .settings_profile(
-            &crate::settings::Profile {
-                name: crate::SELLER.name.into(),
-                address: crate::SELLER.address.into(),
-                gstin: "09ABCDE1234F1Z5".into(),
-                fssai: "12345678901234".into(),
-                show_fssai: "on".into(),
-                show_gstin: "on".into(),
-                reorder: "7".into(),
-                ..Default::default()
-            },
-            1_700_000_000_000,
-        )
+        .settings_profile(&crate::settings::Profile {
+            name: crate::SELLER.name.into(),
+            address: crate::SELLER.address.into(),
+            gstin: "09ABCDE1234F1Z5".into(),
+            fssai: "12345678901234".into(),
+            show_fssai: "on".into(),
+            show_gstin: "on".into(),
+            reorder: "7".into(),
+            version: "0".into(),
+            ..Default::default()
+        })
         .unwrap();
     trial
         .settings_preference(Preference::Balance(BalanceMode::Latest))

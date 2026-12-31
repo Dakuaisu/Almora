@@ -370,9 +370,10 @@ fn the_invoice_rounds_off_follows_the_shops_state_and_the_linked_customer() {
         gstin: "27AAAPL1234C1ZV".into(),
         fssai: String::new(),
         reorder: "5".into(),
+        version: "0".into(),
         ..Default::default()
     };
-    trial.settings_profile(&form, 3).unwrap();
+    trial.settings_profile(&form).unwrap();
     trial.gst_new_form().unwrap();
     trial
         .gst_submit(soda(&[("pick", "batch1-customer"), ("intent", "pick")]), 8)

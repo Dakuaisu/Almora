@@ -1,8 +1,7 @@
 //! Settings: ALM_Business_Manager.html L8981–9400 (Appearance, Business Profile, Data Safety,
-//! Backup, Activity Log). Device-local preferences come from `alm_core::preferences`; the shared
-//! profile and default reorder level live in the shop archive (`synthetic_read_model`), as
-//! `SettingScope` marks them. DEC-038 removed Cloud Sync, Google Sheets, the backup folder and
-//! Clear All.
+//! Backup, Activity Log). Device-local preferences come from `alm_core::preferences`; the
+//! Business Profile form is the shop's and kept by the authority, as `SettingScope` marks them.
+//! DEC-038 removed Cloud Sync, Google Sheets, the backup folder and Clear All.
 use alm_core::Role;
 use alm_core::confirmation::BalanceMode;
 use alm_core::preferences::Theme;
@@ -12,13 +11,23 @@ use crate::gst_print::esc;
 
 mod hosted;
 
+/// What the Business Profile form is drawn from.
+pub struct ProfileForm {
+    pub profile: BusinessProfile,
+    /// The version of the shop's details this device holds, which Save Profile names.
+    pub version: Option<u64>,
+    /// The details are typed on this device alone.
+    pub unsent: bool,
+    pub reorder_default: u32,
+}
+
 pub struct SettingsView<'a> {
     pub role: Role,
     pub theme: Theme,
     pub balance: BalanceMode,
     pub privacy: bool,
-    pub profile: &'a BusinessProfile,
-    pub reorder_default: u32,
+    /// The Owner's form.
+    pub profile: Option<&'a ProfileForm>,
     /// The Backup & Restore card, placed where the HTML has it.
     pub backup: &'a str,
     /// The authority's activity log (Owner rows only).
@@ -30,7 +39,9 @@ pub struct SettingsView<'a> {
 fn scope_note(scope: SettingScope) -> &'static str {
     match scope {
         SettingScope::DeviceLocal => "This device only — not saved in backups or the shop archive.",
-        SettingScope::Shared => "Saved in the shop archive: included in backups and restores.",
+        SettingScope::Shared => {
+            "The shop's, on every device: saved on the server, included in backups and restores."
+        }
     }
 }
 
@@ -57,17 +68,22 @@ fn field(label: &str, name: &str, value: &str, extra: &str) -> String {
     )
 }
 
-fn profile_card(view: &SettingsView<'_>) -> String {
-    let p = view.profile;
+fn profile_card(form: &ProfileForm) -> String {
+    let p = &form.profile;
     let (fssai_on, gstin_on) = p.shows();
     let check = |on: bool| if on { " checked" } else { "" };
+    let state = if form.unsent {
+        r#"<div class="card" role="status" style="margin-bottom:14px;border-left:3px solid var(--warn)"><b>Not yet on the server</b><div class="help">These details were typed on this device alone, so other devices print bills without them. Check them and press Save Profile to save them for every device.</div></div>"#
+    } else {
+        ""
+    };
     let loading = if p.loading_charge().is_zero() {
         "0".to_owned()
     } else {
         p.loading_charge().to_rupee_text()
     };
     format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🏢 Business Profile</div><form data-action="settings_profile" data-payload="terms"><input type="hidden" name="loading_was" value="{loading_was}"><input type="hidden" name="reorder_was" value="{reorder_was}"><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="field"><label>Address <textarea class="inp" name="address" rows="2">{}</textarea></label></div><div class="f2">{}{}</div><div class="row" style="gap:18px;margin-bottom:14px"><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_fssai" value="on"{}> Show FSSAI on bill</label><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_gstin" value="on"{}> Show GSTIN on bill</label></div><div class="f2">{}{}</div><div class="help">Profile version {} · saved by {}</div><button class="btn primary" data-once type="submit">Save Profile</button><div class="help" style="margin-top:8px">{}</div></form></div>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🏢 Business Profile</div><form data-action="settings_profile" data-payload="terms">{state}<input type="hidden" name="version" value="{version}"><div class="f2">{}{}</div><div class="f2">{}{}</div><div class="field"><label>Address <textarea class="inp" name="address" rows="2">{}</textarea></label></div><div class="f2">{}{}</div><div class="row" style="gap:18px;margin-bottom:14px"><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_fssai" value="on"{}> Show FSSAI on bill</label><label style="display:flex;align-items:center;gap:7px;margin:0"><input type="checkbox" name="show_gstin" value="on"{}> Show GSTIN on bill</label></div><div class="f2">{}{}</div><div class="help">Profile version {}</div><button class="btn primary" data-once type="submit">Save Profile</button><div class="help" style="margin-top:8px">{}</div></form></div>"#,
         field("Business Name", "name", &p.name, ""),
         field("Tagline", "tagline", &p.tagline, ""),
         field("Owner", "owner", &p.owner, ""),
@@ -94,18 +110,12 @@ fn profile_card(view: &SettingsView<'_>) -> String {
         field(
             "Default Reorder Level",
             "reorder",
-            &view.reorder_default.to_string(),
+            &form.reorder_default.to_string(),
             r#" inputmode="numeric""#
         ),
         p.version,
-        esc(if p.device.is_empty() {
-            "—"
-        } else {
-            &p.device
-        }),
         scope_note(SettingScope::Shared),
-        loading_was = esc(&loading),
-        reorder_was = view.reorder_default
+        version = (form.version).map_or_else(String::new, |version| version.to_string()),
     )
 }
 
@@ -152,10 +162,10 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
             ]
         )
     );
-    if view.role != Role::Owner {
+    let Some(form) = view.profile else {
         return html;
-    }
-    html += &profile_card(view);
+    };
+    html += &profile_card(form);
     html += &hosted::data_safety_card();
     html += view.backup;
     html += &hosted::activity_card(view.role, view.activity, view.utc_offset_minutes);

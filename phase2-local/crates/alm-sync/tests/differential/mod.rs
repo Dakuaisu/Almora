@@ -128,6 +128,7 @@ pub fn compare(core: &Effects, sql: &Effects) -> Vec<String> {
     differ(&mut out, "crates", &c.crates, &s.crates);
     differ(&mut out, "godown", &c.godown, &s.godown);
     differ(&mut out, "gst_bills", &c.gst_bills, &s.gst_bills);
+    differ(&mut out, "shop", &c.shop, &s.shop);
     let (co, so) = (
         c.owner.clone().unwrap_or_default(),
         s.owner.clone().unwrap_or_default(),

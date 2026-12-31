@@ -92,6 +92,7 @@ pub(crate) fn again(intent: &Intent) -> (Again, &'static str) {
         Intent::SaveGstBill { .. }
         | Intent::SaveReviewedGstBill { .. }
         | Intent::ImportGstBill { .. } => (Once, "GST invoice"),
+        Intent::SaveShopDetails(_) => (Once, "change to the shop's details"),
         Intent::ImportLegacy(_) => (Once, "legacy import"),
         Intent::ResolveLegacyQuarantine(_) => (Once, "decision on the held record"),
         // These IDs are never given out again, so what was deleted stays deleted.
@@ -267,6 +268,16 @@ pub(crate) fn refused(error: &AuthorityError) -> String {
             "The server's gateway refused the connection. Check the connection settings and try again.".into()
         }
         AuthorityError::SignedOut => "The server did not accept this sign-in. Try again.".into(),
+    }
+}
+
+/// [`refused`] in the words of `intent`'s own screen.
+fn refused_for(intent: &Intent, error: &AuthorityError) -> String {
+    match (intent, error) {
+        (Intent::SaveShopDetails(_), AuthorityError::StaleReview) => {
+            "The shop's details were changed after this form was opened: nothing was saved. Open Settings again to see them as they are now.".into()
+        }
+        _ => refused(error),
     }
 }
 
@@ -808,10 +819,11 @@ impl Trial {
                 Err(refused(&error))
             }
             Err(error) => {
+                let said = refused_for(intent, &error);
                 self.outbox
-                    .mark(request, OutboxStatus::Rejected, Some(&refused(&error)))
+                    .mark(request, OutboxStatus::Rejected, Some(&said))
                     .map_err(refusal)?;
-                Err(refused(&error))
+                Err(said)
             }
         }
     }

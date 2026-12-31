@@ -94,6 +94,7 @@ pub(super) fn apply(state: &mut State, intent: &Intent) -> Result<Outcome, Autho
         | Intent::DeleteCrate { .. }
         | Intent::SetReorderDefault { .. }
         | Intent::SetLoadingDefault { .. }
+        | Intent::SaveShopDetails(_)
         | Intent::RecordRestore
         | Intent::ImportLegacy(_)
         | Intent::ResolveLegacyQuarantine(_)

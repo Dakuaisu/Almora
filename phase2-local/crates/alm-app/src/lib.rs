@@ -117,6 +117,8 @@ mod settings;
 mod settings_tests;
 mod shop_day;
 #[cfg(test)]
+mod shop_details_tests;
+#[cfg(test)]
 mod stale_post_tests;
 mod stock;
 #[cfg(test)]

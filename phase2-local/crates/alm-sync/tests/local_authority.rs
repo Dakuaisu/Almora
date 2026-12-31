@@ -622,10 +622,11 @@ fn pull_uses_the_hosted_row_format() {
         (keys, wire)
     };
     let (manager, wire) = keys(Role::Manager);
-    // DEC-034: and the Manager's cost-free book and New Bill loading charge.
+    // DEC-034: and the Manager's cost-free book and New Bill loading charge, and the shop's
+    // details it prints.
     assert_eq!(
         manager,
-        ["catalog", "customer_names", "customers", "manager"]
+        ["catalog", "customer_names", "customers", "manager", "shop"]
     );
     assert!(!wire.to_string().contains("dev_state"));
     let text = wire.to_string().to_lowercase();
@@ -643,7 +644,7 @@ fn pull_uses_the_hosted_row_format() {
     let (owner, wire) = keys(Role::Owner);
     assert_eq!(
         owner,
-        ["catalog", "customers", "owner", "products", "stock"]
+        ["catalog", "customers", "owner", "products", "shop", "stock"]
     );
     let owner_keys: Vec<&String> = wire["rows"]["owner"].as_object().unwrap().keys().collect();
     assert!(owner_keys.iter().any(|k| *k == "book"));

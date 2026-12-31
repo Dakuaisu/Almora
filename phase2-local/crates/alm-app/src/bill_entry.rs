@@ -484,19 +484,10 @@ impl Trial {
             .ok_or("Draft limit reached.")?;
         let id = DraftId::scoped(&self.draft_origin(), next).map_err(refusal)?;
         let date = self.today()?;
-        // `newDraft`: loadingRate starts at the business default (Settings, Owner only); a
-        // Manager's drafts start at the shop's charge the authority sent it (DEC-034).
-        let loading = match self.role() {
-            alm_core::Role::Owner => self
-                .shop
-                .business_profile(alm_core::Role::Owner)
-                .map_err(refusal)?
-                .loading_charge(),
-            alm_core::Role::Manager => self.manager_loading(),
-        };
+        // `newDraft`: loadingRate starts at the business default.
         let draft = ProvisionalDraft::new(id, Vec::new())
             .with_bill_date(Some(date))
-            .with_loading_rate(loading);
+            .with_loading_rate(self.shop_loading()?);
         self.current = Some((draft, false));
         self.bill_payment = BillPayment::default();
         self.bill_auto_date = Some(date);

@@ -15,19 +15,17 @@ const DEFAULT_SUBMIT: &str =
 
 pub(crate) fn profile(trial: &mut Trial) {
     trial
-        .settings_profile(
-            &crate::settings::Profile {
-                name: "Shiv Cold Drinks".into(),
-                tagline: "Chilled every day".into(),
-                mobile: "9000000002".into(),
-                address: "Shop 7, Synthetic Chowk".into(),
-                gstin: "09ZZZZZ9999Z1Z9".into(),
-                fssai: "12345678901234".into(),
-                reorder: "5".into(),
-                ..Default::default()
-            },
-            1,
-        )
+        .settings_profile(&crate::settings::Profile {
+            name: "Shiv Cold Drinks".into(),
+            tagline: "Chilled every day".into(),
+            mobile: "9000000002".into(),
+            address: "Shop 7, Synthetic Chowk".into(),
+            gstin: "09ZZZZZ9999Z1Z9".into(),
+            fssai: "12345678901234".into(),
+            reorder: "5".into(),
+            version: trial.shop_version().unwrap().to_string(),
+            ..Default::default()
+        })
         .unwrap();
 }
 

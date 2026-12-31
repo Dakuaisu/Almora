@@ -81,7 +81,7 @@ pub use sale_edit::{
 #[cfg(test)]
 pub use sales::sales_screen;
 pub use sales::{Filter, SalesFilter, sales_list, sales_screen_with_inventory};
-pub use settings::{SettingsView, settings_screen};
+pub use settings::{ProfileForm, SettingsView, settings_screen};
 pub use stock::{StockState, stock_list, stock_screen};
 pub use suppliers::{SuppliersState, suppliers_screen};
 pub use widgets::{

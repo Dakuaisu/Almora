@@ -5,10 +5,11 @@ use alm_core::projection::{
     OwnerValues, ProjectedCashDay, ProjectedCrate, ProjectedCustomer, ProjectedGodownRow,
     ProjectedGstBill, ProjectedProduct, ProjectedProductTerms, ProjectedPurchaseLine,
     ProjectedPurchaseOrder, ProjectedSale, ProjectedStock, ProjectedSupplier, ProjectionBatch,
-    ProjectionSnapshot, StoredRows,
+    ProjectionSnapshot, ShopDetails, StoredRows,
     rows::encode_rows,
     stored::{LIST_EDITS, ListEdit, RowEdits, list_sum},
 };
+use alm_core::synthetic_read_model::BusinessProfile;
 use alm_core::{BillDate, Money, Role};
 use alm_store::{Outbox, OutboxError, OutboxStatus, ProjectionError, ProjectionStore};
 
@@ -172,6 +173,18 @@ fn owner_snapshot() -> ProjectionSnapshot {
             },
         }),
         manager: None,
+        shop: Some(ShopDetails {
+            saved: true,
+            profile: BusinessProfile {
+                name: "Synthetic Drinks".into(),
+                owner: "Synthetic Proprietor".into(),
+                loading_charge_minor: 150,
+                show_fssai: Some(true),
+                show_gstin: Some(false),
+                version: 3,
+                ..BusinessProfile::default()
+            },
+        }),
     }
 }
 

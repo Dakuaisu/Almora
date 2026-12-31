@@ -19,7 +19,7 @@ use alm_core::projection::ProjectionBatch;
 
 pub use intent::{
     CrateSale, CrateTerms, Intent, Lookup, Outcome, ProductTerms, PurchaseLineTerms,
-    PurchaseOrderTerms, SaleIntent, SaleReceipt,
+    PurchaseOrderTerms, SaleIntent, SaleReceipt, ShopDetailsTerms,
 };
 
 use alm_core::confirmation::StockCountReason;

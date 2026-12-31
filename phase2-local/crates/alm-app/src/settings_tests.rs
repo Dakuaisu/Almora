@@ -59,22 +59,16 @@ fn settings_port_every_html_card_and_profile_field() {
         address: "Shop 2, Synthetic Road".into(),
         loading: "2.5".into(),
         reorder: "".into(),
+        version: "0".into(),
         ..Default::default()
     };
-    trial.settings_profile(&form, 9).unwrap();
-    let profile = trial.shop.business_profile(alm_core::Role::Owner).unwrap();
+    trial.settings_profile(&form).unwrap();
+    let profile = trial.shop_profile().unwrap();
     assert_eq!(profile.loading_charge().minor_units(), 250);
     assert_eq!(profile.owner, "Owner A");
-    assert_eq!(
-        trial
-            .shop
-            .records(alm_core::Role::Owner)
-            .unwrap()
-            .reorder_default,
-        5
-    );
+    assert_eq!(trial.held_reorder_default(), 5);
     let details = alm_core::confirmation::BillImageDetails::default();
-    let party = crate::outputs::party(Some(profile), &details);
+    let party = crate::outputs::party(Some(&profile), &details);
     assert_eq!(
         (party.business, party.tagline, party.address, party.mobile),
         (
@@ -89,9 +83,10 @@ fn settings_port_every_html_card_and_profile_field() {
     assert!(html.contains("Cold drinks &amp; water"));
     let bad = Profile {
         loading: "-1".into(),
+        version: "1".into(),
         ..form
     };
-    assert!(trial.settings_profile(&bad, 10).is_err());
+    assert!(trial.settings_profile(&bad).is_err());
 
     trial
         .settings_preference(Preference::Theme(Theme::System))
@@ -102,12 +97,5 @@ fn settings_port_every_html_card_and_profile_field() {
     drop(trial);
     let reopened = Trial::open(&root.0, None).unwrap();
     assert_eq!(reopened.prefs.theme(), Theme::System);
-    assert_eq!(
-        reopened
-            .shop
-            .business_profile(alm_core::Role::Owner)
-            .unwrap()
-            .name,
-        "ALM Settings Shop"
-    );
+    assert_eq!(reopened.shop_profile().unwrap().name, "ALM Settings Shop");
 }

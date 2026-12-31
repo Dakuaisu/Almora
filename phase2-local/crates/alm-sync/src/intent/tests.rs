@@ -8,7 +8,7 @@ use alm_core::{
 
 use super::{
     CrateTerms, Intent, Outcome, ProductTerms, PurchaseLineTerms, PurchaseOrderTerms, SaleIntent,
-    SaleReceipt,
+    SaleReceipt, ShopDetailsTerms,
 };
 
 #[test]
@@ -958,6 +958,49 @@ fn a_purchase_order_edit_names_its_order_and_count_and_a_save_is_written_as_befo
         .unwrap()
         .retain(|key, _| key != "po" && key != "edits");
     assert_eq!(sent, saved);
+}
+
+/// The shop's details are written with every field, blank or not, and the version they were made
+/// from; text of any kind survives.
+#[test]
+fn shop_details_round_trip_with_their_version() {
+    let intent = Intent::SaveShopDetails(ShopDetailsTerms {
+        version: 3,
+        name: "Shiv & Sons = 100%".into(),
+        tagline: String::new(),
+        owner: "A B".into(),
+        mobile: "~".into(),
+        address: "Shop 7,\nशिव चौक".into(),
+        gstin: "09ZZZZZ9999Z1Z9".into(),
+        fssai: String::new(),
+        show_fssai: true,
+        show_gstin: false,
+        loading: Money::from_minor_units(150),
+        reorder: 7,
+    });
+    let text = intent.canonical();
+    assert_eq!(
+        text,
+        "shopdetails version=3 name=Shiv%20%26%20Sons%20%3D%20100%25 tagline= owner=A%20B mobile=%7E address=Shop%207%2C%0A%E0%A4%B6%E0%A4%BF%E0%A4%B5%20%E0%A4%9A%E0%A5%8C%E0%A4%95 gstin=09ZZZZZ9999Z1Z9 fssai= showfssai=1 showgstin=0 loading=150 reorder=7"
+    );
+    assert_eq!(Intent::parse(&text), Some(intent.clone()));
+    let (function, terms) = crate::wire::command(&intent);
+    assert_eq!(function, "save_shop_details");
+    assert_eq!(
+        terms,
+        serde_json::json!({"version": 3, "name": "Shiv & Sons = 100%", "tagline": "",
+            "owner": "A B", "mobile": "~", "address": "Shop 7,\nशिव चौक",
+            "gstin": "09ZZZZZ9999Z1Z9", "fssai": "", "show_fssai": true, "show_gstin": false,
+            "loading_minor": 150, "reorder_level": 7})
+    );
+    for bad in [
+        text.replace(" version=3", ""),
+        text.replace("showfssai=1", "showfssai=on"),
+        text.replace("reorder=7", "reorder=-7"),
+        text.replace("reorder=7", "reorder=07"),
+    ] {
+        assert_eq!(Intent::parse(&bad), None, "{bad}");
+    }
 }
 
 /// A part of a packet or a crate is written as entered, and sent as text: a whole quantity stays

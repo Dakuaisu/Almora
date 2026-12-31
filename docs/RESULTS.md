@@ -5571,3 +5571,13 @@ Rows 53, 76, 105 and 186: returns on bills and GST invoices, money given back, a
 - **By hand in Chrome,** Owner and Manager: a return of 2, paid out and on credit; 0 and a lone minus refused; the return edited to 1 and cancelled (stock 50, 52, 51, 50); ₹25.50 given back.
 - **Not tried by hand:** a GST return and a Cash Book correction (covered by tests); whether a tablet's keyboard offers a minus.
 - **Limit:** a device on an earlier version cannot read such a row until it is updated.
+
+## The shop's details come from the server (2026-12-31)
+
+Closes [OPEN-020](OPEN.md#open-020-the-shops-details-are-saved-on-each-device). The Owner's Business Profile, the default loading charge and the default reorder level are one save on the server, and every device gets them with its next pull. A Manager gets what is printed, not the proprietor's name, and no form. Theme, privacy, connection and the estimate's balance setting stay on the device.
+
+- **Gates:** format and clippy clean; 1,583 Rust tests passed, 0 failed, 236 ignored (they need a database); 112 page tests; 26 Chrome tests.
+- **Database:** migration `20270114000000_shop_details.sql`. All 45 pgTAP files on the hosted test project with it, rolled back: 1,513 checks passed and one failed, an older list of what a Manager's device receives, which now has the details too. It passed after the change.
+- **By hand in Chrome:** saved, opened again, printed on an Owner's and a Manager's bill; a loading charge below zero and an outdated form refused; a backup made.
+- **Until the first save on the server** a device prints the profile typed on it, and Settings says that it is not on the server yet.
+- **Limit:** the import of an old backup does not bring the shop's details; the Owner types them once.

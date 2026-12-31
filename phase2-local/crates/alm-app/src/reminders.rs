@@ -15,8 +15,8 @@ use crate::{AppState, Trial, refusal};
 impl Trial {
     /// The shop's name and tagline as the bill prints them (`DB.meta.name`, `DB.meta.tagline`).
     pub(crate) fn shop_header(&self) -> Result<(String, String), String> {
-        let role = self.require(alm_core::permissions::Capability::ShareBill)?;
-        let profile = self.shop.business_profile(role).map_err(refusal)?;
+        self.require(alm_core::permissions::Capability::ShareBill)?;
+        let profile = self.shop_profile()?;
         let [name, tagline, ..] = profile.header();
         Ok((name.to_owned(), tagline.to_owned()))
     }

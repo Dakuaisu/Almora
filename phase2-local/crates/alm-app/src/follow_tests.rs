@@ -17,7 +17,7 @@ use alm_core::{
 use alm_sync::delta::device_rows;
 use alm_sync::{
     AuthorityError, CrateTerms, Intent, Outcome, ProductTerms, PullSince, PurchaseLineTerms,
-    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority,
+    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority, ShopDetailsTerms,
 };
 use serde_json::{Value, json};
 
@@ -60,6 +60,7 @@ const KINDS: &[&str] = &[
     "delete cash day",
     "reorder level",
     "loading",
+    "shop details",
     "stock count",
     "backup restored",
     "import",
@@ -444,6 +445,16 @@ impl Shop {
             "loading" => Intent::SetLoadingDefault {
                 rate: rs(i64::try_from(self.number()).unwrap()),
             },
+            "shop details" => {
+                let number = self.number();
+                let profile = alm_core::synthetic_read_model::BusinessProfile {
+                    name: format!("Synthetic Shop {number}"),
+                    version: now.shop.as_ref()?.profile.version,
+                    ..Default::default()
+                };
+                let level = u32::try_from(number).unwrap();
+                Intent::SaveShopDetails(ShopDetailsTerms::new(&profile, level))
+            }
             "stock count" => {
                 let stock = self.pick(&now.stock)?;
                 let product = book.products.iter().find(|p| p.id == stock.product)?;

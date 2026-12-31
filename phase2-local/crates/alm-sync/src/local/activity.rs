@@ -199,6 +199,10 @@ fn entry(
             none(),
         ),
         (Intent::RecordRestore, _) => ("restore", "Backup file restored".into(), None, none()),
+        // The HTML keeps no entry of it. What was typed stays out of the log.
+        (Intent::SaveShopDetails(_), _) => {
+            ("shop-details", "Shop details saved".into(), None, none())
+        }
         (Intent::DeleteCrate { id }, _) => {
             let before = book(before)?;
             let template = before.crates.templates.iter().find(|t| t.id == *id)?;

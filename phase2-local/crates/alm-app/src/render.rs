@@ -227,7 +227,7 @@ impl Trial {
             }
             "ratelist" => {
                 let (today, role) = (self.today()?, self.role());
-                let profile = self.shop.business_profile(role).map_err(refusal)?;
+                let profile = self.shop_profile()?;
                 let [name, tagline, _, mobile] = profile.header();
                 let header = (name, tagline, mobile);
                 views::ratelist_screen(&self.posted, role, &mut self.rates, header, today)
@@ -239,15 +239,14 @@ impl Trial {
             },
             "settings" => {
                 let role = self.role();
-                let profile = alm_core::synthetic_read_model::BusinessProfile::default();
-                let reorder = match role {
-                    Role::Owner => self
-                        .held_stored()
-                        .snapshot
-                        .owner
-                        .as_ref()
-                        .map_or(5, |owner| owner.book.settings.reorder_default),
-                    Role::Manager => 0,
+                let profile = match role {
+                    Role::Owner => Some(views::ProfileForm {
+                        profile: self.shop_profile()?,
+                        version: self.shop_version(),
+                        unsent: self.shop_unsent()?,
+                        reorder_default: self.held_reorder_default(),
+                    }),
+                    Role::Manager => None,
                 };
                 let activity = match role {
                     Role::Owner => {
@@ -263,10 +262,6 @@ impl Trial {
                         rows
                     }
                     Role::Manager => Vec::new(),
-                };
-                let profile = match role {
-                    Role::Owner => self.shop.business_profile(role).map_err(refusal)?,
-                    Role::Manager => &profile,
                 };
                 let backup = if role == Role::Owner {
                     let restored = match &self.restored {
@@ -310,8 +305,7 @@ impl Trial {
                         .prefs
                         .present_money(Money::from_minor_units(0))
                         .is_none(),
-                    profile,
-                    reorder_default: reorder,
+                    profile: profile.as_ref(),
                     backup: &backup,
                     activity: &activity,
                     utc_offset_minutes: self.utc_offset_minutes,
@@ -391,7 +385,7 @@ impl Trial {
                 let role = self.require(alm_core::permissions::Capability::RateList)?;
                 let today = self.today()?;
                 // `rateListHTML`'s header: the saved name, tagline and mobile (L11507).
-                let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
+                let profile = self.shop_profile()?;
                 let [name, tagline, _, mobile] = profile.header();
                 let html = self
                     .posted
@@ -408,11 +402,7 @@ impl Trial {
             }
             "gst" if !self.owner => views::denied("GST invoice"),
             "gst" => {
-                let profile = self
-                    .shop
-                    .business_profile(Role::Owner)
-                    .map_err(refusal)?
-                    .clone();
+                let profile = self.shop_profile()?;
                 let seller = gst_print::Seller::of(&profile);
                 let invoice = self.gst_invoice(self.gst_view, &seller)?;
                 // printHTML's title: "GST-Invoice-" + fyStr(date) + "-" + no.

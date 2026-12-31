@@ -1459,10 +1459,11 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
         show_fssai: String::new(),
         show_gstin: "on".into(),
         reorder: reorder.into(),
+        version: "0".into(),
         ..Default::default()
     };
-    assert!(trial.settings_profile(&form("x"), 7).is_err());
-    trial.settings_profile(&form("9"), 7).unwrap();
+    assert!(trial.settings_profile(&form("x")).is_err());
+    trial.settings_profile(&form("9")).unwrap();
     trial
         .settings_preference(Preference::Theme(Theme::Dark))
         .unwrap();
@@ -1474,17 +1475,14 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
         .unwrap();
     let rows = trial.authority.open_reorder_planner(Role::Owner).unwrap();
     assert!(rows.is_empty());
-    let profile = trial.shop.business_profile(Role::Owner).unwrap().clone();
+    let profile = trial.shop_profile().unwrap();
     assert_eq!(
-        (
-            profile.gstin.as_str(),
-            profile.version,
-            profile.device.as_str()
-        ),
-        ("09ABCDE1234F1Z5", 1, "this-device")
+        (profile.gstin.as_str(), profile.version),
+        ("09ABCDE1234F1Z5", 1)
     );
     assert_eq!(profile.estimate_lines(), ["GSTIN: 09ABCDE1234F1Z5"]);
-    let backup = String::from_utf8(trial.shop.backup(Role::Owner).unwrap()).unwrap();
+    let name = trial.backup_create().unwrap();
+    let backup = std::fs::read_to_string(trial.backup_dir().join(name)).unwrap();
     assert!(backup.contains("09ABCDE1234F1Z5") && backup.contains("\"reorder_default\":9"));
     assert!(!backup.contains("dark") && !backup.contains("latest"));
     drop(trial);
@@ -1511,7 +1509,7 @@ fn settings_split_device_local_preferences_from_the_shared_archive_profile() {
         assert!(!html.contains(owner_control));
     }
     assert!(!html.contains("09ABCDE1234F1Z5"));
-    assert!(trial.settings_profile(&form("9"), 8).is_err());
+    assert!(trial.settings_profile(&form("9")).is_err());
 }
 
 #[test]

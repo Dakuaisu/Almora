@@ -169,7 +169,8 @@ pub(crate) struct Trial {
     pub(crate) outputs: std::path::PathBuf,
     /// Device-local presentation preferences (one file per key).
     pub(crate) prefs: alm_store::preferences::Preferences,
-    /// The shop archive holding shared settings (business profile, default reorder level).
+    /// The settings file from before the server kept the shop's details, still what a restored
+    /// backup writes: used until an Owner saves them on the server.
     pub(crate) shop: alm_store::synthetic_read_model::Store,
     pub(crate) device_root: std::path::PathBuf,
     pub(crate) rehearsal: Option<crate::shop_day::Run>,

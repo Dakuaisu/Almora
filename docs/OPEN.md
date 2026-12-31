@@ -305,6 +305,6 @@ In a few forms a second tap sent a second request. Cash Book could store a secon
 Devices hold a newer state than a restored server. A device takes a full copy when the server's number is behind its own. If new work has brought the server past that number before the device asks, it is not noticed, and the device could show rows that no longer exist. The restore must therefore raise the server's revision above every device's and clear the change history.
 
 ## OPEN-020 The shop's details are saved on each device
-- Status: OPEN. **Needed before real use.** Known before; it shows since `a555484` (2026-12-29), when the synthetic shop's name stopped being printed.
+- Status: CLOSED 2026-12-31: the Owner saves them on the server and every device prints them ([result](RESULTS.md#the-shops-details-come-from-the-server-2026-12-31)). Known before; it shows since `a555484` (2026-12-29), when the synthetic shop's name stopped being printed.
 
 Name, address, mobile, GSTIN and FSSAI are typed in Settings and stay on that device. A new device prints and sends bills without them, and a Manager cannot open Settings to fill them in. They must be saved on the server by the Owner and reach every device. Until then, each device needs the Owner to type them in.

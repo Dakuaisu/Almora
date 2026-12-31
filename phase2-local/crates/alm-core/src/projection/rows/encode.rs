@@ -2,8 +2,8 @@
 use serde_json::{Value, json};
 
 use super::super::{ProjectionSnapshot, book};
-use crate::Money;
 use crate::confirmation::PaymentMode;
+use crate::{Money, Role};
 
 fn m(value: Money) -> i64 {
     value.minor_units()
@@ -106,6 +106,13 @@ pub fn encode_rows(s: &ProjectionSnapshot) -> Value {
             "book": book::manager_json(&book::to_json(&manager.book)),
             "loading": m(manager.loading),
         });
+    }
+    if let Some(shop) = &s.shop {
+        let role = match s.owner {
+            Some(_) => Role::Owner,
+            None => Role::Manager,
+        };
+        rows["shop"] = shop.to_json(role);
     }
     rows
 }

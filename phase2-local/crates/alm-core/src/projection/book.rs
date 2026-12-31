@@ -342,7 +342,7 @@ pub struct ActivityRow {
     pub account: String,
     /// `bill-save`, `bill-edit`, `bill-cancel`, `bill-restore`, `payment`, `grn`, `adjust`,
     /// `prod-delete`, `crate-save`, `crate-edit`, `crate-delete`, `gst-save`, `gst-edit`,
-    /// `gst-cancel`, `gst-delete`, `cash-day` or `restore`.
+    /// `gst-cancel`, `gst-delete`, `cash-day`, `restore` or `shop-details`.
     pub kind: String,
     pub subject: String,
     pub amount: Option<Money>,

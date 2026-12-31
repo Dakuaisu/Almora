@@ -1303,45 +1303,38 @@ fn settings_profile_does_not_overwrite_reorder_changed_on_another_device() {
     let state = Mutex::new(trial);
     commands::sync_pull(cmd(&state, "sync_pull"), "settings".into()).unwrap();
 
-    // Save Profile with tagline edited, reorder untouched ("5" == reorder_was "5").
+    // Save Profile with the tagline edited, on the form drawn while the level was 5.
     let mut t = state.lock().unwrap();
-    let form: crate::settings::Profile = serde_json::from_value(json!({
-        "name": "Shop",
-        "tagline": "New tagline",
-        "owner": "Owner",
-        "mobile": "9000000001",
-        "address": "Road",
-        "loading": "0",
-        "loading_was": "0",
-        "gstin": "",
-        "fssai": "",
-        "reorder": "5",
-        "reorder_was": "5"
-    }))
-    .unwrap();
-    t.settings_profile(&form, 100).unwrap();
+    let form = |reorder: &str, version: &str| -> crate::settings::Profile {
+        serde_json::from_value(json!({
+            "name": "Shop",
+            "tagline": "New tagline",
+            "owner": "Owner",
+            "mobile": "9000000001",
+            "address": "Road",
+            "loading": "0",
+            "gstin": "",
+            "fssai": "",
+            "reorder": reorder,
+            "version": version
+        }))
+        .unwrap()
+    };
+    let error = t.settings_profile(&form("5", "0")).unwrap_err();
+    assert!(
+        error.contains("changed after this form was opened"),
+        "{error}"
+    );
     assert_eq!(
         t.reorder_default().unwrap(),
         9,
         "untouched reorder must not overwrite 9 back to 5"
     );
 
-    // Changing reorder explicitly ("7" != "5") updates the authority.
-    let changed: crate::settings::Profile = serde_json::from_value(json!({
-        "name": "Shop",
-        "tagline": "New tagline",
-        "owner": "Owner",
-        "mobile": "9000000001",
-        "address": "Road",
-        "loading": "0",
-        "loading_was": "0",
-        "gstin": "",
-        "fssai": "",
-        "reorder": "7",
-        "reorder_was": "5"
-    }))
-    .unwrap();
-    t.settings_profile(&changed, 101).unwrap();
+    // The form opened again starts from 9, and a level changed there is saved.
+    let html = t.draw("settings").unwrap();
+    assert!(html.contains(r#"name="version" value="1""#) && html.contains(r#"value="9""#));
+    t.settings_profile(&form("7", "1")).unwrap();
     assert_eq!(t.reorder_default().unwrap(), 7);
 }
 
@@ -2068,29 +2061,22 @@ fn loading_charge_the_server_did_not_take_is_not_kept_as_saved() {
     let rest = StubRest::start();
     let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
     trial.rest = Some(RestAuthority::new(&rest.url, "synthetic"));
-    assert!(
-        trial
-            .draw("settings")
-            .unwrap()
-            .contains(r#"name="loading_was" value="0""#)
-    );
+    const NONE: &str = r#"name="loading" inputmode="decimal" value="0""#;
+    assert!(trial.draw("settings").unwrap().contains(NONE));
     let form = serde_json::from_value::<crate::settings::Profile>(json!({
         "name": "Shop", "tagline": "", "owner": "", "mobile": "", "address": "",
-        "loading": "5", "loading_was": "0", "gstin": "", "fssai": "",
-        "reorder": "5", "reorder_was": "5"
+        "loading": "5", "gstin": "", "fssai": "", "reorder": "5", "version": "0"
     }))
     .unwrap();
     // The server refuses the token and a renewal is running: "press again in a moment".
     renewal_running(&mut trial);
     rest.queue_reply("401 Unauthorized", EXPIRED.into());
-    trial.settings_profile(&form, 100).unwrap_err();
+    trial.settings_profile(&form).unwrap_err();
     trial.clear_renewal(1);
-    // Settings opened again still shows 0 as the saved charge so Save sends 5 next time.
+    // Settings opened again still shows what the server has.
     let html = trial.draw("settings").unwrap();
-    assert!(
-        html.contains(r#"name="loading_was" value="0""#),
-        "the server still has 0"
-    );
+    assert!(html.contains(NONE), "the server still has 0");
+    assert!(html.contains(r#"name="version" value="0""#));
 }
 
 #[test]
@@ -3363,8 +3349,67 @@ fn a_failed_check_leaves_no_words_about_saving_on_the_next_page() {
     assert!(!page.contains("nothing was saved"), "nobody pressed Save");
 }
 
+/// The details this device pulled print on while the server is away, Save Profile is refused in
+/// words with the form left as it is, and a session end takes them off the device.
+#[test]
+fn the_shops_details_stay_without_a_connection_and_go_with_the_session() {
+    fn holding(dir: &std::path::Path, text: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                holding(&path, text)
+            } else {
+                String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(text)
+            }
+        })
+    }
+    let root = Root::new("sync-shop-details");
+    let auth = StubAuth::start("owner");
+    let rest = StubRest::start();
+    let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
+    let mut server = alm_sync::LocalAuthority::new(
+        trial.authority.fixture().clone(),
+        trial.authority.directory().clone(),
+    );
+    let details = alm_core::synthetic_read_model::BusinessProfile {
+        name: "Pulled Synthetic Drinks".into(),
+        ..Default::default()
+    };
+    server
+        .submit(
+            Role::Owner,
+            &RequestId::new("sync-shop-details").unwrap(),
+            &Intent::SaveShopDetails(alm_sync::ShopDetailsTerms::new(&details, 5)),
+        )
+        .unwrap();
+    let pulled = server.pull(Role::Owner, None).unwrap();
+    trial.replace_with_pulled_snapshot(&pulled).unwrap();
+
+    let token = trial.session.as_ref().unwrap().current_access_token();
+    trial.rest =
+        Some(RestAuthority::new(&closed_url(), "synthetic").with_token(Role::Owner, token));
+    trial.refresh().unwrap();
+    assert_eq!(trial.shop_header().unwrap().0, "Pulled Synthetic Drinks");
+    let page = trial.draw("settings").unwrap();
+    assert!(page.contains(r#"value="Pulled Synthetic Drinks""#));
+    let state = Mutex::new(trial);
+    let refused = crate::settings::settings_profile(
+        cmd(&state, "settings_profile"),
+        crate::shop_details_tests::form("1"),
+    );
+    // An error leaves the page, and with it the form, as it is.
+    assert_eq!(refused, Err(crate::device::NOT_SENT_MSG.into()));
+    let mut trial = state.into_inner().unwrap();
+    assert_eq!(trial.shop_header().unwrap().0, "Pulled Synthetic Drinks");
+    assert!(trial.outbox.unresolved().unwrap().is_empty());
+
+    assert!(holding(&root.0, "Pulled Synthetic Drinks"));
+    trial.rest_logout().unwrap();
+    assert!(!holding(&root.0, "Pulled Synthetic Drinks"));
+}
+
 /// Records the first command it gets and is gone afterwards, as when the connection drops
-/// between two requests of one press.
+/// right after a save.
 fn gone_after_one_command() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3381,7 +3426,7 @@ fn gone_after_one_command() -> (String, Arc<Mutex<Vec<String>>>) {
 }
 
 #[test]
-fn half_a_press_that_was_saved_is_not_called_nothing() {
+fn save_profile_is_one_request_so_no_half_of_it_is_saved() {
     let root = Root::new("proof-half-saved");
     let auth = StubAuth::start("owner");
     let rest = StubRest::start();
@@ -3396,15 +3441,16 @@ fn half_a_press_that_was_saved_is_not_called_nothing() {
     trial.rest = Some(RestAuthority::new(&url, "synthetic").with_token(Role::Owner, &token));
     let form: crate::settings::Profile = serde_json::from_value(json!({
         "name": "Shop", "tagline": "", "owner": "", "mobile": "", "address": "",
-        "loading": "2", "loading_was": "0", "gstin": "", "fssai": "",
-        "reorder": "9", "reorder_was": "5"
+        "loading": "2", "gstin": "", "fssai": "", "reorder": "9", "version": "0"
     }))
     .unwrap();
-    let error = trial.settings_profile(&form, 100).unwrap_err();
-    assert_eq!(seen.lock().unwrap().len(), 1, "the reorder level was saved");
-    assert!(
-        !error.contains("nothing was saved"),
-        "one of the two was: {error}"
+    trial.settings_profile(&form).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "the whole form is one request: {seen:?}");
+    assert!(seen[0].contains("/rpc/save_shop_details"), "{seen:?}");
+    assert_eq!(
+        trial.message, "Profile saved ✓",
+        "also with the server gone after it"
     );
 }
 
@@ -4135,12 +4181,11 @@ fn a_default_that_may_be_saved_is_not_called_unsaved_when_the_connection_goes() 
     let rest = StubRest::start();
     let (mut trial, _store) = seed_rest_session(&root.0, &auth.url, &rest.url);
     let mut form: crate::settings::Profile = serde_json::from_value(json!({
-        "name": "Shop", "loading": "2", "loading_was": "0", "gstin": "", "fssai": "",
-        "reorder": "5", "reorder_was": "5"
+        "name": "Shop", "loading": "2", "gstin": "", "fssai": "", "reorder": "5", "version": "0"
     }))
     .unwrap();
     // The stub answers 503: the default may have been saved.
-    trial.settings_profile(&form, 100).unwrap_err();
+    trial.settings_profile(&form).unwrap_err();
     // Pressed again once the token has run out, with nothing listening.
     let closed = closed_url();
     trial.session = Some(alm_sync::GoTrueSession::from_stored(
@@ -4153,12 +4198,12 @@ fn a_default_that_may_be_saved_is_not_called_unsaved_when_the_connection_goes() 
     ));
     trial.rest = Some(RestAuthority::new(&closed, "synthetic"));
     assert_eq!(
-        trial.settings_profile(&form, 200),
+        trial.settings_profile(&form),
         Err(crate::device::RETRY_NOT_SENT_MSG.into())
     );
     form.loading = "3".into();
     assert_eq!(
-        trial.settings_profile(&form, 300),
+        trial.settings_profile(&form),
         Err(crate::device::NOT_SENT_MSG.into()),
         "₹3 was never sent"
     );

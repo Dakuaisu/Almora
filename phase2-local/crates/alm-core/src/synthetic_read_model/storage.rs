@@ -315,15 +315,16 @@ impl ReadModel {
         })?)
     }
 
-    /// Backup bytes of this archive with the live records and standalone GST ledger swapped in.
-    /// Profile, scope, GST history and purchase orders are kept; the result is validated as a
-    /// restore would validate it.
+    /// Backup bytes of this archive with the shop's details, the live records and standalone GST
+    /// ledger swapped in. Scope, GST history and purchase orders are kept; the result is
+    /// validated as a restore would validate it.
     ///
     /// # Errors
     /// Denies Managers and rejects records the archive would not reopen.
     pub fn backup_with(
         &self,
         role: Role,
+        profile: BusinessProfile,
         records: Records,
         ledger: Option<crate::confirmation::GstBillLedger>,
         orders: Option<Vec<ArchivedPurchaseOrder>>,
@@ -339,7 +340,7 @@ impl ReadModel {
         let archive = Archive {
             version: 1,
             records,
-            profile: self.profile.clone(),
+            profile,
             scope: self.scope.clone(),
             gst: self.gst.clone(),
             purchase_orders: orders.or_else(|| self.purchase_orders.clone()),
@@ -373,7 +374,7 @@ mod backup_with_tests {
     use crate::synthetic_read_model::BusinessProfile;
 
     #[test]
-    fn backup_with_swaps_live_records_keeps_the_profile_and_validates() {
+    fn backup_with_swaps_live_records_and_the_shops_details_and_validates() {
         let f = fixture().unwrap();
         let mut model = ReadModel::create(
             Role::Owner,
@@ -388,28 +389,35 @@ mod backup_with_tests {
         model
             .save_business_profile(Role::Owner, &profile, 5, "device-a", |_| Ok(()))
             .unwrap();
+        let live = BusinessProfile {
+            gstin: "27AAAPL1234C1ZV".into(),
+            version: 4,
+            ..BusinessProfile::default()
+        };
         let mut records = f.archive_records(Role::Owner, &directory()).unwrap();
         records.reorder_default = 11;
         let bytes = model
-            .backup_with(Role::Owner, records.clone(), None, None)
+            .backup_with(Role::Owner, live.clone(), records.clone(), None, None)
             .unwrap();
         let restored = ReadModel::restore(Role::Owner, &bytes, |_| Ok(())).unwrap();
         assert_eq!(restored.records(Role::Owner).unwrap(), &records);
-        assert_eq!(
-            restored.business_profile(Role::Owner).unwrap().gstin,
-            "09ABCDE1234F1Z5"
-        );
-        assert_eq!(restored.business_profile(Role::Owner).unwrap().version, 1);
+        assert_eq!(restored.business_profile(Role::Owner).unwrap(), &live);
         let clash = GstBillLedger {
             bills: vec![],
             deleted: vec![GstBillId(1), GstBillId(1)],
         };
         assert!(matches!(
-            model.backup_with(Role::Owner, records.clone(), Some(clash), None),
+            model.backup_with(
+                Role::Owner,
+                live.clone(),
+                records.clone(),
+                Some(clash),
+                None
+            ),
             Err(Error::InvalidArchive)
         ));
         assert!(matches!(
-            model.backup_with(Role::Manager, records, None, None),
+            model.backup_with(Role::Manager, live, records, None, None),
             Err(Error::AccessDenied)
         ));
     }

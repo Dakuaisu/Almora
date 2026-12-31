@@ -418,9 +418,10 @@ fn new_bill_applies_the_default_loading_charge_through_review_posting_and_restar
     let profile = crate::settings::Profile {
         name: "ALM".into(),
         loading: "1.50".into(),
+        version: "0".into(),
         ..Default::default()
     };
-    trial.settings_profile(&profile, 1).unwrap();
+    trial.settings_profile(&profile).unwrap();
     trial.current = None;
     let html = trial.render("bill").unwrap();
     assert!(
@@ -733,34 +734,21 @@ fn the_crate_picker_lists_every_product_including_new_ones() {
 fn the_default_reorder_level_goes_through_the_authority_and_survives_a_restart() {
     let root = Root::new("reorder-default");
     let mut trial = Trial::open(&root.0, Some(day())).unwrap();
-    let form = crate::settings::Profile {
+    let form = |version: &str| crate::settings::Profile {
         name: "ALM".into(),
         reorder: "9".into(),
+        version: version.into(),
         ..Default::default()
     };
-    trial.settings_profile(&form, 1).unwrap();
-    assert!(
-        trial
-            .outbox
-            .entries()
-            .unwrap()
-            .iter()
-            .any(|e| e.intent == "reorderdefault level=9" && e.status == OutboxStatus::Confirmed)
-    );
-    // Saving again with the same level sends no reorder level (DEC-034: the shop's loading
-    // charge goes with every save, for a Manager's New Bill).
-    let reorder_sent = |trial: &Trial| {
-        trial
-            .outbox
-            .entries()
-            .unwrap()
-            .iter()
-            .filter(|e| e.intent.starts_with("reorderdefault"))
-            .count()
-    };
-    let sent = reorder_sent(&trial);
-    trial.settings_profile(&form, 2).unwrap();
-    assert_eq!(reorder_sent(&trial), sent);
+    // The level goes with the form's other fields, as one request for each save.
+    for (sent, version) in ["0", "1"].into_iter().enumerate() {
+        trial.settings_profile(&form(version)).unwrap();
+        let entries = trial.outbox.entries().unwrap();
+        assert_eq!(entries.len(), sent + 1);
+        let last = entries.last().unwrap();
+        assert!(last.intent.starts_with("shopdetails ") && last.intent.ends_with(" reorder=9"));
+        assert_eq!(last.status, OutboxStatus::Confirmed);
+    }
     let id = trial.posted.next_product_id(Role::Owner).unwrap();
     trial.products.form = Some(trial.posted.begin_product_entry(Role::Owner, id).unwrap());
     trial

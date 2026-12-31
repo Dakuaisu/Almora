@@ -5,7 +5,7 @@ use super::book::BookFormatError;
 use super::{
     ProjectedCashDay, ProjectedCrate, ProjectedCustomer, ProjectedCustomerName, ProjectedGodownRow,
     ProjectedGstBill, ProjectedProduct, ProjectedProductTerms, ProjectedReceipt, ProjectedSale,
-    ProjectedStock, ProjectedSupplier, ProjectionSnapshot,
+    ProjectedStock, ProjectedSupplier, ProjectionSnapshot, ShopDetails,
 };
 use crate::confirmation::manual_cashbook::CashBookAmounts;
 use crate::{BillDate, Money, Quantity, Role};
@@ -115,6 +115,7 @@ pub fn decode_rows(d: &Value, role: Role) -> Result<ProjectionSnapshot, BookForm
                 })
             })
             .collect::<Result<_, BookFormatError>>()?,
+        shop: ShopDetails::from_json(&d["shop"], role),
         ..ProjectionSnapshot::default()
     };
     if role != Role::Owner {

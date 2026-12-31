@@ -52,12 +52,7 @@ impl Trial {
             .bill_preview(role, id, alm_core::confirmation::BalanceMode::AsOnBillDate)
             .map_err(refusal)?
             .invoice;
-        let details = BillImageDetails::default();
-        let shop = party(
-            Some(self.shop.business_profile(role).map_err(refusal)?),
-            &details,
-        )
-        .business;
+        let (shop, _) = self.shop_header()?;
         let title = format!("Estimate #{invoice}");
         Ok((title.clone(), format!("{shop} — {title}")))
     }
@@ -118,10 +113,8 @@ impl Trial {
         self.posted
             .bill_image_extras(role, id, &mut details)
             .map_err(refusal)?;
-        let party = party(
-            Some(self.shop.business_profile(role).map_err(refusal)?),
-            &details,
-        );
+        let shop = self.shop_profile()?;
+        let party = party(Some(&shop), &details);
         Ok((bill.invoice, draw(request, &party, details.loading_rate)?))
     }
 
@@ -185,10 +178,8 @@ impl Trial {
         self.posted
             .bill_image_extras(role, id, &mut details)
             .map_err(refusal)?;
-        let party = party(
-            Some(self.shop.business_profile(role).map_err(refusal)?),
-            &details,
-        );
+        let shop = self.shop_profile()?;
+        let party = party(Some(&shop), &details);
         let text = self
             .posted
             .bill_whatsapp_text(request, &party, details.loading_rate)
@@ -214,8 +205,8 @@ impl Trial {
         &self,
         id: alm_core::confirmation::GstBillId,
     ) -> Result<String, String> {
-        let role = self.require_owner()?;
-        let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
+        self.require_owner()?;
+        let profile = self.shop_profile()?;
         let seller = crate::gst_print::Seller::of(&profile);
         let invoice = self.gst_invoice(id, &seller)?;
         crate::gst_print::invoice_html(&invoice, &seller, self.gst_contact(&invoice).as_ref())

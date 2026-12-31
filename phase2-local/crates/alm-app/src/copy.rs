@@ -31,7 +31,7 @@ impl Trial {
     pub(crate) fn rate_copy_text(&mut self) -> Result<String, String> {
         let role = self.require(alm_core::permissions::Capability::RateList)?;
         let today: BillDate = self.today()?;
-        let profile = self.shop.business_profile(role).map_err(refusal)?.clone();
+        let profile = self.shop_profile()?;
         let [name, ..] = profile.header();
         self.posted
             .rate_list_text(role, &mut self.rates, name, today)
@@ -182,7 +182,7 @@ pub fn rate_whatsapp_url(state: State<'_, AppState>) -> Result<String, String> {
     let role = trial.require(alm_core::permissions::Capability::RateList)?;
     let today = trial.today()?;
     let trial = &mut *trial;
-    let profile = trial.shop.business_profile(role).map_err(refusal)?.clone();
+    let profile = trial.shop_profile()?;
     let [name, ..] = profile.header();
     trial
         .posted

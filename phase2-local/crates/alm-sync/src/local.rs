@@ -42,6 +42,8 @@ struct State {
     cashbook: ManualCashBook,
     /// GST bill key → allocated number.
     gst: BTreeMap<String, u64>,
+    /// The shop's details; their loading charge is the fixture's.
+    shop: alm_core::projection::ShopDetails,
     /// The activity log, in recording order.
     activity: Vec<alm_core::projection::book::ActivityRow>,
     /// Legacy imports: manifests and placed records.
@@ -115,6 +117,7 @@ impl LocalAuthority {
                 fixture,
                 cashbook: ManualCashBook::default(),
                 gst: BTreeMap::new(),
+                shop: alm_core::projection::ShopDetails::default(),
                 activity: Vec::new(),
                 legacy: alm_core::legacy::import::LegacyImports::default(),
                 legacy_sources: BTreeMap::new(),

@@ -189,6 +189,21 @@ pub(super) fn encode(intent: &Intent) -> Option<String> {
         Intent::DeleteCrate { id } => format!("cratedel id={id}"),
         Intent::SetReorderDefault { level } => format!("reorderdefault level={level}"),
         Intent::SetLoadingDefault { rate } => format!("loadingdefault rate={}", money(*rate)),
+        Intent::SaveShopDetails(d) => format!(
+            "shopdetails version={} name={} tagline={} owner={} mobile={} address={} gstin={} fssai={} showfssai={} showgstin={} loading={} reorder={}",
+            d.version,
+            escape(&d.name),
+            escape(&d.tagline),
+            escape(&d.owner),
+            escape(&d.mobile),
+            escape(&d.address),
+            escape(&d.gstin),
+            escape(&d.fssai),
+            u8::from(d.show_fssai),
+            u8::from(d.show_gstin),
+            money(d.loading),
+            d.reorder
+        ),
         Intent::RecordRestore => "restorelog".into(),
         Intent::ImportLegacy(plan) => format!("legacyimport plan={}", escape(&plan.to_json())),
         Intent::ResolveLegacyQuarantine(d) => format!(

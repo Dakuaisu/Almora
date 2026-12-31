@@ -17,7 +17,7 @@ use alm_core::{
 };
 use alm_sync::{
     AuthorityError, CrateTerms, Intent, Outcome, ProductTerms, PurchaseLineTerms,
-    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority, gst_bill_key,
+    PurchaseOrderTerms, RequestId, SaleIntent, SalesAuthority, ShopDetailsTerms, gst_bill_key,
 };
 
 pub mod returns;
@@ -3336,6 +3336,110 @@ pub fn set_reorder_default<A: SalesAuthority>(a: &mut A) {
     );
 }
 
+/// The shop's details, saved whole by the Owner from the version held. Every device pulls them;
+/// a Manager what is printed. The commands that save one of the form's figures alone make a form
+/// opened before them outdated.
+pub fn save_shop_details<A: SalesAuthority>(a: &mut A) {
+    let form = |version: u64| ShopDetailsTerms {
+        version,
+        name: " Conformance Drinks".into(),
+        tagline: "Chilled".into(),
+        owner: "Conformance Proprietor".into(),
+        mobile: "9000000002".into(),
+        address: "Shop 7\nSynthetic Chowk".into(),
+        gstin: " 09ZZZZZ9999Z1Z9\u{a0}".into(),
+        fssai: "12345678901234".into(),
+        show_fssai: false,
+        show_gstin: true,
+        loading: money(150),
+        reorder: 12,
+    };
+    let held = |a: &A| state(a).1.shop.expect("the shop's details");
+    let start = held(a);
+    assert!(!start.saved && start.profile.header() == [""; 4]);
+    let version = start.profile.version;
+    let good = Intent::SaveShopDetails(form(version));
+    exercise(
+        a,
+        "shop",
+        &good,
+        &Intent::SaveShopDetails(ShopDetailsTerms {
+            tagline: "Warm".into(),
+            ..form(version)
+        }),
+        Some(&Intent::SaveShopDetails(form(version + 1))),
+        Some(&Intent::SaveShopDetails(ShopDetailsTerms {
+            loading: money(-1),
+            ..form(version)
+        })),
+        |s| {
+            let shop = s.shop.as_ref().unwrap();
+            shop.saved
+                && shop.profile.name == " Conformance Drinks"
+                && shop.profile.gstin == "09ZZZZZ9999Z1Z9"
+                && shop.profile.loading_charge() == money(150)
+                && s.owner.as_ref().unwrap().book.settings.reorder_default == 12
+        },
+    );
+    assert_eq!(
+        a.submit(Role::Owner, &req("shop", "again"), &good),
+        Err(AuthorityError::StaleReview),
+        "the form that was saved is outdated"
+    );
+    assert!(matches!(
+        a.submit(
+            Role::Owner,
+            &req("shop", "level"),
+            &Intent::SaveShopDetails(ShopDetailsTerms {
+                reorder: 2_147_483_648,
+                ..form(version + 1)
+            })
+        ),
+        Err(AuthorityError::Rejected(_))
+    ));
+
+    let manager = a.pull(Role::Manager, None).unwrap().snapshot.unwrap();
+    let (own, sent) = (held(a), manager.shop.unwrap());
+    assert_eq!(own.profile.owner, "Conformance Proprietor");
+    assert_eq!(sent, own.clone().for_role(Role::Manager));
+    assert_eq!(sent.profile.header(), own.profile.header());
+    assert_eq!(sent.profile.owner, "", "printed nowhere, so not sent");
+    assert_eq!(manager.manager.unwrap().loading, money(150));
+
+    for (tag, intent) in [
+        ("loading", Intent::SetLoadingDefault { rate: money(200) }),
+        ("reorder", Intent::SetReorderDefault { level: 7 }),
+    ] {
+        let before = held(a).profile.version;
+        setup(a, "shop", tag, &intent);
+        assert_eq!(
+            a.submit(
+                Role::Owner,
+                &req("shop", &format!("before-{tag}")),
+                &Intent::SaveShopDetails(form(before))
+            ),
+            Err(AuthorityError::StaleReview),
+            "{tag}"
+        );
+    }
+    let (_, s) = state(a);
+    let shop = s.shop.unwrap().profile;
+    assert_eq!(
+        (shop.loading_charge(), shop.name.as_str()),
+        (money(200), " Conformance Drinks")
+    );
+    let book = s.owner.unwrap().book;
+    assert_eq!(book.settings.reorder_default, 7);
+    let logged: Vec<_> = book
+        .activity
+        .iter()
+        .filter(|row| row.kind == "shop-details")
+        .collect();
+    assert_eq!(logged.len(), 1, "the save alone");
+    assert_eq!(logged[0].message(), "Shop details saved");
+    assert_eq!((logged[0].amount, logged[0].detail.as_str()), (None, ""));
+}
+
 pub fn delete_crate<A: SalesAuthority>(a: &mut A) {
     let w = world(a);
     let id = created(setup(
@@ -4844,7 +4948,7 @@ macro_rules! conformance_tests {
             record_receipt, receipt_note, edit_customer, delete_customer, save_cash_day, cash_day_notes,
             delete_cash_day, add_product, edit_product, product_tax_and_costs, rename_product_godown, delete_product, add_supplier, supplier_contacts,
             set_supplier_prices, save_purchase_order, edit_purchase_order, delete_purchase_order, receive_purchase_order, lot_sources,
-            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, record_restore, import_legacy_schema3, save_opening, save_godown, delete_godown,
+            close_purchase_order, save_crate, sell_crate, sell_piece_crate, edit_crate_sale, cancel_crate_sale, mixed_sale_lifecycle, crate_only_bill, one_off_crate_bill, walk_in_sale_lifecycle, payment_on_a_bill, loose_pieces_and_typed_rates, delete_crate, set_reorder_default, save_shop_details, record_restore, import_legacy_schema3, save_opening, save_godown, delete_godown,
             count_stock, count_stock_exact_review, allocate_gst_number, save_gst_bill, gst_bill_with_paise, cancel_gst_bill, delete_gst_bill,
             import_gst_bill, manager_pull, lookup, two_devices, two_devices_first_draft,
             selling_more_than_stock, part_purchase_orders, part_packet_over_two_lots, part_crates, part_godown, part_gst

@@ -10,7 +10,9 @@ use crate::{BillDate, DraftCustomer, Money, Quantity, Role};
 
 pub mod book;
 pub mod rows;
+mod shop;
 pub mod stored;
+pub use shop::{ShopDetails, ShopDetailsError};
 pub use stored::StoredRows;
 
 /// A posted bill as the Sales screen lists it.
@@ -226,6 +228,9 @@ pub struct ProjectionSnapshot {
     pub gst_bills: Vec<ProjectedGstBill>,
     pub owner: Option<OwnerValues>,
     pub manager: Option<ManagerValues>,
+    /// The shop's details, kept by the authority beside the core state; `None` in rows from
+    /// before it kept them.
+    pub shop: Option<ShopDetails>,
 }
 
 /// What the device applies in one transaction: the checkpoint reached and, when anything
