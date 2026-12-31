@@ -698,6 +698,24 @@ test("file_pick shows the desktop answer, and on Android the bridge copies befor
   assert.equal(closed.calls.length, before + 1, "a closed dialog sends nothing more");
 });
 
+test("a button that names its own dialog command shows its answer, and a closed one changes nothing", async () => {
+  const click = (h) => {
+    const dataset = { action: "file_pick", command: "folder_choose" };
+    return h.ids.app.listeners.click({
+      target: { closest: (s) => (s.includes("data-fill") ? null : { tagName: "BUTTON", dataset }) },
+    });
+  };
+  for (const [answer, shown] of [["<p>folder set</p>", "<p>folder set</p>"], ["", undefined]]) {
+    const h = harness({ folder_choose: answer });
+    await tick(5);
+    const before = [h.calls.length, h.view.innerHTML];
+    await click(h);
+    assert.equal(h.calls.length, before[0] + 1);
+    assert.equal(h.calls.at(-1).command, "folder_choose");
+    assert.equal(h.view.innerHTML, shown ?? before[1]);
+  }
+});
+
 for (const { field, name, live, search, refresh, input = false, close = false } of [
   { field: "GST quantity", name: "qty_0", live: "gst_live", refresh: true },
   { field: "GST quantity", name: "qty_0", live: "gst_live", refresh: true, input: true },

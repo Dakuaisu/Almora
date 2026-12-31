@@ -455,7 +455,7 @@ Supersedes the "Manager stays provisional-only" rule used in local development a
 
 ## DEC-046 An automatic full backup on the computer
 - Decided by: owner (2026-12-31: "I want automatic full backup on local"). It replaces "Connect Backup Folder" in the list of removed controls in [DEC-038](#dec-038-screen-departures-from-the-html-open-013). The lines marked "default" were added by the reviewer and are open to the owner's change.
-- Status: OWNER DECISION, not built yet
+- Status: OWNER DECISION. The folder backup is built ([result](RESULTS.md#an-automatic-full-backup-on-the-computer-2026-12-31)); filling an empty server from a file is not.
 
 - **Default, where:** the Owner chooses a folder once, on Windows or macOS, as in the HTML (L853-945). A folder on a synced drive or a USB disk also survives the loss of the computer. A tablet has no such folder in the first version; the Owner shares a backup from it as today.
 - **Default, when:** after changes have reached the device, one current file is written again, and one dated file each day; the last 30 dated files are kept. The app must be open with the Owner signed in. Settings shows when the last one was written, and a failure is said, not hidden.

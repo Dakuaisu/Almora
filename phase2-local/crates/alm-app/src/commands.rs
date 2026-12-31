@@ -45,6 +45,9 @@ pub fn sync_pull(
                 let trial = state.relock()?;
                 reply.subtitle = (!trial.offline_locked()).then(|| trial.bill_subtitle());
             }
+            if reply.toast.is_none() {
+                reply.toast = state.relock()?.folder_news();
+            }
             Ok(reply)
         }
         Err(error) => {

@@ -1,5 +1,6 @@
 //! End access first, then try every cleanup step even if a file or the credential store fails.
 use std::io;
+use std::sync::PoisonError;
 
 use alm_core::Role;
 use alm_store::ProjectionStore;
@@ -62,6 +63,10 @@ impl Trial {
     /// A normal sign-out keeps the account's outbox; a change of access purges it.
     pub(crate) fn leave_session(&mut self, message: &str, drop_queue: bool) {
         self.sync.reset_session();
+        self.forget_folder();
+        // A backup being made has the shop's file open for a moment: it could not be removed.
+        let reading = self.device_file_reading.clone();
+        let _closed = reading.lock().unwrap_or_else(PoisonError::into_inner);
         let session = self.session.take();
         self.rest = None;
         self.reset_screen_state();
@@ -82,6 +87,9 @@ impl Trial {
         } else {
             None
         };
+        let files_outside = std::iter::once(self.account.as_str())
+            .chain(remembered.as_deref())
+            .any(|account| self.has_files_outside(account));
         if let Some(session) = session.as_ref() {
             cleanup.attempt("forget sign-in", self.forget_credentials(session.user_id()));
         } else if let Some(account) = remembered.as_deref() {
@@ -209,7 +217,11 @@ impl Trial {
             if !self.message.is_empty() {
                 self.message.push(' ');
             }
-            self.message += "This account's backups were removed from this device.";
+            self.message += if files_outside {
+                "This account's backups were removed from this device, except the files in the backup folder, which stay there."
+            } else {
+                "This account's backups were removed from this device."
+            };
         }
         cleanup.0.extend(owner_files.0);
         if !cleanup.0.is_empty() {

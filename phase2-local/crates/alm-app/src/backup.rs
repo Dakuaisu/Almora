@@ -13,6 +13,7 @@ use alm_store::synthetic_read_model::Store;
 
 use crate::{AppState, Trial, refusal, with};
 
+pub(crate) mod made;
 mod share;
 #[cfg(test)]
 mod tests;
@@ -39,16 +40,21 @@ fn fresh(dir: &Path, stem: &str) -> PathBuf {
         .unwrap_or_else(|| dir.join(format!("{stem}.json")))
 }
 
+/// `account-<hex>`: an account in the names of the app's own files.
+pub(crate) fn account_name(account: &str) -> String {
+    use std::fmt::Write as _;
+    let mut name = String::from("account-");
+    for byte in account.bytes() {
+        let _ = write!(name, "{byte:02x}");
+    }
+    name
+}
+
 impl Trial {
     pub(crate) fn backup_dir(&self) -> PathBuf {
-        use std::fmt::Write as _;
-        let mut key = String::with_capacity(self.account.len() * 2);
-        for byte in self.account.bytes() {
-            let _ = write!(key, "{byte:02x}");
-        }
         self.device_root
             .join("backups")
-            .join(format!("account-{key}"))
+            .join(account_name(&self.account))
     }
 
     /// Backup files, newest name first, with their sizes in bytes.
@@ -84,28 +90,18 @@ impl Trial {
         Ok(self.backup_dir().join(name))
     }
 
-    /// Writes a full backup of the live records, standalone GST bills and shared settings.
+    /// Writes a full backup of everything this device holds.
+    #[cfg(test)]
     pub(crate) fn backup_create(&mut self) -> Result<String, String> {
-        let role = self.require(alm_core::permissions::Capability::Backup)?;
-        let records = self
-            .posted
-            .archive_records(role, &self.directory)
-            .map_err(refusal)?;
-        let ledger = self.posted.gst_bill_ledger(role).map_err(refusal)?;
-        let bytes = self
-            .shop
-            .backup_with(
-                role,
-                self.shop_profile()?,
-                records,
-                Some(ledger),
-                Some(self.archived_orders()?),
-            )
-            .map_err(refusal)?;
+        let made = self.backup_source()?.make()?;
+        self.keep_backup(&made)
+    }
+
+    fn keep_backup(&mut self, made: &made::Made) -> Result<String, String> {
         let dir = self.backup_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = fresh(&dir, &format!("ALM-backup-{}", self.today()?));
-        create_new(&path, &bytes).map_err(|e| e.to_string())?;
+        create_new(&path, &made.bytes).map_err(|e| e.to_string())?;
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -164,8 +160,13 @@ impl Trial {
 
 #[tauri::command(async)]
 pub fn backup_create(state: State<'_, AppState>) -> Result<String, String> {
+    let source = state.lock()?.backup_source()?;
+    let made = source.make()?;
     with(&state, "settings", |trial| {
-        trial.backup_create().map(|_| ())
+        if !trial.still_backs_up(&source) {
+            return Err("The session changed while the backup was made: make it again.".into());
+        }
+        trial.keep_backup(&made).map(drop)
     })
 }
 

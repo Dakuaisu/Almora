@@ -28,6 +28,16 @@ impl State<'_, crate::AppState> {
         let access = crate::session_policy::classify(command).ok_or("Unknown command policy.")?;
         Ok(State { inner, access })
     }
+
+    /// The state for the automatic backup, which no command starts.
+    pub(crate) const fn for_backup(inner: &crate::AppState) -> State<'_, crate::AppState> {
+        let backup = alm_core::permissions::Capability::Backup;
+        State {
+            inner,
+            access: crate::session_policy::Access::Gate(backup),
+        }
+    }
+
     pub(crate) fn relock(&self) -> Result<std::sync::MutexGuard<'_, crate::Trial>, String> {
         let trial = match self.inner.lock() {
             Ok(trial) => trial,

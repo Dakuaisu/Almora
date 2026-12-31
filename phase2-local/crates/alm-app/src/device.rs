@@ -4,7 +4,8 @@
 //! or by pressing the same button again once the server says that it does not hold it.
 use alm_core::confirmation::ConfirmationFixture;
 use alm_core::confirmation::manual_cashbook::ManualCashBook;
-use alm_core::projection::ProjectionBatch;
+use alm_core::confirmation::owner_billing::DirectoryCustomer;
+use alm_core::projection::{ProjectionBatch, ProjectionSnapshot};
 use alm_core::{Money, ProductId, Role};
 use alm_store::{OutboxEntry, OutboxStatus, ProjectionStore, StoredProjection};
 use alm_sync::{
@@ -301,7 +302,28 @@ pub(crate) struct Posted {
     unproved: bool,
 }
 
+/// The customers the authority holds (added ones too, with their contacts): the ones every picker
+/// and form offers.
+pub(crate) fn directory_customers(snapshot: &ProjectionSnapshot) -> Vec<DirectoryCustomer> {
+    let customers = snapshot.customers.iter();
+    customers
+        .map(|c| DirectoryCustomer {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            mobile: c.mobile.clone(),
+            addr1: c.addr1.clone(),
+            addr2: c.addr2.clone(),
+            gstin: c.gstin.clone(),
+        })
+        .collect()
+}
+
 impl Posted {
+    /// The device's file holds rows that cannot be proved.
+    pub(crate) const fn unproved(&self) -> bool {
+        self.unproved
+    }
+
     pub(crate) fn empty() -> Result<Self, String> {
         Ok(Self {
             fixture: ConfirmationFixture::new(ProductId::new(0), 0, Money::from_minor_units(0))
@@ -459,24 +481,8 @@ impl Trial {
         #[cfg(test)]
         self.rebuild_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // The customers the authority holds (added ones too, with their contacts) are the ones
-        // every picker and form offers.
         if !stored.snapshot.customers.is_empty() {
-            self.directory.customers = stored
-                .snapshot
-                .customers
-                .iter()
-                .map(
-                    |c| alm_core::confirmation::owner_billing::DirectoryCustomer {
-                        id: c.id.clone(),
-                        name: c.name.clone(),
-                        mobile: c.mobile.clone(),
-                        addr1: c.addr1.clone(),
-                        addr2: c.addr2.clone(),
-                        gstin: c.gstin.clone(),
-                    },
-                )
-                .collect();
+            self.directory.customers = directory_customers(&stored.snapshot);
         }
         let balances: std::collections::BTreeMap<String, Money> = stored
             .snapshot

@@ -297,8 +297,10 @@ impl Trial {
                 } else {
                     String::new()
                 };
+                let folder = self.folder_view();
                 views::settings_screen(&views::SettingsView {
                     role,
+                    folder: folder.as_ref(),
                     theme: self.prefs.theme(),
                     balance: self.prefs.balance_mode(),
                     privacy: self

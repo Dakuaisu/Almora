@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 
 use alm_core::Role;
@@ -137,16 +137,33 @@ impl ProjectionStore {
     /// # Errors
     /// Fails on storage errors.
     pub fn checkpoint(&self) -> Result<Option<(u64, u64)>, DraftStorageError> {
-        let row: Option<(i64, i64)> = self
-            .conn
-            .query_row(
-                "SELECT checkpoint, as_of_ms FROM projection_checkpoint",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(c, a)| Ok((unsigned(c)?, unsigned(a)?)))
-            .transpose()
+        read_checkpoint(&self.conn)
+    }
+
+    /// The checkpoint, its time and the rows of `account`'s file at one moment, if any batch was
+    /// applied. They are read over a connection of their own, so whoever holds the store goes on
+    /// with it meanwhile.
+    ///
+    /// # Errors
+    /// Fails when there is no such file, on storage errors, or with `InvalidOutput` for a list
+    /// that cannot be proved.
+    pub fn read_apart(
+        device_root: &Path,
+        account: &str,
+        role: Role,
+    ) -> Result<Option<(u64, u64, StoredRows)>, DraftStorageError> {
+        let key = account_key(account)?;
+        let path = device_root
+            .canonicalize()?
+            .join(DIRECTORY)
+            .join(format!("account-{key}-{}.sqlite3", role_text(role)));
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(super::BUSY_TIMEOUT)?;
+        let tx = conn.transaction()?;
+        let Some((checkpoint, as_of_ms)) = read_checkpoint(&tx)? else {
+            return Ok(None);
+        };
+        Ok(read_rows(&tx)?.map(|rows| (checkpoint, as_of_ms, rows)))
     }
 
     /// Applies a batch and its checkpoint in one transaction: a snapshot replaces every row, and
@@ -322,6 +339,18 @@ impl ProjectionStore {
             snapshot: read_snapshot(&self.conn, self.role)?,
         }))
     }
+}
+
+fn read_checkpoint(conn: &Connection) -> Result<Option<(u64, u64)>, DraftStorageError> {
+    let row: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT checkpoint, as_of_ms FROM projection_checkpoint",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(c, a)| Ok((unsigned(c)?, unsigned(a)?)))
+        .transpose()
 }
 
 fn write_checkpoint(tx: &Transaction<'_>, batch: &ProjectionBatch) -> Result<(), ProjectionError> {

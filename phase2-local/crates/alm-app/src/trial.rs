@@ -77,6 +77,11 @@ pub(crate) struct Trial {
     pub(crate) outbox: Outbox,
     /// Read-only posted data for this account and role, received from the authority.
     pub(crate) projection: ProjectionStore,
+    /// Held by a backup while it has the projection's file open too, which leaving the session
+    /// waits for before it empties and removes files.
+    pub(crate) device_file_reading: std::sync::Arc<Mutex<()>>,
+    /// This account's backup folder.
+    pub(crate) folder: crate::folder_backup::FolderBackup,
     /// The screens' view of the stored projection.
     pub(crate) posted: crate::device::Posted,
     /// The sale as reviewed by `sale_prepare`, sent on confirm.
@@ -293,6 +298,8 @@ impl Trial {
             account: account.to_owned(),
             outbox,
             projection,
+            device_file_reading: Default::default(),
+            folder: Default::default(),
             posted: crate::device::Posted::empty()?,
             reviewed: None,
             current: None,

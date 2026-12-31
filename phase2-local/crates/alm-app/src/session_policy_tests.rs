@@ -104,6 +104,7 @@ fn every_registered_command_uses_the_guarded_state() {
         include_str!("outputs/export.rs"),
         include_str!("settings.rs"),
         include_str!("backup.rs"),
+        include_str!("folder_backup/commands.rs"),
         include_str!("receipts.rs"),
         include_str!("customers.rs"),
         include_str!("cashbook.rs"),

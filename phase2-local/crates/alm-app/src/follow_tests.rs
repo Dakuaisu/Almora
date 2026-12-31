@@ -26,6 +26,8 @@ use crate::billing_tests::day;
 use crate::device::{InitialPull, PullDone};
 use crate::screen_tests::Root;
 
+mod archive;
+
 /// Every kind of command that changes what a pull brings.
 const KINDS: &[&str] = &[
     "bill",

@@ -46,6 +46,7 @@ mod device_tests;
 #[cfg(test)]
 mod field_attribute_tests;
 mod file_pick;
+mod folder_backup;
 #[cfg(test)]
 mod follow_tests;
 mod godown;
@@ -308,6 +309,7 @@ pub fn run() {
             // or contacting the network.
             trial.sync.open_saved_pending = true;
             app.manage(Mutex::new(trial));
+            folder_backup::start(app.handle())?;
             Ok(())
         })
         .invoke_handler({
@@ -388,6 +390,9 @@ pub fn run() {
                 backup::backup_create,
                 backup::backup_restore,
                 backup::backup_share,
+                folder_backup::commands::folder_choose,
+                folder_backup::commands::folder_save,
+                folder_backup::commands::folder_stop,
                 receipts::receipt_save,
                 receipts::receipt_open,
                 receipts::receipt_close,

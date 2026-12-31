@@ -645,6 +645,7 @@ fn check_supplier_and_archive(
             records,
             None,
             Some(vec![capture]),
+            None,
         )
         .map_err(describe)?;
     let file = dir.join("owner-archive.json");

@@ -160,6 +160,11 @@ fn rest_replies(replies: Vec<(&'static str, String)>) -> String {
     url
 }
 
+/// A device with a signed-in Owner, who can sign in again.
+pub(crate) fn signed_in_owner(root: &std::path::Path) -> Trial {
+    seed_session(root).0
+}
+
 fn seed_session(root: &std::path::Path) -> (Trial, MemoryStore, Arc<Mutex<Auth>>) {
     let (auth, state) = gotrue("owner");
     let store = MemoryStore::default();

@@ -76,7 +76,8 @@ pub(crate) fn classify(command: &str) -> Option<Access> {
         "print_open" | "invoice_balance" | "invoice_close" => C::PrintEstimate,
         "print_page" => C::PrintBill,
         "settings_profile" => C::Settings,
-        "backup_create" | "backup_restore" | "backup_share" => C::Backup,
+        "backup_create" | "backup_restore" | "backup_share" | "folder_choose" | "folder_save"
+        | "folder_stop" => C::Backup,
         "receipt_save"
         | "receipt_customer_search"
         | "receipt_open"

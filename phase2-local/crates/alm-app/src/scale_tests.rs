@@ -180,6 +180,90 @@ fn time_the_device(bills: u64) {
     }
 }
 
+/// Prints how long a folder backup takes at 10,000 bills, and the longest time a page that asks
+/// for the app all the while waits for it.
+#[test]
+#[ignore = "timing"]
+fn a_page_does_not_wait_for_a_folder_backup_at_10000_bills() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (shop, book) = shop::shop();
+    let mut authority = LocalAuthority::new(shop, book.clone()).with_clock(|| 1_700_000_000_000);
+    let snapshot = authority.pull(Role::Owner, None).unwrap().snapshot.unwrap();
+    for bill in 1..=shop::BILLS / 2 {
+        let request = RequestId::new(&format!("scale-{bill}")).unwrap();
+        authority
+            .submit(Role::Owner, &request, &shop::bill(bill, &book, &snapshot))
+            .unwrap();
+    }
+    let (root, out) = (Root::new("scale-folder"), Root::new("scale-folder-out"));
+    let mut trial = crate::Trial::open(&root.0, Some(super::billing_tests::day())).unwrap();
+    trial.authority = authority;
+    trial.directory = book;
+    trial.projection.clear().unwrap();
+    trial.refresh().unwrap();
+    let chosen = root.0.join("backup-folder");
+    std::fs::create_dir_all(&chosen).unwrap();
+    std::fs::write(
+        chosen.join(format!(
+            "{}.txt",
+            crate::backup::account_name(&trial.account)
+        )),
+        format!("folder\t{}\n", out.0.display()),
+    )
+    .unwrap();
+    let started = Instant::now();
+    trial.render("sales").unwrap();
+    let alone = started.elapsed();
+
+    let state = Mutex::new(trial);
+    let written = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let page = scope.spawn(|| {
+            let (mut longest, mut asked) = (std::time::Duration::ZERO, 0);
+            while !written.load(Ordering::Relaxed) {
+                let started = Instant::now();
+                drop(state.lock().unwrap());
+                longest = longest.max(started.elapsed());
+                asked += 1;
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            (longest, asked)
+        });
+        let started = Instant::now();
+        crate::folder_backup::look(&crate::ipc::State::for_backup(&state)).unwrap();
+        let whole = started.elapsed();
+        written.store(true, Ordering::Relaxed);
+        let (longest, asked) = page.join().unwrap();
+        let size = std::fs::metadata(out.0.join("ALM_data.json"))
+            .unwrap()
+            .len();
+        eprintln!(
+            "folder backup: 10000 bills, {size} bytes, {} ms; the page asked {asked} times and waited {} us at most",
+            whole.as_millis(),
+            longest.as_micros()
+        );
+    });
+
+    std::thread::scope(|scope| {
+        let source = state.lock().unwrap().backup_source().unwrap();
+        let making = scope.spawn(move || {
+            let started = Instant::now();
+            source.make().unwrap();
+            started.elapsed()
+        });
+        let started = Instant::now();
+        state.lock().unwrap().render("sales").unwrap();
+        let beside = started.elapsed();
+        eprintln!(
+            "folder backup: making the bytes {} ms; Sales drawn in {} ms alone, {} ms beside it",
+            making.join().unwrap().as_millis(),
+            alone.as_millis(),
+            beside.as_millis()
+        );
+    });
+}
+
 #[test]
 #[ignore = "timing, for a release build"]
 fn the_device_s_part_of_a_pull_at_3000_bills() {

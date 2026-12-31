@@ -345,7 +345,7 @@ pub(crate) fn saved_account_id(device_root: &Path) -> std::io::Result<Option<Str
     }
 }
 
-fn write_atomic(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, tmp: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
     let mut file = std::fs::File::create(tmp).map_err(text)?;
     file.write_all(bytes).map_err(text)?;

@@ -519,9 +519,10 @@ async function perform(element, submitter) {
   if (action === "file_pick") {
     // Rust opens the platform's file dialog and copies the chosen file into the app's folder.
     // Android answers with a content URI and the path Rust chose: the platform bridge copies it.
+    // A control that names another dialog (data-command) gets its answer in the same way.
     let out;
     try {
-      out = await invoke("file_pick", { q: data.q });
+      out = await invoke(data.command || "file_pick", { q: data.q });
     } catch (error) {
       return note(String(error), true);
     }

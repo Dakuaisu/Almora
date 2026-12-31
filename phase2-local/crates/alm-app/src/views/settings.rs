@@ -1,7 +1,7 @@
 //! Settings: ALM_Business_Manager.html L8981–9400 (Appearance, Business Profile, Data Safety,
 //! Backup, Activity Log). Device-local preferences come from `alm_core::preferences`; the
 //! Business Profile form is the shop's and kept by the authority, as `SettingScope` marks them.
-//! DEC-038 removed Cloud Sync, Google Sheets, the backup folder and Clear All.
+//! DEC-038 removed Cloud Sync, Google Sheets and Clear All.
 use alm_core::Role;
 use alm_core::confirmation::BalanceMode;
 use alm_core::preferences::Theme;
@@ -10,6 +10,7 @@ use alm_core::synthetic_read_model::{BusinessProfile, SettingScope};
 use crate::gst_print::esc;
 
 mod hosted;
+pub use hosted::FolderView;
 
 /// What the Business Profile form is drawn from.
 pub struct ProfileForm {
@@ -28,6 +29,8 @@ pub struct SettingsView<'a> {
     pub privacy: bool,
     /// The Owner's form.
     pub profile: Option<&'a ProfileForm>,
+    /// The Owner's backup folder, on a computer.
+    pub folder: Option<&'a FolderView>,
     /// The Backup & Restore card, placed where the HTML has it.
     pub backup: &'a str,
     /// The authority's activity log (Owner rows only).
@@ -166,7 +169,7 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
         return html;
     };
     html += &profile_card(form);
-    html += &hosted::data_safety_card();
+    html += &hosted::data_safety_card(view.folder);
     html += view.backup;
     html += &hosted::activity_card(view.role, view.activity, view.utc_offset_minutes);
     html

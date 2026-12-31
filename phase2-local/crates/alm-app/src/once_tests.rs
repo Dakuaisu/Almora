@@ -18,6 +18,8 @@ const SAVES: &[(&str, &[&str])] = &[
     ("bill_header", &["save"]),
     ("cash_entry", &["save"]),
     ("customer_save", &["save", ""]),
+    ("folder_save", &[""]),
+    ("folder_stop", &[""]),
     ("godown_save", &[""]),
     ("gst_submit", &["save"]),
     ("legacy_import_confirm", &[""]),

@@ -1133,6 +1133,36 @@ fn a_file_that_lost_a_row_shows_nothing() {
     }
 }
 
+/// A backup reads the file beside the store that is open: rows with the checkpoint they belong
+/// to, without waiting for a write, and none it cannot prove.
+#[test]
+fn the_rows_are_read_apart_from_the_open_store() {
+    let root = Root::new("read-apart");
+    let read = |account| ProjectionStore::read_apart(&root.0, account, Role::Owner);
+    let mut store = ProjectionStore::open_scoped(&root.0, "trial", Role::Owner).unwrap();
+    assert_eq!(read("trial").unwrap(), None);
+    let held = small_rows(&[("customers", &[("a", r#"{"id":"a"}"#)])]);
+    let received = batch(Role::Owner, 5, None);
+    store.apply_with_rows(&received, &held).unwrap();
+    let expected = Some((5, received.as_of_ms, held));
+    assert_eq!(read("trial").unwrap(), expected);
+
+    let file = root.0.join("projections/account-747269616c-owner.sqlite3");
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM projection_rows")
+        .unwrap();
+    assert_eq!(read("trial").unwrap(), expected, "while another writes");
+    conn.execute_batch("COMMIT").unwrap();
+    assert!(matches!(
+        read("trial"),
+        Err(alm_store::DraftStorageError::InvalidOutput)
+    ));
+
+    assert!(read("other").is_err());
+    let other = root.0.join("projections/account-6f74686572-owner.sqlite3");
+    assert!(!other.exists(), "reading makes no file");
+}
+
 /// A Manager file refuses changes that name an Owner's value, in any part of them.
 #[test]
 fn a_manager_projection_file_refuses_changes_with_a_cost() {

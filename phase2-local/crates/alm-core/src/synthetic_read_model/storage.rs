@@ -2,7 +2,9 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+mod held;
 mod standalone_gst;
+pub use held::HeldBook;
 
 use super::{AccountScope, BusinessProfile, HistoricalGst, Records};
 use super::{ArchivedPurchaseOrder, ScopedArchiveInput};
@@ -30,10 +32,24 @@ impl From<serde_json::Error> for Error {
     }
 }
 
+/// The format older files have, and the one that also holds the shop as a device holds it.
+const RECORDS_ONLY: u32 = 1;
+const WITH_HELD_BOOK: u32 = 2;
+
+const fn version(held: Option<&HeldBook>) -> u32 {
+    match held {
+        Some(_) => WITH_HELD_BOOK,
+        None => RECORDS_ONLY,
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
     version: u32,
+    // Written first: `HeldBook::of_file_start` knows a file by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held: Option<HeldBook>,
     records: Records,
     #[serde(default)]
     profile: BusinessProfile,
@@ -52,7 +68,8 @@ struct Archive {
 impl Archive {
     fn new(records: Records) -> Self {
         Self {
-            version: 1,
+            version: RECORDS_ONLY,
+            held: None,
             records,
             profile: BusinessProfile::default(),
             scope: None,
@@ -64,8 +81,11 @@ impl Archive {
     }
 
     fn validate(&self) -> Result<(), Error> {
-        if self.version != 1 {
+        if self.version != version(self.held.as_ref()) {
             return Err(Error::InvalidArchive);
+        }
+        if let Some(held) = &self.held {
+            held.validate()?;
         }
         let mut sale_ids = std::collections::BTreeSet::new();
         if self
@@ -104,7 +124,9 @@ pub(super) fn owner(role: Role) -> Result<(), Error> {
 }
 
 /// The Owner-scoped archive state; the caller supplies the archive's durable bytes.
+#[derive(Clone)]
 pub struct ReadModel {
+    held: Option<HeldBook>,
     records: Records,
     profile: BusinessProfile,
     pub(super) scope: Option<AccountScope>,
@@ -188,6 +210,7 @@ impl ReadModel {
 
     fn from_archive(archive: Archive) -> Self {
         Self {
+            held: archive.held,
             records: archive.records,
             profile: archive.profile,
             scope: archive.scope,
@@ -229,7 +252,8 @@ impl ReadModel {
     pub fn settings_archive(&self, role: Role) -> Result<Vec<u8>, Error> {
         owner(role)?;
         Ok(serde_json::to_vec(&Archive {
-            version: 1,
+            version: RECORDS_ONLY,
+            held: None,
             records: Records {
                 reorder_default: self.records.reorder_default,
                 products: Vec::new(),
@@ -304,7 +328,8 @@ impl ReadModel {
         profile: &BusinessProfile,
     ) -> Result<Vec<u8>, Error> {
         Ok(serde_json::to_vec(&Archive {
-            version: 1,
+            version: version(self.held.as_ref()),
+            held: self.held.clone(),
             records: records.clone(),
             profile: profile.clone(),
             scope: self.scope.clone(),
@@ -315,9 +340,9 @@ impl ReadModel {
         })?)
     }
 
-    /// Backup bytes of this archive with the shop's details, the live records and standalone GST
-    /// ledger swapped in. Scope, GST history and purchase orders are kept; the result is
-    /// validated as a restore would validate it.
+    /// Backup bytes of this archive with the shop's details, the live records, the standalone GST
+    /// ledger and the shop as the device holds it swapped in. Scope, GST history and purchase
+    /// orders are kept; the result is validated as a restore would validate it.
     ///
     /// # Errors
     /// Denies Managers and rejects records the archive would not reopen.
@@ -328,6 +353,7 @@ impl ReadModel {
         records: Records,
         ledger: Option<crate::confirmation::GstBillLedger>,
         orders: Option<Vec<ArchivedPurchaseOrder>>,
+        held: Option<HeldBook>,
     ) -> Result<Vec<u8>, Error> {
         owner(role)?;
         let (standalone_gst, standalone_gst_deleted) = match ledger {
@@ -338,7 +364,8 @@ impl ReadModel {
             ),
         };
         let archive = Archive {
-            version: 1,
+            version: version(held.as_ref()),
+            held,
             records,
             profile,
             scope: self.scope.clone(),
@@ -367,7 +394,7 @@ impl ReadModel {
 
 #[cfg(test)]
 mod backup_with_tests {
-    use super::{Error, ReadModel};
+    use super::{Error, HeldBook, ReadModel};
     use crate::Role;
     use crate::confirmation::demo_fixture::{directory, fixture};
     use crate::confirmation::{GstBillId, GstBillLedger};
@@ -397,7 +424,7 @@ mod backup_with_tests {
         let mut records = f.archive_records(Role::Owner, &directory()).unwrap();
         records.reorder_default = 11;
         let bytes = model
-            .backup_with(Role::Owner, live.clone(), records.clone(), None, None)
+            .backup_with(Role::Owner, live.clone(), records.clone(), None, None, None)
             .unwrap();
         let restored = ReadModel::restore(Role::Owner, &bytes, |_| Ok(())).unwrap();
         assert_eq!(restored.records(Role::Owner).unwrap(), &records);
@@ -412,13 +439,78 @@ mod backup_with_tests {
                 live.clone(),
                 records.clone(),
                 Some(clash),
+                None,
                 None
             ),
             Err(Error::InvalidArchive)
         ));
         assert!(matches!(
-            model.backup_with(Role::Manager, live, records, None, None),
+            model.backup_with(Role::Manager, live, records, None, None, None),
             Err(Error::AccessDenied)
         ));
+    }
+
+    /// A full backup also holds the shop as the device does, unchanged through a restore and a
+    /// second backup; older files hold none and are still read.
+    #[test]
+    fn a_backup_holds_the_shop_as_the_device_does_and_older_files_are_still_read() {
+        let f = fixture().unwrap();
+        let records = f.archive_records(Role::Owner, &directory()).unwrap();
+        let model = ReadModel::create(Role::Owner, records.clone(), |_| Ok(())).unwrap();
+        let snapshot = f
+            .projection_snapshot(Role::Owner, &directory(), &Default::default(), None)
+            .unwrap();
+        let held = HeldBook {
+            shop: "a \"shop\"".into(),
+            checkpoint: 7,
+            as_of_ms: 9,
+            rows: crate::projection::rows::encode_rows(&snapshot),
+        };
+        let backup = |held| {
+            model.backup_with(
+                Role::Owner,
+                BusinessProfile::default(),
+                records.clone(),
+                None,
+                None,
+                held,
+            )
+        };
+        let bytes = backup(Some(held.clone())).unwrap();
+        let known = Some((held.shop.clone(), 7));
+        assert_eq!(HeldBook::of_file_start(&bytes[..80]), known);
+        assert_eq!(HeldBook::of_file_start(&bytes[..55]), None);
+        assert_eq!(HeldBook::of_file_start(br#"{"meta":{"version":2"#), None);
+        let restored = ReadModel::restore(Role::Owner, &bytes, |_| Ok(())).unwrap();
+        assert_eq!(restored.held_book(Role::Owner).unwrap(), Some(&held));
+        assert_eq!(restored.backup(Role::Owner).unwrap(), bytes);
+        assert!(matches!(
+            restored.held_book(Role::Manager),
+            Err(Error::AccessDenied)
+        ));
+
+        let older = backup(None).unwrap();
+        assert!(older.starts_with(br#"{"version":1,"records":"#));
+        let read = ReadModel::restore(Role::Owner, &older, |_| Ok(())).unwrap();
+        assert!(read.held_book(Role::Owner).unwrap().is_none());
+
+        // The version says whether the shop is there, and one that makes no shop is refused.
+        let changed = |bytes: &[u8], from: &str, to: &str| {
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            let changed = text.replacen(from, to, 1);
+            assert_ne!(changed, text);
+            ReadModel::restore(Role::Owner, changed.as_bytes(), |_| Ok(()))
+        };
+        for (bytes, from, to) in [
+            (&older, r#""version":1"#, r#""version":2"#),
+            (&bytes, r#""version":2"#, r#""version":1"#),
+            (&bytes, r#""version":2"#, r#""version":3"#),
+            (&bytes, r#""owner":{"#, r#""other":{"#),
+        ] {
+            assert!(matches!(
+                changed(bytes, from, to),
+                Err(Error::InvalidArchive)
+            ));
+        }
     }
 }

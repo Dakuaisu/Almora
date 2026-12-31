@@ -5582,3 +5582,14 @@ Closes [OPEN-020](OPEN.md#open-020-the-shops-details-are-saved-on-each-device). 
 - **By hand in Chrome:** saved, opened again, printed on an Owner's and a Manager's bill; a loading charge below zero and an outdated form refused; a backup made.
 - **Until the first save on the server** a device prints the profile typed on it, and Settings says that it is not on the server yet.
 - **Limit:** the import of an old backup does not bring the shop's details; the Owner types them once.
+
+## An automatic full backup on the computer (2026-12-31)
+
+[DEC-046](DECISIONS.md#dec-046-an-automatic-full-backup-on-the-computer). In Settings, Data Safety, the Owner chooses a folder on Windows or macOS. After changes the app writes `ALM_data.json` there again, at most every five minutes, and one dated file a day, of which the newest 30 stay. A tablet shows no button.
+
+- **What the file holds:** archive version 2 also has every row as the server sent it, so with IDs, frozen costs and lot links. Older files are still read. A test posts every kind of command and names whatever the file drops or changes: nothing.
+- **Gates:** format and clippy clean; 1,604 Rust tests passed, 0 failed, 237 ignored; 113 page tests; 26 Chrome tests.
+- **By hand in Chrome on the real commands:** both files written; a folder that is gone, one without permission, and one with the old app's file each said what to do and nothing was written over; stopped; a Manager sees and can do nothing.
+- **Time:** with 10,000 bills a backup takes about 3.5 s (debug build), and the page waits at most 6 ms for it.
+- **Limits:** changes made just before the app is closed are written when it is next opened. The folder of the old app is refused: choose another.
+- **Not tried:** Windows, and the native folder dialog.

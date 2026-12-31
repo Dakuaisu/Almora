@@ -19,7 +19,7 @@ pub use purchase_order::{
     ArchivedPurchaseStatus, PurchaseCapture, PurchaseDisplay, ScopedArchiveInput,
 };
 pub use scope::{AccountId, AccountScope, ReceiptId, SaleId};
-pub use storage::{Error, ReadModel};
+pub use storage::{Error, HeldBook, ReadModel};
 
 /// Local synthetic profile and legacy-shaped metadata; not a sync authority.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

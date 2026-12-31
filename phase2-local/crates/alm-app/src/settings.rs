@@ -2,6 +2,7 @@ use crate::ipc::State;
 use alm_core::confirmation::BalanceMode;
 use alm_core::permissions::Capability;
 use alm_core::preferences::{Preference, Theme};
+use alm_core::projection::ShopDetails;
 use alm_core::synthetic_read_model::{BusinessProfile, ProfileInput, parse_reorder_default};
 use alm_core::{Money, Role};
 use alm_sync::{Intent, ShopDetailsTerms};
@@ -35,22 +36,26 @@ pub struct Profile {
     pub version: String,
 }
 
+/// The shop's details as everything printed, sent and backed up shows them: the ones the server
+/// keeps, or, until an Owner saves them there, the ones `typed` on this device.
+pub(crate) fn shop_details(held: Option<&ShopDetails>, typed: &BusinessProfile) -> BusinessProfile {
+    if let Some(held) = held.filter(|held| held.saved) {
+        return held.profile.clone();
+    }
+    let mut typed = typed.clone();
+    // The loading charge was the server's before the rest of the form.
+    if let Some(held) = held.filter(|held| !held.profile.loading_charge().is_zero()) {
+        typed.loading_charge_minor = held.profile.loading_charge_minor;
+    }
+    typed
+}
+
 impl Trial {
-    /// The shop's details as everything printed, sent and backed up shows them: the ones the
-    /// server keeps, or, until an Owner saves them there, the ones typed on this device.
+    /// [`shop_details`] of the rows this device shows.
     pub(crate) fn shop_profile(&self) -> Result<BusinessProfile, String> {
+        let typed = (self.shop.business_profile(self.role())).map_err(refusal)?;
         let held = self.held_stored().snapshot.shop.as_ref();
-        if let Some(held) = held.filter(|held| held.saved) {
-            return Ok(held.profile.clone());
-        }
-        let mut typed = (self.shop.business_profile(self.role()))
-            .map_err(refusal)?
-            .clone();
-        // The loading charge was the server's before the rest of the form.
-        if let Some(held) = held.filter(|held| !held.profile.loading_charge().is_zero()) {
-            typed.loading_charge_minor = held.profile.loading_charge_minor;
-        }
-        Ok(typed)
+        Ok(shop_details(held, typed))
     }
 
     /// The loading charge a new bill starts with: from the shop's details for the Owner, from its

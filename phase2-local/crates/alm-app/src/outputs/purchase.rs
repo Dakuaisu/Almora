@@ -1,62 +1,75 @@
 //! Purchase-order outputs: the archived capture and the supplier print.
+use alm_core::Role;
+use alm_core::confirmation::owner_billing::BillingDirectory;
 use alm_core::confirmation::{
-    PurchaseBusiness, PurchaseError, PurchaseOutputRequest, PurchaseProductDisplay,
+    ConfirmationFixture, PurchaseBusiness, PurchaseError, PurchaseOutputRequest,
+    PurchaseProductDisplay,
 };
-use alm_core::synthetic_read_model::{ArchivedPurchaseOrder, PurchaseCapture};
+use alm_core::synthetic_read_model::{ArchivedPurchaseOrder, BusinessProfile, PurchaseCapture};
 
 use crate::{Trial, refusal};
 
+/// Each product as an order names it.
+fn displays<'a>(
+    posted: &'a ConfirmationFixture,
+    directory: &'a BillingDirectory,
+) -> Vec<PurchaseProductDisplay<'a>> {
+    // DEC-039: each product's stored Pack Size, Unit and MRP.
+    directory
+        .products(posted)
+        .map(|(id, item)| {
+            let label = posted.product_label(id);
+            PurchaseProductDisplay {
+                id,
+                item,
+                pack_size: label.map_or("", |l| l.pack_size.as_str()),
+                uom: label.map_or("", |l| l.uom.as_str()),
+                mrp: label.and_then(|l| l.mrp),
+            }
+        })
+        .collect()
+}
+
+/// Every live purchase order as the archive stores it (`ArchivedPurchaseOrder::capture`).
+pub(crate) fn archived_orders(
+    role: Role,
+    posted: &ConfirmationFixture,
+    directory: &BillingDirectory,
+    profile: &BusinessProfile,
+) -> Result<Vec<ArchivedPurchaseOrder>, String> {
+    let displays = displays(posted, directory);
+    let business = business_of(profile);
+    let orders = posted.purchase_orders(role).map_err(refusal)?;
+    let mut archived = Vec::new();
+    for row in posted.purchase_order_list(role).map_err(refusal)?.rows {
+        let order = orders
+            .iter()
+            .find(|order| order.id == row.id)
+            .ok_or("Purchase order not found")?;
+        let view = posted
+            .view_purchase_order(row.selection, &displays)
+            .map_err(refusal)?;
+        archived.push(
+            ArchivedPurchaseOrder::capture(
+                role,
+                PurchaseCapture {
+                    order,
+                    number: row.selection.number,
+                    view: &view,
+                    business,
+                    products: &displays,
+                },
+            )
+            .map_err(refusal)?,
+        );
+    }
+    archived.sort_by_key(|order| order.number);
+    Ok(archived)
+}
+
 impl Trial {
     pub(crate) fn purchase_displays(&self) -> Vec<PurchaseProductDisplay<'_>> {
-        // DEC-039: each product's stored Pack Size, Unit and MRP.
-        self.directory
-            .products(&self.posted)
-            .map(|(id, item)| {
-                let label = self.posted.product_label(id);
-                PurchaseProductDisplay {
-                    id,
-                    item,
-                    pack_size: label.map_or("", |l| l.pack_size.as_str()),
-                    uom: label.map_or("", |l| l.uom.as_str()),
-                    mrp: label.and_then(|l| l.mrp),
-                }
-            })
-            .collect()
-    }
-
-    /// Every live purchase order as the archive stores it (`ArchivedPurchaseOrder::capture`).
-    pub(crate) fn archived_orders(&self) -> Result<Vec<ArchivedPurchaseOrder>, String> {
-        let role = self.require_owner()?;
-        let displays = self.purchase_displays();
-        let profile = self.shop_profile()?;
-        let business = business_of(&profile);
-        let orders = self.posted.purchase_orders(role).map_err(refusal)?;
-        let mut archived = Vec::new();
-        for row in self.posted.purchase_order_list(role).map_err(refusal)?.rows {
-            let order = orders
-                .iter()
-                .find(|order| order.id == row.id)
-                .ok_or("Purchase order not found")?;
-            let view = self
-                .posted
-                .view_purchase_order(row.selection, &displays)
-                .map_err(refusal)?;
-            archived.push(
-                ArchivedPurchaseOrder::capture(
-                    role,
-                    PurchaseCapture {
-                        order,
-                        number: row.selection.number,
-                        view: &view,
-                        business,
-                        products: &displays,
-                    },
-                )
-                .map_err(refusal)?,
-            );
-        }
-        archived.sort_by_key(|order| order.number);
-        Ok(archived)
+        displays(&self.posted, &self.directory)
     }
 
     /// What order `number` is printed and drawn from, for its page and its picture alike.
