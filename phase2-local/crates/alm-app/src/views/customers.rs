@@ -334,7 +334,7 @@ fn ledger(
             String::new()
         }
     );
-    html += r#"<div class="sectit" style="margin-top:8px">Ledger</div><div class="tbl-wrap" style="max-height:40vh"><table><thead><tr><th>Date</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>"#;
+    html += r#"<div class="sectit" style="margin-top:8px">Ledger</div><div class="tbl-wrap tbl-dates" style="max-height:40vh"><table><thead><tr><th>Date</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>"#;
     // The Opening Balance row always shows, first (L7369-7375), at ₹0 without one.
     if ledger
         .entries

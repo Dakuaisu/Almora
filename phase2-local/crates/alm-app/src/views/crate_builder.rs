@@ -43,7 +43,7 @@ pub fn crate_builder_body(view: &BuilderView<'_>) -> String {
         let subject = format!("Crate item {}", i + 1);
         let _ = write!(
             html,
-            r#"<div style="display:grid;grid-template-columns:2fr .95fr .7fr auto;gap:7px;margin-bottom:6px;align-items:center"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}" id="crate-build-item-{i}" name="product_q_{i}" data-search="bill_crate_item_search" autocomplete="off" placeholder="Item…" aria-label="{subject}" value="{}"><input type="hidden" name="product_{i}" value="{}">{}</div><select id="crate-build-unit-{i}" class="inp" name="unit_{i}" aria-label="Unit for crate item {n}" style="padding:9px 4px">"#,
+            r#"<div class="crate-row-grid"><div class="autobox"><input class="inp" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{list}" id="crate-build-item-{i}" name="product_q_{i}" data-search="bill_crate_item_search" autocomplete="off" placeholder="Item…" aria-label="{subject}" value="{}"><input type="hidden" name="product_{i}" value="{}">{}</div><select id="crate-build-unit-{i}" class="inp" name="unit_{i}" aria-label="Unit for crate item {n}" style="padding:9px 4px">"#,
             esc(&row.item),
             esc(&row.product),
             search_popup(&list, &subject),

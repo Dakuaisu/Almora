@@ -62,7 +62,7 @@ pub fn adjust_log(book: &alm_core::projection::book::OwnerBook) -> String {
             .then(b.1.cmp(&a.1))
     });
     let mut html = String::from(
-        r#"<div class="help" style="margin-bottom:8px">Every physical-count correction, newest first. This history is permanent — it never merges or disappears.</div><div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Date</th><th>Item</th><th class="num">±Pkt</th><th class="num">Change</th><th>Reason</th><th>Note</th></tr></thead><tbody>"#,
+        r#"<div class="help" style="margin-bottom:8px">Every physical-count correction, newest first. This history is permanent — it never merges or disappears.</div><div class="tbl-wrap tbl-dates" style="max-height:60vh"><table><thead><tr><th>Date</th><th>Item</th><th class="num">±Pkt</th><th class="num">Change</th><th>Reason</th><th>Note</th></tr></thead><tbody>"#,
     );
     if rows.is_empty() {
         html += r#"<tr><td colspan="6"><div class="empty">No adjustments yet</div></td></tr>"#;
@@ -175,7 +175,7 @@ pub fn stock_screen(
         let lots = fixture.open_stock_lots(role, id)?;
         // showLots (L1339-1395): an old lot's source and first pieces are "—".
         let mut body = String::from(
-            r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). Each new bill freezes its cost from these lots — e.g. 10 left @ ₹480 then 10 received @ ₹460: the next 10 sold cost ₹480 each, the following ones ₹460.</div><div class="tbl-wrap" style="max-height:48vh"><table><thead><tr><th>Received</th><th>From</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
+            r#"<div class="help" style="margin-bottom:8px">Oldest stock sells first (FIFO). Each new bill freezes its cost from these lots — e.g. 10 left @ ₹480 then 10 received @ ₹460: the next 10 sold cost ₹480 each, the following ones ₹460.</div><div class="tbl-wrap tbl-dates" style="max-height:48vh"><table><thead><tr><th>Received</th><th>From</th><th class="num">Bought</th><th class="num">Left</th><th class="num">Rate ₹</th><th class="num">Value</th></tr></thead><tbody>"#,
         );
         if lots.rows.is_empty() {
             body += r#"<tr><td colspan="6"><div class="empty"><div class="big">📭</div>No unsold lots</div></td></tr>"#;
@@ -329,7 +329,7 @@ fn adjust(
         )
     };
     let body = format!(
-        r#"<form data-action="stock_count" data-payload="terms"><p class="help" style="margin-bottom:12px">Current on-hand: <b>{shown}</b>{suffix}. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason.</p><input type="hidden" name="product" value="{id}"><input type="hidden" name="on_hand" value="{on_hand}"><input type="hidden" name="on_hand_pieces" value="{on_hand_pieces}"><input type="hidden" name="pack" value="{pack}">{quantities}<div class="f2"><div><label>Reason <select class="inp" name="reason">{reasons}</select></label></div><div><label>Note <input class="inp" name="note" placeholder="optional note"></label></div></div><div class="row"><button class="btn" type="button" data-action="stock_adjust_close">Cancel</button><button class="btn primary" data-once type="submit">Save</button></div></form>"#,
+        r#"<form data-action="stock_count" data-payload="terms"><p class="help" style="margin-bottom:12px">Current on-hand: <b>{shown}</b>{suffix}. Set the counted quantity — the difference is saved to the permanent adjustment log with a reason.</p><input type="hidden" name="product" value="{id}"><input type="hidden" name="on_hand" value="{on_hand}"><input type="hidden" name="on_hand_pieces" value="{on_hand_pieces}"><input type="hidden" name="pack" value="{pack}">{quantities}<div class="f2"><div><label>Reason <select class="inp" name="reason">{reasons}</select></label></div><div><label>Note <input class="inp" name="note" placeholder="optional note"></label></div></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" type="button" data-action="stock_adjust_close">Cancel</button><button class="btn primary" data-once type="submit">Save</button></div></form>"#,
         shown = stock_label(count.on_hand_pieces, pack),
         suffix = if count.pack > 1 { "" } else { " packets" },
         id = id.value(),
