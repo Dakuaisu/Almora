@@ -475,7 +475,7 @@ fn view_and_receive_goods_read_as_the_htmls_for_both_roles() {
         "Enter <b>cases received now</b> per item — stock increases by that amount. Check the <b>Rate ₹</b> column if the delivered price changed: it is saved back to the PO line, to the product's last buy price, and as this supplier's price in the comparison list. Leave 0 for items that didn't arrive. PO-001 · <b>Synthetic &lt;Depot&gt;</b>",
         "(backdate if the truck came earlier — keeps FIFO order right)",
         r#"<div>Item</div><div class="num">Ord</div><div class="num">Recvd</div><div class="num">Remaining</div><div class="num">Rate ₹</div><div class="num">Receive now</div>"#,
-        r#"<div class="num">10</div><div class="num">4</div><div class="num neg">6</div><input class="inp num" name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="36.5"><input class="inp num" name="qty_0" inputmode="decimal" aria-label="Receive now, Synthetic Soda" value="6">"#,
+        r#"<div class="num">10</div><div class="num">4</div><div class="num neg">6</div><div class="cell" data-label="Rate ₹"><input class="inp num" name="rate_0" inputmode="decimal" aria-label="Rate ₹, Synthetic Soda" value="36.5"></div><div class="cell" data-label="Receive now"><input class="inp num" name="qty_0" inputmode="decimal" aria-label="Receive now, Synthetic Soda" value="6">"#,
         r#"name="qty_1" inputmode="decimal" aria-label="Receive now, Synthetic Lime" value="0" disabled>"#,
         r#"name="intent" value="close">Close Remaining</button>"#,
     ] {

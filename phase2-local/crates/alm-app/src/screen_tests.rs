@@ -1114,10 +1114,10 @@ fn reports_render_core_months_and_dead_stock_and_deny_the_manager() {
     assert_eq!(cutoff, alm_core::BillDate::new(2025, 5, 16).unwrap());
     let dead = fixture.dead_stock_report(Role::Owner, cutoff).unwrap();
     let html = views::reports_screen(&fixture, &directory(), &book, Role::Owner, today).unwrap();
-    assert!(html.contains(r#"<tr><td>Apr 25</td><td class="num">1</td><td class="num priv">₹121</td><td class="num pos priv">₹51</td>"#), "{html}");
+    assert!(html.contains(r#"<tr><td>Apr 25</td><td class="num">1</td><td class="num">₹121</td><td class="num pos">₹51</td>"#), "{html}");
     assert!(html.contains("<th class=\"num\">Other Expenses</th><th class=\"num\">Net</th>"));
     assert!(html.contains(&format!(
-        r#"<td class="num neg priv">{}</td>"#,
+        r#"<td class="num neg">{}</td>"#,
         money_r(april.other_expenses().unwrap())
     )));
     // The HTML's months run from the oldest, and its stock figures carry no unit or cutoff line.
@@ -1214,7 +1214,7 @@ fn reports_lists_add_up_to_the_other_screens() {
     );
     for row in &insights.top_products {
         let line = format!(
-            r#"<tr><td>{}</td><td class="num">{}</td><td class="num priv">{}</td></tr>"#,
+            r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
             row.item,
             crate::quantity_display::packet_ratio(row.exact_packets),
             money_r(row.amount)
@@ -1228,13 +1228,13 @@ fn reports_lists_add_up_to_the_other_screens() {
     );
     for (name, total) in &insights.top_customers {
         let line = format!(
-            r#"<tr><td>{name}</td><td class="num priv">{}</td></tr>"#,
+            r#"<tr><td>{name}</td><td class="num">{}</td></tr>"#,
             money_r(*total)
         );
         assert!(customers.contains(&line), "{line}: {customers}");
     }
     let due = card("Outstanding Customers");
-    assert!(due.contains(r#"Total receivable: <b class="neg priv">₹321</b> from 2 customers"#));
+    assert!(due.contains(r#"Total receivable: <b class="neg">₹321</b> from 2 customers"#));
     let (first, second) = (
         due.find("₹251</td>").unwrap(),
         due.find("₹70</td>").unwrap(),
@@ -1251,7 +1251,7 @@ fn reports_lists_add_up_to_the_other_screens() {
     assert_eq!(bought.minor_units(), 3 * 3_050);
     assert!(
         suppliers.contains(&format!(
-            r#"<tr><td>Depot &lt;1&gt;</td><td class="num priv">{}</td></tr>"#,
+            r#"<tr><td>Depot &lt;1&gt;</td><td class="num">{}</td></tr>"#,
             money_r(bought)
         )),
         "{suppliers}"
@@ -1282,7 +1282,7 @@ fn empty_reports_lists_say_so() {
         );
         assert!(html.contains(&row), "{row}: {html}");
     }
-    assert!(html.contains(r#"<b class="neg priv">₹0</b> from 0 customers"#));
+    assert!(html.contains(r#"<b class="neg">₹0</b> from 0 customers"#));
 }
 
 #[test]

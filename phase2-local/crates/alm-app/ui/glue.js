@@ -283,6 +283,12 @@ async function show(pending, asked = typing, source, options = {}) {
     view.innerHTML = html;
     const screen = view.querySelector("#screen-nav");
     nav.replaceChildren(screen.content);
+    // On a phone the menu is a row that scrolls: the open screen stays in sight.
+    const chosen = nav.querySelector?.(".on")?.getBoundingClientRect?.();
+    if (chosen) {
+      const row = nav.getBoundingClientRect();
+      nav.scrollLeft += chosen.left - row.left - (row.width - chosen.width) / 2;
+    }
     forgetOnNewSession(view.querySelector("#screen-session"));
     remember(screen.dataset.tab);
     document.getElementById("ttl").textContent = screen.dataset.title;

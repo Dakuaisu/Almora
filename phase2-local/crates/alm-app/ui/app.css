@@ -133,6 +133,12 @@ form[data-action="sales_filter"] label { display: inline-flex; align-items: cent
 form[data-action="reports_date"] label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 form[data-action="rest_login"] { margin-top: 14px; }
 #sales-list td:first-child, #sales-list td:nth-child(2), #sales-list td:nth-child(4) { white-space: nowrap; }
+/* A name keeps a few words on a line; the table scrolls sideways when that is too much. */
+#sales-list td:nth-child(3), #customers-list td:first-child, .tbl-dates td:nth-child(3):not(.num) { min-width: 190px; }
+#customers-list td:nth-child(2) { white-space: nowrap; }
+#customers-list td:nth-child(3) { min-width: 130px; }
+#products-list td:first-child, #stock-list td:first-child { min-width: 130px; }
+.tbl-dates td:nth-child(2) > b { white-space: nowrap; }
 
 /* A bill's payment (Owner review): its fields beside its totals, wrapping below them when the
    screen is narrow. */
@@ -184,7 +190,15 @@ form[data-action="rest_login"] { margin-top: 14px; }
   #bill-header.f3, .f3.edit-head { grid-template-columns: 1fr; }
 }
 
+/* A box of a line of items. On a phone, where the column headings have no room, it names itself. */
+.cell { display: contents; }
 @media (max-width: 640px) {
+  .cell { display: flex; flex-direction: column; justify-content: flex-end; align-self: stretch; min-width: 0; }
+  .cell::before {
+    content: attr(data-label); margin-bottom: 3px; font-size: 11px; font-weight: 600; color: var(--mut); text-align: right;
+  }
+  .cell:has(> select)::before { text-align: left; }
+  .cell > span { min-height: 48px; display: flex; align-items: center; justify-content: flex-end; }
   .bill-line.bill-labels { display: none; }
   .bill-line {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(104px, 1fr);
@@ -235,7 +249,6 @@ form[data-action="rest_login"] { margin-top: 14px; }
   .po-recv-grid:not(.po-recv-head) > div:nth-child(2),
   .po-recv-grid:not(.po-recv-head) > div:nth-child(3),
   .po-recv-grid:not(.po-recv-head) > div:nth-child(4) { text-align: left; }
-  .po-recv-grid > input { grid-column: span 1; min-width: 0; }
   #app .po-form-grid input:not([type="hidden"]), #app .po-recv-grid input:not([type="hidden"]) { min-width: 0; }
   .godown-form-grid { grid-template-columns: 1fr; }
   .crate-row-grid {

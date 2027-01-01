@@ -84,3 +84,15 @@ Preserved intact without modification:
 - One-press `Save Bill` posts when online and drafts offline (DEC-044).
 - Local automatic folder backup in Settings (DEC-046) and signed app updates (DEC-045).
 - Deleting a product that is on a posted bill stays refused (DEC-038).
+
+## 6. After the review (2027-01-01)
+
+Checked again on the development Mac under the app's own content security policy, then changed before the merge:
+
+- **Reports, privacy mode:** whole cards are blurred again, names and counts too, as in the HTML (L8727: "the whole screen is money"). The per-figure blur of group 5 and its test changes were taken back.
+- **Phone width:** every box of a bill, GST invoice, order and receipt line names itself ("Rate ₹", "Qty"), since the column headings are hidden there.
+- **Tablet width:** customer, supplier and product names keep a few words on a line, and the table scrolls sideways.
+- **Phone menu:** it moves to the open screen.
+- **A test** now fails if `index.html` gets a style element again.
+
+Two notes on the table above: the rate list prints in the browser's own font, as the HTML's print window does; and an advance opening balance as a negative Debit is what the HTML shows too (L7369-7375).

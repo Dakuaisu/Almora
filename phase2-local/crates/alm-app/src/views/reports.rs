@@ -16,8 +16,9 @@ use super::{denied, empty_row, money_r};
 use crate::gst_print::esc;
 use crate::quantity_display::{packet_ratio, stock_label};
 
-/// Two cards side by side, stacking to one column on narrow screens.
-const SPLIT: &str = r#"<div class="split split-even" style="margin-top:16px">"#;
+/// Two cards side by side, stacking to one column on narrow screens. Privacy blurs whole cards
+/// here, names and counts too: "the whole screen is money" (L8727).
+const SPLIT: &str = r#"<div class="split split-even priv" style="margin-top:16px">"#;
 
 const NOTHING: &str = "Nothing here yet";
 
@@ -61,7 +62,7 @@ fn lists(
                 &row.name
             };
             format!(
-                r#"<tr><td>{}</td><td class="num priv">{}</td></tr>"#,
+                r#"<tr><td>{}</td><td class="num">{}</td></tr>"#,
                 esc(name),
                 money_r(row.total)
             )
@@ -73,7 +74,7 @@ fn lists(
         .iter()
         .map(|row| {
             format!(
-                r#"<tr><td>{}</td><td class="num">{}</td><td class="num priv">{}</td></tr>"#,
+                r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
                 esc(&row.item),
                 packet_ratio(row.exact_packets),
                 money_r(row.amount)
@@ -88,14 +89,14 @@ fn lists(
         .iter()
         .map(|row| {
             format!(
-                r#"<tr><td>{}</td><td class="num neg priv">{}</td></tr>"#,
+                r#"<tr><td>{}</td><td class="num neg">{}</td></tr>"#,
                 esc(&row.customer.name),
                 money_r(row.balance)
             )
         })
         .collect();
     let receivable = format!(
-        r#"<div class="help" style="margin-bottom:8px">Total receivable: <b class="neg priv">{}</b> from {} customers</div>"#,
+        r#"<div class="help" style="margin-bottom:8px">Total receivable: <b class="neg">{}</b> from {} customers</div>"#,
         money_r(book.receivable),
         book.debtors
     );
@@ -105,7 +106,7 @@ fn lists(
         .iter()
         .map(|(name, total)| {
             format!(
-                r#"<tr><td>{}</td><td class="num priv">{}</td></tr>"#,
+                r#"<tr><td>{}</td><td class="num">{}</td></tr>"#,
                 esc(name),
                 money_r(*total)
             )
@@ -163,18 +164,18 @@ pub fn reports_screen(
         Err(error) => return Err(crate::refusal(error)),
     };
     let mut html = String::from(
-        r#"<div class="card"><div class="sectit">Profit &amp; Loss by Month</div><div class="help" style="margin-bottom:8px"><b>Net = Gross Profit − Other Expenses.</b> Gross Profit already has cost of goods deducted (FIFO), so Cash Book Goods (cash) is listed separately.</div><div class="tbl-wrap"><table><thead><tr><th>Month</th><th class="num">Bills</th><th class="num">Sales</th><th class="num">Gross Profit</th><th class="num">Goods (cash)</th><th class="num">Other Expenses</th><th class="num">Net</th></tr></thead><tbody>"#,
+        r#"<div class="card priv"><div class="sectit">Profit &amp; Loss by Month</div><div class="help" style="margin-bottom:8px"><b>Net = Gross Profit − Other Expenses.</b> Gross Profit already has cost of goods deducted (FIFO), so Cash Book Goods (cash) is listed separately.</div><div class="tbl-wrap"><table><thead><tr><th>Month</th><th class="num">Bills</th><th class="num">Sales</th><th class="num">Gross Profit</th><th class="num">Goods (cash)</th><th class="num">Other Expenses</th><th class="num">Net</th></tr></thead><tbody>"#,
     );
     for month in &months {
-        let (goods_class, goods) = if month.goods.is_zero() {
-            ("num muted", "—".to_owned())
+        let goods = if month.goods.is_zero() {
+            "—".to_owned()
         } else {
-            ("num muted priv", money_r(month.goods))
+            money_r(month.goods)
         };
         let other = month.other_expenses().map_err(crate::refusal)?;
         let _ = write!(
             html,
-            r#"<tr><td>{}</td><td class="num">{}</td><td class="num priv">{}</td><td class="num pos priv">{}</td><td class="{goods_class}" title="Cash Book goods purchases — already inside Gross Profit if they came through a Purchase Order">{goods}</td><td class="num neg priv">{}</td><td class="num priv" style="font-weight:700">{}</td></tr>"#,
+            r#"<tr><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num pos">{}</td><td class="num muted" title="Cash Book goods purchases — already inside Gross Profit if they came through a Purchase Order">{goods}</td><td class="num neg">{}</td><td class="num" style="font-weight:700">{}</td></tr>"#,
             alm_core::month_label(month.year, month.month).unwrap_or_default(),
             month.bills.len(),
             money_r(month.revenue),
@@ -189,14 +190,14 @@ pub fn reports_screen(
         .map_err(crate::refusal)?;
     html += "</tbody></table></div></div>";
     html += &lists(fixture, directory, role)?;
-    html += r#"<div class="card" style="margin-top:16px"><div class="sectit">Slow-moving / Dead Stock (in stock, not sold in 30+ days)</div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">In Stock</th><th>Last Sold</th><th class="num">Locked Value</th></tr></thead><tbody>"#;
+    html += r#"<div class="card priv" style="margin-top:16px"><div class="sectit">Slow-moving / Dead Stock (in stock, not sold in 30+ days)</div><div class="tbl-wrap"><table><thead><tr><th>Item</th><th class="num">In Stock</th><th>Last Sold</th><th class="num">Locked Value</th></tr></thead><tbody>"#;
     if dead.is_empty() {
         html += &empty_row(4, "No dead stock 👍");
     }
     for row in dead {
         let _ = write!(
             html,
-            r#"<tr><td>{}</td><td class="num">{}</td><td class="muted">{}</td><td class="num priv">{}</td></tr>"#,
+            r#"<tr><td>{}</td><td class="num">{}</td><td class="muted">{}</td><td class="num">{}</td></tr>"#,
             esc(row.item.as_deref().unwrap_or("—")),
             fixture
                 .product_stock_quantity(role, row.product)

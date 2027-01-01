@@ -5613,3 +5613,12 @@ Closes [OPEN-019](OPEN.md#open-019-after-the-server-is-restored-from-an-older-ba
 - **Database:** migration `20270116000000_fill_from_backup.sql`. All 46 pgTAP files, 1,586 checks, passed on the hosted test project with it, rolled back.
 - **A slip:** the new pgTAP file sets the tables' counters, which a rollback does not undo. On the test project one was left too low (`purchase_cost_seq`, 2 instead of 9). It was put right the same hour, before anything was saved there, and the scripts now check the counters after each run.
 - **Not tried:** a fill over the internet with a large shop. The request may take up to 150 seconds.
+
+## The screens under the app's own policy (2027-01-01)
+
+**Every earlier look at the screens in Chrome missed a fault:** those pages were served without the app's content security policy. In the real app the two style elements of `index.html` got a nonce from Tauri, and a policy with a nonce ignores `'unsafe-inline'`, so each style attribute of the screens was dropped (1,288 on one walk through them). It was found on Windows in the running app and is fixed; the same walk now drops none. The walks send the app's policy from now on. Versions 0.1.1 and 0.1.2 have the fault.
+
+- **The rest of the review:** [UI_REVIEW.md](UI_REVIEW.md), with what is still missing and is not a matter of looks.
+- **Gates:** format and clippy clean; 1,745 Rust tests passed, 0 failed, 242 ignored; 118 page tests; 26 Chrome tests.
+- **All screens and 13 dialogs,** at 1366, 800 and 390 wide: nothing is cut off out of reach.
+- **The server check of the fill from a backup** failed at `8a5c764` because the test's own clock stood in 2023, before the bills of the real database. Only the test was changed.

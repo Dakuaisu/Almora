@@ -94,3 +94,15 @@ fn url_email_password_and_code_fields_are_typed_verbatim() {
         ],
     );
 }
+
+/// Tauri gives each style element of the page a nonce, and a policy with a nonce no longer allows
+/// the style attributes that lay out every screen.
+#[test]
+fn the_page_has_no_style_element_that_would_block_the_screens_styles() {
+    let page = include_str!("../ui/index.html");
+    assert!(!page.contains("<style") && !page.contains(" style="));
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let policy = conf["app"]["security"]["csp"].as_str().unwrap();
+    assert!(policy.contains("style-src 'self' 'unsafe-inline'"));
+    assert!(!policy.contains("nonce-"));
+}

@@ -6,8 +6,9 @@
 <title>ALM Business Manager</title>
 <link rel="stylesheet" href="alm.css">
 <link rel="stylesheet" href="app.css">
-<!-- Print rules are created by glue.js so index.html carries no inline <style> (Tauri v2 adds a
-     CSP nonce for inline <style> tags, which disables 'unsafe-inline' for all view styles). -->
+<!-- No style element here: Tauri gives it a nonce, and with a nonce in the policy the webview
+     ignores 'unsafe-inline' and drops every style attribute of the screens. glue.js makes the
+     print rules. -->
 </head>
 <body>
 <!-- Shell markup from ALM_Business_Manager.html L329-352; screens come from Rust commands. -->

@@ -259,7 +259,7 @@ fn receive_goods(
         let done = if line.remaining == 0 { " disabled" } else { "" };
         let rate = if owner {
             format!(
-                r#"<input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Rate ₹, {item}" value="{}"{done}>"#,
+                r#"<div class="cell" data-label="Rate ₹"><input class="inp num" name="rate_{i}" inputmode="decimal" aria-label="Rate ₹, {item}" value="{}"{done}></div>"#,
                 esc(rate)
             )
         } else {
@@ -267,7 +267,7 @@ fn receive_goods(
         };
         let _ = write!(
             html,
-            r#"<div class="{grid}"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<input class="inp num" name="qty_{i}" inputmode="decimal" aria-label="Receive now, {item}" value="{}"{done}></div>"#,
+            r#"<div class="{grid}"><div><b>{item}</b></div><div class="num">{}</div><div class="num">{}</div><div class="num{}">{}</div>{rate}<div class="cell" data-label="Receive now"><input class="inp num" name="qty_{i}" inputmode="decimal" aria-label="Receive now, {item}" value="{}"{done}></div></div>"#,
             line.ordered,
             line.received,
             outstanding(line.remaining),

@@ -219,12 +219,21 @@ fn unstamped(book: &OwnerBook) -> OwnerBook {
     b
 }
 
-/// The core's command stamps rise by a millisecond per call, as the authority's clock does
-/// between commands, so the books' creation keys have an order to compare.
+/// The core's command stamps rise at least a millisecond per call, as the authority's clock does
+/// between commands, so the books' creation keys have an order to compare. They are not before
+/// now: a shop filled from SQL rows holds stamps of the database's own clock.
 pub fn rising_clock() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(1_700_000_000_000);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |past| u64::try_from(past.as_millis()).unwrap_or(0));
+    let last = LAST
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+            Some(now.max(last + 1))
+        })
+        .unwrap_or_default();
+    now.max(last + 1)
 }
 
 fn compare_book(out: &mut Vec<String>, core: &OwnerBook, sql: &OwnerBook) {
