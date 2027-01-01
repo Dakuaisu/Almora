@@ -119,7 +119,8 @@ suite -p alm-sync --test permission_matrix
 suite -p alm-sync --test differential_postgres
 suite -p alm-sync --test dec035 --test piece_projection_restore
 # shellcheck disable=SC2086
-echo "== -p alm-sync --test randomized" && cargo test $flags -p alm-sync --test randomized -- --ignored --nocapture
+# One at a time: each ends by filling an emptied server, which waits for the other's transaction.
+echo "== -p alm-sync --test randomized" && cargo test $flags -p alm-sync --test randomized -- --ignored --nocapture --test-threads=1
 suite -p alm-sync --test postgres_authority
 suite -p alm-sync --test postgres_replay
 echo "== -p alm-sync --test rest_authority"
