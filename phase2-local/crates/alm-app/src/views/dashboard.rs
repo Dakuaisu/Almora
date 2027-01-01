@@ -204,7 +204,7 @@ pub fn dashboard_screen(
     );
     let _ = write!(
         html,
-        r#"</div><div class="split" style="margin-top:16px"><div class="card"><div class="sectit">Sales — last 14 days</div>{}</div><div class="card"><div class="sectit">Payment mix · {label}</div>{mix}<div class="mini"><span>Cash</span><b class="priv">{}</b></div><div class="mini"><span>Online</span><b class="priv">{}</b></div></div></div><div class="split" style="margin-top:16px;grid-template-columns:1fr 1fr"><div class="card"><div class="sectit">Top products · {label}</div>"#,
+        r#"</div><div class="split" style="margin-top:16px"><div class="card"><div class="sectit">Sales — last 14 days</div>{}</div><div class="card"><div class="sectit">Payment mix · {label}</div>{mix}<div class="mini"><span>Cash</span><b class="priv">{}</b></div><div class="mini"><span>Online</span><b class="priv">{}</b></div></div></div><div class="split split-even" style="margin-top:16px"><div class="card"><div class="sectit">Top products · {label}</div>"#,
         charts::line_chart(&insights.trend, "Sales — last 14 days"),
         money_r(cur.cash),
         money_r(cur.online)
@@ -236,7 +236,7 @@ pub fn dashboard_screen(
             whatsapp(&row.customer.id, &row.customer.mobile)
         );
     }
-    html += r#"</div></div><div class="split" style="margin-top:16px;grid-template-columns:1fr 1fr"><div class="card"><div class="sectit">How old is the udhaar</div>"#;
+    html += r#"</div></div><div class="split split-even" style="margin-top:16px"><div class="card"><div class="sectit">How old is the udhaar</div>"#;
     let ageing = fixture.customer_ageing(role, today).map_err(refusal)?;
     if ageing.rows.is_empty() {
         html += r#"<div class="empty">Nothing outstanding 🎉</div>"#;

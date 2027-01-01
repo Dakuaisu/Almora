@@ -130,6 +130,8 @@ button.list-link { border: 0; padding: 0; background: none; font: inherit; font-
 #bill-header.f3 > :last-child { grid-column: 1 / -1; justify-self: start; }
 .f3.edit-head { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
 form[data-action="sales_filter"] label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+form[data-action="reports_date"] label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+form[data-action="rest_login"] { margin-top: 14px; }
 #sales-list td:first-child, #sales-list td:nth-child(2), #sales-list td:nth-child(4) { white-space: nowrap; }
 
 /* A bill's payment (Owner review): its fields beside its totals, wrapping below them when the

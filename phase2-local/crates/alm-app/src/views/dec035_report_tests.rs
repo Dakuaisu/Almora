@@ -158,7 +158,7 @@ fn monthly_report_renders_frozen_piece_profit_without_exposing_it_to_manager() {
         crate::views::reports_screen(&fixture, &directory(), &cashbook, role, day(30)).unwrap()
     };
     let report = reports(Role::Owner);
-    assert!(report.contains("<td>Apr 25</td><td class=\"num\">2</td><td class=\"num\">₹100</td><td class=\"num pos\">₹77</td>"), "{report}");
+    assert!(report.contains("<td>Apr 25</td><td class=\"num\">2</td><td class=\"num priv\">₹100</td><td class=\"num pos priv\">₹77</td>"), "{report}");
     let denied = reports(Role::Manager);
     assert!(
         !denied.contains("Gross Profit") && !denied.contains('₹'),
@@ -182,7 +182,7 @@ fn local_device_renders_fractional_reports_after_projection_for_both_roles() {
     assert!(dashboard.matches("0.5 pkt").count() >= 2, "{dashboard}");
     let reports = trial.render("reports").unwrap();
     assert!(
-        reports.contains("<td>Apr 25</td><td class=\"num\">2</td><td class=\"num\">₹100</td>"),
+        reports.contains("<td>Apr 25</td><td class=\"num\">2</td><td class=\"num priv\">₹100</td>"),
         "{reports}"
     );
 

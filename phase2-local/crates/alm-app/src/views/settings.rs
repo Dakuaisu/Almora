@@ -136,7 +136,7 @@ pub fn settings_screen(view: &SettingsView<'_>) -> String {
         ""
     };
     let mut html = format!(
-        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🎨 Appearance</div>{}<div class="help">This device only — appearance is a screen preference, so it is not synced to your other device. Printed bills and PDFs always come out on white paper regardless.{system} {local}</div></div>"#,
+        r#"<div class="card" style="margin-bottom:14px"><div class="sectit">🎨 Appearance</div>{}<div class="help">Appearance is a screen preference, so it is not synced to your other device. Printed bills and PDFs always come out on white paper regardless.{system} {local}</div></div>"#,
         seg(
             "settings_theme",
             "Theme",
